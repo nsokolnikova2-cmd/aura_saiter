@@ -82,6 +82,9 @@
         <button type="button" class="ed-btn ed-btn-primary" id="btnNewPost">
           ➕ Новый пост
         </button>
+        <button type="button" class="ed-btn ed-btn-online" id="btnBroadcastIssue" title="Мгновенно вывести текущий выпуск на экраны всех посетителей">
+          📡 В эфир всем
+        </button>
         <button type="button" class="ed-btn" id="btnChangeBanner" title="Поменять фото в центре (поддерживается Ctrl+V)">
           🖼 Фото в центре
         </button>
@@ -286,11 +289,22 @@
 
         <!-- ЖИВОЙ ЧАТ С РЕГИСТРАЦИЕЙ -->
         <div class="voc-sidebar-card voc-chat-card" id="liveChatCard">
-          <div class="voc-subcard-header">
-            <h2 class="voc-section-heading">ЧАТ ГОЛОНЕТА</h2>
-            <button type="button" id="chatProfileBtn" class="chat-nick-btn" title="Профиль / Аккаунт">
-              👤 <span id="chatCurrentNick">Войти</span>
-            </button>
+          <div class="voc-subcard-header" style="gap:4px;">
+            <div style="display:flex;align-items:center;gap:5px;min-width:0;">
+              <h2 class="voc-section-heading" style="white-space:nowrap;">ЧАТ</h2>
+              <span class="chat-live-pill" title="Сейчас на связи в реальном времени">
+                <span class="visit-status-dot is-online" style="width:6px;height:6px;"></span>
+                <span id="chatOnlineCount">1</span>
+              </span>
+            </div>
+            <div style="display:flex;align-items:center;gap:4px;">
+              <button type="button" id="expandChatBtn" class="chat-nick-btn" title="Открыть большой чат на экран" style="padding:2px 6px;">
+                ⤢
+              </button>
+              <button type="button" id="chatProfileBtn" class="chat-nick-btn" title="Профиль / Аккаунт">
+                👤 <span id="chatCurrentNick">Войти</span>
+              </button>
+            </div>
           </div>
 
           <div id="chatMessagesBox" class="chat-messages-box"></div>
@@ -520,6 +534,46 @@
         <button type="button" class="voc-modal-close" data-close-modal="utilityModal">✕</button>
       </div>
       <div id="utilityModalBody" class="voc-modal-body"></div>
+    </div>
+  </div>
+
+  <!-- БОЛЬШОЕ ОКНО ОБЩЕГО ЧАТА ГОЛОНЕТА -->
+  <div id="fullChatModal" class="voc-modal-backdrop" hidden>
+    <div class="voc-modal voc-modal-wide" role="dialog" aria-modal="true">
+      <div class="voc-modal-header">
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+          <h3 class="voc-modal-title">💬 ОБЩИЙ ЧАТ ГОЛОНЕТА (LIVE)</h3>
+          <span class="chat-live-pill">
+            <span class="visit-status-dot is-online" style="width:6px;height:6px;"></span>
+            <span>Онлайн: <strong id="fullChatOnlineCount">1</strong></span>
+          </span>
+        </div>
+        <div style="display:flex;align-items:center;gap:8px;">
+          <button type="button" id="fullChatProfileBtn" class="ed-btn" style="padding:3px 9px;font-size:11px;">
+            👤 <span id="fullChatNickLabel">Профиль</span>
+          </button>
+          <button type="button" class="voc-modal-close" data-close-modal="fullChatModal">✕</button>
+        </div>
+      </div>
+      <div class="voc-modal-body" style="gap:10px;">
+        <div id="fullChatOnlineBar" class="fullchat-online-bar"></div>
+        <div id="fullChatMessagesBox" class="fullchat-messages-box"></div>
+
+        <div id="fullChatAuthGate" class="chat-auth-gate" hidden>
+          <div class="chat-auth-gate-text">Войдите или зарегистрируйтесь за 5 секунд, чтобы писать в общий чат</div>
+          <div>
+            <button type="button" class="ed-btn ed-btn-primary open-user-auth-btn">Регистрация / Вход</button>
+          </div>
+        </div>
+
+        <form id="fullChatForm" class="disc-form">
+          <input type="text" id="fullChatInput" class="voc-input" maxlength="600" placeholder="Напишите сообщение всем участникам (клик по нику — ответить)..." required />
+          <button type="submit" class="ed-btn ed-btn-primary">Отправить ➤</button>
+        </form>
+        <div id="fullChatBanNotice" class="ban-notice" hidden>
+          Ваш аккаунт заблокирован администратором канала.
+        </div>
+      </div>
     </div>
   </div>
 

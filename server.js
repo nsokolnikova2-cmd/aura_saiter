@@ -2,6 +2,7 @@ const http = require("http");
 const fs = require("fs");
 const path = require("path");
 const { WebSocketServer } = require("ws");
+const { handleSyncRequest, getHub } = require("./api/sync");
 
 const PORT = Number(process.env.PORT) || 3000;
 const HOST = "0.0.0.0";
@@ -123,6 +124,30 @@ const server = http.createServer((req, res) => {
   if (pathname === "/api/health") {
     res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
     res.end(JSON.stringify({ ok: true, clients: wss.clients.size }));
+    return;
+  }
+
+  if (pathname === "/api/sync") {
+    const hub = getHub();
+    if (currentState && (Number(currentState.updatedAt) || 0) > hub.stateTs) {
+      hub.state = currentState;
+      hub.stateTs = Number(currentState.updatedAt);
+    }
+    handleSyncRequest(req, res, {
+      onStateCommit: (nextSt) => {
+        persistState(nextSt);
+        broadcast("voc_holonet_v4_republic_2026_12", { type: "state_commit", state: nextSt }, null);
+      },
+      onRuntimeChanged: (h) => {
+        runtimeStore.accounts = h.accounts;
+        runtimeStore.chat = h.chat;
+        runtimeStore.discussions = h.discussions;
+        runtimeStore.revisions = h.revisions;
+        runtimeStore.visits = h.visits;
+        runtimeStore.votes = h.votes;
+        persistRuntime();
+      }
+    });
     return;
   }
 

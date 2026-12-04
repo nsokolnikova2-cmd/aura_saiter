@@ -17,7 +17,9 @@
     ACCOUNTS: "voc_accounts_v4_2026",
     CURRENT_USER: "voc_current_user_v4_2026",
     CHAT: "voc_chat_v4_2026",
+    CHAT_DEL: "voc_chat_del_v4_2026",
     DISCUSSIONS: "voc_disc_v4_2026",
+    DISC_DEL: "voc_disc_del_v4_2026",
     VISITS: "voc_visits_v4_2026",
     REVISIONS: "voc_revisions_v4_2026",
     VOTES: "voc_votes_v4_2026",
@@ -26,9 +28,9 @@
   };
 
   const MQTT_BROKERS = [
+    "wss://mqtt.eclipseprojects.io:443/mqtt",
     "wss://broker.emqx.io:8084/mqtt",
-    "wss://broker.hivemq.com:8884/mqtt",
-    "wss://test.mosquitto.org:8081/mqtt"
+    "wss://broker.hivemq.com:8884/mqtt"
   ];
 
   const ARCHIVE_PAGE_SIZE = 5;
@@ -303,7 +305,9 @@
   let accounts = readLsJson(LS_KEYS.ACCOUNTS, {});
   let currentUser = readLsJson(LS_KEYS.CURRENT_USER, null);
   let chatMessages = readLsJson(LS_KEYS.CHAT, []);
+  let deletedChatIds = readLsJson(LS_KEYS.CHAT_DEL, {});
   let discussionComments = readLsJson(LS_KEYS.DISCUSSIONS, []);
+  let deletedDiscIds = readLsJson(LS_KEYS.DISC_DEL, {});
   let visitLog = readLsJson(LS_KEYS.VISITS, []);
   let revisions = readLsJson(LS_KEYS.REVISIONS, []);
   let pollVotes = readLsJson(LS_KEYS.VOTES, {});
@@ -314,6 +318,8 @@
   let viewMode = "article"; // "article" | "archive"
   let currentNavId = "main";
   let currentArticleId = "post-1";
+  let lastLeadPostId = null;
+  let lastBroadcastSeq = 0;
   let archivePage = 1;
   let currentTopicId = "topic-main";
   let selectedRevisionId = null;
@@ -330,6 +336,19 @@
 
   let wsClient = null;
   let wsConnected = false;
+  let apiConnected = false;
+  let apiSyncInFlight = false;
+  let apiFlushTimer = null;
+  const pendingApiEvents = [];
+  const apiSyncMeta = {
+    stateTs: 0,
+    accTs: 0,
+    chatTs: 0,
+    discTs: 0,
+    revTs: 0,
+    visitTs: 0,
+    voteTs: 0
+  };
   const mqttClients = [];
   let bcChannel = null;
 
@@ -466,38 +485,310 @@
     return false;
   }
 
+  function filterOutTombstones(arr, tombstones) {
+    const dead = tombstones || {};
+    return (arr || []).filter((it) => it && it.id && !dead[it.id]);
+  }
+
+  function applyIncomingLiveState(nextRawState, showCommitToast) {
+    if (!nextRawState || !nextRawState.articles || Number(nextRawState.version || 0) < 4) return false;
+    const prevUpdatedAt = (state && Number(state.updatedAt)) || 0;
+    const incomingUpdatedAt = Number(nextRawState.updatedAt) || 0;
+    if (state && incomingUpdatedAt > 0 && incomingUpdatedAt < prevUpdatedAt) {
+      return false;
+    }
+
+    const nextNormalized = normalizeState(nextRawState);
+    const newLeadId = nextNormalized.postOrder[0] || "post-1";
+    const newBcastSeq = Number(nextNormalized.broadcastSeq) || 0;
+
+    state = nextNormalized;
+    writeLsJson(LS_KEYS.STATE, state);
+
+    // Если зритель НЕ редактирует сам в этот момент — автоматически обновляем его эфир!
+    if (!isEditing) {
+      if (newBcastSeq > lastBroadcastSeq && nextNormalized.activeArticleId && state.articles[nextNormalized.activeArticleId]) {
+        currentArticleId = nextNormalized.activeArticleId;
+        viewMode = "article";
+        currentNavId = currentArticleId === newLeadId ? "main" : "";
+        const bArt = state.articles[currentArticleId];
+        showToast(`⚡ В прямом эфире: «${((bArt && bArt.title) || "Выпуск").slice(0, 42)}»`);
+      } else if (lastLeadPostId && newLeadId !== lastLeadPostId && currentNavId === "main") {
+        currentArticleId = newLeadId;
+        viewMode = "article";
+        const lArt = state.articles[newLeadId];
+        showToast(`⚡ Новый выпуск: «${((lArt && lArt.title) || "").slice(0, 44)}»`);
+      } else if (showCommitToast && incomingUpdatedAt > prevUpdatedAt) {
+        showToast("Эфир новостей обновлён");
+      }
+    }
+
+    lastLeadPostId = newLeadId;
+    lastBroadcastSeq = Math.max(lastBroadcastSeq, newBcastSeq);
+    renderAll(true);
+    return true;
+  }
+
+  function publishMqttSafe(subtopic, packetObj, retain) {
+    const raw = JSON.stringify(packetObj);
+    // Защита от переполнения лимита брокера при больших фото: если > 44 КБ, шлём лёгкий сигнал sync_poke
+    if (raw.length > 44000) {
+      const poke = JSON.stringify({
+        type: "sync_poke",
+        msgId: uid("pk"),
+        senderSession: sessionId,
+        ts: Date.now()
+      });
+      mqttClients.forEach((cli) => {
+        if (cli && cli.connected) {
+          try {
+            cli.publish(`${CHANNEL_NS}/poke`, poke, { qos: 0, retain: false });
+          } catch (_) {}
+        }
+      });
+      return;
+    }
+    const topic = `${CHANNEL_NS}/${subtopic || "events"}`;
+    mqttClients.forEach((cli) => {
+      if (cli && cli.connected) {
+        try {
+          cli.publish(topic, raw, { qos: 0, retain: Boolean(retain) });
+        } catch (_) {}
+      }
+    });
+  }
+
+  function queueApiEvent(pkt) {
+    if (!pkt || pkt.type === "presence") return;
+    // Схлопываем частые промежуточные пакеты state_live в очереди
+    if (pkt.type === "state_live" || pkt.type === "state_commit") {
+      for (let i = pendingApiEvents.length - 1; i >= 0; i--) {
+        if (pendingApiEvents[i].type === "state_live") {
+          pendingApiEvents.splice(i, 1);
+        }
+      }
+    }
+    pendingApiEvents.push(pkt);
+    clearTimeout(apiFlushTimer);
+    apiFlushTimer = setTimeout(() => {
+      syncWithApiHub(false);
+    }, 30);
+  }
+
   function sendPacket(pkt, mqttSubtopic, retainMqtt) {
     const packet = Object.assign({ msgId: uid("m"), senderSession: sessionId }, pkt);
     seenMsgIds.add(packet.msgId);
 
+    // 1. Основной надёжный HTTPS-канал /api/sync (порт 443, работает у всех провайдеров РФ и мира)
+    queueApiEvent(packet);
+
+    // 2. Прямой WebSocket (если запущен Node server.js)
     if (wsClient && wsClient.readyState === WebSocket.OPEN) {
       try {
         wsClient.send(JSON.stringify(packet));
       } catch (_) {}
     }
 
+    // 3. Соседние вкладки браузера
     if (bcChannel) {
       try {
         bcChannel.postMessage(packet);
       } catch (_) {}
     }
 
-    const topic = `${CHANNEL_NS}/${mqttSubtopic || "events"}`;
-    const raw = JSON.stringify(packet);
-    mqttClients.forEach((cli) => {
-      if (cli && cli.connected) {
-        try {
-          cli.publish(topic, raw, { qos: 0, retain: Boolean(retainMqtt) });
-        } catch (_) {}
+    // 4. Облачные MQTT-ретрансляторы с удержанием истории чата, аккаунтов и комментариев
+    publishMqttSafe(mqttSubtopic || "events", packet, retainMqtt);
+
+    if (pkt.type === "chat_msg" || pkt.type === "chat_delete") {
+      publishMqttSafe(
+        "chat_snapshot",
+        {
+          type: "chat_snapshot",
+          msgId: uid("cs"),
+          senderSession: sessionId,
+          chat: chatMessages.slice(-45),
+          deletedChatIds
+        },
+        true
+      );
+    } else if (pkt.type === "disc_msg" || pkt.type === "disc_delete") {
+      publishMqttSafe(
+        "disc_snapshot",
+        {
+          type: "disc_snapshot",
+          msgId: uid("ds"),
+          senderSession: sessionId,
+          discussions: discussionComments.slice(-55),
+          deletedDiscIds
+        },
+        true
+      );
+    } else if (pkt.type === "account_register") {
+      publishMqttSafe(
+        "accounts_snapshot",
+        {
+          type: "accounts_sync",
+          msgId: uid("as"),
+          senderSession: sessionId,
+          accounts
+        },
+        true
+      );
+    }
+  }
+
+  async function syncWithApiHub(forceSendHydrate, singleUrgentEvent) {
+    if (location.protocol !== "http:" && location.protocol !== "https:") return null;
+    if (apiSyncInFlight && !singleUrgentEvent) return null;
+
+    const batch = singleUrgentEvent ? [singleUrgentEvent] : pendingApiEvents.splice(0, pendingApiEvents.length);
+    if (forceSendHydrate && state) {
+      batch.push({
+        type: "hydrate",
+        state,
+        accounts,
+        chat: chatMessages.slice(-90),
+        deletedChatIds,
+        discussions: discussionComments.slice(-120),
+        deletedDiscIds,
+        revisions: revisions.slice(0, 20)
+      });
+    }
+
+    apiSyncInFlight = true;
+    try {
+      const resp = await fetch("/api/sync", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        cache: "no-store",
+        body: JSON.stringify({
+          presence: buildMyPresenceObject(),
+          since: Object.assign({}, apiSyncMeta),
+          known: {
+            stateTs: (state && Number(state.updatedAt)) || 0,
+            accCount: Object.keys(accounts || {}).length,
+            chatCount: chatMessages.length + Object.keys(deletedChatIds || {}).length,
+            discCount: discussionComments.length + Object.keys(deletedDiscIds || {}).length
+          },
+          events: batch
+        })
+      });
+
+      if (!resp.ok) {
+        apiConnected = false;
+        updateSyncIndicator();
+        return null;
       }
-    });
+
+      const data = await resp.json();
+      apiConnected = true;
+      updateSyncIndicator();
+
+      if (data.deletedChatIds && typeof data.deletedChatIds === "object") {
+        Object.assign(deletedChatIds, data.deletedChatIds);
+        writeLsJson(LS_KEYS.CHAT_DEL, deletedChatIds);
+      }
+      if (data.deletedDiscIds && typeof data.deletedDiscIds === "object") {
+        Object.assign(deletedDiscIds, data.deletedDiscIds);
+        writeLsJson(LS_KEYS.DISC_DEL, deletedDiscIds);
+      }
+
+      if (data.accounts && typeof data.accounts === "object") {
+        accounts = Object.assign({}, accounts, data.accounts);
+        writeLsJson(LS_KEYS.ACCOUNTS, accounts);
+      }
+
+      if (Array.isArray(data.chat)) {
+        const merged = filterOutTombstones(mergeById(chatMessages, data.chat, 120, true), deletedChatIds);
+        if (merged.length !== chatMessages.length || JSON.stringify(merged.map((x) => x.id)) !== JSON.stringify(chatMessages.map((x) => x.id))) {
+          chatMessages = merged;
+          writeLsJson(LS_KEYS.CHAT, chatMessages);
+          renderChat();
+        }
+      } else if (Object.keys(deletedChatIds).length) {
+        const cleaned = filterOutTombstones(chatMessages, deletedChatIds);
+        if (cleaned.length !== chatMessages.length) {
+          chatMessages = cleaned;
+          writeLsJson(LS_KEYS.CHAT, chatMessages);
+          renderChat();
+        }
+      }
+
+      if (Array.isArray(data.discussions)) {
+        const mergedD = filterOutTombstones(mergeById(discussionComments, data.discussions, 160, true), deletedDiscIds);
+        if (mergedD.length !== discussionComments.length || JSON.stringify(mergedD.map((x) => x.id)) !== JSON.stringify(discussionComments.map((x) => x.id))) {
+          discussionComments = mergedD;
+          writeLsJson(LS_KEYS.DISCUSSIONS, discussionComments);
+          renderDiscussions();
+        }
+      }
+
+      if (data.state && data.state.articles) {
+        const hadPrevMeta = apiSyncMeta.stateTs > 0;
+        applyIncomingLiveState(data.state, hadPrevMeta);
+      }
+
+      if (Array.isArray(data.revisions) && data.revisions.length) {
+        revisions = mergeById(revisions, data.revisions, 40, false);
+        writeLsJson(LS_KEYS.REVISIONS, revisions);
+        if (!document.getElementById("historyModal").hidden) {
+          renderHistoryModal();
+        }
+      }
+
+      if (Array.isArray(data.visits)) {
+        if (data.visitsClearedAt && data.visits.length === 0) {
+          visitLog = [];
+        } else {
+          visitLog = mergeById(visitLog, data.visits, 120, false);
+        }
+        writeLsJson(LS_KEYS.VISITS, visitLog);
+        renderAnalyticsModalIfOpen();
+      }
+
+      if (data.votes && typeof data.votes === "object") {
+        Object.keys(data.votes).forEach((pid) => {
+          pollVotes[pid] = Object.assign({}, pollVotes[pid] || {}, data.votes[pid]);
+        });
+        writeLsJson(LS_KEYS.VOTES, pollVotes);
+        renderPoll(true);
+      }
+
+      if (Array.isArray(data.presence)) {
+        const now = Date.now();
+        data.presence.forEach((u) => {
+          if (u && u.id) {
+            presenceMap.set(u.id, Object.assign({}, u, { lastSeen: now }));
+          }
+        });
+        renderPresenceUI();
+      }
+
+      if (data.meta && typeof data.meta === "object") {
+        Object.keys(apiSyncMeta).forEach((k) => {
+          if (data.meta[k]) apiSyncMeta[k] = Math.max(apiSyncMeta[k] || 0, Number(data.meta[k]));
+        });
+      }
+
+      if (data.requestHydrate && !forceSendHydrate) {
+        setTimeout(() => syncWithApiHub(true), 80);
+      }
+
+      return data;
+    } catch (_) {
+      apiConnected = false;
+      updateSyncIndicator();
+      return null;
+    } finally {
+      apiSyncInFlight = false;
+    }
   }
 
   function updateSyncIndicator() {
     const dot = document.getElementById("syncDot");
     const anyMqtt = mqttClients.some((c) => c && c.connected);
     if (dot) {
-      dot.classList.toggle("is-synced", Boolean(wsConnected || anyMqtt));
+      dot.classList.toggle("is-synced", Boolean(apiConnected || wsConnected || anyMqtt));
     }
   }
 
@@ -506,23 +797,25 @@
     if (pkt.senderSession === sessionId && pkt.type !== "accounts_sync") return;
     if (pkt.msgId && markPacketSeen(pkt.msgId)) return;
 
+    if (pkt.type === "sync_poke") {
+      syncWithApiHub(false);
+      return;
+    }
+
     if (pkt.type === "init") {
       if (pkt.state && pkt.state.articles && Number(pkt.state.version || 0) >= 4) {
-        if (!state || (pkt.state.updatedAt || 0) >= (state.updatedAt || 0)) {
-          state = normalizeState(pkt.state);
-          writeLsJson(LS_KEYS.STATE, state);
-        }
+        applyIncomingLiveState(pkt.state, false);
       }
       if (pkt.accounts && typeof pkt.accounts === "object") {
         accounts = Object.assign({}, accounts, pkt.accounts);
         writeLsJson(LS_KEYS.ACCOUNTS, accounts);
       }
       if (Array.isArray(pkt.chat)) {
-        chatMessages = mergeById(chatMessages, pkt.chat, 100, true);
+        chatMessages = filterOutTombstones(mergeById(chatMessages, pkt.chat, 120, true), deletedChatIds);
         writeLsJson(LS_KEYS.CHAT, chatMessages);
       }
       if (Array.isArray(pkt.discussions)) {
-        discussionComments = mergeById(discussionComments, pkt.discussions, 150, true);
+        discussionComments = filterOutTombstones(mergeById(discussionComments, pkt.discussions, 160, true), deletedDiscIds);
         writeLsJson(LS_KEYS.DISCUSSIONS, discussionComments);
       }
       if (Array.isArray(pkt.visits)) {
@@ -545,7 +838,7 @@
         });
       }
       ensureInitialRevision();
-      renderAll();
+      renderAll(true);
       return;
     }
 
@@ -588,30 +881,58 @@
       return;
     }
 
+    if (pkt.type === "chat_snapshot" && Array.isArray(pkt.chat)) {
+      if (pkt.deletedChatIds) {
+        Object.assign(deletedChatIds, pkt.deletedChatIds);
+        writeLsJson(LS_KEYS.CHAT_DEL, deletedChatIds);
+      }
+      chatMessages = filterOutTombstones(mergeById(chatMessages, pkt.chat, 120, true), deletedChatIds);
+      writeLsJson(LS_KEYS.CHAT, chatMessages);
+      renderChat();
+      return;
+    }
+
     if (pkt.type === "chat_msg" && pkt.message && pkt.message.id) {
+      if (deletedChatIds[pkt.message.id]) return;
       if (isSenderBanned(pkt.message.senderId, pkt.message.accountKey)) return;
-      chatMessages = mergeById(chatMessages, [pkt.message], 100, true);
+      chatMessages = filterOutTombstones(mergeById(chatMessages, [pkt.message], 120, true), deletedChatIds);
       writeLsJson(LS_KEYS.CHAT, chatMessages);
       renderChat();
       return;
     }
 
     if (pkt.type === "chat_delete" && pkt.id) {
+      deletedChatIds[pkt.id] = Date.now();
+      writeLsJson(LS_KEYS.CHAT_DEL, deletedChatIds);
       chatMessages = chatMessages.filter((m) => m.id !== pkt.id);
       writeLsJson(LS_KEYS.CHAT, chatMessages);
       renderChat();
       return;
     }
 
+    if (pkt.type === "disc_snapshot" && Array.isArray(pkt.discussions)) {
+      if (pkt.deletedDiscIds) {
+        Object.assign(deletedDiscIds, pkt.deletedDiscIds);
+        writeLsJson(LS_KEYS.DISC_DEL, deletedDiscIds);
+      }
+      discussionComments = filterOutTombstones(mergeById(discussionComments, pkt.discussions, 160, true), deletedDiscIds);
+      writeLsJson(LS_KEYS.DISCUSSIONS, discussionComments);
+      renderDiscussions();
+      return;
+    }
+
     if (pkt.type === "disc_msg" && pkt.comment && pkt.comment.id) {
+      if (deletedDiscIds[pkt.comment.id]) return;
       if (isSenderBanned(pkt.comment.senderId, pkt.comment.accountKey)) return;
-      discussionComments = mergeById(discussionComments, [pkt.comment], 150, true);
+      discussionComments = filterOutTombstones(mergeById(discussionComments, [pkt.comment], 160, true), deletedDiscIds);
       writeLsJson(LS_KEYS.DISCUSSIONS, discussionComments);
       renderDiscussions();
       return;
     }
 
     if (pkt.type === "disc_delete" && pkt.id) {
+      deletedDiscIds[pkt.id] = Date.now();
+      writeLsJson(LS_KEYS.DISC_DEL, deletedDiscIds);
       discussionComments = discussionComments.filter((c) => c.id !== pkt.id);
       writeLsJson(LS_KEYS.DISCUSSIONS, discussionComments);
       renderDiscussions();
@@ -628,13 +949,7 @@
     }
 
     if ((pkt.type === "state_live" || pkt.type === "state_commit") && pkt.state && pkt.state.articles) {
-      if (Number(pkt.state.version || 0) < 4) return;
-      state = normalizeState(pkt.state);
-      if (pkt.type === "state_commit") {
-        writeLsJson(LS_KEYS.STATE, state);
-        showToast("Эфир обновлён в реальном времени");
-      }
-      renderAll(true);
+      applyIncomingLiveState(pkt.state, pkt.type === "state_commit");
       return;
     }
 
@@ -646,19 +961,35 @@
         delete pollVotes[pkt.pollId][pkt.voterId];
       }
       writeLsJson(LS_KEYS.VOTES, pollVotes);
-      renderPoll();
+      renderPoll(true);
       return;
     }
 
     if (pkt.type === "votes_reset" && pkt.pollId) {
       pollVotes[pkt.pollId] = {};
       writeLsJson(LS_KEYS.VOTES, pollVotes);
-      renderPoll();
+      renderPoll(true);
     }
   }
 
   function connectNetworking() {
-    // 1. BroadcastChannel для мгновенной синхронизации соседних вкладок
+    // 1. Надёжный HTTPS-движок /api/sync (порт 443 на том же домене Vercel / Node — работает у всех без исключения)
+    syncWithApiHub(false);
+    setInterval(() => {
+      if (document.visibilityState === "hidden") return;
+      syncWithApiHub(false);
+    }, 1500);
+    setInterval(() => {
+      if (document.visibilityState === "hidden") {
+        syncWithApiHub(false);
+      }
+    }, 6500);
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") syncWithApiHub(false);
+    });
+    window.addEventListener("focus", () => syncWithApiHub(false));
+
+    // 2. BroadcastChannel для мгновенной синхронизации соседних вкладок
     if (typeof BroadcastChannel !== "undefined") {
       try {
         bcChannel = new BroadcastChannel(CHANNEL_NS);
@@ -666,20 +997,22 @@
       } catch (_) {}
     }
 
-    // 2. Прямой WebSocket к Node-серверу (/ws)
+    // 3. Прямой WebSocket к Node-серверу (/ws, если доступен)
+    let wsFailCount = 0;
     function connectWs() {
       if (location.protocol !== "http:" && location.protocol !== "https:") return;
+      if (wsFailCount >= 3) return; // На serverless-хостинге не спамим лишними попытками /ws
       const proto = location.protocol === "https:" ? "wss:" : "ws:";
       const wsUrl = `${proto}//${location.host}/ws?channel=${encodeURIComponent(CHANNEL_NS)}`;
       try {
         const ws = new WebSocket(wsUrl);
         wsClient = ws;
         ws.onopen = () => {
+          wsFailCount = 0;
           wsConnected = true;
           updateSyncIndicator();
           broadcastMyPresence(false);
           broadcastMyVisitEntry();
-          // Синхронизируем локально зарегистрированные аккаунты с сервером
           Object.values(accounts).forEach((acc) => {
             if (acc && acc.key) {
               try {
@@ -695,15 +1028,16 @@
         };
         ws.onclose = () => {
           wsConnected = false;
+          wsFailCount += 1;
           updateSyncIndicator();
-          setTimeout(connectWs, 4000);
+          if (wsFailCount < 3) setTimeout(connectWs, 5000);
         };
         ws.onerror = () => {};
       } catch (_) {}
     }
     connectWs();
 
-    // 3. Публичные WSS MQTT ретрансляторы (для статического GitHub Pages и резерва)
+    // 4. WSS MQTT ретрансляторы (включая порт 443)
     if (typeof window.mqtt !== "undefined") {
       MQTT_BROKERS.forEach((brokerUrl) => {
         try {
@@ -711,7 +1045,7 @@
             clientId: "voc_" + sessionId + "_" + Math.random().toString(36).slice(2, 6),
             clean: true,
             connectTimeout: 8000,
-            reconnectPeriod: 6000
+            reconnectPeriod: 7000
           });
           cli.on("connect", () => {
             updateSyncIndicator();
@@ -1292,15 +1626,19 @@
   function renderUserAccountBadge() {
     const hdrLbl = document.getElementById("headerUserLabel");
     const chatNick = document.getElementById("chatCurrentNick");
+    const fullChatNick = document.getElementById("fullChatNickLabel");
     if (currentUser && currentUser.username) {
       if (hdrLbl) hdrLbl.textContent = currentUser.username;
       if (chatNick) chatNick.textContent = currentUser.username;
+      if (fullChatNick) fullChatNick.textContent = currentUser.username;
     } else if (isAdminUnlocked) {
       if (hdrLbl) hdrLbl.textContent = "Редакция";
       if (chatNick) chatNick.textContent = "Редакция";
+      if (fullChatNick) fullChatNick.textContent = "Редакция";
     } else {
       if (hdrLbl) hdrLbl.textContent = "Вход";
       if (chatNick) chatNick.textContent = "Войти";
+      if (fullChatNick) fullChatNick.textContent = "Профиль / Вход";
     }
   }
 
@@ -1539,6 +1877,10 @@
     const box = document.getElementById("articleVideos");
     if (!box) return;
     const list = art.videos || [];
+    const sig = JSON.stringify({ id: art.id, edit: isEditing, list });
+    if (box.dataset.renderSig === sig) return;
+    box.dataset.renderSig = sig;
+
     if (!list.length) {
       box.hidden = true;
       box.innerHTML = "";
@@ -1695,6 +2037,10 @@
     const box = document.getElementById("articleDocs");
     if (!box) return;
     const list = art.docs || [];
+    const sig = JSON.stringify({ id: art.id, edit: isEditing, list });
+    if (box.dataset.renderSig === sig) return;
+    box.dataset.renderSig = sig;
+
     if (!list.length) {
       box.hidden = true;
       box.innerHTML = "";
@@ -2310,9 +2656,10 @@
     }
   }
 
-  function handleUserAuthSubmit(e) {
+  async function handleUserAuthSubmit(e) {
     e.preventDefault();
     const errEl = document.getElementById("uaErrorMsg");
+    const submitBtn = document.getElementById("uaSubmitBtn");
     const showErr = (msg) => {
       errEl.textContent = msg;
       errEl.hidden = false;
@@ -2334,60 +2681,69 @@
     const key = rawName.toLowerCase();
     const passHash = hashUserPassword(rawPass);
 
-    if (authTabMode === "register") {
-      if (accounts[key]) {
-        if (accounts[key].passHash === passHash) {
-          // Удобный вход, если пользователь ввёл свои же данные во вкладке регистрации
-          currentUser = { key, username: accounts[key].username, role: accounts[key].role };
+    if (submitBtn) submitBtn.disabled = true;
+    try {
+      // Подтягиваем актуальную базу аккаунтов с сервера, чтобы вход работал на любом устройстве
+      await syncWithApiHub(false);
+
+      if (authTabMode === "register") {
+        if (accounts[key]) {
+          if (accounts[key].passHash === passHash) {
+            currentUser = { key, username: accounts[key].username, role: accounts[key].role };
+          } else {
+            showErr("Этот позывной уже зарегистрирован другим участником. Переключитесь на «Вход в аккаунт» или выберите другой.");
+            return;
+          }
         } else {
-          showErr("Этот позывной уже зарегистрирован. Переключитесь на «Вход в аккаунт» или выберите другой.");
-          return;
+          const newAcc = {
+            key,
+            username: rawName,
+            passHash,
+            role,
+            createdAt: Date.now()
+          };
+          const syncRes = await syncWithApiHub(false, { type: "account_register", account: newAcc });
+          if (syncRes && syncRes.accountConflict) {
+            showErr("Этот позывной уже занят другим участником. Выберите другой никнейм или войдите в свой аккаунт.");
+            return;
+          }
+          accounts[key] = newAcc;
+          writeLsJson(LS_KEYS.ACCOUNTS, accounts);
+          sendPacket({ type: "account_register", account: newAcc }, "accounts", true);
+          currentUser = { key, username: rawName, role };
         }
       } else {
-        const newAcc = {
-          key,
-          username: rawName,
-          passHash,
-          role,
-          createdAt: Date.now()
-        };
-        accounts[key] = newAcc;
-        writeLsJson(LS_KEYS.ACCOUNTS, accounts);
-        sendPacket({ type: "account_register", account: newAcc }, "accounts", true);
-        currentUser = { key, username: rawName, role };
+        const existing = accounts[key];
+        if (!existing) {
+          showErr("Аккаунт с таким позывным не найден. Зарегистрируйтесь во вкладке «Регистрация» (займёт 5 секунд).");
+          return;
+        }
+        if (existing.passHash !== passHash) {
+          showErr("Неверный пароль аккаунта.");
+          return;
+        }
+        currentUser = { key: existing.key, username: existing.username, role: existing.role };
       }
-    } else {
-      const existing = accounts[key];
-      if (!existing) {
-        showErr("Аккаунт с таким позывным не найден. Зарегистрируйтесь во вкладке «Регистрация».");
+
+      if (state.bannedUsers && state.bannedUsers["acc:" + currentUser.key]) {
+        showErr("Этот аккаунт заблокирован администратором канала.");
+        currentUser = null;
         return;
       }
-      if (existing.passHash !== passHash) {
-        showErr("Неверный пароль аккаунта.");
-        return;
-      }
-      currentUser = { key: existing.key, username: existing.username, role: existing.role };
+
+      writeLsJson(LS_KEYS.CURRENT_USER, currentUser);
+      document.getElementById("uaPassword").value = "";
+      errEl.hidden = true;
+
+      broadcastMyPresence(false);
+      broadcastMyVisitEntry();
+      syncWithApiHub(false);
+      renderAll();
+      closeModal("userAuthModal");
+      showToast(`Добро пожаловать в Голонет, ${currentUser.username}!`);
+    } finally {
+      if (submitBtn) submitBtn.disabled = false;
     }
-
-    if (state.bannedUsers && state.bannedUsers["acc:" + currentUser.key]) {
-      showErr("Этот аккаунт заблокирован администратором канала.");
-      currentUser = null;
-      return;
-    }
-
-    writeLsJson(LS_KEYS.CURRENT_USER, currentUser);
-    document.getElementById("uaPassword").value = "";
-    errEl.hidden = true;
-
-    if (canEditWithoutPin() && !isEditing) {
-      // Пользователь теперь имеет право открыть редактор если включено совместное редактирование
-    }
-
-    broadcastMyPresence(false);
-    broadcastMyVisitEntry();
-    renderAll();
-    closeModal("userAuthModal");
-    showToast(`Добро пожаловать в Голонет, ${currentUser.username}!`);
   }
 
   function handleUserLogout() {
@@ -2397,6 +2753,7 @@
       isEditing = false;
     }
     broadcastMyPresence(false);
+    syncWithApiHub(false);
     renderAll();
     closeModal("userAuthModal");
     showToast("Вы вышли из аккаунта");
@@ -2407,68 +2764,120 @@
     return Boolean((currentUser && currentUser.username) || isAdminUnlocked);
   }
 
-  function renderChat() {
-    const box = document.getElementById("chatMessagesBox");
-    const gate = document.getElementById("chatAuthGate");
-    const form = document.getElementById("chatForm");
-    const banNotice = document.getElementById("chatBanNotice");
+  function insertMentionIntoChat(nick, preferFullModal) {
+    if (!nick) return;
+    if (!canPostInChatAndDiscussions()) {
+      openUserAuthModal("register");
+      return;
+    }
+    const fullModal = document.getElementById("fullChatModal");
+    const isFullOpen = Boolean((fullModal && !fullModal.hidden) || preferFullModal);
+    const input = document.getElementById(isFullOpen ? "fullChatInput" : "chatInput");
+    if (!input) return;
+    const mention = `@${nick} `;
+    if (!input.value.includes(`@${nick}`)) {
+      input.value = mention + input.value;
+    }
+    input.focus();
+    try {
+      input.setSelectionRange(input.value.length, input.value.length);
+    } catch (_) {}
+  }
+
+  function submitChatMessageText(rawText) {
+    const text = String(rawText || "").trim();
+    if (!text) return false;
+    if (!canPostInChatAndDiscussions()) {
+      openUserAuthModal("register");
+      return false;
+    }
+    const msg = {
+      id: uid("chat"),
+      senderId: visitorId,
+      accountKey: currentUser ? currentUser.key : isAdminUnlocked ? "__editor__" : "",
+      author: getActorDisplayName(),
+      role: getActorRoleLabel(),
+      isEditor: Boolean(isAdminUnlocked && !currentUser),
+      text: text.slice(0, 800),
+      ts: Date.now()
+    };
+    chatMessages = filterOutTombstones(mergeById(chatMessages, [msg], 120, true), deletedChatIds);
+    writeLsJson(LS_KEYS.CHAT, chatMessages);
+    renderChat();
+    sendPacket({ type: "chat_msg", message: msg }, "events", false);
+    return true;
+  }
+
+  function renderChatContainer(box, visible, myAccountKey, canMod) {
     if (!box) return;
+    const sig = JSON.stringify({
+      me: myAccountKey,
+      vid: visitorId,
+      mod: canMod,
+      items: visible.map((m) => `${m.id}|${m.author}|${m.ts}|${m.text}`)
+    });
+    if (box.dataset.renderSig === sig) return;
 
-    const banned = isCurrentUserBanned();
-    const logged = Boolean((currentUser && currentUser.username) || isAdminUnlocked);
+    const wasNearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 140 || !box.dataset.renderSig;
+    box.dataset.renderSig = sig;
 
-    if (banned) {
-      if (gate) gate.hidden = true;
-      if (form) form.hidden = true;
-      if (banNotice) banNotice.hidden = false;
-    } else if (!logged) {
-      if (gate) gate.hidden = false;
-      if (form) form.hidden = true;
-      if (banNotice) banNotice.hidden = true;
-    } else {
-      if (gate) gate.hidden = true;
-      if (form) form.hidden = false;
-      if (banNotice) banNotice.hidden = true;
-    }
-
-    const visible = chatMessages.filter((m) => !isSenderBanned(m.senderId, m.accountKey));
     if (!visible.length) {
-      box.innerHTML = `<div class="chat-empty">Канал связи открыт. Напишите первое сообщение!</div>`;
-    } else {
-      box.innerHTML = visible
-        .map((m) => {
-          const canMod = isEditing || isAdminUnlocked;
-          return `
-            <div class="chat-msg">
-              <div class="chat-msg-top">
-                <span class="msg-author">
-                  ${escapeHtml(m.author || "Участник")}
-                  ${m.isEditor ? `<span class="badge-editor-tag">РЕДАКЦИЯ</span>` : m.role ? `<span class="role-badge">${escapeHtml(m.role)}</span>` : ""}
-                </span>
-                <span style="display:inline-flex;align-items:center;gap:5px;">
-                  <span class="msg-time">${escapeHtml(formatMskShort(m.ts))}</span>
-                  ${
-                    canMod
-                      ? `<span class="mod-actions">
-                          ${!m.isEditor ? `<button type="button" class="mod-mini-btn danger" data-ban-chat="${escapeHtml(m.id)}" title="Заблокировать автора">🚫</button>` : ""}
-                          <button type="button" class="mod-mini-btn danger" data-del-chat="${escapeHtml(m.id)}" title="Удалить сообщение">✕</button>
-                        </span>`
-                      : ""
-                  }
-                </span>
-              </div>
-              <div class="chat-msg-text">${renderTextAndGoogleEmbeds(m.text, "chat")}</div>
-            </div>
-          `;
-        })
-        .join("");
-      box.scrollTop = box.scrollHeight;
-      bindEmbeddedDocActions(box);
+      box.innerHTML = `<div class="chat-empty">Канал связи открыт для всех онлайн. Напишите первое сообщение!</div>`;
+      return;
     }
+
+    box.innerHTML = visible
+      .map((m) => {
+        const isMine =
+          (myAccountKey && m.accountKey && String(m.accountKey).toLowerCase() === myAccountKey) ||
+          (!m.accountKey && m.senderId === visitorId);
+        const canDeleteMsg = canMod || isMine;
+        const authorDisplay = m.author || "Участник";
+
+        return `
+          <div class="chat-msg ${isMine ? "is-mine" : ""}">
+            <div class="chat-msg-top">
+              <span class="msg-author">
+                <button type="button" class="msg-author-btn" data-reply-nick="${escapeHtml(authorDisplay)}" title="Ответить @${escapeHtml(authorDisplay)}">${escapeHtml(authorDisplay)}</button>
+                ${isMine ? `<span class="role-badge" style="color:#4de2b8;border-color:rgba(77,226,184,0.4);">Вы</span>` : ""}
+                ${m.isEditor ? `<span class="badge-editor-tag">РЕДАКЦИЯ</span>` : m.role ? `<span class="role-badge">${escapeHtml(m.role)}</span>` : ""}
+              </span>
+              <span style="display:inline-flex;align-items:center;gap:5px;">
+                <button type="button" class="mod-mini-btn" data-reply-nick="${escapeHtml(authorDisplay)}" title="Ответить пользователю">↩</button>
+                <span class="msg-time">${escapeHtml(formatMskShort(m.ts))}</span>
+                ${
+                  canDeleteMsg
+                    ? `<span class="mod-actions">
+                        ${canMod && !m.isEditor && !isMine ? `<button type="button" class="mod-mini-btn danger" data-ban-chat="${escapeHtml(m.id)}" title="Заблокировать автора">🚫</button>` : ""}
+                        <button type="button" class="mod-mini-btn danger" data-del-chat="${escapeHtml(m.id)}" title="Удалить сообщение">✕</button>
+                      </span>`
+                    : ""
+                }
+              </span>
+            </div>
+            <div class="chat-msg-text">${renderTextAndGoogleEmbeds(m.text, "chat")}</div>
+          </div>
+        `;
+      })
+      .join("");
+
+    if (wasNearBottom) {
+      box.scrollTop = box.scrollHeight;
+    }
+    bindEmbeddedDocActions(box);
+
+    box.querySelectorAll("[data-reply-nick]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const nick = btn.getAttribute("data-reply-nick");
+        insertMentionIntoChat(nick, box.id === "fullChatMessagesBox");
+      });
+    });
 
     box.querySelectorAll("[data-del-chat]").forEach((btn) => {
       btn.addEventListener("click", () => {
         const id = btn.getAttribute("data-del-chat");
+        deletedChatIds[id] = Date.now();
+        writeLsJson(LS_KEYS.CHAT_DEL, deletedChatIds);
         chatMessages = chatMessages.filter((x) => x.id !== id);
         writeLsJson(LS_KEYS.CHAT, chatMessages);
         sendPacket({ type: "chat_delete", id }, "events", false);
@@ -2485,6 +2894,46 @@
     });
   }
 
+  function renderChat() {
+    const box = document.getElementById("chatMessagesBox");
+    const fullBox = document.getElementById("fullChatMessagesBox");
+    if (!box && !fullBox) return;
+
+    const banned = isCurrentUserBanned();
+    const logged = Boolean((currentUser && currentUser.username) || isAdminUnlocked);
+
+    const toggleAuthTriplet = (gateId, formId, banId) => {
+      const gate = document.getElementById(gateId);
+      const form = document.getElementById(formId);
+      const banNotice = document.getElementById(banId);
+      if (banned) {
+        if (gate) gate.hidden = true;
+        if (form) form.hidden = true;
+        if (banNotice) banNotice.hidden = false;
+      } else if (!logged) {
+        if (gate) gate.hidden = false;
+        if (form) form.hidden = true;
+        if (banNotice) banNotice.hidden = true;
+      } else {
+        if (gate) gate.hidden = true;
+        if (form) form.hidden = false;
+        if (banNotice) banNotice.hidden = true;
+      }
+    };
+
+    toggleAuthTriplet("chatAuthGate", "chatForm", "chatBanNotice");
+    toggleAuthTriplet("fullChatAuthGate", "fullChatForm", "fullChatBanNotice");
+
+    const visible = filterOutTombstones(chatMessages, deletedChatIds).filter(
+      (m) => !isSenderBanned(m.senderId, m.accountKey)
+    );
+    const myAccountKey = currentUser && currentUser.key ? String(currentUser.key).toLowerCase() : isAdminUnlocked ? "__editor__" : "";
+    const canMod = Boolean(isEditing || isAdminUnlocked);
+
+    renderChatContainer(box, visible, myAccountKey, canMod);
+    renderChatContainer(fullBox, visible, myAccountKey, canMod);
+  }
+
   function renderDiscussions() {
     const select = document.getElementById("discussionTopicSelect");
     const countEl = document.getElementById("discussionCount");
@@ -2499,9 +2948,13 @@
       currentTopicId = topics[0] ? topics[0].id : "topic-main";
     }
 
-    select.innerHTML = topics
-      .map((t) => `<option value="${escapeHtml(t.id)}" ${t.id === currentTopicId ? "selected" : ""}>${escapeHtml(t.title)}</option>`)
-      .join("");
+    const topicSig = JSON.stringify({ cur: currentTopicId, topics });
+    if (select.dataset.renderSig !== topicSig) {
+      select.dataset.renderSig = topicSig;
+      select.innerHTML = topics
+        .map((t) => `<option value="${escapeHtml(t.id)}" ${t.id === currentTopicId ? "selected" : ""}>${escapeHtml(t.title)}</option>`)
+        .join("");
+    }
 
     const banned = isCurrentUserBanned();
     const logged = Boolean((currentUser && currentUser.username) || isAdminUnlocked);
@@ -2520,30 +2973,46 @@
       if (banNotice) banNotice.hidden = true;
     }
 
-    const items = discussionComments.filter(
+    const items = filterOutTombstones(discussionComments, deletedDiscIds).filter(
       (c) => c.topicId === currentTopicId && !isSenderBanned(c.senderId, c.accountKey)
     );
     if (countEl) countEl.textContent = String(items.length);
+
+    const myAccountKey = currentUser && currentUser.key ? String(currentUser.key).toLowerCase() : isAdminUnlocked ? "__editor__" : "";
+    const canMod = Boolean(isEditing || isAdminUnlocked);
+    const listSig = JSON.stringify({
+      topic: currentTopicId,
+      me: myAccountKey,
+      vid: visitorId,
+      mod: canMod,
+      items: items.map((c) => `${c.id}|${c.author}|${c.ts}|${c.text}`)
+    });
+    if (listEl.dataset.renderSig === listSig) return;
+    listEl.dataset.renderSig = listSig;
 
     if (!items.length) {
       listEl.innerHTML = `<div class="disc-empty">Пока нет комментариев в этой теме. Выскажите мнение первым!</div>`;
     } else {
       listEl.innerHTML = items
         .map((c) => {
-          const canMod = isEditing || isAdminUnlocked;
+          const isMine =
+            (myAccountKey && c.accountKey && String(c.accountKey).toLowerCase() === myAccountKey) ||
+            (!c.accountKey && c.senderId === visitorId);
+          const canDelete = canMod || isMine;
           return `
             <div class="disc-item">
               <div class="disc-item-top">
                 <span class="msg-author">
                   ${escapeHtml(c.author || "Гражданин")}
+                  ${isMine ? `<span class="role-badge" style="color:#4de2b8;border-color:rgba(77,226,184,0.4);">Вы</span>` : ""}
                   ${c.isEditor ? `<span class="badge-editor-tag">РЕДАКЦИЯ</span>` : c.role ? `<span class="role-badge">${escapeHtml(c.role)}</span>` : ""}
                 </span>
                 <span style="display:inline-flex;align-items:center;gap:6px;">
                   <span class="msg-time">${escapeHtml(formatMskDateTime(c.ts))}</span>
                   ${
-                    canMod
+                    canDelete
                       ? `<span class="mod-actions">
-                          ${!c.isEditor ? `<button type="button" class="mod-mini-btn danger" data-ban-disc="${escapeHtml(c.id)}" title="Заблокировать пользователя">🚫 Блок</button>` : ""}
+                          ${canMod && !c.isEditor && !isMine ? `<button type="button" class="mod-mini-btn danger" data-ban-disc="${escapeHtml(c.id)}" title="Заблокировать пользователя">🚫 Блок</button>` : ""}
                           <button type="button" class="mod-mini-btn danger" data-del-disc="${escapeHtml(c.id)}" title="Удалить комментарий">✕</button>
                         </span>`
                       : ""
@@ -2562,6 +3031,8 @@
     listEl.querySelectorAll("[data-del-disc]").forEach((btn) => {
       btn.addEventListener("click", () => {
         const id = btn.getAttribute("data-del-disc");
+        deletedDiscIds[id] = Date.now();
+        writeLsJson(LS_KEYS.DISC_DEL, deletedDiscIds);
         discussionComments = discussionComments.filter((x) => x.id !== id);
         writeLsJson(LS_KEYS.DISCUSSIONS, discussionComments);
         sendPacket({ type: "disc_delete", id }, "events", false);
@@ -2610,10 +3081,34 @@
     const onlineUsers = getUniqueOnlineList();
     const count = Math.max(1, onlineUsers.length);
 
-    ["onlineCount", "toolbarOnlineCount", "modalOnlineCount"].forEach((id) => {
+    ["onlineCount", "toolbarOnlineCount", "modalOnlineCount", "chatOnlineCount", "fullChatOnlineCount"].forEach((id) => {
       const el = document.getElementById(id);
       if (el) el.textContent = String(count);
     });
+
+    const fullBar = document.getElementById("fullChatOnlineBar");
+    if (fullBar) {
+      const barSig = JSON.stringify(onlineUsers.map((u) => `${u.visitorId || u.id}:${u.name}:${u.role}`));
+      if (fullBar.dataset.renderSig !== barSig) {
+        fullBar.dataset.renderSig = barSig;
+        fullBar.innerHTML =
+          `<span class="fullchat-online-label">В сети (${count}):</span>` +
+          onlineUsers
+            .map(
+              (u) => `
+              <button type="button" class="fullchat-user-chip" data-chip-nick="${escapeHtml(u.name || "Гость")}" title="Написать @${escapeHtml(u.name || "Гость")}">
+                <span class="visit-status-dot is-online"></span>
+                <span>${escapeHtml(u.name || "Гость")}</span>
+              </button>`
+            )
+            .join("");
+        fullBar.querySelectorAll("[data-chip-nick]").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            insertMentionIntoChat(btn.getAttribute("data-chip-nick"), true);
+          });
+        });
+      }
+    }
 
     const ul = document.getElementById("onlineUsersList");
     if (ul) {
@@ -2745,7 +3240,7 @@
     } catch (_) {}
 
     if (isVideo) return rawDataUrl;
-    return await compressImageDataUrl(rawDataUrl, 1180, 0.83);
+    return await compressImageDataUrl(rawDataUrl, 960, 0.78);
   }
 
   function openModal(id) {
@@ -3326,6 +3821,18 @@
           const newId = "post-" + Date.now().toString(36);
           const prevLead = state.articles[state.postOrder[0]];
 
+          const nextSidebar = deepClone((prevLead && prevLead.issueSidebar) || state.sidebarItems || []);
+          if (prevLead && !nextSidebar.some((s) => s.articleId === prevLead.id)) {
+            nextSidebar.unshift({
+              id: uid("sb"),
+              articleId: prevLead.id,
+              image: prevLead.bannerImage || "assets/thumb-gendai.jpg",
+              title: prevLead.title || "Предыдущий выпуск",
+              excerpt: (prevLead.lead || "").slice(0, 110) || "Читать предыдущий материал выпуска..."
+            });
+            if (nextSidebar.length > 4) nextSidebar.length = 4;
+          }
+
           state.articles[newId] = {
             id: newId,
             createdAt: Date.now(),
@@ -3339,7 +3846,7 @@
             inlineImages: [],
             videos: [],
             docs: initialDocs,
-            issueSidebar: deepClone((prevLead && prevLead.issueSidebar) || state.sidebarItems || []),
+            issueSidebar: nextSidebar,
             issueOther: deepClone((prevLead && prevLead.issueOther) || state.otherHeadlines || []),
             issueAlso: deepClone((prevLead && prevLead.issueAlso) || state.alsoInNews || []),
             issuePoll: {
@@ -3356,6 +3863,9 @@
 
           state.postOrder.unshift(newId);
           state.activeArticleId = newId;
+          state.broadcastSeq = (Number(state.broadcastSeq) || 0) + 1;
+          lastBroadcastSeq = state.broadcastSeq;
+          lastLeadPostId = newId;
           const mainNav = (state.navItems || []).find((n) => n.id === "main");
           if (mainNav) mainNav.articleId = newId;
 
@@ -3366,7 +3876,7 @@
           commitStateImmediate(`Опубликован новый выпуск: «${title.slice(0, 42)}»`);
           renderAll();
           closeModal("utilityModal");
-          showToast("Новый выпуск опубликован! Предыдущие сдвинуты в Архив.");
+          showToast("Новый выпуск опубликован и выведен в прямой эфир всем зрителям!");
         });
       }
     );
@@ -3721,6 +4231,24 @@
     // Профиль и регистрация пользователей
     document.getElementById("userAccountBtn").addEventListener("click", () => openUserAuthModal("register"));
     document.getElementById("chatProfileBtn").addEventListener("click", () => openUserAuthModal("register"));
+    const fullChatProfBtn = document.getElementById("fullChatProfileBtn");
+    if (fullChatProfBtn) {
+      fullChatProfBtn.addEventListener("click", () => openUserAuthModal("register"));
+    }
+    const expandChatBtn = document.getElementById("expandChatBtn");
+    if (expandChatBtn) {
+      expandChatBtn.addEventListener("click", () => {
+        renderPresenceUI();
+        renderChat();
+        openModal("fullChatModal");
+        setTimeout(() => {
+          const fullBox = document.getElementById("fullChatMessagesBox");
+          if (fullBox) fullBox.scrollTop = fullBox.scrollHeight;
+          const inp = document.getElementById("fullChatInput");
+          if (inp && !inp.closest("form").hidden) inp.focus();
+        }, 40);
+      });
+    }
     document.querySelectorAll(".open-user-auth-btn").forEach((b) => {
       b.addEventListener("click", () => openUserAuthModal("register"));
     });
@@ -3836,6 +4364,19 @@
     });
 
     document.getElementById("btnNewPost").addEventListener("click", openNewPostModal);
+    const btnBroadcast = document.getElementById("btnBroadcastIssue");
+    if (btnBroadcast) {
+      btnBroadcast.addEventListener("click", () => {
+        const art = getCurrentArticle();
+        if (!art) return;
+        pushUndoBeforeMutation();
+        state.activeArticleId = art.id;
+        state.broadcastSeq = (Number(state.broadcastSeq) || 0) + 1;
+        lastBroadcastSeq = state.broadcastSeq;
+        commitStateImmediate(`Выпуск выведен в прямой эфир всем зрителям: «${(art.title || "").slice(0, 38)}»`);
+        showToast("📡 Выпуск мгновенно открыт у всех зрителей онлайн!");
+      });
+    }
     document.getElementById("btnChangeBanner").addEventListener("click", () => openHeroBannerModal());
     document.getElementById("bannerQuickEditBtn").addEventListener("click", () => openHeroBannerModal());
     document.getElementById("btnInsertInlineImage").addEventListener("click", () => openInlineImageModal());
@@ -4068,33 +4609,25 @@
       renderAll();
     });
 
-    // Отправка сообщений в ЧАТ ГОЛОНЕТА
+    // Отправка сообщений в ЧАТ ГОЛОНЕТА (боковая колонка + полноэкранный мессенджер)
     document.getElementById("chatForm").addEventListener("submit", (e) => {
       e.preventDefault();
-      if (!canPostInChatAndDiscussions()) {
-        openUserAuthModal("register");
-        return;
-      }
       const inp = document.getElementById("chatInput");
-      const text = inp.value.trim();
-      if (!text) return;
-
-      const msg = {
-        id: uid("chat"),
-        senderId: visitorId,
-        accountKey: currentUser ? currentUser.key : "",
-        author: getActorDisplayName(),
-        role: currentUser ? currentUser.role : "Редакция",
-        isEditor: Boolean(isAdminUnlocked),
-        text,
-        ts: Date.now()
-      };
-      inp.value = "";
-      chatMessages = mergeById(chatMessages, [msg], 100, true);
-      writeLsJson(LS_KEYS.CHAT, chatMessages);
-      renderChat();
-      sendPacket({ type: "chat_msg", message: msg }, "chat", false);
+      if (submitChatMessageText(inp.value)) {
+        inp.value = "";
+      }
     });
+
+    const fullChatForm = document.getElementById("fullChatForm");
+    if (fullChatForm) {
+      fullChatForm.addEventListener("submit", (e) => {
+        e.preventDefault();
+        const inp = document.getElementById("fullChatInput");
+        if (submitChatMessageText(inp.value)) {
+          inp.value = "";
+        }
+      });
+    }
 
     // Обсуждения и создание новой темы
     document.getElementById("discussionTopicSelect").addEventListener("change", (e) => {
@@ -4240,6 +4773,10 @@
     }
 
     currentArticleId = state.activeArticleId || state.postOrder[0] || "post-1";
+    lastLeadPostId = state.postOrder[0] || "post-1";
+    lastBroadcastSeq = Number(state.broadcastSeq) || 0;
+    chatMessages = filterOutTombstones(chatMessages, deletedChatIds);
+    discussionComments = filterOutTombstones(discussionComments, deletedDiscIds);
     ensureInitialRevision();
     bindEvents();
     renderAll();
