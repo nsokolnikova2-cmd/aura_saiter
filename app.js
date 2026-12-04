@@ -29,9 +29,14 @@
 
   const MQTT_BROKERS = [
     "wss://mqtt.eclipseprojects.io:443/mqtt",
+    "wss://broker-cn.emqx.io:8084/mqtt",
+    "wss://test.mosquitto.org:8081",
     "wss://broker.emqx.io:8084/mqtt",
     "wss://broker.hivemq.com:8884/mqtt"
   ];
+
+  const MQTT_SAFE_CHUNK_CHARS = 5500;
+  const MQTT_SAFE_PACKET_CHARS = 7000;
 
   const ARCHIVE_PAGE_SIZE = 5;
   const PRESENCE_TTL_MS = 38000;
@@ -336,7 +341,9 @@
 
   let wsClient = null;
   let wsConnected = false;
+  let apiSupported = !window.location.hostname.endsWith(".github.io");
   let apiConnected = false;
+  let apiFailStreak = 0;
   let apiSyncInFlight = false;
   let apiFlushTimer = null;
   const pendingApiEvents = [];
@@ -350,6 +357,9 @@
     voteTs: 0
   };
   const mqttClients = [];
+  const stateChunkBuffers = {};
+  let lastPublishedStateChunks = 0;
+  let peerHelloReplyTimer = null;
   let bcChannel = null;
 
   let activePasteHandler = null;
@@ -529,38 +539,142 @@
     return true;
   }
 
-  function publishMqttSafe(subtopic, packetObj, retain) {
-    const raw = JSON.stringify(packetObj);
-    // Защита от переполнения лимита брокера при больших фото: если > 44 КБ, шлём лёгкий сигнал sync_poke
-    if (raw.length > 44000) {
-      const poke = JSON.stringify({
-        type: "sync_poke",
-        msgId: uid("pk"),
-        senderSession: sessionId,
-        ts: Date.now()
-      });
-      mqttClients.forEach((cli) => {
-        if (cli && cli.connected) {
-          try {
-            cli.publish(`${CHANNEL_NS}/poke`, poke, { qos: 0, retain: false });
-          } catch (_) {}
-        }
-      });
-      return;
-    }
-    const topic = `${CHANNEL_NS}/${subtopic || "events"}`;
+  function publishRawToMqtt(subtopic, rawStr, retain, skipClient) {
+    const topic = `${CHANNEL_NS}/${subtopic}`;
     mqttClients.forEach((cli) => {
-      if (cli && cli.connected) {
+      if (cli && cli.connected && cli !== skipClient) {
         try {
-          cli.publish(topic, raw, { qos: 0, retain: Boolean(retain) });
+          cli.publish(topic, rawStr, { qos: 0, retain: Boolean(retain) });
         } catch (_) {}
       }
     });
   }
 
+  function publishChunkedStateMqtt(stateObj, isCommit) {
+    if (!stateObj || !stateObj.articles) return;
+    const rawStateJson = JSON.stringify(stateObj);
+    const total = Math.max(1, Math.ceil(rawStateJson.length / MQTT_SAFE_CHUNK_CHARS));
+    const updatedAt = Number(stateObj.updatedAt) || Date.now();
+    const broadcastSeq = Number(stateObj.broadcastSeq) || 0;
+    const transferId = `st_${updatedAt}_${broadcastSeq}_${total}`;
+    const prefix = isCommit ? "state_c" : "live_c";
+
+    for (let i = 0; i < total; i++) {
+      const slice = rawStateJson.slice(i * MQTT_SAFE_CHUNK_CHARS, (i + 1) * MQTT_SAFE_CHUNK_CHARS);
+      const chunkPkt = JSON.stringify({
+        type: "state_chunk",
+        senderSession: sessionId,
+        transferId,
+        updatedAt,
+        broadcastSeq,
+        isCommit: Boolean(isCommit),
+        idx: i,
+        total,
+        chunk: slice
+      });
+      publishRawToMqtt(`${prefix}/${i}`, chunkPkt, Boolean(isCommit));
+    }
+
+    if (isCommit) {
+      for (let extra = total; extra < lastPublishedStateChunks; extra++) {
+        publishRawToMqtt(`state_c/${extra}`, "", true);
+      }
+      lastPublishedStateChunks = total;
+    }
+  }
+
+  function buildFittedArraySnapshot(type, fieldName, items, deadMap) {
+    const deadEntries = Object.entries(deadMap || {}).slice(-80);
+    const compactDead = {};
+    deadEntries.forEach(([k, v]) => {
+      compactDead[k] = v;
+    });
+
+    let count = Math.min(items.length, 45);
+    while (count > 1) {
+      const candidate = {
+        type,
+        msgId: uid("sn"),
+        senderSession: sessionId,
+        [fieldName]: items.slice(-count)
+      };
+      if (fieldName === "chat") candidate.deletedChatIds = compactDead;
+      if (fieldName === "discussions") candidate.deletedDiscIds = compactDead;
+      const serialized = JSON.stringify(candidate);
+      if (serialized.length <= MQTT_SAFE_PACKET_CHARS) {
+        return serialized;
+      }
+      count = Math.floor(count * 0.72);
+    }
+    const minimal = {
+      type,
+      msgId: uid("sn"),
+      senderSession: sessionId,
+      [fieldName]: items.slice(-1)
+    };
+    return JSON.stringify(minimal);
+  }
+
+  function publishChatSnapshotMqtt() {
+    const raw = buildFittedArraySnapshot("chat_snapshot", "chat", chatMessages, deletedChatIds);
+    publishRawToMqtt("chat_snapshot", raw, true);
+  }
+
+  function publishDiscSnapshotMqtt() {
+    const raw = buildFittedArraySnapshot("disc_snapshot", "discussions", discussionComments, deletedDiscIds);
+    publishRawToMqtt("disc_snapshot", raw, true);
+  }
+
+  function publishAccountsSnapshotMqtt() {
+    const keys = Object.keys(accounts || {});
+    let count = Math.min(keys.length, 120);
+    while (count > 1) {
+      const subset = {};
+      for (let i = Math.max(0, keys.length - count); i < keys.length; i++) {
+        subset[keys[i]] = accounts[keys[i]];
+      }
+      const raw = JSON.stringify({
+        type: "accounts_sync",
+        msgId: uid("as"),
+        senderSession: sessionId,
+        accounts: subset
+      });
+      if (raw.length <= MQTT_SAFE_PACKET_CHARS) {
+        publishRawToMqtt("accounts_snapshot", raw, true);
+        return;
+      }
+      count = Math.floor(count * 0.72);
+    }
+    if (keys.length) {
+      const lastKey = keys[keys.length - 1];
+      const raw = JSON.stringify({
+        type: "accounts_sync",
+        msgId: uid("as"),
+        senderSession: sessionId,
+        accounts: { [lastKey]: accounts[lastKey] }
+      });
+      if (raw.length <= MQTT_SAFE_PACKET_CHARS) {
+        publishRawToMqtt("accounts_snapshot", raw, true);
+      }
+    }
+  }
+
+  function publishMqttSafe(subtopic, packetObj, retain) {
+    if (!packetObj) return;
+    if (packetObj.type === "state_commit" || packetObj.type === "state_live") {
+      publishChunkedStateMqtt(packetObj.state, packetObj.type === "state_commit");
+      return;
+    }
+    const raw = JSON.stringify(packetObj);
+    if (raw.length > MQTT_SAFE_PACKET_CHARS * 2) {
+      return;
+    }
+    publishRawToMqtt(subtopic || "events", raw, retain);
+  }
+
   function queueApiEvent(pkt) {
-    if (!pkt || pkt.type === "presence") return;
-    // Схлопываем частые промежуточные пакеты state_live в очереди
+    if (!apiSupported) return;
+    if (!pkt || pkt.type === "presence" || pkt.type === "peer_hello") return;
     if (pkt.type === "state_live" || pkt.type === "state_commit") {
       for (let i = pendingApiEvents.length - 1; i >= 0; i--) {
         if (pendingApiEvents[i].type === "state_live") {
@@ -572,14 +686,14 @@
     clearTimeout(apiFlushTimer);
     apiFlushTimer = setTimeout(() => {
       syncWithApiHub(false);
-    }, 30);
+    }, 60);
   }
 
   function sendPacket(pkt, mqttSubtopic, retainMqtt) {
     const packet = Object.assign({ msgId: uid("m"), senderSession: sessionId }, pkt);
     seenMsgIds.add(packet.msgId);
 
-    // 1. Основной надёжный HTTPS-канал /api/sync (порт 443, работает у всех провайдеров РФ и мира)
+    // 1. HTTPS /api/sync (если поддерживается сервером — localhost / Node / Vercel)
     queueApiEvent(packet);
 
     // 2. Прямой WebSocket (если запущен Node server.js)
@@ -596,48 +710,20 @@
       } catch (_) {}
     }
 
-    // 4. Облачные MQTT-ретрансляторы с удержанием истории чата, аккаунтов и комментариев
+    // 4. Мульти-региональная сеть WSS MQTT (< 12 КБ пакеты и чанки — проходит любые ТСПУ/провайдеров РФ)
     publishMqttSafe(mqttSubtopic || "events", packet, retainMqtt);
 
     if (pkt.type === "chat_msg" || pkt.type === "chat_delete") {
-      publishMqttSafe(
-        "chat_snapshot",
-        {
-          type: "chat_snapshot",
-          msgId: uid("cs"),
-          senderSession: sessionId,
-          chat: chatMessages.slice(-45),
-          deletedChatIds
-        },
-        true
-      );
+      publishChatSnapshotMqtt();
     } else if (pkt.type === "disc_msg" || pkt.type === "disc_delete") {
-      publishMqttSafe(
-        "disc_snapshot",
-        {
-          type: "disc_snapshot",
-          msgId: uid("ds"),
-          senderSession: sessionId,
-          discussions: discussionComments.slice(-55),
-          deletedDiscIds
-        },
-        true
-      );
+      publishDiscSnapshotMqtt();
     } else if (pkt.type === "account_register") {
-      publishMqttSafe(
-        "accounts_snapshot",
-        {
-          type: "accounts_sync",
-          msgId: uid("as"),
-          senderSession: sessionId,
-          accounts
-        },
-        true
-      );
+      publishAccountsSnapshotMqtt();
     }
   }
 
   async function syncWithApiHub(forceSendHydrate, singleUrgentEvent) {
+    if (!apiSupported) return null;
     if (location.protocol !== "http:" && location.protocol !== "https:") return null;
     if (apiSyncInFlight && !singleUrgentEvent) return null;
 
@@ -656,11 +742,15 @@
     }
 
     apiSyncInFlight = true;
+    const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+    const abortTimer = ctrl ? setTimeout(() => ctrl.abort(), 3500) : null;
+
     try {
       const resp = await fetch("/api/sync", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         cache: "no-store",
+        signal: ctrl ? ctrl.signal : undefined,
         body: JSON.stringify({
           presence: buildMyPresenceObject(),
           since: Object.assign({}, apiSyncMeta),
@@ -674,13 +764,23 @@
         })
       });
 
+      if (resp.status === 404 || resp.status === 405) {
+        // Статический хостинг (например GitHub Pages) — отключаем опросы /api/sync, работает WSS-меш
+        apiSupported = false;
+        apiConnected = false;
+        updateSyncIndicator();
+        return null;
+      }
+
       if (!resp.ok) {
+        apiFailStreak += 1;
         apiConnected = false;
         updateSyncIndicator();
         return null;
       }
 
       const data = await resp.json();
+      apiFailStreak = 0;
       apiConnected = true;
       updateSyncIndicator();
 
@@ -771,15 +871,17 @@
       }
 
       if (data.requestHydrate && !forceSendHydrate) {
-        setTimeout(() => syncWithApiHub(true), 80);
+        setTimeout(() => syncWithApiHub(true), 120);
       }
 
       return data;
     } catch (_) {
+      apiFailStreak += 1;
       apiConnected = false;
       updateSyncIndicator();
       return null;
     } finally {
+      if (abortTimer) clearTimeout(abortTimer);
       apiSyncInFlight = false;
     }
   }
@@ -792,10 +894,96 @@
     }
   }
 
-  function handleIncomingPacket(pkt) {
+  function handleIncomingStateChunk(pkt) {
+    if (!pkt || !pkt.transferId || typeof pkt.chunk !== "string") return;
+    if (pkt.senderSession === sessionId) return;
+    const total = Number(pkt.total) || 0;
+    const idx = Number(pkt.idx);
+    if (total <= 0 || total > 140 || idx < 0 || idx >= total) return;
+
+    const myUpdatedAt = (state && Number(state.updatedAt)) || 0;
+    const incomingUpdatedAt = Number(pkt.updatedAt) || 0;
+    const incomingBcast = Number(pkt.broadcastSeq) || 0;
+    if (state && incomingUpdatedAt > 0 && incomingUpdatedAt < myUpdatedAt) return;
+    if (state && incomingUpdatedAt === myUpdatedAt && incomingBcast <= lastBroadcastSeq) return;
+
+    let entry = stateChunkBuffers[pkt.transferId];
+    if (!entry) {
+      // Очищаем устаревшие буферы старше 25 секунд
+      const now = Date.now();
+      Object.keys(stateChunkBuffers).forEach((k) => {
+        if (now - stateChunkBuffers[k].createdAt > 25000) delete stateChunkBuffers[k];
+      });
+      entry = {
+        total,
+        received: 0,
+        parts: new Array(total),
+        createdAt: now
+      };
+      stateChunkBuffers[pkt.transferId] = entry;
+    }
+
+    if (typeof entry.parts[idx] !== "string") {
+      entry.parts[idx] = pkt.chunk;
+      entry.received += 1;
+    }
+
+    if (entry.received === entry.total) {
+      delete stateChunkBuffers[pkt.transferId];
+      try {
+        const parsedState = JSON.parse(entry.parts.join(""));
+        applyIncomingLiveState(parsedState, Boolean(pkt.isCommit));
+      } catch (_) {}
+    }
+  }
+
+  function handleIncomingPacket(pkt, sourceBrokerClient) {
     if (!pkt || typeof pkt !== "object") return;
+    if (pkt.type === "state_chunk") {
+      handleIncomingStateChunk(pkt);
+      return;
+    }
     if (pkt.senderSession === sessionId && pkt.type !== "accounts_sync") return;
     if (pkt.msgId && markPacketSeen(pkt.msgId)) return;
+
+    // Кросс-брокерный мост: если мы подключены сразу к нескольким WSS-брокерам, ретранслируем событие в остальные,
+    // чтобы пользователи на разных провайдерах РФ всегда видели чат и эфир друг друга в одной комнате!
+    if (
+      sourceBrokerClient &&
+      !pkt.bridged &&
+      (pkt.type === "chat_msg" ||
+        pkt.type === "chat_delete" ||
+        pkt.type === "disc_msg" ||
+        pkt.type === "disc_delete" ||
+        pkt.type === "account_register" ||
+        pkt.type === "vote")
+    ) {
+      const bridgedCopy = Object.assign({}, pkt, { bridged: true });
+      const rawCopy = JSON.stringify(bridgedCopy);
+      if (rawCopy.length <= MQTT_SAFE_PACKET_CHARS) {
+        publishRawToMqtt("events", rawCopy, false, sourceBrokerClient);
+      }
+    }
+
+    if (pkt.type === "peer_hello") {
+      clearTimeout(peerHelloReplyTimer);
+      peerHelloReplyTimer = setTimeout(() => {
+        const myStateTs = (state && Number(state.updatedAt)) || 0;
+        if (state && myStateTs > (Number(pkt.stateTs) || 0)) {
+          publishChunkedStateMqtt(state, true);
+        }
+        if (chatMessages.length > (Number(pkt.chatCount) || 0)) {
+          publishChatSnapshotMqtt();
+        }
+        if (Object.keys(accounts || {}).length > (Number(pkt.accCount) || 0)) {
+          publishAccountsSnapshotMqtt();
+        }
+        if (discussionComments.length > (Number(pkt.discCount) || 0)) {
+          publishDiscSnapshotMqtt();
+        }
+      }, 250 + Math.floor(Math.random() * 450));
+      return;
+    }
 
     if (pkt.type === "sync_poke") {
       syncWithApiHub(false);
@@ -973,35 +1161,40 @@
   }
 
   function connectNetworking() {
-    // 1. Надёжный HTTPS-движок /api/sync (порт 443 на том же домене Vercel / Node — работает у всех без исключения)
-    syncWithApiHub(false);
-    setInterval(() => {
-      if (document.visibilityState === "hidden") return;
+    // 1. Щадящий HTTPS /api/sync (не триггерит анти-маячковый DPI ТСПУ и автоматически отключён на *.github.io)
+    if (apiSupported) {
       syncWithApiHub(false);
-    }, 1500);
-    setInterval(() => {
-      if (document.visibilityState === "hidden") {
+      setInterval(() => {
+        if (!apiSupported) return;
+        if (document.visibilityState === "hidden") return;
+        if (apiFailStreak >= 2) return; // При недоступности не спамим частыми запросами
         syncWithApiHub(false);
-      }
-    }, 6500);
-    document.addEventListener("visibilitychange", () => {
-      if (document.visibilityState === "visible") syncWithApiHub(false);
-    });
-    window.addEventListener("focus", () => syncWithApiHub(false));
+      }, 7500);
+      setInterval(() => {
+        if (!apiSupported) return;
+        if (document.visibilityState === "hidden" || apiFailStreak >= 2) {
+          syncWithApiHub(false);
+        }
+      }, 28000);
+      document.addEventListener("visibilitychange", () => {
+        if (apiSupported && document.visibilityState === "visible") syncWithApiHub(false);
+      });
+    }
 
     // 2. BroadcastChannel для мгновенной синхронизации соседних вкладок
     if (typeof BroadcastChannel !== "undefined") {
       try {
         bcChannel = new BroadcastChannel(CHANNEL_NS);
-        bcChannel.onmessage = (ev) => handleIncomingPacket(ev.data);
+        bcChannel.onmessage = (ev) => handleIncomingPacket(ev.data, null);
       } catch (_) {}
     }
 
-    // 3. Прямой WebSocket к Node-серверу (/ws, если доступен)
+    // 3. Прямой WebSocket к Node-серверу (/ws — только если это не статический GitHub Pages)
     let wsFailCount = 0;
     function connectWs() {
+      if (!apiSupported) return;
       if (location.protocol !== "http:" && location.protocol !== "https:") return;
-      if (wsFailCount >= 3) return; // На serverless-хостинге не спамим лишними попытками /ws
+      if (wsFailCount >= 2) return;
       const proto = location.protocol === "https:" ? "wss:" : "ws:";
       const wsUrl = `${proto}//${location.host}/ws?channel=${encodeURIComponent(CHANNEL_NS)}`;
       try {
@@ -1023,40 +1216,58 @@
         };
         ws.onmessage = (ev) => {
           try {
-            handleIncomingPacket(JSON.parse(ev.data));
+            handleIncomingPacket(JSON.parse(ev.data), null);
           } catch (_) {}
         };
         ws.onclose = () => {
           wsConnected = false;
           wsFailCount += 1;
           updateSyncIndicator();
-          if (wsFailCount < 3) setTimeout(connectWs, 5000);
+          if (wsFailCount < 2) setTimeout(connectWs, 6000);
         };
         ws.onerror = () => {};
       } catch (_) {}
     }
     connectWs();
 
-    // 4. WSS MQTT ретрансляторы (включая порт 443)
+    // 4. Мульти-региональная сеть WSS MQTT (порт 443 + Азия + Европа, чанки < 12 КБ без блокировок ТСПУ)
+    let sentInitialHello = false;
     if (typeof window.mqtt !== "undefined") {
       MQTT_BROKERS.forEach((brokerUrl) => {
         try {
           const cli = window.mqtt.connect(brokerUrl, {
             clientId: "voc_" + sessionId + "_" + Math.random().toString(36).slice(2, 6),
             clean: true,
-            connectTimeout: 8000,
+            connectTimeout: 8500,
             reconnectPeriod: 7000
           });
           cli.on("connect", () => {
             updateSyncIndicator();
             cli.subscribe(`${CHANNEL_NS}/#`, { qos: 0 });
             broadcastMyPresence(false);
+            if (!sentInitialHello) {
+              sentInitialHello = true;
+              setTimeout(() => {
+                const helloRaw = JSON.stringify({
+                  type: "peer_hello",
+                  msgId: uid("ph"),
+                  senderSession: sessionId,
+                  stateTs: (state && Number(state.updatedAt)) || 0,
+                  chatCount: chatMessages.length,
+                  accCount: Object.keys(accounts || {}).length,
+                  discCount: discussionComments.length
+                });
+                publishRawToMqtt("events", helloRaw, false);
+              }, 950);
+            }
           });
           cli.on("close", updateSyncIndicator);
           cli.on("message", (_topic, payload) => {
             try {
-              const pkt = JSON.parse(payload.toString());
-              handleIncomingPacket(pkt);
+              const str = payload ? payload.toString() : "";
+              if (!str) return;
+              const pkt = JSON.parse(str);
+              handleIncomingPacket(pkt, cli);
             } catch (_) {}
           });
           mqttClients.push(cli);
