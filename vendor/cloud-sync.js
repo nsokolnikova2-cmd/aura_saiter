@@ -20,11 +20,12 @@
   function read(key, fallback) { try { return JSON.parse(env.storage.getItem(prefix + key)) || fallback; } catch (_) { return fallback; } }
   function write(key, value) { env.storage.setItem(prefix + key, JSON.stringify(value)); }
   let session = read('_session', null), user = null, queue = [], working = false, initialized = false;
-  let stateRevision = 0, revision = -1, conflict = false, deferredState = false, generation = 0;
+  let stateRevision = 0, revision = -1, conflict = false, deferredState = false, generation = 0, rerun = false;
+  let pendingProfileEmail = null;
   const allowed = new Set(['state_commit','state_live','chat_msg','chat_delete','disc_msg','disc_delete','vote','votes_reset']);
   const status = (text, ok) => hooks.status && hooks.status(text, Boolean(ok));
   function persist() { if (user) write('_outbox_' + user.key, queue); }
-  async function request(path, body, token) {
+  async function request(path, body, token, method = 'POST') {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 12000);
     try {
@@ -34,13 +35,25 @@
       if (token) headers.Authorization = 'Bearer ' + token;
       else if (config.publishableKey.split('.').length === 3) headers.Authorization = 'Bearer ' + config.publishableKey;
       const response = await env.fetch(base + path, {
-        method: 'POST', headers,
-        body: JSON.stringify(body), signal: controller.signal
+        method, headers,
+        body: method === 'GET' ? undefined : JSON.stringify(body), signal: controller.signal
       });
       const data = response.status === 204 ? null : await response.json();
       if (!response.ok) {
-        const error = new Error(data.msg || data.message || data.error_description || data.error || 'Ошибка облачного сервиса');
+        const messages = {
+          email_not_confirmed: 'Email ещё не подтверждён. Владельцу нужно проверить Confirm email в Supabase.',
+          over_email_send_rate_limit: 'Превышен лимит отправки писем. Не отправляйте запрос повторно подряд; обратитесь к владельцу сайта.',
+          email_address_not_authorized: 'Почтовый сервис проекта не разрешает отправку на этот адрес. Владельцу нужно настроить SMTP или отключить Confirm email.',
+          signup_disabled: 'Регистрация отключена в настройках проекта. Обратитесь к владельцу сайта.',
+          invalid_credentials: 'Не удалось войти. Проверьте email и пароль.',
+          user_already_exists: 'Такой аккаунт уже есть. Переключитесь на «Вход».',
+          weak_password: 'Пароль не соответствует требованиям проекта. Используйте более длинный и сложный пароль.'
+        };
+        const rawMessage = data.msg || data.message || data.error_description || data.error || 'Ошибка облачного сервиса';
+        const friendly = String(rawMessage).includes('voc_username_unique') ? 'Позывной уже занят. Укажите другой позывной и повторите отправку формы.' : rawMessage;
+        const error = new Error(messages[data.code || data.error_code] || friendly);
         error.status = response.status;
+        error.needsNickname = String(rawMessage).includes('voc_username_unique');
         throw error;
       }
       return data;
@@ -67,7 +80,7 @@
     return request('/rest/v1/rpc/' + name, params, access);
   }
   async function profile(username, role) {
-    user = await rpc('voc_me', { p_username: username || session.user?.user_metadata?.username, p_role: role || session.user?.user_metadata?.role || 'Гражданин' }, true);
+    user = await rpc('voc_me', { p_username: username || session.user?.user_metadata?.username || ('Участник-' + String(session.user?.id || '').slice(0,8)), p_role: role || session.user?.user_metadata?.role || 'Гражданин' }, true);
     queue = read('_outbox_' + user.key, []);
     hooks.user(user);
     return user;
@@ -87,8 +100,9 @@
     deliver(snapshot);
   }
   async function sync() {
-    if (working) return;
+    if (working) { rerun = true; return; }
     working = true;
+    rerun = false;
     try {
       if (session && !user) await profile();
       if (!initialized) await pull();
@@ -106,25 +120,37 @@
             stateRevision = result.stateRevision;
           }
           persist();
+          if (hooks.committed) hooks.committed();
         }
       }
       await pull();
       status(conflict ? 'Конфликт публикации: копия сохранена на устройстве. Скачайте её перед сбросом очереди.' : 'Облачная база подключена · ' + (queue.length ? 'в очереди: ' + queue.length : 'сохранение подтверждено'), !conflict);
     } catch (err) {
+      rerun = false; // retry failures on the scheduled fallback, not a tight microtask loop
       if (err.message.includes('STATE_CONFLICT')) conflict = true;
       status(conflict ? 'Конфликт публикации. Скачайте локальную копию; серверную версию не перезаписываем.' : 'Облако: ' + err.message + (queue.length ? ' · изменения остаются в очереди' : ''), false);
-    } finally { working = false; }
+    } finally {
+      working = false;
+      if (rerun) { rerun = false; Promise.resolve().then(sync); }
+    }
   }
   return {
     async start() {
       if (session) {
-        try { await profile(); } catch (err) { status(err.message, false); }
+        try { await profile(); } catch (err) {
+          if (err.needsNickname) pendingProfileEmail = session?.user?.email;
+          status(err.message, false);
+        }
       }
       await sync();
     },
     sync,
+    accessToken: token,
+    registrationInfo: () => request('/auth/v1/settings', undefined, null, 'GET'),
+    resendConfirmation: (email) => request('/auth/v1/resend', { type: 'signup', email }),
     async auth({ email, password, username, role, register }) {
-      if (register) {
+      const repairingProfile = pendingProfileEmail === email;
+      if (register && !repairingProfile) {
         const result = await request('/auth/v1/signup', { email, password, data: { username, role } });
         if (!result.access_token) return { confirmationRequired: true };
         session = result;
@@ -132,7 +158,10 @@
       generation++;
       write('_session', session);
       conflict = false;
-      await profile(username, role);
+      try { await profile(register || repairingProfile ? username : undefined, role); }
+      catch (err) { if (err.needsNickname) pendingProfileEmail = email; throw err; }
+      pendingProfileEmail = null;
+      if (hooks.authChanged) hooks.authChanged();
       await sync();
       return { user };
     },
@@ -141,6 +170,7 @@
       generation++;
       session = null; user = null; queue = []; conflict = false;
       write('_session', null); hooks.user(null);
+      if (hooks.authChanged) hooks.authChanged();
       if (access) try { await request('/auth/v1/logout', {}, access); } catch (_) { /* local logout still completes */ }
     },
     send(packet) {

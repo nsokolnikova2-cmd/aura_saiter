@@ -10,13 +10,13 @@ const path = require('node:path');
 const WebSocket = require('ws');
 const initial = JSON.parse(fs.readFileSync(path.join(__dirname, '../state.json')));
 
-function client(host = 'site.github.io', store = new Map()) {
+function client(host = 'site.github.io', store = new Map(), config = {}, cloudFactory) {
   const location = { hostname: host, protocol: 'https:', host, search: '' };
   const element = { hidden: true, classList: { toggle() {} }, dataset: {} };
   const ctx = vm.createContext({
     console, URL, URLSearchParams, Intl, Date, Math, Buffer, AbortController,
     location, navigator: { userAgent: 'test' },
-    window: { location, VocSyncWire: wire, VOC_SYNC_CONFIG: {}, addEventListener() {} },
+    window: { location, VocSyncWire: wire, VOC_SYNC_CONFIG: config, VocCloudSync: cloudFactory, addEventListener() {} },
     localStorage: { getItem: (key) => store.get(key), setItem: (key, val) => store.set(key, val) },
     sessionStorage: { getItem() { return null; } },
     document: { readyState: 'loading', addEventListener() {}, getElementById: () => element },
@@ -25,9 +25,11 @@ function client(host = 'site.github.io', store = new Map()) {
   });
   let src = fs.readFileSync(path.join(__dirname, '../app.js'), 'utf8');
   src = src.replace('  if (document.readyState === "loading") {', `
-    renderAll = renderChat = renderDiscussions = renderPoll = renderPresenceUI = renderHistoryModal = () => {};
+    globalThis.fullRenders = 0;
+    renderAll = () => { globalThis.fullRenders++; };
+    renderChat = renderDiscussions = renderPoll = renderPresenceUI = renderHistoryModal = () => {};
     globalThis.client = {
-      sendPacket, handleIncomingPacket, syncWithApiHub, queueApiEvent, publishChatSnapshotMqtt,
+      sendPacket, handleIncomingPacket, syncWithApiHub, queueApiEvent, publishChatSnapshotMqtt, connectNetworking,
       get state() { return state; }, get chat() { return chatMessages; }, get queue() { return pendingApiEvents; },
       seed(s) { state = normalizeState(s); },
       chatSeed(c) { chatMessages = c; },
@@ -165,4 +167,19 @@ test('no session-only relay URL is shipped', () => {
   const config = fs.readFileSync(path.join(__dirname, '../sync-config.js'), 'utf8');
   assert.ok(!app.includes('e2b.app'));
   assert.ok(!config.includes('e2b.app'));
+});
+
+
+test('cloud UI: a chat update does not rebuild the article or embedded documents', async () => {
+  let hooks;
+  const factory = (_config, callbacks) => { hooks = callbacks; return {start:async()=>{},ready:true}; };
+  const c=client('site.github.io',new Map(),{supabase:{url:'https://project.supabase.co',publishableKey:'sb_publishable_test'}},factory);
+  c.api.connectNetworking();
+  hooks.snapshot({state:initial,chat:[],discussions:[],votes:{}});
+  const before=c.ctx.fullRenders;
+  hooks.snapshot({state:initial,chat:[{id:'from-another-user',text:'Привет',ts:1}],discussions:[],votes:{}});
+  assert.equal(c.ctx.fullRenders,before,'chat must not recreate the article/doc iframes');
+  const changed=structuredClone(initial); changed.siteTitle='Новый заголовок'; changed.updatedAt++;
+  hooks.snapshot({state:changed,chat:[],discussions:[],votes:{}});
+  assert.equal(c.ctx.fullRenders,before+1,'a real publication update must still rerender');
 });

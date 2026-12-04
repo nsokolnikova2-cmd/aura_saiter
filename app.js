@@ -369,6 +369,9 @@
   let bcChannel = null;
 
   let cloudClient = null;
+  let cloudLive = null;
+  let cloudPresenceReady = false;
+  let cloudStateSignature = "";
 
   let activePasteHandler = null;
   let pendingFileCallback = null;
@@ -1149,33 +1152,68 @@
       try {
         cloudClient = window.VocCloudSync(CLOUD_CONFIG, {
           status,
+          committed() { if (cloudLive) cloudLive.committed(); },
+          authChanged() { if (cloudLive) cloudLive.authChanged(); },
           user(user) {
             currentUser = user;
+            if (cloudLive) cloudLive.identity(user);
             isAdminUnlocked = Boolean(user && user.isAdmin);
             if (!isAdminUnlocked) isEditing = false;
             renderAll();
           },
           snapshot(packet) {
-            // The database is authoritative. Never merge unconfirmed browser copies into its history.
+            // Re-render only changed sections. Rebuilding the whole page on every chat packet
+            // was also reloading document iframes and making the site feel slow.
+            const chatChanged = JSON.stringify(chatMessages) !== JSON.stringify(packet.chat || []);
+            const discChanged = JSON.stringify(discussionComments) !== JSON.stringify(packet.discussions || []);
+            const votesChanged = JSON.stringify(pollVotes) !== JSON.stringify(packet.votes || {});
             chatMessages = packet.chat || [];
             discussionComments = packet.discussions || [];
             deletedChatIds = packet.deletedChatIds || {};
             deletedDiscIds = packet.deletedDiscIds || {};
             pollVotes = packet.votes || {};
-            // Do not replace an editor's draft with a poll response from another writer.
-            // Keep the old base revision so the database can report a real conflict on save.
-            const deferState = isEditing && cloudClient && cloudClient.ready;
-            if (packet.state && !deferState) applyIncomingLiveState(packet.state, false, true);
-            writeLsJson(LS_KEYS.CHAT, chatMessages);
-            writeLsJson(LS_KEYS.DISCUSSIONS, discussionComments);
-            if (!deferState) renderAll(true);
-            else { renderChat(); renderDiscussions(); }
+            const nextStateSignature = packet.state ? JSON.stringify(packet.state) : "";
+            const stateChanged = Boolean(nextStateSignature && nextStateSignature !== cloudStateSignature);
+            const deferState = stateChanged && isEditing && cloudClient && cloudClient.ready;
+            if (stateChanged && !deferState) {
+              applyIncomingLiveState(packet.state, false, true);
+              cloudStateSignature = nextStateSignature;
+            } else {
+              if (chatChanged) renderChat();
+              if (discChanged) renderDiscussions();
+              if (votesChanged) renderPoll(true);
+            }
+            if (chatChanged) writeLsJson(LS_KEYS.CHAT, chatMessages);
+            if (discChanged) writeLsJson(LS_KEYS.DISCUSSIONS, discussionComments);
             return !deferState;
           }
         });
-        void cloudClient.start();
-        // Durable HTTPS polling: works even when WebSocket connections are blocked.
-        setInterval(() => { if (document.visibilityState !== "hidden") void cloudClient.sync(); }, 3000);
+        if (window.VocCloudLive && window.VocRealtime) {
+          cloudLive = window.VocCloudLive({ ...CLOUD_CONFIG, sessionId, visitorId, identity: currentUser || {}, guestName: "Гость-" + visitorId.slice(-4) }, {
+            token: () => cloudClient.accessToken(),
+            refresh: () => void cloudClient.sync(),
+            presence(users, ready) {
+              cloudPresenceReady = ready;
+              presenceMap.clear();
+              users.forEach((user) => presenceMap.set(user.id, user));
+              renderPresenceUI();
+            }
+          });
+        }
+        void cloudClient.start().then(() => {
+          if (cloudLive) cloudLive.start();
+          if (new URLSearchParams(location.search).get("join") === "1" && !currentUser) openUserAuthModal("register");
+        });
+        // Realtime wakes readers after a durable commit. HTTPS remains a recovery path.
+        let lastFallback = 0;
+        setInterval(() => {
+          if (document.visibilityState === "hidden") return;
+          const interval = cloudLive && cloudLive.connected ? 15000 : 1500;
+          if (Date.now() - lastFallback < interval) return;
+          lastFallback = Date.now();
+          void cloudClient.sync();
+        }, 500);
+        window.addEventListener("pagehide", (event) => { if (!event.persisted && cloudLive) cloudLive.stop(); });
         window.addEventListener("online", () => void cloudClient.sync());
         document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") void cloudClient.sync(); });
       } catch (err) { status("Облако не настроено: " + err.message, false); }
@@ -1333,6 +1371,7 @@
   }
 
   function broadcastMyPresence(offline) {
+    if (CLOUD_ENABLED) { if (cloudLive) cloudLive.identity(currentUser); return; }
     const me = buildMyPresenceObject();
     if (offline) {
       presenceMap.delete(sessionId);
@@ -2869,12 +2908,28 @@
     const loggedView = document.getElementById("userLoggedView");
     const errEl = document.getElementById("uaErrorMsg");
     if (errEl) errEl.hidden = true;
+    document.getElementById("uaResendConfirmation").hidden = true;
 
     const emailRow = document.getElementById("uaEmailRow");
     if (emailRow) emailRow.hidden = !CLOUD_ENABLED;
     const emailInput = document.getElementById("uaEmail");
     if (emailInput) emailInput.required = CLOUD_ENABLED;
+    const nicknameRow = document.getElementById("uaUsernameRow");
+    if (nicknameRow) nicknameRow.hidden = CLOUD_ENABLED && authTabMode !== "register";
     document.getElementById("uaUsername").required = !CLOUD_ENABLED || authTabMode === "register";
+    document.getElementById("uaUsername").disabled = CLOUD_ENABLED && authTabMode !== "register";
+    document.getElementById("uaPassword").autocomplete = authTabMode === "register" ? "new-password" : "current-password";
+    const hint = document.getElementById("uaRegistrationHint");
+    if (hint) {
+      hint.hidden = !CLOUD_ENABLED;
+      hint.textContent = "Для чтения регистрация не нужна. Для чата: позывной, email и пароль. Email не публикуется.";
+    }
+    if (CLOUD_ENABLED && cloudClient && authTabMode === "register") {
+      cloudClient.registrationInfo().then((settings) => {
+        if (settings.mailer_autoconfirm === true && hint) hint.textContent = "Вход сразу после регистрации — подтверждение почты не требуется. Email нужен для входа и восстановления доступа.";
+        else if (settings.mailer_autoconfirm === false && hint) hint.textContent = "В проекте включено подтверждение email. Если письмо не приходит, владелец должен настроить отправку почты или отключить Confirm email в Supabase.";
+      }).catch(() => {});
+    }
     document.getElementById("uaPassword").minLength = CLOUD_ENABLED ? 8 : 4;
     document.getElementById("uaPassword").placeholder = CLOUD_ENABLED ? "Минимум 8 символов" : "Минимум 4 символа";
     if (currentUser && currentUser.username) {
@@ -2888,7 +2943,7 @@
       const isReg = authTabMode === "register";
       document.getElementById("tabRegisterBtn").classList.toggle("active", isReg);
       document.getElementById("tabLoginBtn").classList.toggle("active", !isReg);
-      document.getElementById("uaRoleRow").hidden = !isReg;
+      document.getElementById("uaRoleRow").hidden = CLOUD_ENABLED || !isReg;
       document.getElementById("uaSubmitBtn").textContent = isReg ? "Зарегистрироваться и войти" : "Войти в аккаунт";
     }
   }
@@ -2910,14 +2965,25 @@
           email: document.getElementById("uaEmail").value.trim(),
           password: document.getElementById("uaPassword").value,
           username: document.getElementById("uaUsername").value.trim(),
-          role: document.getElementById("uaRole").value,
+          role: "Гражданин",
           register: authTabMode === "register"
         });
         document.getElementById("uaPassword").value = "";
-        if (result.confirmationRequired) { showErr("Подтвердите адрес по письму, затем вернитесь сюда и войдите по email и паролю."); return; }
+        if (result.confirmationRequired) {
+          showErr("Запрос принят, но вход ещё не выполнен. Подтверждение email включено или такой адрес уже зарегистрирован. Если письма нет — попробуйте «Вход»; владельцу нужно проверить Confirm email и отправку почты в Supabase.");
+          document.getElementById("uaResendConfirmation").hidden = false;
+          return;
+        }
         closeModal("userAuthModal");
         showToast("Вход в облачный аккаунт выполнен");
-      } catch (err) { showErr(err.message); }
+      } catch (err) {
+        showErr(err.message);
+        if (err.needsNickname) {
+          document.getElementById("uaUsernameRow").hidden = false;
+          const nickname = document.getElementById("uaUsername");
+          nickname.disabled = false; nickname.required = true; nickname.focus();
+        }
+      }
       finally { if (submitBtn) submitBtn.disabled = false; }
       return;
     }
@@ -3328,7 +3394,7 @@
      ------------------------------------------------------------------------ */
   function getUniqueOnlineList() {
     const byVisitor = new Map();
-    presenceMap.set(sessionId, buildMyPresenceObject());
+    if (!CLOUD_ENABLED) presenceMap.set(sessionId, buildMyPresenceObject());
     for (const [, u] of presenceMap.entries()) {
       const key = u.visitorId || u.id;
       const prev = byVisitor.get(key);
@@ -3340,33 +3406,25 @@
   }
 
   function renderPresenceUI() {
-    if (CLOUD_ENABLED) {
-      ["onlineCount", "toolbarOnlineCount", "modalOnlineCount", "chatOnlineCount", "fullChatOnlineCount"].forEach((id) => {
-        const el = document.getElementById(id); if (el) el.textContent = "—";
-      });
-      const bar = document.getElementById("fullChatOnlineBar");
-      if (bar) bar.textContent = "Общий облачный чат · счётчик онлайна не собирается";
-      const list = document.getElementById("onlineUsersList");
-      if (list) list.textContent = "Статистика присутствия в облачном режиме не собирается";
-      const share = document.getElementById("shareUrlInput");
-      if (share) share.value = window.location.origin + window.location.pathname;
-      return;
-    }
     const onlineUsers = getUniqueOnlineList();
-    const count = Math.max(1, onlineUsers.length);
+    const count = CLOUD_ENABLED ? onlineUsers.length : Math.max(1, onlineUsers.length);
+    const countLabel = CLOUD_ENABLED && !cloudPresenceReady ? "—" : String(count);
 
     ["onlineCount", "toolbarOnlineCount", "modalOnlineCount", "chatOnlineCount", "fullChatOnlineCount"].forEach((id) => {
       const el = document.getElementById(id);
-      if (el) el.textContent = String(count);
+      if (el) {
+        el.textContent = countLabel;
+        el.title = CLOUD_ENABLED && !cloudPresenceReady ? "Онлайн временно недоступен: нет соединения Realtime" : "Активные подключения; список обновляется с задержкой при обрыве";
+      }
     });
 
     const fullBar = document.getElementById("fullChatOnlineBar");
     if (fullBar) {
-      const barSig = JSON.stringify(onlineUsers.map((u) => `${u.visitorId || u.id}:${u.name}:${u.role}`));
+      const barSig = countLabel + JSON.stringify(onlineUsers.map((u) => `${u.visitorId || u.id}:${u.name}:${u.role}`));
       if (fullBar.dataset.renderSig !== barSig) {
         fullBar.dataset.renderSig = barSig;
         fullBar.innerHTML =
-          `<span class="fullchat-online-label">В сети (${count}):</span>` +
+          `<span class="fullchat-online-label">В сети (${countLabel}):</span>` +
           onlineUsers
             .map(
               (u) => `
@@ -3399,8 +3457,16 @@
         .join("");
     }
 
+    if (CLOUD_ENABLED && !cloudPresenceReady && ul) {
+      ul.textContent = "Онлайн временно недоступен: нет подключения к Realtime. Общий чат продолжает обновляться по HTTPS.";
+    }
+    const presenceButton = document.getElementById("presenceBtn");
+    if (presenceButton && CLOUD_ENABLED) presenceButton.title = cloudPresenceReady
+      ? "Активные участники через Realtime (не аналитика посещений)"
+      : "Не удалось подключить онлайн; нажмите для подробностей";
+
     const shareInput = document.getElementById("shareUrlInput");
-    if (shareInput) shareInput.value = window.location.origin + window.location.pathname;
+    if (shareInput) shareInput.value = window.location.origin + window.location.pathname + "?join=1";
 
     renderAnalyticsModalIfOpen();
   }
@@ -4540,8 +4606,25 @@
     });
     document.getElementById("userAuthForm").addEventListener("submit", handleUserAuthSubmit);
     document.getElementById("userLogoutBtn").addEventListener("click", handleUserLogout);
+    document.getElementById("uaResendConfirmation").addEventListener("click", async (event) => {
+      if (!cloudClient) return;
+      const email = document.getElementById("uaEmail");
+      if (!email.value || !email.reportValidity()) return;
+      event.target.disabled = true;
+      const err = document.getElementById("uaErrorMsg");
+      try {
+        await cloudClient.resendConfirmation(email.value.trim());
+        err.textContent = "Запрос на повторное письмо отправлен. Доставку это не гарантирует: проверьте Спам; при отсутствии письма обратитесь к владельцу сайта.";
+      } catch (error) { err.textContent = error.message; }
+      finally { err.hidden = false; event.target.disabled = false; }
+    });
 
     // Модалка онлайна и единой ссылки
+    document.getElementById("inviteUsersBtn").addEventListener("click", () => {
+      renderPresenceUI(); openModal("presenceModal");
+      const share = document.getElementById("shareUrlInput");
+      share.value = window.location.origin + window.location.pathname + "?join=1";
+    });
     document.getElementById("presenceBtn").addEventListener("click", () => {
       renderPresenceUI();
       openModal("presenceModal");
@@ -5074,6 +5157,7 @@
         const button = document.getElementById(id); if (button) button.hidden = true;
       });
     }
+    if (!CLOUD_ENABLED && new URLSearchParams(location.search).get("join") === "1" && !currentUser) openUserAuthModal("register");
     const cloudHelp = document.getElementById("cloudHelpLink");
     if (cloudHelp) cloudHelp.hidden = !CLOUD_ENABLED;
     document.getElementById("cloudExportPending").addEventListener("click", () => {
