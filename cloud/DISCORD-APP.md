@@ -128,7 +128,9 @@ npm run discord:commands
 
 ## 5. Настроить Activity
 
-В `discord-config.js` укажите **только публичный** `applicationId`. Адрес сайта
+В `discord-config.js` уже указан публичный `applicationId` владельца:
+`1578512413030875296` (строка, не число JavaScript). Это не включает автоматически
+бота, URL Mappings или Edge Function. При смене приложения замените ID. Адрес сайта
 в `siteUrl` нужен для обычных приглашений: не распространяйте внутренний Discord
 proxy-host как ссылку для входа. Секрет клиента и Bot Token Activity не нужны.
 
