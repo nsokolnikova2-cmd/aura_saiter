@@ -28,12 +28,16 @@
   };
 
   const MQTT_BROKERS = [
-    "wss://mqtt.eclipseprojects.io:443/mqtt",
-    "wss://broker-cn.emqx.io:8084/mqtt",
-    "wss://test.mosquitto.org:8081",
     "wss://broker.emqx.io:8084/mqtt",
-    "wss://broker.hivemq.com:8884/mqtt"
+    "wss://broker.hivemq.com:8884/mqtt",
+    "wss://test.mosquitto.org:8081"
   ];
+
+  // Постоянный сервер задаётся в sync-config.js; адреса временных preview здесь недопустимы.
+  const RELAY_WS_URL = (window.VOC_SYNC_CONFIG || {}).relayUrl || "";
+  const CLOUD_CONFIG = (window.VOC_SYNC_CONFIG || {}).supabase || {};
+  const CLOUD_ENABLED = Boolean(CLOUD_CONFIG.url || CLOUD_CONFIG.publishableKey);
+  const AUTHORITATIVE_SYNC = Boolean(CLOUD_ENABLED || RELAY_WS_URL || (window.VOC_SYNC_CONFIG || {}).authoritative);
 
   const MQTT_SAFE_CHUNK_CHARS = 5500;
   const MQTT_SAFE_PACKET_CHARS = 7000;
@@ -317,7 +321,7 @@
   let revisions = readLsJson(LS_KEYS.REVISIONS, []);
   let pollVotes = readLsJson(LS_KEYS.VOTES, {});
 
-  let isAdminUnlocked = sessionStorage.getItem(LS_KEYS.ADMIN_UNLOCKED) === "1";
+  let isAdminUnlocked = !CLOUD_ENABLED && sessionStorage.getItem(LS_KEYS.ADMIN_UNLOCKED) === "1";
   let isEditing = false;
 
   let viewMode = "article"; // "article" | "archive"
@@ -341,12 +345,14 @@
 
   let wsClient = null;
   let wsConnected = false;
-  let apiSupported = !window.location.hostname.endsWith(".github.io");
+  let apiSupported = Boolean(getRelayWsUrl()) || !window.location.hostname.endsWith(".github.io");
+  const syncApiUrl = getRelayWsUrl() ? new URL("/api/sync", getRelayWsUrl().replace(/^wss:/, "https:")).href : "/api/sync";
   let apiConnected = false;
   let apiFailStreak = 0;
   let apiSyncInFlight = false;
   let apiFlushTimer = null;
-  const pendingApiEvents = [];
+  const pendingApiEvents = readLsJson("voc_outbox_v1", []);
+  const wireReceiver = window.VocSyncWire.receiver();
   const apiSyncMeta = {
     stateTs: 0,
     accTs: 0,
@@ -361,6 +367,8 @@
   let lastPublishedStateChunks = 0;
   let peerHelloReplyTimer = null;
   let bcChannel = null;
+
+  let cloudClient = null;
 
   let activePasteHandler = null;
   let pendingFileCallback = null;
@@ -430,6 +438,7 @@
   }
 
   function canEditWithoutPin() {
+    if (CLOUD_ENABLED) return false;
     return Boolean(state && state.allowGuestEdit && currentUser && !isCurrentUserBanned());
   }
 
@@ -500,11 +509,11 @@
     return (arr || []).filter((it) => it && it.id && !dead[it.id]);
   }
 
-  function applyIncomingLiveState(nextRawState, showCommitToast) {
+  function applyIncomingLiveState(nextRawState, showCommitToast, authoritative) {
     if (!nextRawState || !nextRawState.articles || Number(nextRawState.version || 0) < 4) return false;
     const prevUpdatedAt = (state && Number(state.updatedAt)) || 0;
     const incomingUpdatedAt = Number(nextRawState.updatedAt) || 0;
-    if (state && incomingUpdatedAt > 0 && incomingUpdatedAt < prevUpdatedAt) {
+    if (!authoritative && state && incomingUpdatedAt > 0 && incomingUpdatedAt < prevUpdatedAt) {
       return false;
     }
 
@@ -544,132 +553,52 @@
     mqttClients.forEach((cli) => {
       if (cli && cli.connected && cli !== skipClient) {
         try {
-          cli.publish(topic, rawStr, { qos: 0, retain: Boolean(retain) });
+          cli.publish(topic, rawStr, { qos: 1, retain: Boolean(retain) });
         } catch (_) {}
       }
     });
   }
 
-  function publishChunkedStateMqtt(stateObj, isCommit) {
-    if (!stateObj || !stateObj.articles) return;
-    const rawStateJson = JSON.stringify(stateObj);
-    const total = Math.max(1, Math.ceil(rawStateJson.length / MQTT_SAFE_CHUNK_CHARS));
-    const updatedAt = Number(stateObj.updatedAt) || Date.now();
-    const broadcastSeq = Number(stateObj.broadcastSeq) || 0;
-    const transferId = `st_${updatedAt}_${broadcastSeq}_${total}`;
-    const prefix = isCommit ? "state_c" : "live_c";
-
-    for (let i = 0; i < total; i++) {
-      const slice = rawStateJson.slice(i * MQTT_SAFE_CHUNK_CHARS, (i + 1) * MQTT_SAFE_CHUNK_CHARS);
-      const chunkPkt = JSON.stringify({
-        type: "state_chunk",
-        senderSession: sessionId,
-        transferId,
-        updatedAt,
-        broadcastSeq,
-        isCommit: Boolean(isCommit),
-        idx: i,
-        total,
-        chunk: slice
-      });
-      publishRawToMqtt(`${prefix}/${i}`, chunkPkt, Boolean(isCommit));
-    }
-
-    if (isCommit) {
-      for (let extra = total; extra < lastPublishedStateChunks; extra++) {
-        publishRawToMqtt(`state_c/${extra}`, "", true);
-      }
-      lastPublishedStateChunks = total;
-    }
+  function publishMqttSafe(subtopic, packetObj, retain, skipClient) {
+    if (!packetObj) return;
+    const frames = window.VocSyncWire.frame(packetObj);
+    // QoS 1: a transient disconnect must not silently drop a chat message or a photo chunk.
+    frames.forEach((raw, idx) => publishRawToMqtt(`${subtopic || "events"}/${idx}`, raw, retain, skipClient));
   }
 
-  function buildFittedArraySnapshot(type, fieldName, items, deadMap) {
-    const deadEntries = Object.entries(deadMap || {}).slice(-80);
-    const compactDead = {};
-    deadEntries.forEach(([k, v]) => {
-      compactDead[k] = v;
-    });
-
-    let count = Math.min(items.length, 45);
-    while (count > 1) {
-      const candidate = {
-        type,
-        msgId: uid("sn"),
-        senderSession: sessionId,
-        [fieldName]: items.slice(-count)
-      };
-      if (fieldName === "chat") candidate.deletedChatIds = compactDead;
-      if (fieldName === "discussions") candidate.deletedDiscIds = compactDead;
-      const serialized = JSON.stringify(candidate);
-      if (serialized.length <= MQTT_SAFE_PACKET_CHARS) {
-        return serialized;
-      }
-      count = Math.floor(count * 0.72);
-    }
-    const minimal = {
-      type,
-      msgId: uid("sn"),
+  function publishChunkedStateMqtt(stateObj, isCommit) {
+    if (!stateObj || !stateObj.articles) return;
+    publishMqttSafe(isCommit ? "state_wire" : "live_wire", {
+      type: isCommit ? "state_commit" : "state_live",
+      msgId: "state_" + window.VocSyncWire.digest(JSON.stringify(stateObj)) + (isCommit ? "c" : "l"),
       senderSession: sessionId,
-      [fieldName]: items.slice(-1)
-    };
-    return JSON.stringify(minimal);
+      state: stateObj
+    }, Boolean(isCommit));
   }
 
   function publishChatSnapshotMqtt() {
-    const raw = buildFittedArraySnapshot("chat_snapshot", "chat", chatMessages, deletedChatIds);
-    publishRawToMqtt("chat_snapshot", raw, true);
+    publishMqttSafe("chat_wire", { type: "chat_snapshot", msgId: uid("sn"), senderSession: sessionId,
+      chat: chatMessages, deletedChatIds }, true);
   }
 
   function publishDiscSnapshotMqtt() {
-    const raw = buildFittedArraySnapshot("disc_snapshot", "discussions", discussionComments, deletedDiscIds);
-    publishRawToMqtt("disc_snapshot", raw, true);
+    publishMqttSafe("disc_wire", { type: "disc_snapshot", msgId: uid("sn"), senderSession: sessionId,
+      discussions: discussionComments, deletedDiscIds }, true);
   }
 
   function publishAccountsSnapshotMqtt() {
-    const keys = Object.keys(accounts || {});
-    let count = Math.min(keys.length, 120);
-    while (count > 1) {
-      const subset = {};
-      for (let i = Math.max(0, keys.length - count); i < keys.length; i++) {
-        subset[keys[i]] = accounts[keys[i]];
-      }
-      const raw = JSON.stringify({
-        type: "accounts_sync",
-        msgId: uid("as"),
-        senderSession: sessionId,
-        accounts: subset
-      });
-      if (raw.length <= MQTT_SAFE_PACKET_CHARS) {
-        publishRawToMqtt("accounts_snapshot", raw, true);
-        return;
-      }
-      count = Math.floor(count * 0.72);
-    }
-    if (keys.length) {
-      const lastKey = keys[keys.length - 1];
-      const raw = JSON.stringify({
-        type: "accounts_sync",
-        msgId: uid("as"),
-        senderSession: sessionId,
-        accounts: { [lastKey]: accounts[lastKey] }
-      });
-      if (raw.length <= MQTT_SAFE_PACKET_CHARS) {
-        publishRawToMqtt("accounts_snapshot", raw, true);
-      }
-    }
+    publishMqttSafe("accounts_wire", { type: "accounts_sync", msgId: uid("sn"), senderSession: sessionId, accounts }, true);
   }
 
-  function publishMqttSafe(subtopic, packetObj, retain) {
-    if (!packetObj) return;
-    if (packetObj.type === "state_commit" || packetObj.type === "state_live") {
-      publishChunkedStateMqtt(packetObj.state, packetObj.type === "state_commit");
-      return;
-    }
-    const raw = JSON.stringify(packetObj);
-    if (raw.length > MQTT_SAFE_PACKET_CHARS * 2) {
-      return;
-    }
-    publishRawToMqtt(subtopic || "events", raw, retain);
+  function requestPeerSync() {
+    if (AUTHORITATIVE_SYNC) return;
+    publishMqttSafe("hello", {
+      type: "peer_hello", msgId: uid("ph"), senderSession: sessionId,
+      stateTs: (state && Number(state.updatedAt)) || 0,
+      chatDigest: window.VocSyncWire.digest(JSON.stringify([chatMessages, deletedChatIds])),
+      discDigest: window.VocSyncWire.digest(JSON.stringify([discussionComments, deletedDiscIds])),
+      accDigest: window.VocSyncWire.digest(JSON.stringify(accounts))
+    }, false);
   }
 
   function queueApiEvent(pkt) {
@@ -682,7 +611,8 @@
         }
       }
     }
-    pendingApiEvents.push(pkt);
+    pendingApiEvents.push(deepClone(pkt));
+    writeLsJson("voc_outbox_v1", pendingApiEvents);
     clearTimeout(apiFlushTimer);
     apiFlushTimer = setTimeout(() => {
       syncWithApiHub(false);
@@ -690,6 +620,10 @@
   }
 
   function sendPacket(pkt, mqttSubtopic, retainMqtt) {
+    if (CLOUD_ENABLED) {
+      if (cloudClient) cloudClient.send(Object.assign({msgId: uid("cloud")}, pkt));
+      return;
+    }
     const packet = Object.assign({ msgId: uid("m"), senderSession: sessionId }, pkt);
     seenMsgIds.add(packet.msgId);
 
@@ -704,15 +638,16 @@
     }
 
     // 3. Соседние вкладки браузера
-    if (bcChannel) {
+    if (bcChannel && !AUTHORITATIVE_SYNC) {
       try {
         bcChannel.postMessage(packet);
       } catch (_) {}
     }
 
-    // 4. Мульти-региональная сеть WSS MQTT (< 12 КБ пакеты и чанки — проходит любые ТСПУ/провайдеров РФ)
-    publishMqttSafe(mqttSubtopic || "events", packet, retainMqtt);
+    // 4. Best-effort MQTT резерв. Доступность публичных брокеров не гарантируется.
+    if (!AUTHORITATIVE_SYNC) publishMqttSafe(mqttSubtopic || "events", packet, retainMqtt);
 
+    if (AUTHORITATIVE_SYNC) return;
     if (pkt.type === "chat_msg" || pkt.type === "chat_delete") {
       publishChatSnapshotMqtt();
     } else if (pkt.type === "disc_msg" || pkt.type === "disc_delete") {
@@ -723,11 +658,11 @@
   }
 
   async function syncWithApiHub(forceSendHydrate, singleUrgentEvent) {
-    if (!apiSupported) return null;
+    if (CLOUD_ENABLED || !apiSupported) return null;
     if (location.protocol !== "http:" && location.protocol !== "https:") return null;
-    if (apiSyncInFlight && !singleUrgentEvent) return null;
+    if (apiSyncInFlight) return null;
 
-    const batch = singleUrgentEvent ? [singleUrgentEvent] : pendingApiEvents.splice(0, pendingApiEvents.length);
+    const batch = singleUrgentEvent ? [singleUrgentEvent] : pendingApiEvents.slice();
     if (forceSendHydrate && state) {
       batch.push({
         type: "hydrate",
@@ -746,7 +681,7 @@
     const abortTimer = ctrl ? setTimeout(() => ctrl.abort(), 3500) : null;
 
     try {
-      const resp = await fetch("/api/sync", {
+      const resp = await fetch(syncApiUrl, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         cache: "no-store",
@@ -780,6 +715,12 @@
       }
 
       const data = await resp.json();
+      if (!data.ok) throw new Error("Sync was not acknowledged");
+      const acknowledged = new Set(batch.map((event) => event.msgId).filter(Boolean));
+      for (let i = pendingApiEvents.length - 1; i >= 0; i--) {
+        if (acknowledged.has(pendingApiEvents[i].msgId)) pendingApiEvents.splice(i, 1);
+      }
+      writeLsJson("voc_outbox_v1", pendingApiEvents);
       apiFailStreak = 0;
       apiConnected = true;
       updateSyncIndicator();
@@ -800,7 +741,7 @@
 
       if (Array.isArray(data.chat)) {
         const merged = filterOutTombstones(mergeById(chatMessages, data.chat, 120, true), deletedChatIds);
-        if (merged.length !== chatMessages.length || JSON.stringify(merged.map((x) => x.id)) !== JSON.stringify(chatMessages.map((x) => x.id))) {
+        if (JSON.stringify(merged) !== JSON.stringify(chatMessages)) {
           chatMessages = merged;
           writeLsJson(LS_KEYS.CHAT, chatMessages);
           renderChat();
@@ -816,7 +757,7 @@
 
       if (Array.isArray(data.discussions)) {
         const mergedD = filterOutTombstones(mergeById(discussionComments, data.discussions, 160, true), deletedDiscIds);
-        if (mergedD.length !== discussionComments.length || JSON.stringify(mergedD.map((x) => x.id)) !== JSON.stringify(discussionComments.map((x) => x.id))) {
+        if (JSON.stringify(mergedD) !== JSON.stringify(discussionComments)) {
           discussionComments = mergedD;
           writeLsJson(LS_KEYS.DISCUSSIONS, discussionComments);
           renderDiscussions();
@@ -888,9 +829,22 @@
 
   function updateSyncIndicator() {
     const dot = document.getElementById("syncDot");
-    const anyMqtt = mqttClients.some((c) => c && c.connected);
+    const connectedMqtt = mqttClients.filter((c) => c && c.connected);
+    const anyMqtt = connectedMqtt.length > 0;
+    const synced = Boolean(apiConnected || wsConnected || anyMqtt);
+    const label = document.getElementById("syncStatusLabel");
+    if (label) label.textContent = AUTHORITATIVE_SYNC
+      ? (synced ? "Общий сервер подключён" : "Нет связи · изменения в очереди")
+      : "Резервная сеть · доставка не гарантирована";
     if (dot) {
-      dot.classList.toggle("is-synced", Boolean(apiConnected || wsConnected || anyMqtt));
+      dot.classList.toggle("is-synced", synced);
+      const parts = [];
+      if (wsConnected) parts.push("WebSocket-релей");
+      if (apiConnected) parts.push("HTTPS /api/sync");
+      if (anyMqtt) parts.push("MQTT×" + connectedMqtt.length);
+      dot.title = synced
+        ? "Синхронизация: " + (parts.join(" + ") || "активна")
+        : "НЕТ связи с сетью синхронизации (проверьте релей/MQTT)";
     }
   }
 
@@ -939,6 +893,19 @@
 
   function handleIncomingPacket(pkt, sourceBrokerClient) {
     if (!pkt || typeof pkt !== "object") return;
+    if (pkt.type === "wire_chunk") {
+      const complete = wireReceiver.push(pkt);
+      if (complete) handleIncomingPacket(complete, sourceBrokerClient);
+      return;
+    }
+    if (pkt.type === "sync_ack" && pkt.ok) {
+      const idx = pendingApiEvents.findIndex((event) => event.msgId === pkt.msgId);
+      if (idx >= 0) pendingApiEvents.splice(idx, 1);
+      writeLsJson("voc_outbox_v1", pendingApiEvents);
+      const status = document.getElementById("editorSyncStatus");
+      if (status) status.textContent = pendingApiEvents.length ? "Есть неотправленные изменения" : "Сервер подтвердил сохранение";
+      return;
+    }
     if (pkt.type === "state_chunk") {
       handleIncomingStateChunk(pkt);
       return;
@@ -946,23 +913,9 @@
     if (pkt.senderSession === sessionId && pkt.type !== "accounts_sync") return;
     if (pkt.msgId && markPacketSeen(pkt.msgId)) return;
 
-    // Кросс-брокерный мост: если мы подключены сразу к нескольким WSS-брокерам, ретранслируем событие в остальные,
-    // чтобы пользователи на разных провайдерах РФ всегда видели чат и эфир друг друга в одной комнате!
-    if (
-      sourceBrokerClient &&
-      !pkt.bridged &&
-      (pkt.type === "chat_msg" ||
-        pkt.type === "chat_delete" ||
-        pkt.type === "disc_msg" ||
-        pkt.type === "disc_delete" ||
-        pkt.type === "account_register" ||
-        pkt.type === "vote")
-    ) {
-      const bridgedCopy = Object.assign({}, pkt, { bridged: true });
-      const rawCopy = JSON.stringify(bridgedCopy);
-      if (rawCopy.length <= MQTT_SAFE_PACKET_CHARS) {
-        publishRawToMqtt("events", rawCopy, false, sourceBrokerClient);
-      }
+    // Reassemble first, then bridge a complete packet once (never mix chunks from different revisions).
+    if (sourceBrokerClient && !pkt.bridged && pkt.msgId && pkt.type !== "presence") {
+      publishMqttSafe("bridge", Object.assign({}, pkt, { bridged: true }), false, sourceBrokerClient);
     }
 
     if (pkt.type === "peer_hello") {
@@ -972,13 +925,13 @@
         if (state && myStateTs > (Number(pkt.stateTs) || 0)) {
           publishChunkedStateMqtt(state, true);
         }
-        if (chatMessages.length > (Number(pkt.chatCount) || 0)) {
+        if (pkt.chatDigest !== window.VocSyncWire.digest(JSON.stringify([chatMessages, deletedChatIds]))) {
           publishChatSnapshotMqtt();
         }
-        if (Object.keys(accounts || {}).length > (Number(pkt.accCount) || 0)) {
+        if (pkt.accDigest !== window.VocSyncWire.digest(JSON.stringify(accounts))) {
           publishAccountsSnapshotMqtt();
         }
-        if (discussionComments.length > (Number(pkt.discCount) || 0)) {
+        if (pkt.discDigest !== window.VocSyncWire.digest(JSON.stringify([discussionComments, deletedDiscIds]))) {
           publishDiscSnapshotMqtt();
         }
       }, 250 + Math.floor(Math.random() * 450));
@@ -991,7 +944,12 @@
     }
 
     if (pkt.type === "init") {
-      if (pkt.state && pkt.state.articles && Number(pkt.state.version || 0) >= 4) {
+      Object.assign(deletedChatIds, pkt.deletedChatIds || {});
+      Object.assign(deletedDiscIds, pkt.deletedDiscIds || {});
+      writeLsJson(LS_KEYS.CHAT_DEL, deletedChatIds);
+      writeLsJson(LS_KEYS.DISC_DEL, deletedDiscIds);
+      if (pkt.state && pkt.state.articles && Number(pkt.state.version || 0) >= 4 &&
+          JSON.stringify(pkt.state) !== JSON.stringify(state)) {
         applyIncomingLiveState(pkt.state, false);
       }
       if (pkt.accounts && typeof pkt.accounts === "object") {
@@ -1026,7 +984,9 @@
         });
       }
       ensureInitialRevision();
-      renderAll(true);
+      renderChat();
+      renderDiscussions();
+      renderPresenceUI();
       return;
     }
 
@@ -1160,8 +1120,68 @@
     }
   }
 
+  function getRelayWsUrl() {
+    if (!RELAY_WS_URL) return "";
+    try {
+      const url = new URL(RELAY_WS_URL);
+      if (!["https:", "wss:"].includes(url.protocol)) return "";
+      url.protocol = "wss:";
+      url.pathname = "/ws";
+      url.search = "";
+      return url.href;
+    } catch (_) { return ""; }
+  }
+
   function connectNetworking() {
-    // 1. Щадящий HTTPS /api/sync (не триггерит анти-маячковый DPI ТСПУ и автоматически отключён на *.github.io)
+    if (CLOUD_ENABLED) {
+      currentUser = null;
+      isAdminUnlocked = false;
+      isEditing = false;
+      renderAll();
+      const status = (text, ok) => {
+        const label = document.getElementById("syncStatusLabel");
+        if (label) label.textContent = text;
+        const dot = document.getElementById("syncDot");
+        if (dot) { dot.classList.toggle("is-synced", ok); dot.title = text; }
+        const editor = document.getElementById("editorSyncStatus");
+        if (editor) editor.textContent = text;
+      };
+      try {
+        cloudClient = window.VocCloudSync(CLOUD_CONFIG, {
+          status,
+          user(user) {
+            currentUser = user;
+            isAdminUnlocked = Boolean(user && user.isAdmin);
+            if (!isAdminUnlocked) isEditing = false;
+            renderAll();
+          },
+          snapshot(packet) {
+            // The database is authoritative. Never merge unconfirmed browser copies into its history.
+            chatMessages = packet.chat || [];
+            discussionComments = packet.discussions || [];
+            deletedChatIds = packet.deletedChatIds || {};
+            deletedDiscIds = packet.deletedDiscIds || {};
+            pollVotes = packet.votes || {};
+            // Do not replace an editor's draft with a poll response from another writer.
+            // Keep the old base revision so the database can report a real conflict on save.
+            const deferState = isEditing && cloudClient && cloudClient.ready;
+            if (packet.state && !deferState) applyIncomingLiveState(packet.state, false, true);
+            writeLsJson(LS_KEYS.CHAT, chatMessages);
+            writeLsJson(LS_KEYS.DISCUSSIONS, discussionComments);
+            if (!deferState) renderAll(true);
+            else { renderChat(); renderDiscussions(); }
+            return !deferState;
+          }
+        });
+        void cloudClient.start();
+        // Durable HTTPS polling: works even when WebSocket connections are blocked.
+        setInterval(() => { if (document.visibilityState !== "hidden") void cloudClient.sync(); }, 3000);
+        window.addEventListener("online", () => void cloudClient.sync());
+        document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") void cloudClient.sync(); });
+      } catch (err) { status("Облако не настроено: " + err.message, false); }
+      return; // No MQTT/Node/BroadcastChannel writers in cloud mode.
+    }
+    // HTTPS к тому же постоянному серверу, что и WebSocket. На статическом сайте без сервера недоступен.
     if (apiSupported) {
       syncWithApiHub(false);
       setInterval(() => {
@@ -1181,6 +1201,7 @@
       });
     }
 
+    updateSyncIndicator();
     // 2. BroadcastChannel для мгновенной синхронизации соседних вкладок
     if (typeof BroadcastChannel !== "undefined") {
       try {
@@ -1189,20 +1210,20 @@
       } catch (_) {}
     }
 
-    // 3. Прямой WebSocket к Node-серверу (/ws — только если это не статический GitHub Pages)
-    let wsFailCount = 0;
-    function connectWs() {
-      if (!apiSupported) return;
+    // 3. ПРИОРИТЕТНЫЙ канал — WebSocket-релей (Node server.js). Работает и на GitHub Pages,
+    //    если задан постоянный RELAY_WS_URL в sync-config.js.
+    let relayFailCount = 0;
+    function connectRelayWs(rawUrl) {
+      if (!rawUrl) return;
       if (location.protocol !== "http:" && location.protocol !== "https:") return;
-      if (wsFailCount >= 2) return;
-      const proto = location.protocol === "https:" ? "wss:" : "ws:";
-      const wsUrl = `${proto}//${location.host}/ws?channel=${encodeURIComponent(CHANNEL_NS)}`;
+      const wsUrl = rawUrl + (rawUrl.indexOf("?") >= 0 ? "&" : "?") + "channel=" + encodeURIComponent(CHANNEL_NS);
       try {
         const ws = new WebSocket(wsUrl);
         wsClient = ws;
         ws.onopen = () => {
-          wsFailCount = 0;
+          relayFailCount = 0;
           wsConnected = true;
+          if (AUTHORITATIVE_SYNC) pendingApiEvents.forEach((event) => ws.send(JSON.stringify(event)));
           updateSyncIndicator();
           broadcastMyPresence(false);
           broadcastMyVisitEntry();
@@ -1221,45 +1242,38 @@
         };
         ws.onclose = () => {
           wsConnected = false;
-          wsFailCount += 1;
+          relayFailCount += 1;
           updateSyncIndicator();
-          if (wsFailCount < 2) setTimeout(connectWs, 6000);
+          setTimeout(() => connectRelayWs(rawUrl), Math.min(30000, 1000 * Math.pow(2, Math.min(relayFailCount, 5))));
         };
         ws.onerror = () => {};
       } catch (_) {}
     }
-    connectWs();
+    if (getRelayWsUrl()) {
+      connectRelayWs(getRelayWsUrl());
+    } else if (apiSupported) {
+      const proto = location.protocol === "https:" ? "wss:" : "ws:";
+      connectRelayWs(`${proto}//${location.host}/ws`);
+    } else {
+      connectRelayWs(getRelayWsUrl());
+    }
 
-    // 4. Мульти-региональная сеть WSS MQTT (порт 443 + Азия + Европа, чанки < 12 КБ без блокировок ТСПУ)
-    let sentInitialHello = false;
-    if (typeof window.mqtt !== "undefined") {
+    // 4. Резервная публичная MQTT-сеть, без гарантий доступности и долговременного хранения.
+    //    Каждый брокер шлёт peer_hello при подключении, чтобы подтянуть свежие новости/чат у соседей на ЛЮБОМ брокере.
+    if (!AUTHORITATIVE_SYNC && typeof window.mqtt !== "undefined") {
       MQTT_BROKERS.forEach((brokerUrl) => {
         try {
           const cli = window.mqtt.connect(brokerUrl, {
             clientId: "voc_" + sessionId + "_" + Math.random().toString(36).slice(2, 6),
             clean: true,
-            connectTimeout: 8500,
-            reconnectPeriod: 7000
+            connectTimeout: 9000,
+            reconnectPeriod: 8000
           });
           cli.on("connect", () => {
             updateSyncIndicator();
-            cli.subscribe(`${CHANNEL_NS}/#`, { qos: 0 });
+            cli.subscribe(`${CHANNEL_NS}/#`, { qos: 1 }, (err) => { if (!err) requestPeerSync(); });
             broadcastMyPresence(false);
-            if (!sentInitialHello) {
-              sentInitialHello = true;
-              setTimeout(() => {
-                const helloRaw = JSON.stringify({
-                  type: "peer_hello",
-                  msgId: uid("ph"),
-                  senderSession: sessionId,
-                  stateTs: (state && Number(state.updatedAt)) || 0,
-                  chatCount: chatMessages.length,
-                  accCount: Object.keys(accounts || {}).length,
-                  discCount: discussionComments.length
-                });
-                publishRawToMqtt("events", helloRaw, false);
-              }, 950);
-            }
+
           });
           cli.on("close", updateSyncIndicator);
           cli.on("message", (_topic, payload) => {
@@ -1274,6 +1288,9 @@
         } catch (_) {}
       });
     }
+
+    setInterval(() => { if (document.visibilityState !== "hidden") requestPeerSync(); }, 20000);
+    window.addEventListener("online", () => { requestPeerSync(); syncWithApiHub(false); });
 
     // Пульс онлайна и очистка неактивных сессий
     setInterval(() => {
@@ -1430,7 +1447,7 @@
     redoStack.push(deepClone(state));
     const prev = undoStack.pop();
     state = normalizeState(prev);
-    state.updatedAt = Date.now();
+    state.updatedAt = Math.max(Date.now(), Number(state.updatedAt || 0) + 1);
     updateUndoRedoButtons();
     commitStateImmediate("Отмена действия (Undo)");
     renderAll();
@@ -1442,7 +1459,7 @@
     undoStack.push(deepClone(state));
     const next = redoStack.pop();
     state = normalizeState(next);
-    state.updatedAt = Date.now();
+    state.updatedAt = Math.max(Date.now(), Number(state.updatedAt || 0) + 1);
     updateUndoRedoButtons();
     commitStateImmediate("Повтор действия (Redo)");
     renderAll();
@@ -1450,15 +1467,15 @@
   }
 
   function broadcastLiveStateDebounced() {
-    state.updatedAt = Date.now();
+    state.updatedAt = Math.max(Date.now(), Number(state.updatedAt || 0) + 1);
     clearTimeout(liveDebounceTimer);
     liveDebounceTimer = setTimeout(() => {
       sendPacket({ type: "state_live", state }, "live", false);
-    }, 110);
+    }, CLOUD_ENABLED ? 800 : 110);
   }
 
   function scheduleStateCommit(actionLabel) {
-    state.updatedAt = Date.now();
+    state.updatedAt = Math.max(Date.now(), Number(state.updatedAt || 0) + 1);
     broadcastLiveStateDebounced();
     clearTimeout(commitDebounceTimer);
     commitDebounceTimer = setTimeout(() => {
@@ -1469,7 +1486,7 @@
 
   function commitStateImmediate(actionLabel) {
     clearTimeout(commitDebounceTimer);
-    state.updatedAt = Date.now();
+    state.updatedAt = Math.max(Date.now(), Number(state.updatedAt || 0) + 1);
     // Синхронизируем глобальные поля главной страницы с первым выпуском
     const leadId = state.postOrder[0];
     const leadArt = leadId && state.articles[leadId];
@@ -1482,14 +1499,14 @@
     }
 
     writeLsJson(LS_KEYS.STATE, state);
-    // На MQTT отправляем облегчённую копию если есть тяжёлые data:image, а на WS — полную
+    // Полный снимок; подтверждение сервера приходит отдельно через sync_ack.
     sendPacket({ type: "state_commit", state }, "state", true);
     if (actionLabel) {
       recordRevision(actionLabel, state);
     }
     const st = document.getElementById("editorSyncStatus");
     if (st) {
-      st.textContent = "Сохранено в эфире · " + formatMskShort(Date.now());
+      st.textContent = "Сохранено на устройстве · отправляется в сеть…";
     }
   }
 
@@ -2804,7 +2821,7 @@
     if (rPctEl) rPctEl.textContent = `(${rightPct}%)`;
     if (fillEl) fillEl.style.width = `${leftPct}%`;
 
-    const myVote = votesMap[visitorId];
+    const myVote = votesMap[CLOUD_ENABLED && currentUser ? currentUser.key : visitorId];
     document.getElementById("pollBtnLeft").classList.toggle("voted", myVote === "left");
     document.getElementById("pollBtnRight").classList.toggle("voted", myVote === "right");
   }
@@ -2813,14 +2830,16 @@
     if (isEditing) return;
     const poll = getActivePoll();
     if (!poll) return;
+    if (CLOUD_ENABLED && !currentUser) { openUserAuthModal("login"); return; }
+    const voter = CLOUD_ENABLED ? currentUser.key : visitorId;
     const pid = poll.id || "poll-main";
     if (!pollVotes[pid]) pollVotes[pid] = {};
-    const nextChoice = pollVotes[pid][visitorId] === side ? null : side;
-    if (nextChoice) pollVotes[pid][visitorId] = nextChoice;
-    else delete pollVotes[pid][visitorId];
+    const nextChoice = pollVotes[pid][voter] === side ? null : side;
+    if (nextChoice) pollVotes[pid][voter] = nextChoice;
+    else delete pollVotes[pid][voter];
     writeLsJson(LS_KEYS.VOTES, pollVotes);
     renderPoll();
-    sendPacket({ type: "vote", pollId: pid, voterId: visitorId, choice: nextChoice }, "events", false);
+    sendPacket({ type: "vote", pollId: pid, voterId: voter, choice: nextChoice }, "events", false);
   }
 
   function renderTicker() {
@@ -2851,6 +2870,13 @@
     const errEl = document.getElementById("uaErrorMsg");
     if (errEl) errEl.hidden = true;
 
+    const emailRow = document.getElementById("uaEmailRow");
+    if (emailRow) emailRow.hidden = !CLOUD_ENABLED;
+    const emailInput = document.getElementById("uaEmail");
+    if (emailInput) emailInput.required = CLOUD_ENABLED;
+    document.getElementById("uaUsername").required = !CLOUD_ENABLED || authTabMode === "register";
+    document.getElementById("uaPassword").minLength = CLOUD_ENABLED ? 8 : 4;
+    document.getElementById("uaPassword").placeholder = CLOUD_ENABLED ? "Минимум 8 символов" : "Минимум 4 символа";
     if (currentUser && currentUser.username) {
       guestView.hidden = true;
       loggedView.hidden = false;
@@ -2875,6 +2901,26 @@
       errEl.textContent = msg;
       errEl.hidden = false;
     };
+
+    if (CLOUD_ENABLED) {
+      if (!cloudClient) { showErr("Сначала настройте подключение к облачной базе"); return; }
+      if (submitBtn) submitBtn.disabled = true;
+      try {
+        const result = await cloudClient.auth({
+          email: document.getElementById("uaEmail").value.trim(),
+          password: document.getElementById("uaPassword").value,
+          username: document.getElementById("uaUsername").value.trim(),
+          role: document.getElementById("uaRole").value,
+          register: authTabMode === "register"
+        });
+        document.getElementById("uaPassword").value = "";
+        if (result.confirmationRequired) { showErr("Подтвердите адрес по письму, затем вернитесь сюда и войдите по email и паролю."); return; }
+        closeModal("userAuthModal");
+        showToast("Вход в облачный аккаунт выполнен");
+      } catch (err) { showErr(err.message); }
+      finally { if (submitBtn) submitBtn.disabled = false; }
+      return;
+    }
 
     const rawName = document.getElementById("uaUsername").value.trim().replace(/\s+/g, " ");
     const rawPass = document.getElementById("uaPassword").value;
@@ -2958,6 +3004,11 @@
   }
 
   function handleUserLogout() {
+    if (CLOUD_ENABLED) {
+      if (cloudClient) void cloudClient.logout();
+      currentUser = null; isAdminUnlocked = false; isEditing = false;
+      renderAll(); closeModal("userAuthModal"); return;
+    }
     currentUser = null;
     try { localStorage.removeItem(LS_KEYS.CURRENT_USER); } catch (_) {}
     if (!isAdminUnlocked && isEditing) {
@@ -3289,6 +3340,18 @@
   }
 
   function renderPresenceUI() {
+    if (CLOUD_ENABLED) {
+      ["onlineCount", "toolbarOnlineCount", "modalOnlineCount", "chatOnlineCount", "fullChatOnlineCount"].forEach((id) => {
+        const el = document.getElementById(id); if (el) el.textContent = "—";
+      });
+      const bar = document.getElementById("fullChatOnlineBar");
+      if (bar) bar.textContent = "Общий облачный чат · счётчик онлайна не собирается";
+      const list = document.getElementById("onlineUsersList");
+      if (list) list.textContent = "Статистика присутствия в облачном режиме не собирается";
+      const share = document.getElementById("shareUrlInput");
+      if (share) share.value = window.location.origin + window.location.pathname;
+      return;
+    }
     const onlineUsers = getUniqueOnlineList();
     const count = Math.max(1, onlineUsers.length);
 
@@ -3438,15 +3501,19 @@
 
   async function uploadMediaBlobOrFile(file, isVideo) {
     const rawDataUrl = await readFileAsDataUrl(file);
+    if (CLOUD_ENABLED) {
+      if (isVideo) throw new Error("В облачном режиме вставьте ссылку на видео, а не видеофайл");
+      return compressImageDataUrl(rawDataUrl, 960, 0.78);
+    }
     try {
-      const resp = await fetch("/api/upload", {
+      const resp = await fetch(new URL("/api/upload", new URL(syncApiUrl, location.href)), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ dataUrl: rawDataUrl })
       });
       if (resp.ok) {
         const data = await resp.json();
-        if (data && data.url) return data.url;
+        if (data && data.url) return new URL(data.url, new URL(syncApiUrl, location.href)).href;
       }
     } catch (_) {}
 
@@ -4498,10 +4565,18 @@
         renderAll();
         return;
       }
+      if (CLOUD_ENABLED && (!cloudClient || !cloudClient.ready)) {
+        showToast("Дождитесь загрузки облачной базы"); return;
+      }
       if (isAdminUnlocked || canEditWithoutPin()) {
         isEditing = true;
         broadcastMyPresence(false);
         renderAll();
+        return;
+      }
+      if (CLOUD_ENABLED) {
+        showToast(currentUser ? "Редактирование доступно администратору облачного проекта" : "Войдите в облачный аккаунт администратора");
+        if (!currentUser) openUserAuthModal("login");
         return;
       }
       document.getElementById("editorPinInput").value = "";
@@ -4511,6 +4586,7 @@
     });
 
     const tryUnlockAdmin = () => {
+      if (CLOUD_ENABLED) return;
       const raw = document.getElementById("editorPinInput").value;
       const computed = hashAdminKey(raw);
       const expected = (state && state.pinHash) || DEFAULT_PIN_HASH;
@@ -4993,6 +5069,22 @@
     renderAll();
     broadcastMyVisitEntry();
     connectNetworking();
+    if (CLOUD_ENABLED) {
+      ["btnAccessSettings", "clearVisitLogBtn", "btnVisitorAnalytics"].forEach((id) => {
+        const button = document.getElementById(id); if (button) button.hidden = true;
+      });
+    }
+    const cloudHelp = document.getElementById("cloudHelpLink");
+    if (cloudHelp) cloudHelp.hidden = !CLOUD_ENABLED;
+    document.getElementById("cloudExportPending").addEventListener("click", () => {
+      if (!cloudClient) return;
+      const data = new Blob([cloudClient.exportPending()], {type:"application/json"});
+      const link = document.createElement("a"); link.href = URL.createObjectURL(data); link.download = "coruscant-pending.json"; link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+    });
+    document.getElementById("cloudDiscardPending").addEventListener("click", () => {
+      if (cloudClient && confirm("Удалить НЕОТПРАВЛЕННЫЕ изменения и загрузить версию из облака? Сначала скачайте локальную копию.")) void cloudClient.discardPending();
+    });
   }
 
   if (document.readyState === "loading") {

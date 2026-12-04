@@ -5,3 +5,5 @@ node_modules/
 visits-runtime.json
 .runtime-sync.json
 assets/uploads/
+.runtime-sync.json.tmp
+uploads/

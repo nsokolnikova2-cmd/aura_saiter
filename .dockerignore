@@ -1,0 +1,8 @@
+.git
+node_modules
+.env
+*.log
+.runtime-sync.json*
+visits-runtime.json
+uploads
+assets/uploads
