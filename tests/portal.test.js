@@ -58,13 +58,17 @@ async function page(isAdmin=false, state=clone(initial), options={}) {
   w.fetch=async()=>({ok:true,json:async()=>clone(state)});
   w.VOC_SYNC_CONFIG={supabase:{url:'https://example.supabase.co',publishableKey:'sb_publishable_test'}};
   w.VocPortal=Portal;
+  w.VocProfile=options.profileModel || require('../vendor/profile-model');
   w.VocSyncWire=require("../vendor/sync-wire");
   w.VocCloudSync=(_config,h)=>{
     hooks=h;
     return {ready:true,async start(){
       hooks.snapshot({state:clone(state),votes:{},chat:[],discussions:[]});
-      hooks.user({key:'user-1',username:'Редактор',isAdmin});
-    },async sync(){}, get pendingVotes(){return pending;}, get pendingCount(){return pending.length;}, send(packet){packets.push(clone(packet));if(packet.type === 'vote'){pending.push(packet);if(!options.delayVotes) queueMicrotask(()=>acknowledge(packet));}}, registrationInfo:async()=>({mailer_autoconfirm:true})};
+      hooks.user(options.user || {key:'user-1',username:'Редактор',isAdmin});
+    },
+    publicProfiles:options.profiles ? async(ids,known={})=>ids.map(id=>options.profiles[id]).filter(value=>value&&String(known[value.key])!==String(value.updatedAt)).map(clone) : undefined,
+    saveProfile:options.profileSave ? async draft=>{const result=await options.profileSave(draft);hooks.user(result);return result;} : undefined,
+    async sync(){}, get pendingVotes(){return pending;}, get pendingCount(){return pending.length;}, send(packet){packets.push(clone(packet));if(packet.type === 'vote'){pending.push(packet);if(!options.delayVotes) queueMicrotask(()=>acknowledge(packet));}}, registrationInfo:async()=>({mailer_autoconfirm:true})};
   };
   w.eval(fs.readFileSync('app.js','utf8'));
   await tick(); await tick();
@@ -357,4 +361,71 @@ test('DOM: admin legacy-base cleanup is revisioned once and never changes the ca
     p.hooks.settled();
     assert.equal(p.packets.filter(packet=>packet.type==='state_commit').length,1);
   } finally {p.close();}
+});
+
+test('DOM: personal profile photo/bio/name save, failure preserves draft, confirmed header update and avatar removal',async()=>{
+  const key='11111111-1111-4111-8111-111111111111',avatar='data:image/jpeg;base64,/9j/2Q==';
+  let user={key,username:'Первый',role:'Гражданин',bio:'Старое описание',location:'',avatarData:'',updatedAt:1,isAdmin:false},fail=true;
+  const directory={[key]:user};
+  const p=await page(false,clone(initial),{user,profiles:directory,profileModel:{...require('../vendor/profile-model'),prepareAvatar:async()=>avatar},profileSave:async draft=>{
+    if(fail)throw Error('Нет связи с облаком');user={...user,...draft,updatedAt:user.updatedAt+1};directory[key]=user;return user;
+  }});
+  try {
+    p.doc.getElementById('userAccountBtn').click();
+    assert.equal(p.doc.getElementById('profileUsername').value,'Первый');
+    assert.equal(p.doc.querySelector('#personalProfileForm [name="isAdmin"]'),null);
+    p.doc.getElementById('profileUsername').value='Новый позывной';
+    p.doc.getElementById('profileBio').value='Описание <b>без HTML</b>';
+    p.doc.getElementById('profileLocation').value='Корусант';
+    Object.defineProperty(p.doc.getElementById('profilePhotoInput'),'files',{value:[new p.w.File(['photo'],'photo.png',{type:'image/png'})]});
+    p.doc.getElementById('profilePhotoInput').dispatchEvent(new p.w.Event('change'));await tick();
+    assert.equal(p.doc.querySelector('#profileAvatarPreview img').src,avatar);
+    p.doc.getElementById('personalProfileForm').dispatchEvent(new p.w.Event('submit',{cancelable:true}));await tick();
+    assert.match(p.doc.getElementById('profileSaveStatus').textContent,/Нет связи/);
+    assert.equal(p.doc.getElementById('profileBio').value,'Описание <b>без HTML</b>');
+    assert.equal(p.doc.getElementById('headerUserLabel').textContent,'Первый');
+    fail=false;
+    p.doc.getElementById('personalProfileForm').dispatchEvent(new p.w.Event('submit',{cancelable:true}));await tick();
+    assert.equal(user.key,key);assert.equal(user.isAdmin,false);
+    assert.equal(p.doc.getElementById('headerUserLabel').textContent,'Новый позывной');
+    assert.equal(p.doc.querySelector('#headerAvatar img').src,avatar);
+    assert.match(p.doc.getElementById('profileSaveStatus').textContent,/сохранён/);
+    p.doc.getElementById('userAccountBtn').click();
+    assert.equal(p.doc.getElementById('profileBio').value,'Описание <b>без HTML</b>');
+    p.doc.getElementById('profileRemovePhoto').click();
+    assert.equal(p.doc.querySelector('#profileAvatarPreview img'),null);
+    p.doc.getElementById('personalProfileForm').dispatchEvent(new p.w.Event('submit',{cancelable:true}));await tick();
+    assert.equal(user.avatarData,'');assert.equal(p.doc.querySelector('#headerAvatar img'),null);
+    p.hooks.user(null);
+    assert.equal(p.doc.getElementById('profileBio').value,'');
+    assert.equal(p.doc.getElementById('userGuestView').hidden,false);
+    assert.deepEqual(p.errors,[]);
+  }finally{p.close();}
+});
+
+test('DOM: profile changes refresh old chat authors without article rebuild; avatar opens safe public card, reply still works',async()=>{
+  const first='11111111-1111-4111-8111-111111111111',second='22222222-2222-4222-8222-222222222222';
+  const user={key:first,username:'Первый',role:'Гражданин',updatedAt:1};
+  const profiles={[first]:user,[second]:{key:second,username:'Другой',role:'Гражданин',bio:'<img src=x onerror=alert(1)>',location:'Набу',avatarData:'data:image/jpeg;base64,/9j/2Q==',updatedAt:1}};
+  const p=await page(false,clone(initial),{user,profiles});
+  try {
+    p.doc.querySelector('[data-portal-post="post-1"]').click();
+    const body=p.doc.getElementById('articleBody'),paragraph=body.firstChild;
+    const packet={state:clone(initial),chat:[{id:'a',accountKey:second,author:'Старое имя',text:'Сообщение',ts:1}],discussions:[],votes:{},profilesRevision:1};
+    p.hooks.snapshot(packet);await tick();await tick();
+    assert.match(p.doc.getElementById('chatMessagesBox').textContent,/Другой/);
+    const button=p.doc.querySelector('#chatMessagesBox [data-open-profile]');
+    button.click();await tick();
+    assert.equal(p.doc.getElementById('memberProfileName').textContent,'Другой');
+    assert.equal(p.doc.getElementById('memberProfileBio').textContent,'<img src=x onerror=alert(1)>');
+    assert.equal(p.doc.querySelector('#memberProfileBio img'),null);
+    assert.equal(p.doc.getElementById('memberProfileEditBtn').hidden,true);
+    profiles[second]={...profiles[second],username:'Переименованный',updatedAt:2};
+    p.hooks.snapshot({...packet,profilesRevision:2});await tick();await tick();
+    assert.match(p.doc.getElementById('chatMessagesBox').textContent,/Переименованный/);
+    assert.equal(p.doc.getElementById('articleBody').firstChild,paragraph);
+    p.doc.querySelector('#chatMessagesBox [data-reply-nick]').click();
+    assert.match(p.doc.getElementById('chatInput').value,/@Переименованный/);
+    assert.deepEqual(p.errors,[]);
+  }finally{p.close();}
 });

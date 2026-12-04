@@ -12,7 +12,7 @@ async function until(predicate) {
   while(!predicate()) {if(Date.now()>deadline) throw new Error('Timed out waiting for SQL-backed UI');await new Promise(resolve=>setTimeout(resolve,10));}
 }
 
-test('two isolated DOM clients + real cloud outbox + actual SQL: stable poll id, confirmed votes, retry after lost ACK and reload',async()=>{
+test('isolated DOM clients + actual cloud/SQL: polls, lost ACK, profile update in other chat and reload',async()=>{
   const db=new PGlite();
   const pages=[];
   try {
@@ -37,6 +37,8 @@ test('two isolated DOM clients + real cloud outbox + actual SQL: stable poll id,
         let value;
         try {
           if(url.endsWith('voc_me')) value=(await db.query('select public.voc_me($1,$2) as result',[body.p_username,body.p_role])).rows[0].result;
+          else if(url.endsWith('voc_profile_update')) value=(await db.query('select public.voc_profile_update($1,$2,$3,$4) as result',[body.p_username,body.p_bio,body.p_location,body.p_avatar_data])).rows[0].result;
+          else if(url.endsWith('voc_public_profiles')) value=(await db.query('select public.voc_public_profiles($1::uuid[],$2::jsonb) as result',[body.p_ids,JSON.stringify(body.p_known)])).rows[0].result;
           else if(url.endsWith('voc_snapshot')) value=(await db.query('select public.voc_snapshot($1) as result',[body.p_since])).rows[0].result;
           else if(url.endsWith('voc_apply')) value=(await db.query('select public.voc_apply($1::jsonb,$2) as result',[JSON.stringify(body.p_event),body.p_expected])).rows[0].result;
           else throw new Error('Unexpected endpoint');
@@ -53,13 +55,15 @@ test('two isolated DOM clients + real cloud outbox + actual SQL: stable poll id,
       const w=dom.window;
       w.scrollTo=()=>{};w.confirm=()=>true;w.fetch=backend;
       w.VOC_SYNC_CONFIG={supabase:{url:'https://project.supabase.co',publishableKey:'sb_publishable_test'}};
+      w.VocProfile=require('../vendor/profile-model');
       w.VocPortal=require('../vendor/portal-model');w.VocSyncWire=require('../vendor/sync-wire');
       w.localStorage.setItem('voc_cloud_project.supabase.co_session',JSON.stringify({access_token:'token-'+index,expires_at:9999999999,user:{id:ids[index],user_metadata:{username:'Участник-'+index}}}));
-      w.VocCloudSync=(config,hooks)=>createCloud(config,hooks,{fetch:backend,storage:w.localStorage,now:()=>Date.now()});
+      let api;
+      w.VocCloudSync=(config,hooks)=>(api=createCloud(config,hooks,{fetch:backend,storage:w.localStorage,now:()=>Date.now()}));
       w.eval(fs.readFileSync('app.js','utf8'));
-      await until(()=>w.document.getElementById('headerUserLabel').textContent==='Участник-'+index);
+      await until(()=>w.document.getElementById('headerUserLabel').textContent!=='Вход');
       await until(()=>w.document.getElementById('pollBtnLeft').disabled===false);
-      return {w,doc:w.document,errors,refresh(){w.dispatchEvent(new w.Event('online'));}};
+      return {w,doc:w.document,api,errors,refresh(){w.dispatchEvent(new w.Event('online'));}};
     }
     const a=await page(0), b=await page(1);
     assert.match(a.doc.getElementById('pollSyncInfo').textContent,/persisted-lead-poll/);
@@ -87,6 +91,21 @@ test('two isolated DOM clients + real cloud outbox + actual SQL: stable poll id,
     const reloaded=await page(1);
     assert.equal(reloaded.doc.getElementById('pollTotal').textContent,'Участников: 1');
     assert.match(reloaded.doc.getElementById('pollSyncInfo').textContent,/persisted-lead-poll/);
-    for(const p of [a,b,reloaded]) assert.deepEqual(p.errors,[]);
+    a.doc.getElementById('chatInput').value='Сообщение для проверки профиля';
+    a.doc.getElementById('chatForm').dispatchEvent(new a.w.Event('submit',{cancelable:true}));
+    await until(()=>a.api.pendingCount===0);
+    b.refresh();await until(()=>b.doc.getElementById('chatMessagesBox').textContent.includes('Сообщение для проверки профиля'));
+    const avatar='data:image/jpeg;base64,/9j/2Q==';
+    await a.api.saveProfile({username:'Изменённый участник',bio:'Описание профиля',location:'Корусант',avatarData:avatar});
+    b.refresh();await until(()=>b.doc.getElementById('chatMessagesBox').textContent.includes('Изменённый участник'));
+    assert.equal(b.doc.querySelector('#chatMessagesBox .profile-avatar img').src,avatar);
+    b.doc.querySelector('#chatMessagesBox [data-open-profile]').click();
+    await until(()=>b.doc.getElementById('memberProfileBio').textContent==='Описание профиля');
+    assert.equal(b.doc.getElementById('memberProfileLocation').textContent,'Местоположение: Корусант');
+    const restoredProfile=await page(0);
+    assert.equal(restoredProfile.doc.getElementById('headerUserLabel').textContent,'Изменённый участник');
+    restoredProfile.doc.getElementById('userAccountBtn').click();
+    assert.equal(restoredProfile.doc.getElementById('profileBio').value,'Описание профиля');
+    for(const p of [a,b,reloaded,restoredProfile]) assert.deepEqual(p.errors,[]);
   } finally {for(const page of pages) page.window.close();await db.close();}
 });
