@@ -172,3 +172,15 @@ test('Activity SDK mocked parent READY and proxy mapping: Supabase HTTPS/WS stay
     assert.equal(w.console.log,log);
   }finally{dom.window.close();}
 });
+
+
+test('Public Discord configuration preserves the owner application snowflake as an exact string',()=>{
+  const vm=require('node:vm'),context={window:{}};
+  vm.runInNewContext(fs.readFileSync('discord-config.js','utf8'),context);
+  assert.equal(context.window.VOC_DISCORD_CONFIG.applicationId,'1578512413030875296');
+  assert.equal(typeof context.window.VOC_DISCORD_CONFIG.applicationId,'string');
+  assert.equal(new URL(context.window.VOC_DISCORD_CONFIG.siteUrl).protocol,'https:');
+  assert.deepEqual(Object.keys(context.window.VOC_DISCORD_CONFIG).sort(),['applicationId','siteUrl']);
+  const html=fs.readFileSync('index.html','utf8');
+  assert.ok(html.indexOf('src="discord-config.js?')<html.indexOf('src="vendor/discord-activity.js?'));
+});
