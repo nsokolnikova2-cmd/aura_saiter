@@ -88,23 +88,21 @@ function readJsonBody(req) {
       return Promise.resolve({});
     }
   }
-  return new Promise((resolve) => {
-    let raw = "";
+  return new Promise((resolve, reject) => {
+    const chunks = [];
     let bytes = 0;
     const MAX = 8 * 1024 * 1024;
     req.on("data", (chunk) => {
       bytes += chunk.length;
-      if (bytes <= MAX) raw += chunk.toString("utf8");
+      if (bytes <= MAX) chunks.push(chunk);
     });
     req.on("end", () => {
+      if (bytes > MAX) return reject(new Error("Sync request exceeds 8 MiB"));
+      const raw = Buffer.concat(chunks).toString("utf8");
       if (!raw) return resolve({});
-      try {
-        resolve(JSON.parse(raw));
-      } catch (_) {
-        resolve({});
-      }
+      try { resolve(JSON.parse(raw)); } catch (err) { reject(err); }
     });
-    req.on("error", () => resolve({}));
+    req.on("error", reject);
   });
 }
 
@@ -119,10 +117,6 @@ async function handleSyncRequest(req, res, hooks) {
     res.end();
     return;
   }
-
-  const hub = getHub();
-  const now = Date.now();
-  prunePresence(hub);
 
   let body = {};
   if (req.method === "POST") {
@@ -141,6 +135,14 @@ async function handleSyncRequest(req, res, hooks) {
       }
     };
   }
+
+  const hub = getHub();
+  const now = Math.max(Date.now(), (Number(hub.clock) || 0) + 1);
+  hub.clock = now;
+  hub.processedIds = hub.processedIds || [];
+  const processed = new Set(hub.processedIds);
+  prunePresence(hub);
+
 
   // 1. Обновление онлайн-присутствия отправителя
   if (body.presence && body.presence.id) {
@@ -162,6 +164,12 @@ async function handleSyncRequest(req, res, hooks) {
 
   for (const ev of events) {
     if (!ev || typeof ev !== "object") continue;
+    if (ev.msgId && processed.has(ev.msgId)) continue;
+    if (ev.msgId) {
+      processed.add(ev.msgId);
+      hub.processedIds.push(ev.msgId);
+      if (hub.processedIds.length > 4000) hub.processedIds.shift();
+    }
 
     if (ev.type === "visit_entry" && ev.entry && ev.entry.id) {
       if ((ev.entry.ts || now) >= hub.visitsClearedAt) {
@@ -201,10 +209,9 @@ async function handleSyncRequest(req, res, hooks) {
     } else if ((ev.type === "state_live" || ev.type === "state_commit") && ev.state && ev.state.articles) {
       if (Number(ev.state.version || 0) >= 4) {
         const incomingTs = Number(ev.state.updatedAt) || now;
-        if (incomingTs >= hub.stateTs - 2000) {
+        if (incomingTs >= Number(hub.state.updatedAt || 0)) {
           hub.state = ev.state;
-          hub.stateTs = Math.max(now, incomingTs);
-          hub.state.updatedAt = hub.stateTs;
+          hub.stateTs = incomingTs;
           if (ev.type === "state_commit" && hooks && typeof hooks.onStateCommit === "function") {
             hooks.onStateCommit(hub.state);
           }
@@ -225,6 +232,8 @@ async function handleSyncRequest(req, res, hooks) {
       hub.votes[ev.pollId] = {};
       hub.voteTs = now;
     } else if (ev.type === "hydrate") {
+      const beforeChat = JSON.stringify([hub.chat, hub.deletedChatIds]);
+      const beforeDisc = JSON.stringify([hub.discussions, hub.deletedDiscIds]);
       // Самовосстановление после холодного старта инстанса
       if (ev.deletedChatIds && typeof ev.deletedChatIds === "object") {
         Object.assign(hub.deletedChatIds, ev.deletedChatIds);
@@ -252,20 +261,20 @@ async function handleSyncRequest(req, res, hooks) {
         if (added) hub.accTs = now;
       }
       if (Array.isArray(ev.chat) && ev.chat.length) {
-        const before = hub.chat.length;
         hub.chat = mergeById(hub.chat, ev.chat, hub.deletedChatIds, 120, true);
-        if (hub.chat.length !== before) hub.chatTs = now;
       }
       if (Array.isArray(ev.discussions) && ev.discussions.length) {
-        const before = hub.discussions.length;
         hub.discussions = mergeById(hub.discussions, ev.discussions, hub.deletedDiscIds, 160, true);
-        if (hub.discussions.length !== before) hub.discTs = now;
       }
       if (Array.isArray(ev.revisions) && ev.revisions.length) {
         const before = hub.revisions.length;
         hub.revisions = mergeById(hub.revisions, ev.revisions, null, 35, false);
         if (hub.revisions.length !== before) hub.revTs = now;
       }
+      hub.chat = mergeById(hub.chat, [], hub.deletedChatIds, 120, true);
+      hub.discussions = mergeById(hub.discussions, [], hub.deletedDiscIds, 160, true);
+      if (JSON.stringify([hub.chat, hub.deletedChatIds]) !== beforeChat) hub.chatTs = now;
+      if (JSON.stringify([hub.discussions, hub.deletedDiscIds]) !== beforeDisc) hub.discTs = now;
     }
   }
 

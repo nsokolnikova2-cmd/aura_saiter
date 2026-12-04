@@ -2409,3 +2409,6 @@ body.is-editing [contenteditable="true"]:focus {
 
 
 
+
+/* Do not hide degraded/offline delivery behind a green presence dot. */
+.sync-status-label { padding: 8px 16px; text-align: center; color: #c5b778; font-size: 12px; border-top: 1px solid #63563855; background: #101713; }

@@ -1,11 +1,12 @@
 {
   "name": "voice-of-coruscant",
   "version": "1.0.0",
-  "description": "VOICE OF CORUSCANT — Голос Корусанта | Live HoloNet Portal with real-time editing",
+  "description": "VOICE OF CORUSCANT \u2014 \u0413\u043e\u043b\u043e\u0441 \u041a\u043e\u0440\u0443\u0441\u0430\u043d\u0442\u0430 | Live HoloNet Portal with real-time editing",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "dev": "node server.js"
+    "dev": "node server.js",
+    "test": "node --test tests/*.test.js"
   },
   "repository": {
     "type": "git",

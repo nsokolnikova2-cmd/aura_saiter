@@ -4,12 +4,14 @@ const path = require("path");
 const { WebSocketServer } = require("ws");
 const { handleSyncRequest, getHub } = require("./api/sync");
 
-const PORT = Number(process.env.PORT) || 3000;
+const PORT = process.env.PORT === undefined ? 3000 : Number(process.env.PORT);
 const HOST = "0.0.0.0";
 const ROOT_DIR = __dirname;
+const DATA_DIR = process.env.VOC_DATA_DIR || ROOT_DIR;
+fs.mkdirSync(DATA_DIR, { recursive: true });
 const STATE_FILE = path.join(ROOT_DIR, "state.json");
-const RUNTIME_FILE = path.join(ROOT_DIR, "visits-runtime.json");
-const UPLOADS_DIR = path.join(ROOT_DIR, "assets", "uploads");
+const RUNTIME_FILE = path.join(DATA_DIR, ".runtime-sync.json");
+const UPLOADS_DIR = path.join(DATA_DIR, "uploads");
 
 fs.mkdirSync(UPLOADS_DIR, { recursive: true });
 
@@ -30,82 +32,41 @@ const MIME_TYPES = {
   ".ogg": "video/ogg"
 };
 
-const ALLOWED_FILES = new Set(["/index.html", "/styles.css", "/app.js", "/state.json"]);
+const ALLOWED_FILES = new Set(["/index.html", "/styles.css", "/app.js", "/state.json", "/sync-config.js"]);
 const ALLOWED_PREFIXES = ["/assets/", "/vendor/"];
 
-let currentState = null;
-try {
-  currentState = JSON.parse(fs.readFileSync(STATE_FILE, "utf8"));
-} catch (err) {
-  console.error("Failed to read state.json:", err.message);
-  currentState = {};
-}
-
-let runtimeStore = {
-  accounts: {},
-  chat: [],
-  discussions: [],
-  visits: [],
-  revisions: [],
-  votes: {}
-};
-
+// HTTP and WebSocket MUST share the very same hub, including tombstones and cursors.
+const hub = getHub();
 try {
   if (fs.existsSync(RUNTIME_FILE)) {
-    const parsed = JSON.parse(fs.readFileSync(RUNTIME_FILE, "utf8"));
-    runtimeStore = Object.assign(runtimeStore, parsed);
+    const saved = JSON.parse(fs.readFileSync(RUNTIME_FILE, "utf8"));
+    Object.assign(hub, saved);
+    hub.presence = {}; // sockets from a previous process are no longer online
+  } else {
+    const legacy = path.join(DATA_DIR, "visits-runtime.json");
+    if (fs.existsSync(legacy)) Object.assign(hub, JSON.parse(fs.readFileSync(legacy, "utf8")));
   }
-} catch (_) {}
-
-let stateSaveTimer = null;
-let runtimeSaveTimer = null;
-
-function persistState(nextState) {
-  currentState = nextState;
-  clearTimeout(stateSaveTimer);
-  stateSaveTimer = setTimeout(() => {
-    try {
-      fs.writeFileSync(STATE_FILE, JSON.stringify(currentState, null, 2), "utf8");
-    } catch (e) {
-      console.error("Error writing state.json:", e.message);
-    }
-  }, 250);
+} catch (err) {
+  // Never silently start an empty writable room after losing/corrupting durable state.
+  console.error("Cannot restore sync store:", err.message);
+  process.exit(1);
 }
 
-function persistRuntime() {
-  clearTimeout(runtimeSaveTimer);
-  runtimeSaveTimer = setTimeout(() => {
-    try {
-      fs.writeFileSync(RUNTIME_FILE, JSON.stringify(runtimeStore, null, 2), "utf8");
-    } catch (e) {
-      console.error("Error writing runtime store:", e.message);
-    }
-  }, 350);
+function snapshot() {
+  return { type: "init", state: hub.state, accounts: hub.accounts, chat: hub.chat,
+    discussions: hub.discussions, deletedChatIds: hub.deletedChatIds, deletedDiscIds: hub.deletedDiscIds,
+    revisions: hub.revisions, visits: hub.visits, votes: hub.votes, presence: Object.values(hub.presence) };
 }
 
-function mergeById(existingArr, incomingArr, maxItems, sortAsc) {
-  const map = new Map();
-  (existingArr || []).forEach((item) => {
-    if (item && item.id) map.set(item.id, item);
-  });
-  (incomingArr || []).forEach((item) => {
-    if (item && item.id) {
-      const prev = map.get(item.id);
-      map.set(item.id, prev ? Object.assign({}, prev, item) : item);
-    }
-  });
-  const list = Array.from(map.values()).sort((a, b) =>
-    sortAsc ? (a.ts || 0) - (b.ts || 0) : (b.ts || 0) - (a.ts || 0)
-  );
-  return sortAsc ? list.slice(-maxItems) : list.slice(0, maxItems);
-}
-
-function isUserBanned(senderId, accountKey) {
-  const banned = (currentState && currentState.bannedUsers) || {};
-  if (senderId && banned[senderId]) return true;
-  if (accountKey && banned["acc:" + accountKey.toLowerCase()]) return true;
-  return false;
-}
+const syncHooks = {
+  onRuntimeChanged: () => {
+    // Atomic replacement; acknowledge HTTP/WS only AFTER the data has been written.
+    const tmp = RUNTIME_FILE + ".tmp";
+    fs.writeFileSync(tmp, JSON.stringify(hub), "utf8");
+    fs.renameSync(tmp, RUNTIME_FILE);
+    broadcast(null, snapshot(), null);
+  }
+};
 
 const server = http.createServer((req, res) => {
   res.setHeader("Access-Control-Allow-Origin", "*");
@@ -121,6 +82,12 @@ const server = http.createServer((req, res) => {
   const parsedUrl = new URL(req.url || "/", `http://${req.headers.host || "localhost"}`);
   let pathname = decodeURIComponent(parsedUrl.pathname);
 
+  if (pathname === "/sync-config.js") {
+    res.writeHead(200, { "Content-Type": "application/javascript; charset=utf-8", "Cache-Control": "no-store" });
+    res.end('window.VOC_SYNC_CONFIG = {relayUrl:"", authoritative:true};');
+    return;
+  }
+
   if (pathname === "/api/health") {
     res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
     res.end(JSON.stringify({ ok: true, clients: wss.clients.size }));
@@ -128,25 +95,10 @@ const server = http.createServer((req, res) => {
   }
 
   if (pathname === "/api/sync") {
-    const hub = getHub();
-    if (currentState && (Number(currentState.updatedAt) || 0) > hub.stateTs) {
-      hub.state = currentState;
-      hub.stateTs = Number(currentState.updatedAt);
-    }
-    handleSyncRequest(req, res, {
-      onStateCommit: (nextSt) => {
-        persistState(nextSt);
-        broadcast("voc_holonet_v4_republic_2026_12", { type: "state_commit", state: nextSt }, null);
-      },
-      onRuntimeChanged: (h) => {
-        runtimeStore.accounts = h.accounts;
-        runtimeStore.chat = h.chat;
-        runtimeStore.discussions = h.discussions;
-        runtimeStore.revisions = h.revisions;
-        runtimeStore.visits = h.visits;
-        runtimeStore.votes = h.votes;
-        persistRuntime();
-      }
+    handleSyncRequest(req, res, syncHooks).catch((err) => {
+      console.error("Sync failed:", err.message);
+      if (!res.headersSent) res.writeHead(503);
+      res.end(JSON.stringify({ ok: false, error: "Sync unavailable" }));
     });
     return;
   }
@@ -224,16 +176,17 @@ const server = http.createServer((req, res) => {
     return;
   }
 
-  if (normalized === "/state.json" && currentState) {
+  if (normalized === "/state.json" && hub.state) {
     res.writeHead(200, {
       "Content-Type": "application/json; charset=utf-8",
       "Cache-Control": "no-store"
     });
-    res.end(JSON.stringify(currentState));
+    res.end(JSON.stringify(hub.state));
     return;
   }
 
-  const filePath = path.join(ROOT_DIR, normalized);
+  const filePath = normalized.startsWith("/assets/uploads/")
+    ? path.join(UPLOADS_DIR, path.basename(normalized)) : path.join(ROOT_DIR, normalized);
   fs.readFile(filePath, (err, data) => {
     if (err) {
       res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
@@ -266,7 +219,7 @@ function getPresenceList(channel) {
 function broadcast(channel, pkt, excludeWs) {
   const raw = JSON.stringify(pkt);
   for (const [client, meta] of clientMeta.entries()) {
-    if (client !== excludeWs && client.readyState === 1 && meta.channel === channel) {
+    if (client !== excludeWs && client.readyState === 1 && (channel === null || meta.channel === channel)) {
       client.send(raw);
     }
   }
@@ -288,96 +241,30 @@ wss.on("connection", (ws) => {
   const channel = ws.channel || "default";
   clientMeta.set(ws, { id: null, channel });
 
-  ws.send(
-    JSON.stringify({
-      type: "init",
-      state: currentState,
-      accounts: runtimeStore.accounts,
-      chat: runtimeStore.chat,
-      discussions: runtimeStore.discussions,
-      visits: runtimeStore.visits,
-      revisions: runtimeStore.revisions,
-      votes: runtimeStore.votes,
-      presence: getPresenceList(channel)
-    })
-  );
+  ws.send(JSON.stringify(snapshot()));
 
-  ws.on("message", (rawBuf) => {
+  ws.on("message", async (rawBuf) => {
     let pkt;
-    try {
-      pkt = JSON.parse(rawBuf.toString());
-    } catch (_) {
+    try { pkt = JSON.parse(rawBuf.toString()); } catch (_) { return; }
+    if (!pkt || typeof pkt !== "object") return;
+    if (pkt.type === "presence" && pkt.user && pkt.user.id) {
+      clientMeta.set(ws, Object.assign({}, pkt.user, { channel }));
+      if (pkt.offline) delete hub.presence[pkt.user.id];
+      else hub.presence[pkt.user.id] = Object.assign({}, pkt.user, { lastSeen: Date.now() });
+      broadcast(null, pkt, ws);
       return;
     }
-    if (!pkt || typeof pkt !== "object") return;
-
-    if (pkt.type === "presence" && pkt.user && pkt.user.id) {
-      if (pkt.offline) {
-        clientMeta.delete(ws);
-      } else {
-        clientMeta.set(ws, Object.assign({}, pkt.user, { channel }));
-      }
-      broadcast(channel, pkt, ws);
-    } else if (pkt.type === "visit_entry" && pkt.entry && pkt.entry.id) {
-      runtimeStore.visits = mergeById(runtimeStore.visits, [pkt.entry], 120, false);
-      persistRuntime();
-      broadcast(channel, pkt, ws);
-    } else if (pkt.type === "visits_clear") {
-      runtimeStore.visits = [];
-      persistRuntime();
-      broadcast(channel, pkt, ws);
-    } else if (pkt.type === "account_register" && pkt.account && pkt.account.key) {
-      const k = String(pkt.account.key).toLowerCase();
-      if (!runtimeStore.accounts[k]) {
-        runtimeStore.accounts[k] = pkt.account;
-        persistRuntime();
-      }
-      broadcast(channel, { type: "accounts_sync", accounts: runtimeStore.accounts, msgId: pkt.msgId }, null);
-    } else if (pkt.type === "chat_msg" && pkt.message && pkt.message.id) {
-      if (isUserBanned(pkt.message.senderId, pkt.message.accountKey)) return;
-      runtimeStore.chat = mergeById(runtimeStore.chat, [pkt.message], 100, true);
-      persistRuntime();
-      broadcast(channel, pkt, ws);
-    } else if (pkt.type === "chat_delete" && pkt.id) {
-      runtimeStore.chat = runtimeStore.chat.filter((m) => m.id !== pkt.id);
-      persistRuntime();
-      broadcast(channel, pkt, ws);
-    } else if (pkt.type === "disc_msg" && pkt.comment && pkt.comment.id) {
-      if (isUserBanned(pkt.comment.senderId, pkt.comment.accountKey)) return;
-      runtimeStore.discussions = mergeById(runtimeStore.discussions, [pkt.comment], 150, true);
-      persistRuntime();
-      broadcast(channel, pkt, ws);
-    } else if (pkt.type === "disc_delete" && pkt.id) {
-      runtimeStore.discussions = runtimeStore.discussions.filter((c) => c.id !== pkt.id);
-      persistRuntime();
-      broadcast(channel, pkt, ws);
-    } else if (pkt.type === "revision_add" && pkt.revision && pkt.revision.id) {
-      runtimeStore.revisions = mergeById(runtimeStore.revisions, [pkt.revision], 40, false);
-      persistRuntime();
-      broadcast(channel, pkt, ws);
-    } else if (pkt.type === "state_live") {
-      if (pkt.state && pkt.state.articles) {
-        currentState = pkt.state;
-      }
-      broadcast(channel, pkt, ws);
-    } else if (pkt.type === "state_commit") {
-      if (pkt.state && pkt.state.articles) {
-        persistState(pkt.state);
-      }
-      broadcast(channel, pkt, ws);
-    } else if (pkt.type === "vote" && pkt.pollId && pkt.voterId) {
-      if (!runtimeStore.votes[pkt.pollId]) runtimeStore.votes[pkt.pollId] = {};
-      if (pkt.choice === "left" || pkt.choice === "right") {
-        runtimeStore.votes[pkt.pollId][pkt.voterId] = pkt.choice;
-      } else {
-        delete runtimeStore.votes[pkt.pollId][pkt.voterId];
-      }
-      persistRuntime();
-      broadcast(channel, pkt, ws);
-    } else if (pkt.type === "votes_reset" && pkt.pollId) {
-      runtimeStore.votes[pkt.pollId] = {};
-      persistRuntime();
-      broadcast(channel, pkt, ws);
+    try {
+      // Same reducer, deduplication, deletion rules and persistence as POST /api/sync.
+      await handleSyncRequest({ method: "POST", body: { events: [pkt] } }, {
+        setHeader() {},
+        end(raw) {
+          const result = JSON.parse(raw);
+          if (ws.readyState === 1) ws.send(JSON.stringify({ type: "sync_ack", msgId: pkt.msgId, ok: result.ok }));
+        }
+      }, syncHooks);
+    } catch (err) {
+      console.error("WS sync failed:", err.message);
     }
   });
 
@@ -385,24 +272,17 @@ wss.on("connection", (ws) => {
     const meta = clientMeta.get(ws);
     clientMeta.delete(ws);
     if (meta && meta.id) {
-      if (meta.visitId) {
-        const v = runtimeStore.visits.find((x) => x.id === meta.visitId);
-        if (v && !v.leftAt) {
-          v.leftAt = Date.now();
-          persistRuntime();
-          broadcast(channel, { type: "visit_entry", entry: v }, null);
-        }
-      }
       const stillConnected = Array.from(clientMeta.values()).some(
         (m) => m.channel === channel && m.id === meta.id
       );
       if (!stillConnected) {
-        broadcast(channel, { type: "presence", user: { id: meta.id }, offline: true }, null);
+        delete hub.presence[meta.id];
+        broadcast(null, { type: "presence", user: { id: meta.id }, offline: true }, null);
       }
     }
   });
 });
 
 server.listen(PORT, HOST, () => {
-  console.log(`VOICE OF CORUSCANT Server listening on http://${HOST}:${PORT}`);
+  console.log(`VOICE OF CORUSCANT Server listening on http://${HOST}:${server.address().port}`);
 });
