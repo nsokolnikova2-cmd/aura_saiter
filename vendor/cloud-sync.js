@@ -126,6 +126,7 @@
       await pull();
       status(conflict ? 'Конфликт публикации: копия сохранена на устройстве. Скачайте её перед сбросом очереди.' : 'Облачная база подключена · ' + (queue.length ? 'в очереди: ' + queue.length : 'сохранение подтверждено'), !conflict);
     } catch (err) {
+      if (err.needsNickname) pendingProfileEmail = session?.user?.email;
       rerun = false; // retry failures on the scheduled fallback, not a tight microtask loop
       if (err.message.includes('STATE_CONFLICT')) conflict = true;
       status(conflict ? 'Конфликт публикации. Скачайте локальную копию; серверную версию не перезаписываем.' : 'Облако: ' + err.message + (queue.length ? ' · изменения остаются в очереди' : ''), false);
@@ -136,12 +137,7 @@
   }
   return {
     async start() {
-      if (session) {
-        try { await profile(); } catch (err) {
-          if (err.needsNickname) pendingProfileEmail = session?.user?.email;
-          status(err.message, false);
-        }
-      }
+      // Profile restoration is inside the same single-flight guard as polling/writes.
       await sync();
     },
     sync,
