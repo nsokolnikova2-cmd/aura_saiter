@@ -7,10 +7,11 @@
 (function () {
   "use strict";
 
-  const APP_BUILD = "20261204-community-3";
+  const APP_BUILD = "20261204-profiles-4";
   window.VocBuildGuard?.loaded(APP_BUILD);
   if (window.VocBuildGuard && window.VocBuildGuard.build !== APP_BUILD) return;
   const Portal = window.VocPortal;
+  const Profile = window.VocProfile;
 
   const CHANNEL_NS = "voc_holonet_v4_republic_2026_12";
   const ADMIN_SALT = "voc_var_holonet_2026::";
@@ -326,6 +327,10 @@
   let revisions = readLsJson(LS_KEYS.REVISIONS, []);
   let pollVotes = CLOUD_ENABLED ? {} : readLsJson(LS_KEYS.VOTES, {});
   let pendingPollVotes = {};
+  const publicProfiles = Object.create(null);
+  let profileDirectoryVersion=0, lastProfilesRevision=-1, profileRetryAt=0;
+  let profileRefreshRunning=false, profileRefreshAgain=false;
+  let profileDraftAvatar='', profileAvatarTask=0, profileSaving=false, profilePreparing=false, profileSaveTask=0;
   let lastCloudRevision = null;
   let legacyPollCleanupNeeded = false;
   let legacyPollCleanupAttempted = false;
@@ -1197,12 +1202,16 @@
             migrateLegacyPollBases();
           },
           user(user) {
-            if (currentUser?.key !== user?.key) pendingPollVotes = {};
+            const identityChanged = currentUser?.key !== user?.key;
+            if (identityChanged) { pendingPollVotes = {}; fillProfileEditor(null); }
+            if(user) cachePublicProfile(user);
             currentUser = user;
             if (cloudLive) cloudLive.identity(user);
             isAdminUnlocked = Boolean(user && user.isAdmin);
             if (!isAdminUnlocked) isEditing = false;
             renderAll();
+            renderPublicProfileCard();
+            if(identityChanged && !document.getElementById('userAuthModal').hidden) syncUserAuthModalView();
           },
           snapshot(packet) {
             lastCloudRevision = packet.cloudRevision ?? null;
@@ -1229,6 +1238,9 @@
             }
             if (chatChanged) writeLsJson(LS_KEYS.CHAT, chatMessages);
             if (discChanged) writeLsJson(LS_KEYS.DISCUSSIONS, discussionComments);
+            const profilesChanged = typeof packet.profilesRevision === 'number' && packet.profilesRevision !== lastProfilesRevision;
+            lastProfilesRevision = packet.profilesRevision ?? lastProfilesRevision;
+            void refreshVisibleProfiles(profilesChanged);
             return !deferState;
           }
         });
@@ -1999,8 +2011,153 @@
       });
   }
 
+  function cachePublicProfile(raw) {
+    if (!Profile || !/^[0-9a-f-]{36}$/i.test(raw?.key || '')) return false;
+    const value = Profile.clean(raw);
+    if (publicProfiles[value.key]?.updatedAt > value.updatedAt) return false;
+    if (JSON.stringify(publicProfiles[value.key]) === JSON.stringify(value)) return false;
+    publicProfiles[value.key] = value;
+    profileDirectoryVersion++;
+    return true;
+  }
+
+  function avatarMarkup(user, large) {
+    const initials = Profile ? Profile.initials(user?.username) : String(user?.username || 'У').slice(0,2);
+    const avatar = user?.avatarData && Profile?.validAvatar(user.avatarData) ? `<img src="${escapeHtml(user.avatarData)}" alt="" decoding="async" />` : escapeHtml(initials);
+    return `<span class="profile-avatar ${large ? 'profile-avatar-large' : ''}" aria-hidden="true">${avatar}</span>`;
+  }
+
+  function authorProfileMarkup(key, fallbackName) {
+    const user = publicProfiles[key] || {username:fallbackName};
+    if (!CLOUD_ENABLED || !/^[0-9a-f-]{36}$/i.test(key || '')) return avatarMarkup(user);
+    return `<button type="button" class="profile-avatar-button" data-open-profile="${escapeHtml(key)}" aria-label="Профиль: ${escapeHtml(user.username)}">${avatarMarkup(user)}</button>`;
+  }
+
+  async function refreshVisibleProfiles(force) {
+    if (!cloudClient?.publicProfiles || Date.now() < profileRetryAt) return;
+    if (profileRefreshRunning) { profileRefreshAgain = true; return; }
+    const keys = [...new Set([currentUser?.key, ...chatMessages.slice().reverse().map(item => item.accountKey), ...discussionComments.slice().reverse().map(item => item.accountKey)])]
+      .filter(key => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(key || ''));
+    const requested = force ? keys : keys.filter(key => !publicProfiles[key]);
+    if (!requested.length) return;
+    profileRefreshRunning = true;
+    let changed = false;
+    try {
+      for (let offset=0; offset<requested.length; offset+=50) {
+        const ids = requested.slice(offset,offset+50);
+        const known = Object.fromEntries(ids.filter(key => publicProfiles[key]).map(key => [key,String(publicProfiles[key].updatedAt)]));
+        const profiles = await cloudClient.publicProfiles(ids,known);
+        for (const profile of profiles) if (ids.includes(profile.key)) changed = cachePublicProfile(profile) || changed;
+      }
+      if (changed) {
+        const own = publicProfiles[currentUser?.key];
+        if (own && own.updatedAt > (currentUser.updatedAt || 0)) {
+          currentUser={...currentUser,...own};
+          renderUserAccountBadge();
+          if(cloudLive)cloudLive.identity(currentUser);
+        }
+        renderChat(); renderDiscussions(); renderPublicProfileCard();
+      }
+    } catch (_) { profileRetryAt=Date.now()+60000; /* old schema must not break reading/chat */ }
+    finally {
+      profileRefreshRunning=false;
+      if (profileRefreshAgain) { profileRefreshAgain=false; void refreshVisibleProfiles(true); }
+    }
+  }
+
+  function setProfileFormBusy(value) {
+    document.querySelectorAll('#personalProfileForm input, #personalProfileForm textarea, #personalProfileForm button').forEach(element => element.disabled=value);
+  }
+
+  function fillProfileEditor(user) {
+    profileAvatarTask++;profileSaveTask++;
+    profileDraftAvatar = user?.avatarData && Profile?.validAvatar(user.avatarData) ? user.avatarData : '';
+    document.getElementById('profileUsername').value = user?.username || '';
+    document.getElementById('profileBio').value = user?.bio || '';
+    document.getElementById('profileLocation').value = user?.location || '';
+    document.getElementById('profilePhotoInput').value = '';
+    document.getElementById('profileSaveStatus').textContent = '';
+    document.getElementById('profileSaveStatus').classList.remove('is-error');
+    document.getElementById('profileAvatarPreview').innerHTML = avatarMarkup({...user,avatarData:profileDraftAvatar},true);
+    setProfileFormBusy(false);
+    profileSaving=false;profilePreparing=false;
+  }
+
+  async function selectProfilePhoto(file) {
+    if (!currentUser || !file || profileSaving) return;
+    const task = ++profileAvatarTask, owner=currentUser.key;
+    const status = document.getElementById('profileSaveStatus');
+    status.textContent='Подготавливаем фото…'; status.classList.remove('is-error');
+    setProfileFormBusy(true);profilePreparing=true;
+    try {
+      const data = await Profile.prepareAvatar(file);
+      if (task !== profileAvatarTask || currentUser?.key !== owner) return;
+      profileDraftAvatar=data;
+      document.getElementById('profileAvatarPreview').innerHTML=avatarMarkup({username:document.getElementById('profileUsername').value,avatarData:data},true);
+      status.textContent='Фото готово. Нажмите «Сохранить профиль».';
+    } catch (err) { if(task===profileAvatarTask) { status.textContent=err.message; status.classList.add('is-error'); } }
+    finally { if(task===profileAvatarTask) { profilePreparing=false;setProfileFormBusy(false); } }
+  }
+
+  async function savePersonalProfile(event) {
+    event.preventDefault();
+    if (profileSaving || profilePreparing || !currentUser) return;
+    const form=document.getElementById('personalProfileForm');
+    if (!form.reportValidity()) return;
+    const status=document.getElementById('profileSaveStatus');
+    if (window.VocBuildGuard?.outdated) { status.textContent='Обновите сайт перед изменением профиля.';return; }
+    if (!CLOUD_ENABLED || !cloudClient?.saveProfile) { status.textContent='Профили доступны в облачном режиме.';return; }
+    const owner=currentUser.key, task=++profileSaveTask;
+    const draft={username:document.getElementById('profileUsername').value.trim(),bio:document.getElementById('profileBio').value.trim(),location:document.getElementById('profileLocation').value.trim(),avatarData:profileDraftAvatar};
+    profileSaving=true; setProfileFormBusy(true);
+    status.textContent='Сохраняем профиль в облаке…'; status.classList.remove('is-error');
+    try {
+      const saved=await cloudClient.saveProfile(draft);
+      if(currentUser?.key!==owner || task!==profileSaveTask)return;
+      fillProfileEditor(saved);
+      document.getElementById('loggedUsernameDisplay').textContent=saved.username;
+      status.textContent='Профиль сохранён в облаке.';
+      showToast('Профиль сохранён');
+    } catch(err) { if(currentUser?.key===owner && task===profileSaveTask) {status.textContent=err.message;status.classList.add('is-error');} }
+    finally { if(currentUser?.key===owner && task===profileSaveTask) {profileSaving=false;setProfileFormBusy(false);} }
+  }
+
+  function renderPublicProfileCard() {
+    const key = document.getElementById('memberProfileModal').dataset.profileKey;
+    const user = publicProfiles[key];
+    if (!key || !user) return;
+    document.getElementById('memberProfileAvatar').innerHTML=avatarMarkup(user,true);
+    document.getElementById('memberProfileName').textContent=user.username;
+    document.getElementById('memberProfileRole').textContent=user.role;
+    document.getElementById('memberProfileBio').textContent=user.bio || 'Участник пока не добавил описание.';
+    document.getElementById('memberProfileLocation').textContent=user.location ? 'Местоположение: '+user.location : '';
+    document.getElementById('memberProfileEditBtn').hidden=key!==currentUser?.key;
+  }
+
+  async function openMemberProfile(key) {
+    if (!/^[0-9a-f-]{36}$/i.test(key || '')) return;
+    const modal=document.getElementById('memberProfileModal');modal.dataset.profileKey=key;
+    document.getElementById('memberProfileName').textContent='Профиль участника';
+    document.getElementById('memberProfileAvatar').innerHTML='';
+    document.getElementById('memberProfileRole').textContent='';
+    document.getElementById('memberProfileBio').textContent='Загрузка…';
+    document.getElementById('memberProfileLocation').textContent='';
+    document.getElementById('memberProfileStatus').textContent='';
+    document.getElementById('memberProfileEditBtn').hidden=true;
+    renderPublicProfileCard();openModal('memberProfileModal');
+    try {
+      const profiles=await cloudClient.publicProfiles([key]);
+      for(const value of profiles)if(value.key===key)cachePublicProfile(value);
+      if(modal.dataset.profileKey!==key)return;
+      if(!publicProfiles[key]) { document.getElementById('memberProfileStatus').textContent='Профиль не найден.';document.getElementById('memberProfileBio').textContent=''; }
+      renderPublicProfileCard();
+    }catch(err){if(modal.dataset.profileKey===key) { document.getElementById('memberProfileStatus').textContent=err.message;if(!publicProfiles[key])document.getElementById('memberProfileBio').textContent=''; }}
+  }
+
   function renderUserAccountBadge() {
     const hdrLbl = document.getElementById("headerUserLabel");
+    const headerAvatar = document.getElementById('headerAvatar');
+    if(headerAvatar) headerAvatar.innerHTML = currentUser ? avatarMarkup(currentUser) : '👤';
     const chatNick = document.getElementById("chatCurrentNick");
     const fullChatNick = document.getElementById("fullChatNickLabel");
     if (currentUser && currentUser.username) {
@@ -3193,6 +3350,8 @@
     if (currentUser && currentUser.username) {
       guestView.hidden = true;
       loggedView.hidden = false;
+      document.getElementById('personalProfileForm').hidden=!CLOUD_ENABLED;
+      fillProfileEditor(currentUser);
       document.getElementById("loggedUsernameDisplay").textContent = currentUser.username;
       document.getElementById("loggedRoleDisplay").textContent = "Статус: " + (currentUser.role || "Гражданин Республики");
     } else {
@@ -3400,6 +3559,7 @@
       me: myAccountKey,
       vid: visitorId,
       mod: canMod,
+      profiles: profileDirectoryVersion,
       items: visible.map((m) => `${m.id}|${m.author}|${m.ts}|${m.text}`)
     });
     if (box.dataset.renderSig === sig) return;
@@ -3418,12 +3578,13 @@
           (myAccountKey && m.accountKey && String(m.accountKey).toLowerCase() === myAccountKey) ||
           (!m.accountKey && m.senderId === visitorId);
         const canDeleteMsg = canMod || isMine;
-        const authorDisplay = m.author || "Участник";
+        const authorDisplay = publicProfiles[m.accountKey]?.username || m.author || "Участник";
 
         return `
           <div class="chat-msg ${isMine ? "is-mine" : ""}">
             <div class="chat-msg-top">
               <span class="msg-author">
+                ${authorProfileMarkup(m.accountKey,authorDisplay)}
                 <button type="button" class="msg-author-btn" data-reply-nick="${escapeHtml(authorDisplay)}" title="Ответить @${escapeHtml(authorDisplay)}">${escapeHtml(authorDisplay)}</button>
                 ${isMine ? `<span class="role-badge" style="color:#4de2b8;border-color:rgba(77,226,184,0.4);">Вы</span>` : ""}
                 ${m.isEditor ? `<span class="badge-editor-tag">РЕДАКЦИЯ</span>` : m.role ? `<span class="role-badge">${escapeHtml(m.role)}</span>` : ""}
@@ -3451,6 +3612,7 @@
       box.scrollTop = box.scrollHeight;
     }
     bindEmbeddedDocActions(box);
+    box.querySelectorAll('[data-open-profile]').forEach(button=>button.onclick=()=>void openMemberProfile(button.dataset.openProfile));
 
     box.querySelectorAll("[data-reply-nick]").forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -3571,6 +3733,7 @@
       me: myAccountKey,
       vid: visitorId,
       mod: canMod,
+      profiles: profileDirectoryVersion,
       items: items.map((c) => `${c.id}|${c.author}|${c.ts}|${c.text}`)
     });
     if (listEl.dataset.renderSig === listSig) return;
@@ -3589,7 +3752,8 @@
             <div class="disc-item">
               <div class="disc-item-top">
                 <span class="msg-author">
-                  ${escapeHtml(c.author || "Гражданин")}
+                  ${authorProfileMarkup(c.accountKey,publicProfiles[c.accountKey]?.username || c.author || "Гражданин")}
+                  ${escapeHtml(publicProfiles[c.accountKey]?.username || c.author || "Гражданин")}
                   ${isMine ? `<span class="role-badge" style="color:#4de2b8;border-color:rgba(77,226,184,0.4);">Вы</span>` : ""}
                   ${c.isEditor ? `<span class="badge-editor-tag">РЕДАКЦИЯ</span>` : c.role ? `<span class="role-badge">${escapeHtml(c.role)}</span>` : ""}
                 </span>
@@ -3614,6 +3778,7 @@
       bindEmbeddedDocActions(listEl);
     }
 
+    listEl.querySelectorAll('[data-open-profile]').forEach(button=>button.onclick=()=>void openMemberProfile(button.dataset.openProfile));
     listEl.querySelectorAll("[data-del-disc]").forEach((btn) => {
       btn.addEventListener("click", () => {
         const id = btn.getAttribute("data-del-disc");
@@ -4901,6 +5066,20 @@
     });
     document.getElementById("userAuthForm").addEventListener("submit", handleUserAuthSubmit);
     document.getElementById("userLogoutBtn").addEventListener("click", handleUserLogout);
+    document.getElementById('personalProfileForm').addEventListener('submit',savePersonalProfile);
+    document.getElementById('profilePhotoInput').addEventListener('change',event=>void selectProfilePhoto(event.target.files?.[0]));
+    document.getElementById('profileChoosePhoto').onclick=()=>{const input=document.getElementById('profilePhotoInput');input.value='';input.click();};
+    document.getElementById('profileRemovePhoto').onclick=()=>{
+      profileAvatarTask++;profileDraftAvatar='';
+      document.getElementById('profilePhotoInput').value='';
+      document.getElementById('profileAvatarPreview').innerHTML=avatarMarkup({username:document.getElementById('profileUsername').value},true);
+      document.getElementById('profileSaveStatus').textContent='Фото убрано из формы. Сохраните профиль, чтобы применить.';
+      document.getElementById('profileSaveStatus').classList.remove('is-error');
+    };
+    document.getElementById('profileUsername').addEventListener('input',()=>{
+      if(!profileDraftAvatar)document.getElementById('profileAvatarPreview').innerHTML=avatarMarkup({username:document.getElementById('profileUsername').value},true);
+    });
+    document.getElementById('memberProfileEditBtn').onclick=()=>{closeModal('memberProfileModal');openUserAuthModal('login');};
     document.getElementById("uaResendConfirmation").addEventListener("click", async (event) => {
       if (!cloudClient) return;
       const email = document.getElementById("uaEmail");

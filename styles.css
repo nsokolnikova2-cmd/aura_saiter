@@ -2484,3 +2484,26 @@ body.is-editing [contenteditable="true"]:focus {
 .discord-widget { width:100%;height:420px;border:0;border-radius:5px;margin-top:10px; }
 .poll-sync-details { font-size:10px;color:#91a6c6;margin:10px 0;overflow-wrap:anywhere;line-height:1.5; }
 .poll-sync-details summary { cursor:pointer; }
+
+/* Personal/public profiles: only small local JPEG data, no tracking image URLs. */
+.profile-avatar { display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;width:28px;height:28px;border-radius:50%;overflow:hidden;background:#243e67;border:1px solid #5276ac;color:#dceaff;font-size:10px;font-weight:800;vertical-align:middle; }
+.profile-avatar img { width:100%;height:100%;object-fit:cover;display:block; }
+.profile-avatar-large { width:88px;height:88px;font-size:26px;border:2px solid #4a77bd; }
+.profile-avatar-button { padding:0;border:0;border-radius:50%;background:none;cursor:pointer;display:inline-flex;flex-shrink:0; }
+.profile-avatar-button:hover { outline:2px solid #709ee8; }
+.profile-avatar-button:focus-visible { outline:2px solid #a7c8ff;outline-offset:3px; }
+#headerAvatar .profile-avatar { width:24px;height:24px;font-size:9px; }
+.profile-photo-controls { display:flex;gap:16px;align-items:center;margin:12px 0 18px; }
+.profile-photo-controls .ed-btn { margin:4px 4px 4px 0; }
+.personal-profile-form { display:grid;gap:8px;border-top:1px solid #2b4163;padding:14px 0;margin-bottom:16px; }
+.personal-profile-form .voc-input { width:100%; }
+.profile-save-status { font-size:12px;color:#8fdfc3;line-height:1.6;overflow-wrap:anywhere;min-height:1.6em; }
+.profile-save-status.is-error { color:#ff9292; }
+.member-profile-card { text-align:center; }
+.member-profile-card h2 { font-size:20px;color:#e1ecff;margin-top:12px;overflow-wrap:anywhere; }
+.member-profile-bio { white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.7;font-size:13px;color:#c3d2eb;margin:16px 0;text-align:left; }
+.msg-author { align-items:center;gap:6px; }
+@media(max-width:420px) { .profile-photo-controls { align-items:flex-start;gap:10px; } .profile-avatar-large { width:72px;height:72px;font-size:23px; } }
+.chat-msg-top, .disc-item-top { flex-wrap:wrap; }
+.msg-author { flex-wrap:wrap;min-width:0;max-width:100%;overflow-wrap:anywhere; }
+.msg-author-btn { min-width:0;overflow-wrap:anywhere; }
