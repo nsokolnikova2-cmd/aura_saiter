@@ -26,3 +26,10 @@ npm start
 ```
 
 Сервер запускается на `http://0.0.0.0:3000`.
+
+## Развёртывание на чистом адресе (Vercel / Netlify)
+
+В репозитории уже настроены `vercel.json` и `netlify.toml` (сборка не требуется, статика публикуется из корня):
+- **Vercel**: откройте `https://vercel.com/new` → выберите репозиторий `aura_saiter` (**Import**) → укажите желаемое имя проекта (например, `voice-of-coruscant`) → нажмите **Deploy**.
+- **Netlify**: откройте `https://app.netlify.com` → **Add new project → Import an existing project → GitHub** → выберите `aura_saiter` → задайте имя проекта → **Deploy**.
+
