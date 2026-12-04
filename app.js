@@ -35,7 +35,9 @@
 
   // Постоянный сервер задаётся в sync-config.js; адреса временных preview здесь недопустимы.
   const RELAY_WS_URL = (window.VOC_SYNC_CONFIG || {}).relayUrl || "";
-  const AUTHORITATIVE_SYNC = Boolean(RELAY_WS_URL || (window.VOC_SYNC_CONFIG || {}).authoritative);
+  const CLOUD_CONFIG = (window.VOC_SYNC_CONFIG || {}).supabase || {};
+  const CLOUD_ENABLED = Boolean(CLOUD_CONFIG.url || CLOUD_CONFIG.publishableKey);
+  const AUTHORITATIVE_SYNC = Boolean(CLOUD_ENABLED || RELAY_WS_URL || (window.VOC_SYNC_CONFIG || {}).authoritative);
 
   const MQTT_SAFE_CHUNK_CHARS = 5500;
   const MQTT_SAFE_PACKET_CHARS = 7000;
@@ -319,7 +321,7 @@
   let revisions = readLsJson(LS_KEYS.REVISIONS, []);
   let pollVotes = readLsJson(LS_KEYS.VOTES, {});
 
-  let isAdminUnlocked = sessionStorage.getItem(LS_KEYS.ADMIN_UNLOCKED) === "1";
+  let isAdminUnlocked = !CLOUD_ENABLED && sessionStorage.getItem(LS_KEYS.ADMIN_UNLOCKED) === "1";
   let isEditing = false;
 
   let viewMode = "article"; // "article" | "archive"
@@ -365,6 +367,8 @@
   let lastPublishedStateChunks = 0;
   let peerHelloReplyTimer = null;
   let bcChannel = null;
+
+  let cloudClient = null;
 
   let activePasteHandler = null;
   let pendingFileCallback = null;
@@ -434,6 +438,7 @@
   }
 
   function canEditWithoutPin() {
+    if (CLOUD_ENABLED) return false;
     return Boolean(state && state.allowGuestEdit && currentUser && !isCurrentUserBanned());
   }
 
@@ -504,11 +509,11 @@
     return (arr || []).filter((it) => it && it.id && !dead[it.id]);
   }
 
-  function applyIncomingLiveState(nextRawState, showCommitToast) {
+  function applyIncomingLiveState(nextRawState, showCommitToast, authoritative) {
     if (!nextRawState || !nextRawState.articles || Number(nextRawState.version || 0) < 4) return false;
     const prevUpdatedAt = (state && Number(state.updatedAt)) || 0;
     const incomingUpdatedAt = Number(nextRawState.updatedAt) || 0;
-    if (state && incomingUpdatedAt > 0 && incomingUpdatedAt < prevUpdatedAt) {
+    if (!authoritative && state && incomingUpdatedAt > 0 && incomingUpdatedAt < prevUpdatedAt) {
       return false;
     }
 
@@ -615,6 +620,10 @@
   }
 
   function sendPacket(pkt, mqttSubtopic, retainMqtt) {
+    if (CLOUD_ENABLED) {
+      if (cloudClient) cloudClient.send(Object.assign({msgId: uid("cloud")}, pkt));
+      return;
+    }
     const packet = Object.assign({ msgId: uid("m"), senderSession: sessionId }, pkt);
     seenMsgIds.add(packet.msgId);
 
@@ -649,7 +658,7 @@
   }
 
   async function syncWithApiHub(forceSendHydrate, singleUrgentEvent) {
-    if (!apiSupported) return null;
+    if (CLOUD_ENABLED || !apiSupported) return null;
     if (location.protocol !== "http:" && location.protocol !== "https:") return null;
     if (apiSyncInFlight) return null;
 
@@ -1124,6 +1133,54 @@
   }
 
   function connectNetworking() {
+    if (CLOUD_ENABLED) {
+      currentUser = null;
+      isAdminUnlocked = false;
+      isEditing = false;
+      renderAll();
+      const status = (text, ok) => {
+        const label = document.getElementById("syncStatusLabel");
+        if (label) label.textContent = text;
+        const dot = document.getElementById("syncDot");
+        if (dot) { dot.classList.toggle("is-synced", ok); dot.title = text; }
+        const editor = document.getElementById("editorSyncStatus");
+        if (editor) editor.textContent = text;
+      };
+      try {
+        cloudClient = window.VocCloudSync(CLOUD_CONFIG, {
+          status,
+          user(user) {
+            currentUser = user;
+            isAdminUnlocked = Boolean(user && user.isAdmin);
+            if (!isAdminUnlocked) isEditing = false;
+            renderAll();
+          },
+          snapshot(packet) {
+            // The database is authoritative. Never merge unconfirmed browser copies into its history.
+            chatMessages = packet.chat || [];
+            discussionComments = packet.discussions || [];
+            deletedChatIds = packet.deletedChatIds || {};
+            deletedDiscIds = packet.deletedDiscIds || {};
+            pollVotes = packet.votes || {};
+            // Do not replace an editor's draft with a poll response from another writer.
+            // Keep the old base revision so the database can report a real conflict on save.
+            const deferState = isEditing && cloudClient && cloudClient.ready;
+            if (packet.state && !deferState) applyIncomingLiveState(packet.state, false, true);
+            writeLsJson(LS_KEYS.CHAT, chatMessages);
+            writeLsJson(LS_KEYS.DISCUSSIONS, discussionComments);
+            if (!deferState) renderAll(true);
+            else { renderChat(); renderDiscussions(); }
+            return !deferState;
+          }
+        });
+        void cloudClient.start();
+        // Durable HTTPS polling: works even when WebSocket connections are blocked.
+        setInterval(() => { if (document.visibilityState !== "hidden") void cloudClient.sync(); }, 3000);
+        window.addEventListener("online", () => void cloudClient.sync());
+        document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") void cloudClient.sync(); });
+      } catch (err) { status("Облако не настроено: " + err.message, false); }
+      return; // No MQTT/Node/BroadcastChannel writers in cloud mode.
+    }
     // HTTPS к тому же постоянному серверу, что и WebSocket. На статическом сайте без сервера недоступен.
     if (apiSupported) {
       syncWithApiHub(false);
@@ -1414,7 +1471,7 @@
     clearTimeout(liveDebounceTimer);
     liveDebounceTimer = setTimeout(() => {
       sendPacket({ type: "state_live", state }, "live", false);
-    }, 110);
+    }, CLOUD_ENABLED ? 800 : 110);
   }
 
   function scheduleStateCommit(actionLabel) {
@@ -2764,7 +2821,7 @@
     if (rPctEl) rPctEl.textContent = `(${rightPct}%)`;
     if (fillEl) fillEl.style.width = `${leftPct}%`;
 
-    const myVote = votesMap[visitorId];
+    const myVote = votesMap[CLOUD_ENABLED && currentUser ? currentUser.key : visitorId];
     document.getElementById("pollBtnLeft").classList.toggle("voted", myVote === "left");
     document.getElementById("pollBtnRight").classList.toggle("voted", myVote === "right");
   }
@@ -2773,14 +2830,16 @@
     if (isEditing) return;
     const poll = getActivePoll();
     if (!poll) return;
+    if (CLOUD_ENABLED && !currentUser) { openUserAuthModal("login"); return; }
+    const voter = CLOUD_ENABLED ? currentUser.key : visitorId;
     const pid = poll.id || "poll-main";
     if (!pollVotes[pid]) pollVotes[pid] = {};
-    const nextChoice = pollVotes[pid][visitorId] === side ? null : side;
-    if (nextChoice) pollVotes[pid][visitorId] = nextChoice;
-    else delete pollVotes[pid][visitorId];
+    const nextChoice = pollVotes[pid][voter] === side ? null : side;
+    if (nextChoice) pollVotes[pid][voter] = nextChoice;
+    else delete pollVotes[pid][voter];
     writeLsJson(LS_KEYS.VOTES, pollVotes);
     renderPoll();
-    sendPacket({ type: "vote", pollId: pid, voterId: visitorId, choice: nextChoice }, "events", false);
+    sendPacket({ type: "vote", pollId: pid, voterId: voter, choice: nextChoice }, "events", false);
   }
 
   function renderTicker() {
@@ -2811,6 +2870,13 @@
     const errEl = document.getElementById("uaErrorMsg");
     if (errEl) errEl.hidden = true;
 
+    const emailRow = document.getElementById("uaEmailRow");
+    if (emailRow) emailRow.hidden = !CLOUD_ENABLED;
+    const emailInput = document.getElementById("uaEmail");
+    if (emailInput) emailInput.required = CLOUD_ENABLED;
+    document.getElementById("uaUsername").required = !CLOUD_ENABLED || authTabMode === "register";
+    document.getElementById("uaPassword").minLength = CLOUD_ENABLED ? 8 : 4;
+    document.getElementById("uaPassword").placeholder = CLOUD_ENABLED ? "Минимум 8 символов" : "Минимум 4 символа";
     if (currentUser && currentUser.username) {
       guestView.hidden = true;
       loggedView.hidden = false;
@@ -2835,6 +2901,26 @@
       errEl.textContent = msg;
       errEl.hidden = false;
     };
+
+    if (CLOUD_ENABLED) {
+      if (!cloudClient) { showErr("Сначала настройте подключение к облачной базе"); return; }
+      if (submitBtn) submitBtn.disabled = true;
+      try {
+        const result = await cloudClient.auth({
+          email: document.getElementById("uaEmail").value.trim(),
+          password: document.getElementById("uaPassword").value,
+          username: document.getElementById("uaUsername").value.trim(),
+          role: document.getElementById("uaRole").value,
+          register: authTabMode === "register"
+        });
+        document.getElementById("uaPassword").value = "";
+        if (result.confirmationRequired) { showErr("Подтвердите адрес по письму, затем вернитесь сюда и войдите по email и паролю."); return; }
+        closeModal("userAuthModal");
+        showToast("Вход в облачный аккаунт выполнен");
+      } catch (err) { showErr(err.message); }
+      finally { if (submitBtn) submitBtn.disabled = false; }
+      return;
+    }
 
     const rawName = document.getElementById("uaUsername").value.trim().replace(/\s+/g, " ");
     const rawPass = document.getElementById("uaPassword").value;
@@ -2918,6 +3004,11 @@
   }
 
   function handleUserLogout() {
+    if (CLOUD_ENABLED) {
+      if (cloudClient) void cloudClient.logout();
+      currentUser = null; isAdminUnlocked = false; isEditing = false;
+      renderAll(); closeModal("userAuthModal"); return;
+    }
     currentUser = null;
     try { localStorage.removeItem(LS_KEYS.CURRENT_USER); } catch (_) {}
     if (!isAdminUnlocked && isEditing) {
@@ -3249,6 +3340,18 @@
   }
 
   function renderPresenceUI() {
+    if (CLOUD_ENABLED) {
+      ["onlineCount", "toolbarOnlineCount", "modalOnlineCount", "chatOnlineCount", "fullChatOnlineCount"].forEach((id) => {
+        const el = document.getElementById(id); if (el) el.textContent = "—";
+      });
+      const bar = document.getElementById("fullChatOnlineBar");
+      if (bar) bar.textContent = "Общий облачный чат · счётчик онлайна не собирается";
+      const list = document.getElementById("onlineUsersList");
+      if (list) list.textContent = "Статистика присутствия в облачном режиме не собирается";
+      const share = document.getElementById("shareUrlInput");
+      if (share) share.value = window.location.origin + window.location.pathname;
+      return;
+    }
     const onlineUsers = getUniqueOnlineList();
     const count = Math.max(1, onlineUsers.length);
 
@@ -3398,6 +3501,10 @@
 
   async function uploadMediaBlobOrFile(file, isVideo) {
     const rawDataUrl = await readFileAsDataUrl(file);
+    if (CLOUD_ENABLED) {
+      if (isVideo) throw new Error("В облачном режиме вставьте ссылку на видео, а не видеофайл");
+      return compressImageDataUrl(rawDataUrl, 960, 0.78);
+    }
     try {
       const resp = await fetch(new URL("/api/upload", new URL(syncApiUrl, location.href)), {
         method: "POST",
@@ -4458,10 +4565,18 @@
         renderAll();
         return;
       }
+      if (CLOUD_ENABLED && (!cloudClient || !cloudClient.ready)) {
+        showToast("Дождитесь загрузки облачной базы"); return;
+      }
       if (isAdminUnlocked || canEditWithoutPin()) {
         isEditing = true;
         broadcastMyPresence(false);
         renderAll();
+        return;
+      }
+      if (CLOUD_ENABLED) {
+        showToast(currentUser ? "Редактирование доступно администратору облачного проекта" : "Войдите в облачный аккаунт администратора");
+        if (!currentUser) openUserAuthModal("login");
         return;
       }
       document.getElementById("editorPinInput").value = "";
@@ -4471,6 +4586,7 @@
     });
 
     const tryUnlockAdmin = () => {
+      if (CLOUD_ENABLED) return;
       const raw = document.getElementById("editorPinInput").value;
       const computed = hashAdminKey(raw);
       const expected = (state && state.pinHash) || DEFAULT_PIN_HASH;
@@ -4953,6 +5069,22 @@
     renderAll();
     broadcastMyVisitEntry();
     connectNetworking();
+    if (CLOUD_ENABLED) {
+      ["btnAccessSettings", "clearVisitLogBtn", "btnVisitorAnalytics"].forEach((id) => {
+        const button = document.getElementById(id); if (button) button.hidden = true;
+      });
+    }
+    const cloudHelp = document.getElementById("cloudHelpLink");
+    if (cloudHelp) cloudHelp.hidden = !CLOUD_ENABLED;
+    document.getElementById("cloudExportPending").addEventListener("click", () => {
+      if (!cloudClient) return;
+      const data = new Blob([cloudClient.exportPending()], {type:"application/json"});
+      const link = document.createElement("a"); link.href = URL.createObjectURL(data); link.download = "coruscant-pending.json"; link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+    });
+    document.getElementById("cloudDiscardPending").addEventListener("click", () => {
+      if (cloudClient && confirm("Удалить НЕОТПРАВЛЕННЫЕ изменения и загрузить версию из облака? Сначала скачайте локальную копию.")) void cloudClient.discardPending();
+    });
   }
 
   if (document.readyState === "loading") {

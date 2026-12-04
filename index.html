@@ -338,6 +338,10 @@
               <div class="modal-label">ПОЗЫВНОЙ / НИКНЕЙМ</div>
               <input type="text" id="uaUsername" class="voc-input" style="width:100%;" minlength="2" maxlength="24" placeholder="Например: CT-5555 Fives" required />
             </div>
+            <div id="uaEmailRow" hidden>
+              <label class="modal-label" for="uaEmail">EMAIL (ТОЛЬКО ДЛЯ ВХОДА, НЕ ПУБЛИКУЕТСЯ)</label>
+              <input type="email" id="uaEmail" class="voc-input" autocomplete="email" maxlength="254" />
+            </div>
             <div>
               <div class="modal-label">ПАРОЛЬ АККАУНТА</div>
               <input type="password" id="uaPassword" class="voc-input" style="width:100%;" minlength="4" maxlength="48" placeholder="Минимум 4 символа" required />
@@ -576,9 +580,16 @@
     </div>
   </div>
 
+  <details id="cloudHelpLink" class="cloud-help" hidden>
+    <summary>Облачная синхронизация: помощь при конфликте</summary>
+    <p>При конфликте публикация остаётся в локальной очереди. Скачайте копию перед сбросом. Старые локальные аккаунты не переносятся: войдите по email.</p>
+    <button type="button" id="cloudExportPending" class="ed-btn">Скачать неотправленные изменения</button>
+    <button type="button" id="cloudDiscardPending" class="ed-btn">Сбросить очередь и загрузить облако</button>
+  </details>
   <script src="vendor/mqtt.min.js"></script>
   <script src="sync-config.js"></script>
   <script src="vendor/sync-wire.js"></script>
+  <script src="vendor/cloud-sync.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

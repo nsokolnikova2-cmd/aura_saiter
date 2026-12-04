@@ -84,7 +84,8 @@ const server = http.createServer((req, res) => {
 
   if (pathname === "/sync-config.js") {
     res.writeHead(200, { "Content-Type": "application/javascript; charset=utf-8", "Cache-Control": "no-store" });
-    res.end('window.VOC_SYNC_CONFIG = {relayUrl:"", authoritative:true};');
+    const config = fs.readFileSync(path.join(ROOT_DIR, "sync-config.js"), "utf8");
+    res.end(config + '\nif (!window.VOC_SYNC_CONFIG.relayUrl && !window.VOC_SYNC_CONFIG.supabase?.url) window.VOC_SYNC_CONFIG.authoritative = true;');
     return;
   }
 
