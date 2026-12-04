@@ -66,6 +66,7 @@ async function page(isAdmin=false, state=clone(initial), options={}) {
       hooks.snapshot({state:clone(state),votes:{},chat:[],discussions:[]});
       hooks.user(options.user || {key:'user-1',username:'Редактор',isAdmin});
     },
+    discordLinkCode:options.discordLinkCode,discordUnlink:options.discordUnlink,
     publicProfiles:options.profiles ? async(ids,known={})=>ids.map(id=>options.profiles[id]).filter(value=>value&&String(known[value.key])!==String(value.updatedAt)).map(clone) : undefined,
     saveProfile:options.profileSave ? async draft=>{const result=await options.profileSave(draft);hooks.user(result);return result;} : undefined,
     async sync(){}, get pendingVotes(){return pending;}, get pendingCount(){return pending.length;}, send(packet){packets.push(clone(packet));if(packet.type === 'vote'){pending.push(packet);if(!options.delayVotes) queueMicrotask(()=>acknowledge(packet));}}, registrationInfo:async()=>({mailer_autoconfirm:true})};
@@ -377,6 +378,7 @@ test('DOM: personal profile photo/bio/name save, failure preserves draft, confir
     assert.equal(p.doc.querySelector('#personalProfileForm [name="isAdmin"]'),null);
     p.doc.getElementById('profileUsername').value='Новый позывной';
     p.doc.getElementById('profileBio').value='Описание <b>без HTML</b>';
+    p.doc.getElementById('profileRole').value='Корреспондент';
     p.doc.getElementById('profileLocation').value='Корусант';
     Object.defineProperty(p.doc.getElementById('profilePhotoInput'),'files',{value:[new p.w.File(['photo'],'photo.png',{type:'image/png'})]});
     p.doc.getElementById('profilePhotoInput').dispatchEvent(new p.w.Event('change'));await tick();
@@ -387,7 +389,8 @@ test('DOM: personal profile photo/bio/name save, failure preserves draft, confir
     assert.equal(p.doc.getElementById('headerUserLabel').textContent,'Первый');
     fail=false;
     p.doc.getElementById('personalProfileForm').dispatchEvent(new p.w.Event('submit',{cancelable:true}));await tick();
-    assert.equal(user.key,key);assert.equal(user.isAdmin,false);
+    assert.equal(user.key,key);assert.equal(user.isAdmin,false);assert.equal(user.role,'Корреспондент');
+    assert.equal(p.doc.getElementById('loggedRoleDisplay').textContent,'Статус: Корреспондент');
     assert.equal(p.doc.getElementById('headerUserLabel').textContent,'Новый позывной');
     assert.equal(p.doc.querySelector('#headerAvatar img').src,avatar);
     assert.match(p.doc.getElementById('profileSaveStatus').textContent,/сохранён/);
@@ -504,6 +507,26 @@ test('DOM: home links and articles reveal ancestor folders; remote reparent reve
     assert.equal(p.doc.querySelector('[data-nav-id="army"]'),null);
     assert.equal(p.doc.querySelector('[data-nav-id="squads"]'),null);
     assert.equal(folderGroup(p.doc,'politics').hidden,false);
+    assert.deepEqual(p.errors,[]);
+  }finally{p.close();}
+});
+
+
+test('DOM: Discord one-time code is private UI, cleared on close/logout; late responses cannot expose another account code',async()=>{
+  let resolveCode;
+  const p=await page(false,clone(initial),{discordLinkCode:()=>new Promise(resolve=>resolveCode=resolve),discordUnlink:async()=>({ok:true})});
+  try {
+    p.doc.getElementById('userAccountBtn').click();
+    p.doc.getElementById('discordCreateCode').click();
+    resolveCode({code:'a'.repeat(32)});await tick();
+    assert.equal(p.doc.getElementById('discordLinkCode').textContent,'a'.repeat(32));
+    p.doc.querySelector('#userAuthModal [data-close-modal]').click();
+    assert.equal(p.doc.getElementById('discordLinkCode').textContent,'');
+    p.doc.getElementById('userAccountBtn').click();
+    p.doc.getElementById('discordCreateCode').click();
+    p.hooks.user(null);resolveCode({code:'b'.repeat(32)});await tick();
+    assert.equal(p.doc.getElementById('discordLinkCode').textContent,'');
+    assert.equal(p.packets.length,0);
     assert.deepEqual(p.errors,[]);
   }finally{p.close();}
 });

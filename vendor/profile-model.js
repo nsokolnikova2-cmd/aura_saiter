@@ -7,7 +7,7 @@
   const avatarLimit=65536;
   function validAvatar(value){return value==='' || (typeof value==='string'&&value.length<=avatarLimit&&/^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/]*={0,2}$/.test(value));}
   function initials(name){return Array.from(String(name||'У').trim().split(/\s+/).slice(0,2).map(word=>Array.from(word)[0]||'').join('').toUpperCase()).slice(0,2).join('')||'У';}
-  function clean(value){return {key:String(value.key||''),username:String(value.username||'Участник').slice(0,24),bio:String(value.bio||'').slice(0,500),location:String(value.location||'').slice(0,80),role:String(value.role||'Гражданин'),avatarData:validAvatar(value.avatarData||'')?value.avatarData||'':'',updatedAt:Number(value.updatedAt)||0};}
+  function clean(value){return {key:String(value.key||''),username:String(value.username||'Участник').slice(0,24),bio:String(value.bio||'').slice(0,500),location:String(value.location||'').slice(0,80),role:String(value.role||'Гражданин').slice(0,80),avatarData:validAvatar(value.avatarData||'')?value.avatarData||'':'',updatedAt:Number(value.updatedAt)||0};}
   async function prepareAvatar(file,env){
     if(!file||!['image/jpeg','image/png','image/webp'].includes(file.type))throw new Error('Выберите фото JPG, PNG или WebP. SVG и анимированные изображения не поддерживаются.');
     if(!file.size||file.size>5*1024*1024)throw new Error('Размер исходного фото — до 5 МБ.');

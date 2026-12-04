@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="ru" data-build="20261204-nav-folders-5">
+<html lang="ru" data-build="20261204-discord-status-6">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -11,9 +11,10 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Exo+2:ital,wght@0,400;0,500;0,600;0,700;0,800;1,400;1,500&family=Inter:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Orbitron:wght@700;800;900&family=Share+Tech+Mono&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=20261204-nav-folders-5" />
+  <link rel="stylesheet" href="styles.css?v=20261204-discord-status-6" />
 </head>
 <body>
+  <p id="discordActivityStatus" class="discord-activity-status" role="status" hidden></p>
   <input type="file" id="imageFileInput" accept="image/*" hidden />
   <input type="file" id="videoFileInput" accept="video/mp4,video/webm,video/ogg" hidden />
 
@@ -394,14 +395,24 @@
               </div>
               <label class="modal-label" for="profileUsername">ПОЗЫВНОЙ / НИКНЕЙМ</label>
               <input type="text" id="profileUsername" class="voc-input" minlength="2" maxlength="24" required autocomplete="nickname" />
+              <label class="modal-label" for="profileRole">СТАТУС / ПРИНАДЛЕЖНОСТЬ</label>
+              <input type="text" id="profileRole" class="voc-input" maxlength="80" required placeholder="Например: Голонет, Сенат, ВАР" />
               <label class="modal-label" for="profileBio">О СЕБЕ</label>
               <textarea id="profileBio" class="voc-textarea" maxlength="500" rows="4" placeholder="Расскажите о себе или своём персонаже — до 500 символов"></textarea>
               <label class="modal-label" for="profileLocation">МЕСТОПОЛОЖЕНИЕ / ПЛАНЕТА</label>
               <input type="text" id="profileLocation" class="voc-input" maxlength="80" placeholder="Например: Корусант (необязательно)" />
-              <p class="modal-hint">Роль и права доступа через профиль не меняются. Если облако ещё не поддерживает профили, владельцу нужно один раз выполнить <a href="cloud/profiles.sql" target="_blank" rel="noopener">SQL настройки профилей</a>.</p>
+              <p class="modal-hint">Статус — публичная подпись, а не права доступа. Его изменение не даёт прав администратора. Если облако ещё не поддерживает профили, владельцу нужно один раз выполнить <a href="cloud/profiles.sql" target="_blank" rel="noopener">SQL настройки профилей</a>.</p>
               <p id="profileSaveStatus" class="profile-save-status" role="status" aria-live="polite"></p>
               <button type="submit" id="profileSaveBtn" class="ed-btn ed-btn-primary">Сохранить профиль</button>
             </form>
+            <section id="discordAccountLink" class="modal-block" aria-labelledby="discordLinkHeading">
+              <h4 id="discordLinkHeading">АККАУНТ ДЛЯ DISCORD-БОТА</h4>
+              <p class="modal-hint">Создайте одноразовый код и в Discord выполните <code>/holonet link code:КОД</code>. Код действует 10 минут. Никому его не передавайте: он разрешает боту писать от вашего профиля. Пароль сайта боту не нужен.</p>
+              <button type="button" id="discordCreateCode" class="ed-btn">Создать код привязки</button>
+              <button type="button" id="discordUnlink" class="ed-btn">Отвязать Discord</button>
+              <p id="discordLinkStatus" class="profile-save-status" role="status" aria-live="polite"></p>
+              <output id="discordLinkCode" class="discord-link-code"></output>
+            </section>
             <button type="button" id="userLogoutBtn" class="ed-btn ed-btn-danger">Выйти из аккаунта</button>
           </div>
         </div>
@@ -632,16 +643,18 @@
     <button type="button" id="cloudDiscardPending" class="ed-btn">Сбросить очередь и загрузить облако</button>
   </details>
   <p id="siteBuildLabel" class="site-build-label"></p>
-  <script src="vendor/build-guard.js?v=20261204-nav-folders-5"></script>
-  <script src="vendor/media-storage.js?v=20261204-nav-folders-5"></script>
-  <script src="vendor/mqtt.min.js?v=20261204-nav-folders-5"></script>
-  <script src="sync-config.js?v=20261204-nav-folders-5"></script>
-  <script src="vendor/sync-wire.js?v=20261204-nav-folders-5"></script>
-  <script src="vendor/supabase-realtime.js?v=20261204-nav-folders-5"></script>
-  <script src="vendor/cloud-live.js?v=20261204-nav-folders-5"></script>
-  <script src="vendor/cloud-sync.js?v=20261204-nav-folders-5"></script>
-  <script src="vendor/profile-model.js?v=20261204-nav-folders-5"></script>
-  <script src="vendor/portal-model.js?v=20261204-nav-folders-5"></script>
-  <script src="app.js?v=20261204-nav-folders-5"></script>
+  <script src="vendor/build-guard.js?v=20261204-discord-status-6"></script>
+  <script src="vendor/media-storage.js?v=20261204-discord-status-6"></script>
+  <script src="vendor/mqtt.min.js?v=20261204-discord-status-6"></script>
+  <script src="sync-config.js?v=20261204-discord-status-6"></script>
+  <script src="vendor/sync-wire.js?v=20261204-discord-status-6"></script>
+  <script src="vendor/supabase-realtime.js?v=20261204-discord-status-6"></script>
+  <script src="vendor/cloud-live.js?v=20261204-discord-status-6"></script>
+  <script src="vendor/cloud-sync.js?v=20261204-discord-status-6"></script>
+  <script src="vendor/profile-model.js?v=20261204-discord-status-6"></script>
+  <script src="vendor/portal-model.js?v=20261204-discord-status-6"></script>
+  <script src="discord-config.js?v=20261204-discord-status-6"></script>
+  <script src="vendor/discord-activity.js?v=20261204-discord-status-6"></script>
+  <script src="app.js?v=20261204-discord-status-6"></script>
 </body>
 </html>

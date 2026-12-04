@@ -7,7 +7,7 @@
 (function () {
   "use strict";
 
-  const APP_BUILD = "20261204-nav-folders-5";
+  const APP_BUILD = "20261204-discord-status-6";
   window.VocBuildGuard?.loaded(APP_BUILD);
   if (window.VocBuildGuard && window.VocBuildGuard.build !== APP_BUILD) return;
   const Portal = window.VocPortal;
@@ -2071,11 +2071,42 @@
     document.querySelectorAll('#personalProfileForm input, #personalProfileForm textarea, #personalProfileForm button').forEach(element => element.disabled=value);
   }
 
+  let discordLinkTask=0,discordLinkBusy=false;
+  function clearDiscordCode() {
+    discordLinkTask++;
+    document.getElementById('discordLinkCode').textContent='';
+    document.getElementById('discordLinkStatus').textContent='';
+  }
+  async function changeDiscordLink(unlink) {
+    if(discordLinkBusy || !currentUser || !cloudClient || !CLOUD_ENABLED)return;
+    const owner=currentUser.key,task=++discordLinkTask;
+    const status=document.getElementById('discordLinkStatus');
+    document.getElementById('discordLinkCode').textContent='';
+    discordLinkBusy=true;
+    document.getElementById('discordCreateCode').disabled=true;
+    document.getElementById('discordUnlink').disabled=true;
+    status.textContent=unlink?'Удаляем привязку…':'Получаем код…';
+    try {
+      const result=await (unlink?cloudClient.discordUnlink():cloudClient.discordLinkCode());
+      if(task!==discordLinkTask||currentUser?.key!==owner)return;
+      if(unlink && result?.ok!==true)throw Error('Облако не подтвердило удаление привязки.');
+      if(!unlink && !/^[0-9a-f]{32}$/.test(result?.code||''))throw Error('Облако не подтвердило код привязки.');
+      status.textContent=unlink?'Привязка и неиспользованные коды удалены.':'Код действует 10 минут. Введите его в /holonet link в Discord. Не передавайте другим.';
+      if(!unlink) {
+        document.getElementById('discordLinkCode').textContent=result.code;
+        setTimeout(()=>{if(task===discordLinkTask) {clearDiscordCode();status.textContent='Код скрыт: срок действия истёк. При необходимости создайте новый.';}},600000);
+      }
+    }catch(error){if(task===discordLinkTask&&currentUser?.key===owner)status.textContent=error.message;}
+    finally {discordLinkBusy=false;document.getElementById('discordCreateCode').disabled=false;document.getElementById('discordUnlink').disabled=false;}
+  }
+
   function fillProfileEditor(user) {
+    clearDiscordCode();
     profileAvatarTask++;profileSaveTask++;
     profileDraftAvatar = user?.avatarData && Profile?.validAvatar(user.avatarData) ? user.avatarData : '';
     document.getElementById('profileUsername').value = user?.username || '';
     document.getElementById('profileBio').value = user?.bio || '';
+    document.getElementById('profileRole').value = user?.role || '';
     document.getElementById('profileLocation').value = user?.location || '';
     document.getElementById('profilePhotoInput').value = '';
     document.getElementById('profileSaveStatus').textContent = '';
@@ -2110,7 +2141,7 @@
     if (window.VocBuildGuard?.outdated) { status.textContent='Обновите сайт перед изменением профиля.';return; }
     if (!CLOUD_ENABLED || !cloudClient?.saveProfile) { status.textContent='Профили доступны в облачном режиме.';return; }
     const owner=currentUser.key, task=++profileSaveTask;
-    const draft={username:document.getElementById('profileUsername').value.trim(),bio:document.getElementById('profileBio').value.trim(),location:document.getElementById('profileLocation').value.trim(),avatarData:profileDraftAvatar};
+    const draft={role:document.getElementById('profileRole').value.trim(),username:document.getElementById('profileUsername').value.trim(),bio:document.getElementById('profileBio').value.trim(),location:document.getElementById('profileLocation').value.trim(),avatarData:profileDraftAvatar};
     profileSaving=true; setProfileFormBusy(true);
     status.textContent='Сохраняем профиль в облаке…'; status.classList.remove('is-error');
     try {
@@ -2118,6 +2149,7 @@
       if(currentUser?.key!==owner || task!==profileSaveTask)return;
       fillProfileEditor(saved);
       document.getElementById('loggedUsernameDisplay').textContent=saved.username;
+      document.getElementById('loggedRoleDisplay').textContent='Статус: '+saved.role;
       status.textContent='Профиль сохранён в облаке.';
       showToast('Профиль сохранён');
     } catch(err) { if(currentUser?.key===owner && task===profileSaveTask) {status.textContent=err.message;status.classList.add('is-error');} }
@@ -3400,6 +3432,7 @@
       guestView.hidden = true;
       loggedView.hidden = false;
       document.getElementById('personalProfileForm').hidden=!CLOUD_ENABLED;
+      document.getElementById('discordAccountLink').hidden=!CLOUD_ENABLED;
       fillProfileEditor(currentUser);
       document.getElementById("loggedUsernameDisplay").textContent = currentUser.username;
       document.getElementById("loggedRoleDisplay").textContent = "Статус: " + (currentUser.role || "Гражданин Республики");
@@ -3877,6 +3910,17 @@
     return Array.from(byVisitor.values());
   }
 
+  function getInvitationUrl() {
+    let url=new URL(window.location.origin+window.location.pathname);
+    if(new URLSearchParams(window.location.search).has('frame_id')) {
+      try {
+        const publicUrl=new URL(window.VOC_DISCORD_CONFIG?.siteUrl);
+        if(publicUrl.protocol==='https:'&&!publicUrl.username&&!publicUrl.password)url=publicUrl;
+      }catch(_) { /* ordinary link remains available if configuration is absent */ }
+    }
+    url.search='?join=1';url.hash='';return url.href;
+  }
+
   function renderPresenceUI() {
     const onlineUsers = getUniqueOnlineList();
     const count = CLOUD_ENABLED ? onlineUsers.length : Math.max(1, onlineUsers.length);
@@ -3938,7 +3982,7 @@
       : "Не удалось подключить онлайн; нажмите для подробностей";
 
     const shareInput = document.getElementById("shareUrlInput");
-    if (shareInput) shareInput.value = window.location.origin + window.location.pathname + "?join=1";
+    if (shareInput) shareInput.value = getInvitationUrl();
 
     renderAnalyticsModalIfOpen();
   }
@@ -4069,6 +4113,7 @@
   }
 
   function closeModal(id) {
+    if(id==='userAuthModal')clearDiscordCode();
     const el = document.getElementById(id);
     if (el) el.hidden = true;
     if (id === "utilityModal") {
@@ -5115,6 +5160,8 @@
     });
     document.getElementById("userAuthForm").addEventListener("submit", handleUserAuthSubmit);
     document.getElementById("userLogoutBtn").addEventListener("click", handleUserLogout);
+    document.getElementById('discordCreateCode').addEventListener('click',()=>changeDiscordLink(false));
+    document.getElementById('discordUnlink').addEventListener('click',()=>changeDiscordLink(true));
     document.getElementById('personalProfileForm').addEventListener('submit',savePersonalProfile);
     document.getElementById('profilePhotoInput').addEventListener('change',event=>void selectProfilePhoto(event.target.files?.[0]));
     document.getElementById('profileChoosePhoto').onclick=()=>{const input=document.getElementById('profilePhotoInput');input.value='';input.click();};
@@ -5146,7 +5193,7 @@
     document.getElementById("inviteUsersBtn").addEventListener("click", () => {
       renderPresenceUI(); openModal("presenceModal");
       const share = document.getElementById("shareUrlInput");
-      share.value = window.location.origin + window.location.pathname + "?join=1";
+      share.value = getInvitationUrl();
     });
     document.getElementById("presenceBtn").addEventListener("click", () => {
       renderPresenceUI();

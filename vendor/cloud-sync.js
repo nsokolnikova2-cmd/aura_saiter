@@ -52,13 +52,16 @@
         const rawMessage = data.msg || data.message || data.error_description || data.error || 'Ошибка облачного сервиса';
         const profileMessages = {
           INVALID_USERNAME:'Позывной должен содержать от 2 до 24 символов без переносов строк.',
+          DISCORD_ALREADY_LINKED:'Этот аккаунт уже привязан. Сначала отвяжите Discord.',
+          INVALID_STATUS:'Статус должен содержать от 1 до 80 символов без переносов строк.',
           INVALID_BIO:'Описание должно быть не длиннее 500 символов.',
           INVALID_LOCATION:'Местоположение должно быть не длиннее 80 символов.',
           INVALID_AVATAR:'Фото не принято. Выберите JPG, PNG или WebP заново.'
         };
         const profileCode = Object.keys(profileMessages).find(code => String(rawMessage).includes(code));
+        const missingDiscord = /voc_discord_code|voc_discord_unlink/.test(String(rawMessage)) && (response.status === 404 || data.code === 'PGRST202');
         const missingProfiles = /voc_profile_update|voc_public_profiles/.test(String(rawMessage)) && (response.status === 404 || data.code === 'PGRST202');
-        const friendly = missingProfiles ? 'Профили ещё не включены в облаке. Владельцу нужно выполнить cloud/profiles.sql в SQL Editor.' : String(rawMessage).includes('voc_username_unique') ? 'Позывной уже занят. Укажите другой позывной и повторите отправку формы.' : profileCode ? profileMessages[profileCode] : rawMessage;
+        const friendly = missingDiscord ? 'Discord-бот ещё не настроен. Владельцу нужно выполнить cloud/discord-app.sql и развернуть обработчик команд.' : missingProfiles ? 'Профили ещё не включены в облаке. Владельцу нужно выполнить cloud/profiles.sql в SQL Editor.' : String(rawMessage).includes('voc_username_unique') ? 'Позывной уже занят. Укажите другой позывной и повторите отправку формы.' : profileCode ? profileMessages[profileCode] : rawMessage;
         const error = new Error(messages[data.code || data.error_code] || friendly);
         error.status = response.status;
         error.needsNickname = String(rawMessage).includes('voc_username_unique');
@@ -156,10 +159,12 @@
       if (!Array.isArray(result)) throw new Error('Профили ещё не настроены в облаке');
       return result;
     },
-    async saveProfile({username,bio,location,avatarData}) {
+    discordLinkCode: () => rpc('voc_discord_code', {}, true),
+    discordUnlink: () => rpc('voc_discord_unlink', {}, true),
+    async saveProfile({username,bio,location,avatarData,role}) {
       if (!user) throw new Error('Сначала войдите в аккаунт');
       const activeGeneration = generation, owner = user.key;
-      const result = await rpc('voc_profile_update', {p_username:username,p_bio:bio,p_location:location,p_avatar_data:avatarData}, true);
+      const result = await rpc('voc_profile_update', {p_username:username,p_bio:bio,p_location:location,p_avatar_data:avatarData,...(role===undefined?{}:{p_role:role})}, true);
       if (generation !== activeGeneration || user?.key !== owner) throw new Error('Аккаунт изменился во время сохранения. Откройте свой профиль заново.');
       if (result?.key !== owner) throw new Error('Облако не подтвердило сохранение вашего профиля');
       user = result;

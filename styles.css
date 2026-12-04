@@ -2517,3 +2517,8 @@ body.is-editing [contenteditable="true"]:focus {
 .voc-nav-item.has-active-child { border-left-color:#799bce; }
 .voc-nav-item:focus-visible { outline:2px solid #9bc0ff;outline-offset:2px; }
 @media (prefers-reduced-motion:reduce) { .voc-nav-item { transition:none; } }
+
+/* Activity reuses the real portal and cloud account, not a second chat database. */
+.discord-activity-status { margin:0; padding:10px 16px; background:#112d4c; color:#cee4ff; border-bottom:1px solid #426795; font-size:13px; }
+.discord-activity .voc-page { max-width:100%; padding:10px; }
+.discord-link-code { display:block; max-width:100%; overflow-wrap:anywhere; user-select:all; font:15px monospace; color:#bcd9ff; margin:8px 0; }
