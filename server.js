@@ -32,7 +32,7 @@ const MIME_TYPES = {
   ".ogg": "video/ogg"
 };
 
-const ALLOWED_FILES = new Set(["/index.html", "/styles.css", "/app.js", "/state.json", "/sync-config.js", "/build.json", "/cloud/profiles.sql", "/cloud/storage.sql", "/cloud/discord.sql", "/cloud/COMMUNITY.md"]);
+const ALLOWED_FILES = new Set(["/index.html", "/styles.css", "/app.js", "/state.json", "/sync-config.js", "/build.json", "/discord-config.js", "/cloud/discord-app.sql", "/cloud/DISCORD-APP.md", "/cloud/profiles.sql", "/cloud/storage.sql", "/cloud/discord.sql", "/cloud/COMMUNITY.md"]);
 const ALLOWED_PREFIXES = ["/assets/", "/vendor/"];
 
 // HTTP and WebSocket MUST share the very same hub, including tombstones and cursors.

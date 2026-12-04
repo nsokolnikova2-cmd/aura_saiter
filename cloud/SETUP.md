@@ -143,3 +143,8 @@ Realtime-клиент поставляется локально в `vendor/supab
 Аватары, описания и изменение позывного: [PROFILES.md](PROFILES.md).
 В новом `schema.sql` поддержка уже включена. Для ранее настроенного проекта
 достаточно отдельного `profiles.sql`, без повторного импорта состояния.
+
+## Discord Activity и команды
+
+Необязательная интеграция без VPS: [настройка приложения и бота](DISCORD-APP.md).
+В отличие от webhook, требует Discord Application и Supabase Edge Function.

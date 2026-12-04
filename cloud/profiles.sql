@@ -32,7 +32,9 @@ begin
     'bio',p.bio,'location',p.location,'avatarData',p.avatar_data,'updatedAt',p.updated_at);
 end $$;
 
-create or replace function public.voc_profile_update(p_username text,p_bio text default '',p_location text default '',p_avatar_data text default '')
+-- Remove the old overload; four-argument clients still work via defaults.
+drop function if exists public.voc_profile_update(text,text,text,text);
+create or replace function public.voc_profile_update(p_username text,p_bio text default '',p_location text default '',p_avatar_data text default '',p_role text default null)
 returns jsonb language plpgsql security definer set search_path='' as $$
 declare u uuid:=auth.uid(); p public.voc_profiles; clean_name text:=trim(p_username);
 begin
@@ -42,9 +44,10 @@ begin
   if p_bio is null or char_length(p_bio)>500 then raise exception 'INVALID_BIO'; end if;
   if p_location is null or char_length(p_location)>80 then raise exception 'INVALID_LOCATION'; end if;
   if not public.voc_avatar_valid(p_avatar_data) then raise exception 'INVALID_AVATAR'; end if;
+  if p_role is not null and (char_length(trim(p_role)) not between 1 and 80 or p_role ~ '[[:cntrl:]]') then raise exception 'INVALID_STATUS'; end if;
   -- Ownership derives ONLY from the authenticated UUID. Neither target UUID nor
-  -- role/is_admin is an input. Renaming never changes message/vote ownership.
-  update public.voc_profiles set username=clean_name,bio=trim(p_bio),location=trim(p_location),avatar_data=p_avatar_data,
+  -- is_admin is never an input. role is a public label, NOT authorization.
+  update public.voc_profiles set username=clean_name,role=coalesce(trim(p_role),role),bio=trim(p_bio),location=trim(p_location),avatar_data=p_avatar_data,
     updated_at=greatest(updated_at+1,floor(extract(epoch from clock_timestamp())*1000)) where id=u returning * into p;
   if not found then raise exception 'PROFILE_REQUIRED'; end if;
   -- Wake other readers without touching editorial state or its conflict revision.
@@ -74,8 +77,8 @@ returns jsonb language sql stable security definer set search_path='' as $$
     'deletedChatIds',deleted_chat,'deletedDiscIds',deleted_disc,'votes',votes) end
   from public.voc_room where id=1
 $$;
-revoke all on function public.voc_me(text,text), public.voc_profile_update(text,text,text,text),
+revoke all on function public.voc_me(text,text), public.voc_profile_update(text,text,text,text,text),
   public.voc_public_profiles(uuid[],jsonb), public.voc_snapshot(bigint) from public, anon, authenticated;
-grant execute on function public.voc_me(text,text),public.voc_profile_update(text,text,text,text) to authenticated;
+grant execute on function public.voc_me(text,text),public.voc_profile_update(text,text,text,text,text) to authenticated;
 grant execute on function public.voc_public_profiles(uuid[],jsonb),public.voc_snapshot(bigint) to anon,authenticated;
 commit;

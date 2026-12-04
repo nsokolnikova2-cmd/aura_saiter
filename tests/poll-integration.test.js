@@ -37,7 +37,7 @@ test('isolated DOM clients + actual cloud/SQL: polls, lost ACK, profile update i
         let value;
         try {
           if(url.endsWith('voc_me')) value=(await db.query('select public.voc_me($1,$2) as result',[body.p_username,body.p_role])).rows[0].result;
-          else if(url.endsWith('voc_profile_update')) value=(await db.query('select public.voc_profile_update($1,$2,$3,$4) as result',[body.p_username,body.p_bio,body.p_location,body.p_avatar_data])).rows[0].result;
+          else if(url.endsWith('voc_profile_update')) value=(await db.query('select public.voc_profile_update($1,$2,$3,$4,$5) as result',[body.p_username,body.p_bio,body.p_location,body.p_avatar_data,body.p_role??null])).rows[0].result;
           else if(url.endsWith('voc_public_profiles')) value=(await db.query('select public.voc_public_profiles($1::uuid[],$2::jsonb) as result',[body.p_ids,JSON.stringify(body.p_known)])).rows[0].result;
           else if(url.endsWith('voc_snapshot')) value=(await db.query('select public.voc_snapshot($1) as result',[body.p_since])).rows[0].result;
           else if(url.endsWith('voc_apply')) value=(await db.query('select public.voc_apply($1::jsonb,$2) as result',[JSON.stringify(body.p_event),body.p_expected])).rows[0].result;
@@ -96,7 +96,7 @@ test('isolated DOM clients + actual cloud/SQL: polls, lost ACK, profile update i
     await until(()=>a.api.pendingCount===0);
     b.refresh();await until(()=>b.doc.getElementById('chatMessagesBox').textContent.includes('Сообщение для проверки профиля'));
     const avatar='data:image/jpeg;base64,/9j/2Q==';
-    await a.api.saveProfile({username:'Изменённый участник',bio:'Описание профиля',location:'Корусант',avatarData:avatar});
+    await a.api.saveProfile({username:'Изменённый участник',role:'Корреспондент',bio:'Описание профиля',location:'Корусант',avatarData:avatar});
     b.refresh();await until(()=>b.doc.getElementById('chatMessagesBox').textContent.includes('Изменённый участник'));
     assert.equal(b.doc.querySelector('#chatMessagesBox .profile-avatar img').src,avatar);
     b.doc.querySelector('#chatMessagesBox [data-open-profile]').click();
@@ -106,6 +106,8 @@ test('isolated DOM clients + actual cloud/SQL: polls, lost ACK, profile update i
     assert.equal(restoredProfile.doc.getElementById('headerUserLabel').textContent,'Изменённый участник');
     restoredProfile.doc.getElementById('userAccountBtn').click();
     assert.equal(restoredProfile.doc.getElementById('profileBio').value,'Описание профиля');
+    assert.equal(restoredProfile.doc.getElementById('profileRole').value,'Корреспондент');
+    assert.equal(b.doc.getElementById('memberProfileRole').textContent,'Корреспондент');
     for(const p of [a,b,reloaded,restoredProfile]) assert.deepEqual(p.errors,[]);
   } finally {for(const page of pages) page.window.close();await db.close();}
 });

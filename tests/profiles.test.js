@@ -50,6 +50,10 @@ test('profiles SQL: own edits only, no role escalation, validation, public priva
     await assert.rejects(as(db,ids[0],"select public.voc_profile_update(p_id=>$1,p_username=>'Другой')",[ids[1]]),/does not exist/);
     await assert.rejects(change(ids[0],'ДРУГОЙ'),/unique/);
     await assert.rejects(change(ids[0],'A'),/INVALID_USERNAME/);
+    for(const label of ['', 'a'.repeat(81), 'Статус\nНовый'])await assert.rejects(as(db,ids[0],"select public.voc_profile_update('Первый','','','',$1)",[label]),/INVALID_STATUS/);
+    const changedStatus=(await as(db,ids[0],"select public.voc_profile_update('Первый','','','','Администратор') as p"))[0].p;
+    assert.equal(changedStatus.role,'Администратор');assert.equal(changedStatus.isAdmin,false);
+    await assert.rejects(as(db,ids[0],"select public.voc_apply('{\"type\":\"votes_reset\",\"msgId\":\"status-cannot-elevate\",\"pollId\":\"test\"}')"),/ADMIN_REQUIRED/);
     await assert.rejects(change(ids[0],'Имя\nНовое'),/INVALID_USERNAME/);
     await assert.rejects(change(ids[0],'Первый','a'.repeat(501)),/INVALID_BIO/);
     await assert.rejects(change(ids[0],'Первый','','a'.repeat(81)),/INVALID_LOCATION/);
@@ -58,7 +62,7 @@ test('profiles SQL: own edits only, no role escalation, validation, public priva
     const saved=await change(ids[0],'Новый позывной','<b>Это обычный текст</b>','Корусант',avatar);
     assert.equal(saved.key,ids[0]);assert.equal(saved.avatarData,avatar);assert.equal(saved.isAdmin,false);
     const after=(await db.query('select revision,state_revision,profiles_revision from public.voc_room')).rows[0];
-    assert.equal(Number(after.revision),Number(before.revision)+1);assert.equal(after.state_revision,before.state_revision);assert.equal(Number(after.profiles_revision),1);
+    assert.equal(Number(after.revision),Number(before.revision)+1);assert.equal(after.state_revision,before.state_revision);assert.equal(Number(after.profiles_revision),Number(before.profiles_revision)+1);
     const other=(await as(db,ids[1],"select public.voc_me('Игнорировать','Сенат') as p"))[0].p;
     assert.equal(other.username,'Другой');assert.equal(other.role,'Гражданин');assert.equal(other.avatarData,'');
     const list=(await as(db,null,'select public.voc_public_profiles($1::uuid[],$2::jsonb) as p',[ids,'{}']))[0].p;
@@ -71,7 +75,7 @@ test('profiles SQL: own edits only, no role escalation, validation, public priva
     await assert.rejects(as(db,null,'select public.voc_public_profiles($1::uuid[])',[Array(51).fill(ids[0])]),/INVALID_PROFILE_REQUEST/);
     await db.exec(fs.readFileSync('cloud/profiles.sql','utf8'));
     const restored=(await as(db,ids[0],"select public.voc_me('Старый ник','Сенат') as p"))[0].p;
-    assert.equal(restored.username,'Новый позывной');assert.equal(restored.bio,'Описание изменено');assert.equal(restored.role,'Гражданин');
+    assert.equal(restored.username,'Новый позывной');assert.equal(restored.bio,'Описание изменено');assert.equal(restored.role,'Администратор');
   }finally{await db.close();}
 });
 
@@ -87,7 +91,7 @@ test('profile transport: save/read from independent client, confirmed state, kee
         let result;
         if(url.includes('/auth/v1/token'))result={access_token:body.email==='one@test.invalid'?'first':'second',refresh_token:'refresh',expires_at:9999999999,user:{id:body.email==='one@test.invalid'?ids[0]:ids[1],user_metadata:{username:body.email==='one@test.invalid'?'Первый':'Второй'}}};
         else if(url.endsWith('voc_me'))result=(await as(db,uid,'select public.voc_me($1,$2) as p',[body.p_username,body.p_role]))[0].p;
-        else if(url.endsWith('voc_profile_update'))result=(await as(db,uid,'select public.voc_profile_update($1,$2,$3,$4) as p',[body.p_username,body.p_bio,body.p_location,body.p_avatar_data]))[0].p;
+        else if(url.endsWith('voc_profile_update'))result=(await as(db,uid,'select public.voc_profile_update($1,$2,$3,$4,$5) as p',[body.p_username,body.p_bio,body.p_location,body.p_avatar_data,body.p_role??null]))[0].p;
         else if(url.endsWith('voc_public_profiles'))result=(await as(db,null,'select public.voc_public_profiles($1::uuid[],$2::jsonb) as p',[body.p_ids,JSON.stringify(body.p_known)]))[0].p;
         else if(url.endsWith('voc_apply')) {if(blockEvents)throw Error('event delivery paused');result=(await as(db,uid,'select public.voc_apply($1::jsonb,$2) as p',[JSON.stringify(body.p_event),body.p_expected]))[0].p;}
         else if(url.endsWith('voc_snapshot'))result=(await as(db,null,'select public.voc_snapshot($1) as p',[body.p_since]))[0].p;
@@ -103,12 +107,12 @@ test('profile transport: save/read from independent client, confirmed state, kee
     first.api.send({type:'chat_msg',msgId:'queued-profile-test',message:{id:'queued-profile-test',text:'Очередь'}});
     await new Promise(resolve=>setImmediate(resolve));
     assert.equal(first.api.pendingCount,1);offline=false;blockEvents=true;
-    await first.api.saveProfile({username:'Первый новый',bio:'О себе',location:'Набу',avatarData:avatar});
+    await first.api.saveProfile({username:'Первый новый',role:'Голонет',bio:'О себе',location:'Набу',avatarData:avatar});
     assert.equal(first.api.pendingCount,1,'profile save must never reload/reset the message outbox');
     assert.match(first.api.exportPending(),/queued-profile-test/);
     blockEvents=false;await first.api.sync();assert.equal(first.api.pendingCount,0);
     assert.equal(first.user.username,'Первый новый');assert.equal(first.user.avatarData,avatar);
-    const seen=await second.api.publicProfiles([ids[0]]);assert.equal(seen[0].bio,'О себе');assert.equal(seen[0].avatarData,avatar);
+    const seen=await second.api.publicProfiles([ids[0]]);assert.equal(seen[0].bio,'О себе');assert.equal(seen[0].role,'Голонет');assert.equal(seen[0].avatarData,avatar);
     offline=true;
     await assert.rejects(first.api.saveProfile({username:'Не сохранено',bio:'',location:'',avatarData:''}),/offline/);
     assert.equal(first.user.username,'Первый новый');offline=false;
