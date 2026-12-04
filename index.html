@@ -33,6 +33,7 @@
         <span>👤</span>
         <span id="headerUserLabel">Вход</span>
       </button>
+      <button type="button" id="inviteUsersBtn" class="holonet-pill" title="Пригласить участников по ссылке">＋ Пригласить</button>
       <button type="button" id="presenceBtn" class="holonet-pill" title="Активность на сайте">
         <span id="syncDot" class="sync-dot"></span>
         <span>ОНЛАЙН:</span>
@@ -333,8 +334,9 @@
             <button type="button" id="tabLoginBtn" class="auth-tab-btn">Вход в аккаунт</button>
           </div>
 
+          <p id="uaRegistrationHint" class="modal-hint" hidden></p>
           <form id="userAuthForm" class="util-list">
-            <div>
+            <div id="uaUsernameRow">
               <div class="modal-label">ПОЗЫВНОЙ / НИКНЕЙМ</div>
               <input type="text" id="uaUsername" class="voc-input" style="width:100%;" minlength="2" maxlength="24" placeholder="Например: CT-5555 Fives" required />
             </div>
@@ -356,7 +358,8 @@
                 <option value="Голонет">Корреспондент Голонета</option>
               </select>
             </div>
-            <div id="uaErrorMsg" class="auth-error-msg" hidden></div>
+            <div id="uaErrorMsg" class="auth-error-msg" role="status" hidden></div>
+            <button type="button" id="uaResendConfirmation" class="ed-btn" hidden>Отправить письмо ещё раз</button>
             <button type="submit" id="uaSubmitBtn" class="ed-btn ed-btn-primary" style="padding:8px;margin-top:4px;">
               Зарегистрироваться и войти
             </button>
@@ -390,7 +393,8 @@
         </div>
 
         <div class="modal-block">
-          <div class="modal-label">ЕДИНАЯ ССЫЛКА НА САЙТ</div>
+          <div class="modal-label">ПРИГЛАСИТЬ УЧАСТНИКОВ</div>
+          <p class="modal-hint">Отправьте ссылку друзьям. Они регистрируются сами; обычных пользователей добавлять через SQL не нужно. Права редактора назначаются отдельно владельцем.</p>
           <div class="share-row">
             <input type="text" id="shareUrlInput" class="voc-input" readonly />
             <button type="button" id="copyShareUrlBtn" class="ed-btn ed-btn-primary">Скопировать</button>
@@ -589,6 +593,8 @@
   <script src="vendor/mqtt.min.js"></script>
   <script src="sync-config.js"></script>
   <script src="vendor/sync-wire.js"></script>
+  <script src="vendor/supabase-realtime.js"></script>
+  <script src="vendor/cloud-live.js"></script>
   <script src="vendor/cloud-sync.js"></script>
   <script src="app.js"></script>
 </body>

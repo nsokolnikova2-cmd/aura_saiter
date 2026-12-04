@@ -174,3 +174,84 @@ test('published cloud configuration contains only a project origin and publishab
   assert.ok(config.supabase.publishableKey.startsWith('sb_publishable_'));
   assert.equal(config.relayUrl,'');
 });
+
+test('new message during an in-flight poll is flushed without waiting for next polling tick', async () => {
+  const store=new Map(); let release, hold=false, committed;
+  const applied=[];
+  const api=createCloud({url:'https://project.supabase.co',publishableKey:'sb_publishable_test'}, {
+    user(){},snapshot(){},status(){},committed(){committed?.();}
+  },{
+    storage:{getItem:k=>store.get(k),setItem:(k,v)=>store.set(k,v)},now:()=>Date.now(),
+    fetch:async(url,options)=>{
+      const body=JSON.parse(options.body);
+      let result;
+      if (url.includes('/auth/v1/token')) result={access_token:'user-token',refresh_token:'r',expires_at:9999999999,user:{id:reader,user_metadata:{username:'Читатель'}}};
+      else if(url.endsWith('voc_me')) result={key:reader,username:'Читатель'};
+      else if(url.endsWith('voc_apply')) {applied.push(body.p_event);result={ok:true,msgId:body.p_event.msgId,stateRevision:0};}
+      else {if(hold){hold=false;await new Promise(r=>{release=r;});} result={cloudRevision:0,stateRevision:0,chat:[]};}
+      return {ok:true,status:200,json:async()=>result};
+    }
+  });
+  await api.auth({email:'reader@example.test',password:'not-real',register:false});
+  hold=true;
+  const polling=api.sync();
+  await Promise.resolve(); await Promise.resolve();
+  assert.equal(typeof release,'function');
+  const delivered=new Promise(resolve=>{committed=resolve;});
+  api.send({type:'chat_msg',msgId:'while-polling',message:{id:'live',text:'Не ждать таймер'}});
+  release();
+  await polling;
+  await delivered;
+  assert.equal(applied.length,1);
+  assert.equal(applied[0].msgId,'while-polling');
+});
+
+test('registration: confirmation state is not faked and public settings/resend do not need secrets', async () => {
+  const storage=new Map(), calls=[]; let currentUser=null;
+  const api=createCloud({url:'https://project.supabase.co',publishableKey:'sb_publishable_test'}, {
+    user(u){currentUser=u;},snapshot(){},status(){}
+  },{
+    storage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v)},now:()=>Date.now(),
+    fetch:async(url,opts)=>{
+      calls.push({url,opts});
+      const result=url.endsWith('/settings')?{mailer_autoconfirm:false}:{};
+      return {ok:true,status:200,json:async()=>result};
+    }
+  });
+  assert.equal((await api.registrationInfo()).mailer_autoconfirm,false);
+  assert.equal(calls[0].opts.method,'GET');
+  assert.equal(calls[0].opts.body,undefined);
+  const result=await api.auth({email:'new@example.test',password:'not-real',username:'Новый',register:true});
+  assert.equal(result.confirmationRequired,true);
+  assert.equal(currentUser,null,'do not pretend a confirmation-required registration has logged in');
+  await api.resendConfirmation('new@example.test');
+  assert.equal(calls.at(-1).url,'https://project.supabase.co/auth/v1/resend');
+  assert.deepEqual(JSON.parse(calls.at(-1).opts.body),{type:'signup',email:'new@example.test'});
+});
+
+test('nickname collision can be repaired without creating a second Auth account', async () => {
+  let collision=true, signups=0;
+  const storage=new Map();
+  const session={access_token:'user-token',refresh_token:'r',expires_at:9999999999,user:{id:reader,email:'new@example.test',user_metadata:{username:'Занято'}}};
+  const api=createCloud({url:'https://project.supabase.co',publishableKey:'sb_publishable_test'}, {
+    user(){},snapshot(){},status(){}
+  },{
+    storage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v)},now:()=>Date.now(),
+    fetch:async(url,opts)=>{
+      let result;
+      if(url.includes('/signup')){signups++;result=session;}
+      else if(url.includes('/token')) result=session;
+      else if(url.endsWith('voc_me')){
+        if(collision) return {ok:false,status:409,json:async()=>({message:'duplicate key value violates unique constraint voc_username_unique'})};
+        result={key:reader,username:JSON.parse(opts.body).p_username};
+      } else result={cloudRevision:0,stateRevision:0,chat:[]};
+      return {ok:true,status:200,json:async()=>result};
+    }
+  });
+  const form={email:'new@example.test',password:'not-real',username:'Занято',register:true};
+  await assert.rejects(api.auth(form),e=>e.needsNickname===true);
+  collision=false;
+  const result=await api.auth({...form,username:'Свободно'});
+  assert.equal(signups,1);
+  assert.equal(result.user.username,'Свободно');
+});
