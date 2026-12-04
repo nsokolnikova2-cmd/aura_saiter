@@ -1,16 +1,12 @@
 {
   "version": 2,
-  "regions": ["fra1"],
-  "functions": {
-    "api/*.js": {
-      "maxDuration": 10
-    }
-  },
+  "buildCommand": "",
+  "outputDirectory": ".",
   "headers": [
     {
       "source": "/state.json",
       "headers": [
-        { "key": "Cache-Control", "value": "no-store, max-age=0" },
+        { "key": "Cache-Control", "value": "no-cache, max-age=0, must-revalidate" },
         { "key": "Access-Control-Allow-Origin", "value": "*" }
       ]
     },
@@ -24,7 +20,7 @@
     {
       "source": "/(index\\.html|app\\.js|styles\\.css)",
       "headers": [
-        { "key": "Cache-Control", "value": "no-cache" }
+        { "key": "Cache-Control", "value": "public, max-age=0, must-revalidate" }
       ]
     }
   ]

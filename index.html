@@ -3,27 +3,6 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <script>
-    (function () {
-      if (window.location.hostname.endsWith(".github.io")) {
-        document.documentElement.style.display = "none";
-        var primary = "https://voice-of-coruscant.vercel.app/";
-        var fallback = "https://aura-saiter.vercel.app/";
-        var done = false;
-        function go(url) {
-          if (!done) {
-            done = true;
-            window.location.replace(url);
-          }
-        }
-        var probe = new Image();
-        probe.onload = function () { go(primary); };
-        probe.onerror = function () { go(fallback); };
-        setTimeout(function () { go(primary); }, 1800);
-        probe.src = primary + "assets/favicon.png?t=" + Date.now();
-      }
-    })();
-  </script>
   <title>VOICE OF CORUSCANT — Голос Корусанта | Пресс-служба Республики</title>
   <meta name="description" content="ГОЛОС КОРУСАНТА | Официальный канал Пресс-службы Республики" />
   <link rel="icon" type="image/svg+xml" href="assets/favicon.svg" />
