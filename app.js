@@ -312,11 +312,18 @@
   // --------------------------------------------------------------------------
   // 5. ЕДИНАЯ ССЫЛКА ДЛЯ ВХОДА
   // --------------------------------------------------------------------------
+  const PUBLIC_GITHUB_PAGES_URL = "https://nsokolnikova2-cmd.github.io/aura_saiter/";
+
   function getCanonicalShareUrl() {
     const u = new URL(window.location.href);
-    u.hash = "";
-    // Оставляем чистую единую ссылку без лишних параметров
     const room = u.searchParams.get("room");
+    // Если открыто внутри временного превью песочницы, показываем постоянную публичную ссылку для всех людей
+    if (/\.e2b\.app$/i.test(u.hostname)) {
+      return room
+        ? `${PUBLIC_GITHUB_PAGES_URL}?room=${encodeURIComponent(room)}`
+        : PUBLIC_GITHUB_PAGES_URL;
+    }
+    u.hash = "";
     u.search = room ? `?room=${encodeURIComponent(room)}` : "";
     return u.toString();
   }
@@ -327,12 +334,8 @@
     if (customRoom) {
       return "voc-holonet-room-" + customRoom.replace(/[^a-zA-Z0-9_-]/g, "");
     }
-    // Детерминированный общий канал сайта (одинаковый для всех, кто зашёл по единой ссылке)
-    const cleanPath = (window.location.pathname || "/")
-      .replace(/\/index\.html$/i, "")
-      .replace(/[^a-zA-Z0-9]/g, "_")
-      .replace(/^_+|_+$/g, "");
-    return "voc_coruscant_aura_saiter_" + (cleanPath || "root");
+    // Единый глобальный канал сайта (синхронизирует и GitHub Pages, и превью в реальном времени)
+    return "voc_coruscant_nsokolnikova2_aura_saiter_live_v1";
   }
 
   const CHANNEL_NS = getChannelNamespace();
@@ -1085,7 +1088,8 @@
 
     const brokers = [
       "wss://broker.emqx.io:8084/mqtt",
-      "wss://broker.hivemq.com:8884/mqtt"
+      "wss://broker.hivemq.com:8884/mqtt",
+      "wss://test.mosquitto.org:8081"
     ];
 
     brokers.forEach((brokerUrl, idx) => {
