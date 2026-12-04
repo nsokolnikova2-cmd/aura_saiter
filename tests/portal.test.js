@@ -260,6 +260,7 @@ test('DOM: manage sections/subsections, publish there, rename and delete with po
     const child=saved.navItems.find(s=>s.label==='Гарнизоны');
     assert.equal(child.parentId,'army');
     p.doc.getElementById('utilityModal').hidden=true;
+    p.doc.querySelector('[data-nav-id="army"]').click();
     p.doc.querySelector(`[data-nav-id="${child.id}"]`).click();
     p.doc.querySelector(`[data-create-section="${child.id}"]`).click();
     assert.equal(p.doc.getElementById('npSection').value,child.id);
@@ -426,6 +427,83 @@ test('DOM: profile changes refresh old chat authors without article rebuild; ava
     assert.equal(p.doc.getElementById('articleBody').firstChild,paragraph);
     p.doc.querySelector('#chatMessagesBox [data-reply-nick]').click();
     assert.match(p.doc.getElementById('chatInput').value,/@Переименованный/);
+    assert.deepEqual(p.errors,[]);
+  }finally{p.close();}
+});
+
+function folderFixture() {
+  const state=clone(initial);
+  Portal.saveSection(state,{id:'squads',label:'Подразделения',parentId:'army'});
+  Portal.saveSection(state,{id:'squad-news',label:'Сводки частей',parentId:'squads'});
+  Portal.saveSection(state,{id:'senate-news',label:'Новости Сената',parentId:'politics'});
+  state.articles['nested-story']={...clone(state.articles['post-7']),id:'nested-story',title:'Новость подраздела',sectionId:'squad-news',createdAt:Date.now()};
+  state.postOrder.unshift('nested-story');
+  return state;
+}
+
+function folderGroup(doc,id) {
+  return doc.getElementById(doc.querySelector(`[data-nav-id="${id}"]`).getAttribute('aria-controls'));
+}
+
+test('DOM: section folders default closed; parent click opens feed/children, nested folding preserves focus and does not rewrite feed or shared state',async()=>{
+  const state=folderFixture();
+  const p=await page(false,state),other=await page(false,state);
+  try {
+    const nav=id=>p.doc.querySelector(`[data-nav-id="${id}"]`);
+    assert.equal(folderGroup(p.doc,'army').hidden,true);
+    assert.equal(folderGroup(p.doc,'squads').hidden,true);
+    assert.equal(nav('squad-news').hasAttribute('aria-expanded'),false);
+    nav('army').focus();nav('army').click();
+    assert.equal(nav('army').getAttribute('aria-expanded'),'true');
+    assert.equal(p.doc.activeElement,nav('army'));
+    assert.equal(folderGroup(p.doc,'army').hidden,false);
+    assert.equal(folderGroup(p.doc,'squads').hidden,true);
+    assert.equal(folderGroup(other.doc,'army').hidden,true,'one visitor must not expand another visitor\'s menu');
+    assert.match(p.doc.getElementById('portalCard').textContent,/АРМИЯ/);
+    nav('squads').focus();nav('squads').click();
+    assert.equal(folderGroup(p.doc,'squads').hidden,false);
+    assert.equal(nav('squads').getAttribute('aria-current'),'page');
+    const feed=p.doc.getElementById('portalCard').firstElementChild;
+    nav('squads').click();
+    assert.equal(folderGroup(p.doc,'squads').hidden,true);
+    assert.equal(p.doc.getElementById('portalCard').firstElementChild,feed,'folding current parent must not rebuild its feed');
+    nav('squads').click();
+    nav('army').focus();nav('army').click();nav('army').click();
+    assert.equal(folderGroup(p.doc,'army').hidden,true);
+    nav('army').click();
+    assert.equal(folderGroup(p.doc,'army').hidden,false);
+    assert.equal(folderGroup(p.doc,'squads').hidden,false,'remember inner folder state while outer folder is folded');
+    nav('army').click();
+    const changed=clone(state);changed.siteSubtitle='Обновлённый подзаголовок';
+    p.hooks.snapshot({state:changed,chat:[],discussions:[],votes:{}});
+    assert.equal(folderGroup(p.doc,'army').hidden,true,'remote page updates must not reopen deliberately closed folder');
+    assert.equal(p.packets.length,0,'opening/closing folders is local UI, not an editorial commit');
+    assert.deepEqual(p.errors,[]);
+  }finally{p.close();other.close();}
+});
+
+test('DOM: home links and articles reveal ancestor folders; remote reparent reveals new path, removal drops stale groups',async()=>{
+  const state=folderFixture(),p=await page(false,state);
+  try {
+    p.doc.querySelector('[data-portal-section="squad-news"]').click();
+    assert.equal(folderGroup(p.doc,'army').hidden,false);
+    assert.equal(folderGroup(p.doc,'squads').hidden,false);
+    assert.equal(p.doc.querySelector('[data-nav-id="squad-news"]').closest('[hidden]'),null);
+    const moved=clone(state);Portal.saveSection(moved,{id:'squad-news',label:'Сводки частей',parentId:'politics'});
+    p.hooks.snapshot({state:moved,chat:[],discussions:[],votes:{}});
+    assert.equal(folderGroup(p.doc,'politics').hidden,false);
+    assert.equal(folderGroup(p.doc,'politics').querySelector('[data-nav-id="squad-news"]').getAttribute('aria-current'),'page');
+    p.doc.querySelector('[data-nav-id="main"]').click();
+    p.doc.querySelector('[data-portal-post="nested-story"]').click();
+    assert.equal(folderGroup(p.doc,'politics').hidden,false);
+    assert.equal(p.doc.querySelector('[data-nav-id="squad-news"]').closest('[hidden]'),null);
+    p.doc.getElementById('articleBackBtn').click();
+    assert.equal(p.doc.getElementById('portalCard').hidden,false);
+    const removed=clone(moved);Portal.removeSection(removed,'army','society');
+    p.hooks.snapshot({state:removed,chat:[],discussions:[],votes:{}});
+    assert.equal(p.doc.querySelector('[data-nav-id="army"]'),null);
+    assert.equal(p.doc.querySelector('[data-nav-id="squads"]'),null);
+    assert.equal(folderGroup(p.doc,'politics').hidden,false);
     assert.deepEqual(p.errors,[]);
   }finally{p.close();}
 });
