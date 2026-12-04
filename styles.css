@@ -2467,3 +2467,20 @@ body.is-editing [contenteditable="true"]:focus {
 .portal-poll-editor { border:1px solid #2b4266; border-radius:5px; padding:14px; }
 .portal-poll-editor legend { padding:0 7px; color:#afcaff; font-size:12px; }
 .portal-poll-editor input { width:100%; margin-bottom:10px; }
+
+/* Community controls, nested editorial taxonomy, and update diagnostics. */
+.site-update-notice { position:sticky;top:0;z-index:1500;display:flex;gap:15px;align-items:center;justify-content:center;flex-wrap:wrap;background:#422c0c;color:#ffe3a4;border-bottom:1px solid #d6a53b;padding:12px;font-size:12px;line-height:1.5; }
+.site-build-label { color:#8397b8;font-size:10px;text-align:center;padding:18px; }
+.section-manage-button { width:100%;margin-top:12px;white-space:normal; }
+.section-manager-actions { display:flex;gap:6px;flex-wrap:wrap;margin:10px 0; }
+.section-manager-row { padding:10px 0;border-top:1px solid #253957;overflow-wrap:anywhere; }
+.section-manager-row strong { font-size:12px;color:#c8dbfa; }
+.section-manager-row .ed-btn { font-size:11px; }
+#sectionName, #sectionParent, #sectionMoveTarget, #discordInvite, #discordServerId { width:100%;margin-bottom:12px; }
+.form-error { color:#ff8b88;font-size:12px;line-height:1.5;margin:8px 0; }
+.discord-card { margin-bottom:16px; }
+.discord-card .ed-btn { margin:5px 0; }
+.discord-join { display:inline-block;text-decoration:none; }
+.discord-widget { width:100%;height:420px;border:0;border-radius:5px;margin-top:10px; }
+.poll-sync-details { font-size:10px;color:#91a6c6;margin:10px 0;overflow-wrap:anywhere;line-height:1.5; }
+.poll-sync-details summary { cursor:pointer; }
