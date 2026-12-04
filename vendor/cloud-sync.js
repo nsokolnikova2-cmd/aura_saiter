@@ -28,11 +28,16 @@
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 12000);
     try {
+      // Publishable keys identify the app through apikey; they are NOT user JWTs.
+      // Legacy anon JWTs are supported, but never send sb_publishable_ as a Bearer token.
+      const headers = { apikey: config.publishableKey, 'Content-Type':'application/json' };
+      if (token) headers.Authorization = 'Bearer ' + token;
+      else if (config.publishableKey.split('.').length === 3) headers.Authorization = 'Bearer ' + config.publishableKey;
       const response = await env.fetch(base + path, {
-        method: 'POST', headers: { apikey: config.publishableKey, Authorization: 'Bearer ' + (token || config.publishableKey), 'Content-Type':'application/json' },
+        method: 'POST', headers,
         body: JSON.stringify(body), signal: controller.signal
       });
-      const data = await response.json();
+      const data = response.status === 204 ? null : await response.json();
       if (!response.ok) {
         const error = new Error(data.msg || data.message || data.error_description || data.error || 'Ошибка облачного сервиса');
         error.status = response.status;

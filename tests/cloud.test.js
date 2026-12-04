@@ -140,3 +140,37 @@ test('reject secret keys before any network call', () => {
   const jwt='a.'+Buffer.from(JSON.stringify({role:'service_role'})).toString('base64')+'.b';
   assert.throws(()=>createCloud({url:'https://project.supabase.co',publishableKey:jwt},{}),/service_role/);
 });
+
+test('publishable-key requests use apikey only until a user session is available', async () => {
+  const values = new Map(), calls = [];
+  const api = createCloud({url:'https://project.supabase.co/rest/v1/',publishableKey:'sb_publishable_test'}, {
+    snapshot() {}, status() {}, user() {}
+  }, {
+    storage:{getItem:k=>values.get(k),setItem:(k,v)=>values.set(k,v)},now:()=>Date.now(),
+    fetch:async(url,options)=>{
+      calls.push({url,headers:options.headers});
+      let result;
+      if (url.includes('/auth/v1/token')) result={access_token:'user-jwt',refresh_token:'refresh',expires_at:9999999999,user:{user_metadata:{username:'Читатель'}}};
+      else if(url.endsWith('voc_me')) result={key:reader,username:'Читатель',isAdmin:false};
+      else result={cloudRevision:0,stateRevision:0,chat:[]};
+      return {ok:true,status:200,json:async()=>result};
+    }
+  });
+  await api.start();
+  assert.ok(calls.length);
+  assert.equal(calls[0].url,'https://project.supabase.co/rest/v1/rpc/voc_snapshot');
+  assert.ok(calls.every(c=>c.headers.apikey==='sb_publishable_test' && !c.headers.Authorization));
+  await api.auth({email:'reader@example.test',password:'not-real',register:false});
+  const authenticated=calls.find(c=>c.url.endsWith('voc_me'));
+  assert.equal(authenticated.headers.Authorization,'Bearer user-jwt');
+});
+
+test('published cloud configuration contains only a project origin and publishable key', () => {
+  const vm=require('node:vm');
+  const context={window:{}};
+  vm.runInNewContext(fs.readFileSync(path.join(root,'sync-config.js'),'utf8'),context);
+  const config=context.window.VOC_SYNC_CONFIG;
+  assert.equal(new URL(config.supabase.url).pathname,'/');
+  assert.ok(config.supabase.publishableKey.startsWith('sb_publishable_'));
+  assert.equal(config.relayUrl,'');
+});

@@ -1,7 +1,9 @@
-// Only public settings belong here. Never use service_role or sb_secret_ keys.
-// Fill BOTH Supabase values after running cloud/schema.sql in your own project.
-// Empty values keep the existing Node / best-effort MQTT mode until setup is complete.
+// Browser-public configuration. Access is enforced by Supabase Auth and cloud/schema.sql.
+// Never put service_role, sb_secret_ keys or database passwords here.
 window.VOC_SYNC_CONFIG = {
   relayUrl: "",
-  supabase: { url: "", publishableKey: "" }
+  supabase: {
+    url: "https://sjpdmrelfhmjyprtiohb.supabase.co",
+    publishableKey: "sb_publishable__RJYqMzBBXuN09a3F0vvOQ_VUW-6Bx8"
+  }
 };
