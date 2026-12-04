@@ -7,6 +7,8 @@
 (function () {
   "use strict";
 
+  const Portal = window.VocPortal;
+
   const CHANNEL_NS = "voc_holonet_v4_republic_2026_12";
   const ADMIN_SALT = "voc_var_holonet_2026::";
   const USER_SALT = "voc_usr_2026::";
@@ -324,12 +326,14 @@
   let isAdminUnlocked = !CLOUD_ENABLED && sessionStorage.getItem(LS_KEYS.ADMIN_UNLOCKED) === "1";
   let isEditing = false;
 
-  let viewMode = "article"; // "article" | "archive"
+  let viewMode = "home"; // home | section | article | archive
   let currentNavId = "main";
   let currentArticleId = "post-1";
   let lastLeadPostId = null;
   let lastBroadcastSeq = 0;
+  let hasReceivedLiveState = false;
   let archivePage = 1;
+  let sectionPage = 1;
   let currentTopicId = "topic-main";
   let selectedRevisionId = null;
   let savedSelectionRange = null;
@@ -408,6 +412,22 @@
     if (!s.activeArticleId || !s.articles[s.activeArticleId]) {
       s.activeArticleId = s.postOrder[0] || "post-1";
     }
+    s.navItems = [
+      {id: "main", label: "ГЛАВНАЯ", mode: "featured"},
+      ...Portal.sections(s).map(item => ({...item, mode: "section"})),
+      {id: "archive", label: "АРХИВ", mode: "archive"}
+    ];
+    const usedPollIds = new Set();
+    Object.entries(s.articles).forEach(([id, art]) => {
+      art.id = id;
+      art.sectionId = Portal.sectionOf(s, art);
+      if (!art.issuePoll) art.issuePoll = Portal.poll(s, art);
+      // Old fallback polls sometimes reused the global id across unrelated articles.
+      if (!art.issuePoll.id || art.issuePoll.id === s.poll?.id || usedPollIds.has(art.issuePoll.id)) {
+        art.issuePoll.id = "poll-article-" + id;
+      }
+      usedPollIds.add(art.issuePoll.id);
+    });
     s.bannedUsers = s.bannedUsers || {};
     if (!Array.isArray(s.discussionTopics) || !s.discussionTopics.length) {
       s.discussionTopics = [
@@ -520,6 +540,9 @@
       return false;
     }
 
+    const previousBroadcastRequest = state?.broadcastRequestId;
+    const canInterruptForBroadcast = hasReceivedLiveState;
+    hasReceivedLiveState = true;
     const nextNormalized = normalizeState(nextRawState);
     const newLeadId = nextNormalized.postOrder[0] || "post-1";
     const newBcastSeq = Number(nextNormalized.broadcastSeq) || 0;
@@ -527,22 +550,17 @@
     state = nextNormalized;
     writeLsJson(LS_KEYS.STATE, state);
 
-    // Если зритель НЕ редактирует сам в этот момент — автоматически обновляем его эфир!
-    if (!isEditing) {
-      if (newBcastSeq > lastBroadcastSeq && nextNormalized.activeArticleId && state.articles[nextNormalized.activeArticleId]) {
-        currentArticleId = nextNormalized.activeArticleId;
-        viewMode = "article";
-        currentNavId = currentArticleId === newLeadId ? "main" : "";
-        const bArt = state.articles[currentArticleId];
-        showToast(`⚡ В прямом эфире: «${((bArt && bArt.title) || "Выпуск").slice(0, 42)}»`);
-      } else if (lastLeadPostId && newLeadId !== lastLeadPostId && currentNavId === "main") {
-        currentArticleId = newLeadId;
-        viewMode = "article";
-        const lArt = state.articles[newLeadId];
-        showToast(`⚡ Новый выпуск: «${((lArt && lArt.title) || "").slice(0, 44)}»`);
-      } else if (showCommitToast && incomingUpdatedAt > prevUpdatedAt) {
-        showToast("Эфир новостей обновлён");
-      }
+    // Update the front page without taking readers away from an article or section.
+    if (!isEditing && canInterruptForBroadcast && nextNormalized.broadcastRequestId && nextNormalized.broadcastRequestId !== previousBroadcastRequest && state.articles[state.activeArticleId]) {
+      currentArticleId = state.activeArticleId;
+      currentNavId = "";
+      viewMode = "article";
+      showToast("Редакция включила специальный выпуск");
+    } else if (!isEditing && viewMode === "home") {
+      currentArticleId = Portal.latest(state)[0] || newLeadId;
+      if (lastLeadPostId && newLeadId !== lastLeadPostId) showToast("Опубликована новая новость");
+    } else if (showCommitToast && incomingUpdatedAt > prevUpdatedAt) {
+      showToast("Новости обновлены");
     }
 
     lastLeadPostId = newLeadId;
@@ -1859,7 +1877,14 @@
     renderUserAccountBadge();
     renderLeftNav();
 
-    if (viewMode === "archive") {
+    const isPortal = viewMode === "home" || viewMode === "section";
+    document.getElementById("portalCard").hidden = !isPortal;
+    if (isPortal) {
+      document.getElementById("mainArticleCard").hidden = true;
+      document.getElementById("archiveCard").hidden = true;
+      if (viewMode === "home") currentArticleId = Portal.latest(state)[0] || currentArticleId;
+      renderPortal();
+    } else if (viewMode === "archive") {
       document.getElementById("mainArticleCard").hidden = true;
       document.getElementById("archiveCard").hidden = false;
       renderArchive();
@@ -1873,6 +1898,7 @@
     renderBottomCards(preserveActiveFocus);
     renderPoll(preserveActiveFocus);
     renderTicker();
+    document.getElementById("discussionsCard").hidden = viewMode !== "article";
     renderDiscussions();
     renderChat();
     renderPresenceUI();
@@ -1915,12 +1941,8 @@
     const items = state.navItems || [];
     navEl.innerHTML = items
       .map((item) => {
-        let isActive = false;
-        if (viewMode === "archive" && item.mode === "archive") {
-          isActive = true;
-        } else if (viewMode === "article") {
-          if (currentNavId === item.id) isActive = true;
-        }
+        const activeNav = viewMode === "article" ? Portal.sectionOf(state, getCurrentArticle() || {}) : currentNavId;
+        const isActive = activeNav === item.id;
         return `<button type="button" class="voc-nav-item ${isActive ? "active" : ""}" data-nav-id="${escapeHtml(item.id)}">${escapeHtml(item.label)}</button>`;
       })
       .join("");
@@ -1934,16 +1956,11 @@
         if (navObj.mode === "archive") {
           viewMode = "archive";
           archivePage = 1;
-        } else if (navObj.mode === "featured") {
-          viewMode = "article";
-          currentArticleId = state.postOrder[0] || "post-1";
+        } else if (navObj.id === "main") {
+          viewMode = "home";
         } else {
-          viewMode = "article";
-          if (navObj.articleId && state.articles[navObj.articleId]) {
-            currentArticleId = navObj.articleId;
-          } else {
-            currentArticleId = state.postOrder[0] || "post-1";
-          }
+          viewMode = "section";
+          sectionPage = 1;
         }
         renderAll();
       });
@@ -2019,6 +2036,18 @@
     renderInlineImages(art);
     renderArticleVideos(art);
     renderArticleDocs(art);
+    const sectionTools = document.getElementById("articleSectionTools");
+    sectionTools.hidden = !isEditing;
+    const sectionSelect = document.getElementById("articleSectionSelect");
+    sectionSelect.innerHTML = Portal.sections(state).map(item => `<option value="${escapeHtml(item.id)}">${escapeHtml(item.label)}</option>`).join("");
+    sectionSelect.value = Portal.sectionOf(state, art);
+    sectionSelect.onchange = () => {
+      if (!isEditing) return;
+      pushUndoBeforeMutation();
+      art.sectionId = sectionSelect.value;
+      commitStateImmediate("Публикация перенесена в другой раздел");
+      renderAll();
+    };
     renderPostPager();
   }
 
@@ -2490,6 +2519,79 @@
     });
   }
 
+  function openPortalArticle(id) {
+    if (!state.articles[id]) return;
+    currentArticleId = id;
+    currentNavId = "";
+    viewMode = "article";
+    renderAll();
+    window.scrollTo({top: 0, behavior: "smooth"});
+  }
+
+  function portalPostCard(id, featured) {
+    const art = state.articles[id];
+    if (!art) return "";
+    const section = Portal.sections(state).find(item => item.id === Portal.sectionOf(state, art));
+    return `<button type="button" class="portal-story ${featured ? "portal-featured" : ""}" data-portal-post="${escapeHtml(id)}">
+      <img src="${escapeHtml(art.bannerImage || "assets/banner-coruscant.jpg")}" alt="" ${featured ? 'fetchpriority="high"' : 'loading="lazy"'} />
+      <span class="portal-story-copy">
+        <span class="portal-kicker">${featured ? "САМАЯ СВЕЖАЯ НОВОСТЬ · " : ""}${escapeHtml(section?.label || "НОВОСТИ")}</span>
+        <time>${escapeHtml(formatMskDateTime(art.createdAt))}</time>
+        <span class="portal-story-title">${escapeHtml(art.title || "Без заголовка")}</span>
+        <span class="portal-story-lead">${escapeHtml(art.lead || "")}</span>
+        <span class="portal-read">Читать материал →</span>
+      </span>
+    </button>`;
+  }
+
+  function renderPortal() {
+    const container = document.getElementById("portalCard");
+    const sections = Portal.sections(state);
+    const home = viewMode === "home";
+    const section = sections.find(item => item.id === currentNavId);
+    const ids = Portal.latest(state, home ? null : currentNavId);
+    const pageSize = 9;
+    const pages = Math.max(1, Math.ceil(ids.length / pageSize));
+    sectionPage = Math.min(Math.max(1, sectionPage), pages);
+    const createButton = (id) => isEditing ? `<button class="ed-btn ed-btn-primary" type="button" data-create-section="${escapeHtml(id || "society")}">＋ Написать пост</button>` : "";
+    container.innerHTML = `<header class="portal-heading">
+      <div><div class="portal-kicker">ПРЕСС-СЛУЖБА РЕСПУБЛИКИ</div><h1>${home ? "ГОЛОС КОРУСАНТА" : escapeHtml(section?.label || "РАЗДЕЛ")}</h1>
+      <p class="portal-muted">${home ? "Главное сейчас. Последние новости со всей Галактики." : `Публикаций: ${ids.length} · Сначала новые`}</p></div>
+      ${createButton(home ? "society" : currentNavId)}
+    </header>
+    ${home ? `
+      ${ids.length ? portalPostCard(ids[0], true) : '<p class="portal-empty">Новостей пока нет. Добавьте первую публикацию.</p>'}
+      <section class="portal-latest"><h2 class="portal-block-title">ПОСЛЕДНИЕ НОВОСТИ</h2>
+        <div class="portal-story-grid">${ids.slice(1, 7).map(id => portalPostCard(id)).join("") || '<p class="portal-muted">Других публикаций пока нет.</p>'}</div>
+        <button type="button" class="ed-btn" data-portal-archive>Все публикации →</button>
+      </section>
+      <div class="portal-section-grid">${sections.map(item => {
+        const posts = Portal.latest(state, item.id);
+        return `<section class="portal-section-block"><button type="button" class="portal-section-link" data-portal-section="${escapeHtml(item.id)}">${escapeHtml(item.label)} <span>${posts.length} →</span></button>
+          ${posts.length ? `<ul>${posts.slice(0, 3).map(id => `<li><button type="button" data-portal-post="${escapeHtml(id)}">${escapeHtml(state.articles[id].title)}</button><time>${escapeHtml(formatMskDateOnly(state.articles[id].createdAt))}</time></li>`).join("")}</ul>` : '<p class="portal-muted">Публикаций пока нет.</p>'}
+          ${createButton(item.id)}</section>`;
+      }).join("")}</div>` : `
+      <div class="portal-story-grid">${ids.slice((sectionPage - 1) * pageSize, sectionPage * pageSize).map(id => portalPostCard(id)).join("") || '<p class="portal-empty">В разделе пока нет публикаций. Редактор может добавить первый пост.</p>'}</div>
+      ${pages > 1 ? `<nav class="portal-pagination" aria-label="Страницы раздела"><button type="button" class="ed-btn" data-section-page="${sectionPage - 1}" ${sectionPage === 1 ? "disabled" : ""}>← Назад</button><span>${sectionPage} / ${pages}</span><button type="button" class="ed-btn" data-section-page="${sectionPage + 1}" ${sectionPage === pages ? "disabled" : ""}>Далее →</button></nav>` : ""}`}`;
+    container.querySelectorAll("[data-portal-post]").forEach(button => button.addEventListener("click", () => openPortalArticle(button.dataset.portalPost)));
+    container.querySelectorAll("[data-portal-section]").forEach(button => button.addEventListener("click", () => {
+      currentNavId = button.dataset.portalSection;
+      viewMode = "section";
+      sectionPage = 1;
+      renderAll();
+      window.scrollTo({top: 0, behavior: "smooth"});
+    }));
+    container.querySelectorAll("[data-create-section]").forEach(button => button.addEventListener("click", () => openNewPostModal(button.dataset.createSection)));
+    container.querySelectorAll("[data-section-page]").forEach(button => button.addEventListener("click", () => {
+      sectionPage = Number(button.dataset.sectionPage);
+      renderPortal();
+      window.scrollTo({top: 0, behavior: "smooth"});
+    }));
+    container.querySelector("[data-portal-archive]")?.addEventListener("click", () => {
+      viewMode = "archive"; currentNavId = "archive"; archivePage = 1; renderAll();
+    });
+  }
+
   function renderPostPager() {
     const order = state.postOrder || [];
     const idx = order.indexOf(currentArticleId);
@@ -2558,7 +2660,7 @@
         if (state.articles[pid]) {
           currentArticleId = pid;
           viewMode = "article";
-          currentNavId = pid === state.postOrder[0] ? "main" : "";
+          currentNavId = "";
           renderAll();
           window.scrollTo({ top: 0, behavior: "smooth" });
         }
@@ -2654,23 +2756,9 @@
 
   function getActivePoll() {
     const art = getCurrentArticle();
-    if (art) {
-      if (!art.issuePoll) {
-        art.issuePoll = deepClone(
-          state.poll || {
-            id: "poll-" + art.id,
-            title: "ОПРОС",
-            question: "Поддерживаете ли вы меры Республики?",
-            leftLabel: "Да",
-            rightLabel: "Нет",
-            baseLeft: 60,
-            baseRight: 40
-          }
-        );
-      }
-      return art.issuePoll;
-    }
-    return state.poll;
+    if (!art) return null;
+    if (!art.issuePoll) art.issuePoll = Portal.poll(state, art);
+    return art.issuePoll;
   }
 
   function getActiveTickerList() {
@@ -2721,6 +2809,7 @@
         if (targetId && state.articles[targetId]) {
           currentArticleId = targetId;
           viewMode = "article";
+          currentNavId = "";
           renderAll();
           window.scrollTo({ top: 0, behavior: "smooth" });
         }
@@ -2797,6 +2886,7 @@
         if (pid && state.articles[pid]) {
           currentArticleId = pid;
           viewMode = "article";
+          currentNavId = "";
           renderAll();
           window.scrollTo({ top: 0, behavior: "smooth" });
         }
@@ -2832,53 +2922,56 @@
 
   function renderPoll(preserveFocus) {
     const poll = getActivePoll();
+    const card = document.getElementById("pollCard");
+    card.hidden = !poll || viewMode === "section" || viewMode === "archive";
     if (!poll) return;
-
     setEditableText(document.getElementById("pollTitle"), poll.title || "ОПРОС", preserveFocus);
     setEditableText(document.getElementById("pollQuestion"), poll.question || "", preserveFocus);
     setEditableText(document.getElementById("pollLeftLabel"), poll.leftLabel || "Нет", preserveFocus);
     setEditableText(document.getElementById("pollRightLabel"), poll.rightLabel || "Да", preserveFocus);
-
-    const pid = poll.id || "poll-main";
-    const votesMap = pollVotes[pid] || {};
-    let leftCount = Math.max(0, Number(poll.baseLeft) || 0);
-    let rightCount = Math.max(0, Number(poll.baseRight) || 0);
-
-    Object.values(votesMap).forEach((ch) => {
-      if (ch === "left") leftCount += 1;
-      else if (ch === "right") rightCount += 1;
+    // Poll wording must be changed through settings, which rotate its identity.
+    ["pollTitle", "pollQuestion", "pollLeftLabel", "pollRightLabel"].forEach(id => {
+      document.getElementById(id).contentEditable = "false";
     });
-
-    const total = leftCount + rightCount;
-    const leftPct = total > 0 ? Math.round((leftCount / total) * 100) : 50;
-    const rightPct = 100 - leftPct;
-
-    const lPctEl = document.getElementById("pollLeftPct");
-    const rPctEl = document.getElementById("pollRightPct");
-    const fillEl = document.getElementById("pollBarFill");
-    if (lPctEl) lPctEl.textContent = `(${leftPct}%)`;
-    if (rPctEl) rPctEl.textContent = `(${rightPct}%)`;
-    if (fillEl) fillEl.style.width = `${leftPct}%`;
-
-    const myVote = votesMap[CLOUD_ENABLED && currentUser ? currentUser.key : visitorId];
-    document.getElementById("pollBtnLeft").classList.toggle("voted", myVote === "left");
-    document.getElementById("pollBtnRight").classList.toggle("voted", myVote === "right");
+    const pollArticleLink = document.getElementById("pollArticleLink");
+    pollArticleLink.textContent = "К новости: " + (getCurrentArticle()?.title || "");
+    pollArticleLink.onclick = () => openPortalArticle(currentArticleId);
+    const voter = CLOUD_ENABLED ? currentUser?.key : visitorId;
+    const result = Portal.results(pollVotes[poll.id], voter);
+    document.getElementById("pollLeftPct").textContent = `${result.left} · ${result.leftPct}%`;
+    document.getElementById("pollRightPct").textContent = `${result.right} · ${result.rightPct}%`;
+    document.getElementById("pollBarFill").style.width = `${result.leftPct}%`;
+    document.getElementById("pollBar").hidden = !result.total;
+    for (const side of ["left", "right"]) {
+      const button = document.getElementById(side === "left" ? "pollBtnLeft" : "pollBtnRight");
+      button.classList.toggle("voted", result.mine === side);
+      button.setAttribute("aria-pressed", String(result.mine === side));
+      button.disabled = isEditing;
+    }
+    document.getElementById("pollTotal").textContent = `Участников: ${result.total}`;
+    document.getElementById("pollStatus").textContent = isEditing ? "Настройте вопрос и ответы через ⚙. Считаются только голоса читателей." :
+      result.mine ? `Ваш ответ: ${result.mine === "left" ? poll.leftLabel : poll.rightLabel}. Можно изменить выбор.` :
+      CLOUD_ENABLED && !currentUser ? "Войдите, чтобы проголосовать. Один голос на аккаунт." : "Выберите ответ. Один голос на участника.";
+    document.getElementById("pollCancelBtn").hidden = !result.mine || isEditing;
   }
 
   function handlePollClick(side) {
-    if (isEditing) return;
+    if (isEditing || !["left", "right", null].includes(side)) return;
     const poll = getActivePoll();
     if (!poll) return;
+    if (isCurrentUserBanned()) { showToast("Голосование недоступно: аккаунт заблокирован"); return; }
     if (CLOUD_ENABLED && !currentUser) { openUserAuthModal("login"); return; }
+    if (CLOUD_ENABLED && (!cloudClient || !cloudClient.ready)) { showToast("Дождитесь подключения к облачной базе"); return; }
     const voter = CLOUD_ENABLED ? currentUser.key : visitorId;
-    const pid = poll.id || "poll-main";
+    const pid = poll.id;
     if (!pollVotes[pid]) pollVotes[pid] = {};
-    const nextChoice = pollVotes[pid][voter] === side ? null : side;
-    if (nextChoice) pollVotes[pid][voter] = nextChoice;
+    if (pollVotes[pid][voter] === side) return;
+    if (side) pollVotes[pid][voter] = side;
     else delete pollVotes[pid][voter];
     writeLsJson(LS_KEYS.VOTES, pollVotes);
     renderPoll();
-    sendPacket({ type: "vote", pollId: pid, voterId: voter, choice: nextChoice }, "events", false);
+    sendPacket({ type: "vote", pollId: pid, voterId: voter, choice: side }, "events", false);
+    showToast(CLOUD_ENABLED ? "Голос в очереди на сохранение. Подтверждение — в статусе облака." : "Выбор обновлён");
   }
 
   function renderTicker() {
@@ -4084,12 +4177,19 @@
   }
 
   // 5. Создание нового поста (старые автоматически сдвигаются вниз и в Архив)
-  function openNewPostModal() {
+  function openNewPostModal(sectionOverride) {
+    if (!isEditing) return;
+    const selectedSection = typeof sectionOverride === "string" ? sectionOverride : viewMode === "section" ? currentNavId : "society";
     let bannerUrl = "assets/banner-coruscant.jpg";
 
     openUtilityModal(
-      "ОПУБЛИКОВАТЬ НОВЫЙ ВЫПУСК (СТАНЕТ ПЕРВЫМ НА ГЛАВНОЙ)",
+      "НОВАЯ ПУБЛИКАЦИЯ",
       `
+      <div>
+        <label class="modal-label" for="npSection">РАЗДЕЛ</label>
+        <select id="npSection" class="voc-input">${Portal.sections(state).map(item => `<option value="${escapeHtml(item.id)}" ${item.id === selectedSection ? "selected" : ""}>${escapeHtml(item.label)}</option>`).join("")}</select>
+        <p class="portal-muted">Пост появится в выбранном разделе и в последних новостях на главной.</p>
+      </div>
       <div class="sliders-grid">
         <div>
           <div class="modal-label">РУБРИКА ВЫПУСКА</div>
@@ -4120,6 +4220,16 @@
         <div class="modal-label">ССЫЛКА НА GOOGLE ДОКУМЕНТ (НЕОБЯЗАТЕЛЬНО — СРАЗУ ОТОБРАЗИТСЯ В ПОСТЕ)</div>
         <input type="text" id="npGdocUrl" class="voc-input" style="width:100%;" placeholder="https://docs.google.com/document/d/.../edit?usp=sharing" />
       </div>
+      <fieldset class="portal-poll-editor">
+        <legend>Опрос к публикации</legend>
+        <label class="modal-label" for="npPollQuestion">ВОПРОС</label>
+        <input type="text" id="npPollQuestion" class="voc-input" maxlength="300" value="Поддерживаете ли вы позицию Республики по данному вопросу?" />
+        <label class="modal-label" for="npPollLeft">ПЕРВЫЙ ОТВЕТ</label>
+        <input type="text" id="npPollLeft" class="voc-input" maxlength="80" value="Да" />
+        <label class="modal-label" for="npPollRight">ВТОРОЙ ОТВЕТ</label>
+        <input type="text" id="npPollRight" class="voc-input" maxlength="80" value="Нет" />
+        <p class="portal-muted">Голосование начнётся с нуля. Вопрос можно настроить и после публикации через ⚙.</p>
+      </fieldset>
       <div style="display:flex;justify-content:flex-end;gap:8px;">
         <button type="button" class="ed-btn" data-close-modal="utilityModal">Отмена</button>
         <button type="button" id="publishNewPostBtn" class="ed-btn ed-btn-primary">🚀 Опубликовать выпуск</button>
@@ -4147,6 +4257,12 @@
             showToast("Введите заголовок нового выпуска");
             return;
           }
+          const pollQuestion = body.querySelector("#npPollQuestion").value.trim();
+          const pollLeft = body.querySelector("#npPollLeft").value.trim();
+          const pollRight = body.querySelector("#npPollRight").value.trim();
+          if (!pollQuestion || !pollLeft || !pollRight || pollLeft.toLowerCase() === pollRight.toLowerCase()) {
+            showToast("Для опроса нужны вопрос и два разных ответа"); return;
+          }
           const rawBody = body.querySelector("#npBody").value.trim();
           const paragraphs = rawBody
             ? rawBody
@@ -4162,7 +4278,7 @@
             : [];
 
           pushUndoBeforeMutation();
-          const newId = "post-" + Date.now().toString(36);
+          const newId = uid("post");
           const prevLead = state.articles[state.postOrder[0]];
 
           const nextSidebar = deepClone((prevLead && prevLead.issueSidebar) || state.sidebarItems || []);
@@ -4180,6 +4296,7 @@
           state.articles[newId] = {
             id: newId,
             createdAt: Date.now(),
+            sectionId: body.querySelector("#npSection").value,
             badge: body.querySelector("#npBadge").value.trim() || "ГОРЯЧИЕ НОВОСТИ",
             categoryLine: body.querySelector("#npCategory").value.trim() || "ОБЩЕСТВО | КОРУСАНТ",
             bannerImage: bannerUrl,
@@ -4196,11 +4313,11 @@
             issuePoll: {
               id: "poll-" + newId,
               title: "ОПРОС",
-              question: "Поддерживаете ли вы позицию Республики по данному вопросу?",
-              leftLabel: "Да",
-              rightLabel: "Нет",
-              baseLeft: 65,
-              baseRight: 35
+              question: pollQuestion,
+              leftLabel: pollLeft,
+              rightLabel: pollRight,
+              baseLeft: 0,
+              baseRight: 0
             },
             issueTicker: [title, ...((prevLead && prevLead.issueTicker) || []).slice(0, 2)]
           };
@@ -4214,13 +4331,13 @@
           if (mainNav) mainNav.articleId = newId;
 
           currentArticleId = newId;
-          currentNavId = "main";
+          currentNavId = "";
           viewMode = "article";
 
           commitStateImmediate(`Опубликован новый выпуск: «${title.slice(0, 42)}»`);
           renderAll();
           closeModal("utilityModal");
-          showToast("Новый выпуск опубликован и выведен в прямой эфир всем зрителям!");
+          showToast("Публикация добавлена в ленту. Статус сохранения — в индикаторе облака.");
         });
       }
     );
@@ -4373,15 +4490,8 @@
           <div class="modal-label">ПРАВАЯ КНОПКА</div>
           <input type="text" id="psRightLbl" class="voc-input" style="width:100%;" value="${escapeHtml(poll.rightLabel)}" />
         </div>
-        <div>
-          <div class="modal-label">БАЗОВЫЕ ГОЛОСА СЛЕВА</div>
-          <input type="number" id="psBaseL" class="voc-input" style="width:100%;" min="0" value="${Number(poll.baseLeft) || 50}" />
-        </div>
-        <div>
-          <div class="modal-label">БАЗОВЫЕ ГОЛОСА СПРАВА</div>
-          <input type="number" id="psBaseR" class="voc-input" style="width:100%;" min="0" value="${Number(poll.baseRight) || 50}" />
-        </div>
       </div>
+      <p class="portal-muted">Результаты складываются только из реальных голосов. При смене вопроса или вариантов начинается новый опрос с нуля; старые голоса не переносятся.</p>
       <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;">
         <button type="button" id="resetLiveVotesBtn" class="ed-btn ed-btn-danger">Обнулить голоса читателей</button>
         <div style="display:flex;gap:8px;">
@@ -4395,19 +4505,28 @@
           b.addEventListener("click", () => closeModal("utilityModal"))
         );
         body.querySelector("#resetLiveVotesBtn").addEventListener("click", () => {
+          if (!confirm("Обнулить голоса всех участников этого опроса?")) return;
           pollVotes[poll.id] = {};
           writeLsJson(LS_KEYS.VOTES, pollVotes);
           sendPacket({ type: "votes_reset", pollId: poll.id }, "events", false);
           renderPoll();
-          showToast("Голоса читателей обнулены");
+          showToast(CLOUD_ENABLED ? "Сброс голосов отправлен. Подтверждение — в статусе облака." : "Голоса читателей обнулены");
         });
         body.querySelector("#savePollCfgBtn").addEventListener("click", () => {
+          const question = body.querySelector("#psQuestion").value.trim();
+          const left = body.querySelector("#psLeftLbl").value.trim();
+          const right = body.querySelector("#psRightLbl").value.trim();
+          if (!question || !left || !right || left.toLowerCase() === right.toLowerCase()) {
+            showToast("Укажите вопрос и два разных варианта ответа"); return;
+          }
+          const changed = question !== poll.question || left !== poll.leftLabel || right !== poll.rightLabel;
+          if (changed && !confirm("Изменение вопроса или ответов начнёт новое голосование с нуля. Продолжить?")) return;
           pushUndoBeforeMutation();
-          poll.question = body.querySelector("#psQuestion").value.trim() || poll.question;
-          poll.leftLabel = body.querySelector("#psLeftLbl").value.trim() || "Нет";
-          poll.rightLabel = body.querySelector("#psRightLbl").value.trim() || "Да";
-          poll.baseLeft = Math.max(0, Number(body.querySelector("#psBaseL").value) || 0);
-          poll.baseRight = Math.max(0, Number(body.querySelector("#psBaseR").value) || 0);
+          if (changed) poll.id = uid("poll");
+          poll.question = question;
+          poll.leftLabel = left;
+          poll.rightLabel = right;
+          poll.baseLeft = poll.baseRight = 0;
           commitStateImmediate("Обновлены параметры опроса");
           renderPoll();
           closeModal("utilityModal");
@@ -4734,6 +4853,13 @@
     });
 
     document.getElementById("btnNewPost").addEventListener("click", openNewPostModal);
+    document.getElementById("pollCancelBtn").addEventListener("click", () => handlePollClick(null));
+    document.getElementById("articleBackBtn").addEventListener("click", () => {
+      currentNavId = Portal.sectionOf(state, getCurrentArticle());
+      viewMode = "section";
+      sectionPage = 1;
+      renderAll();
+    });
     const btnBroadcast = document.getElementById("btnBroadcastIssue");
     if (btnBroadcast) {
       btnBroadcast.addEventListener("click", () => {
@@ -4741,10 +4867,11 @@
         if (!art) return;
         pushUndoBeforeMutation();
         state.activeArticleId = art.id;
+        state.broadcastRequestId = uid("broadcast");
         state.broadcastSeq = (Number(state.broadcastSeq) || 0) + 1;
         lastBroadcastSeq = state.broadcastSeq;
         commitStateImmediate(`Выпуск выведен в прямой эфир всем зрителям: «${(art.title || "").slice(0, 38)}»`);
-        showToast("📡 Выпуск мгновенно открыт у всех зрителей онлайн!");
+        showToast("Специальный выпуск отправлен в эфир. Подтверждение сохранения — в статусе облака.");
       });
     }
     document.getElementById("btnChangeBanner").addEventListener("click", () => openHeroBannerModal());
@@ -4842,7 +4969,7 @@
             state.pinHash = keepPin || DEFAULT_PIN_HASH;
             state.bannedUsers = keepBans;
             currentArticleId = state.postOrder[0] || "post-1";
-            viewMode = "article";
+            viewMode = "home";
             currentNavId = "main";
             commitStateImmediate("Восстановлены все 8 эталонных выпусков");
             renderAll();
@@ -4925,30 +5052,12 @@
       });
     });
 
-    document.querySelectorAll("[data-poll-edit]").forEach((el) => {
-      el.addEventListener("focus", () => {
-        if (!undoCaptureBase) undoCaptureBase = deepClone(state);
-      });
-      el.addEventListener("input", () => {
-        if (!isEditing) return;
-        const poll = getActivePoll();
-        if (!poll) return;
-        const field = el.getAttribute("data-poll-edit");
-        if (undoCaptureBase) {
-          pushUndoSnapshotDirect(undoCaptureBase);
-          undoCaptureBase = null;
-        }
-        poll[field] = el.textContent.trim();
-        scheduleStateCommit("Изменён текст опроса");
-      });
-    });
-
     // Навигация между выпусками и Архивом
     document.getElementById("prevPostBtn").addEventListener("click", () => {
       const idx = state.postOrder.indexOf(currentArticleId);
       if (idx > 0) {
         currentArticleId = state.postOrder[idx - 1];
-        currentNavId = currentArticleId === state.postOrder[0] ? "main" : "";
+        currentNavId = "";
         renderAll();
         window.scrollTo({ top: 0, behavior: "smooth" });
       }
@@ -4973,7 +5082,7 @@
     });
 
     document.getElementById("backToMainFromArchiveBtn").addEventListener("click", () => {
-      viewMode = "article";
+      viewMode = "home";
       currentArticleId = state.postOrder[0] || "post-1";
       currentNavId = "main";
       renderAll();

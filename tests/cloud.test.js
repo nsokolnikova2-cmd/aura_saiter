@@ -255,3 +255,33 @@ test('nickname collision can be repaired without creating a second Auth account'
   assert.equal(signups,1);
   assert.equal(result.user.username,'Свободно');
 });
+
+test('polls SQL: account identity, two independent voters, replace/retract, dedup, admin-only reset and late join', async () => {
+  const db=await database();
+  try {
+    for (const [uid,name] of [[admin,'Редактор'],[reader,'Первый'],[third,'Второй']]) {
+      await as(db,uid,'select public.voc_me($1,$2)',[name,'Гражданин']);
+    }
+    await db.query('update public.voc_profiles set is_admin=true where id=$1',[admin]);
+    const apply=async(uid,event,expected=0)=>(await as(db,uid,'select public.voc_apply($1::jsonb,$2) as result',[JSON.stringify(event),expected]))[0].result;
+    await apply(admin,{type:'state_commit',msgId:'poll-publish',state:initial});
+    const pollId=initial.articles['post-1'].issuePoll.id;
+    await apply(reader,{type:'vote',msgId:'v1',pollId,voterId:admin,choice:'left'});
+    await apply(reader,{type:'vote',msgId:'v1',pollId,voterId:admin,choice:'left'});
+    await apply(third,{type:'vote',msgId:'v2',pollId,choice:'right'});
+    const snapshot=async()=>(await as(db,null,'select public.voc_snapshot() as result'))[0].result;
+    let snap=await snapshot();
+    assert.deepEqual(snap.votes[pollId],{[reader]:'left',[third]:'right'});
+    await apply(reader,{type:'vote',msgId:'v3',pollId,choice:'right'});
+    snap=await snapshot();
+    assert.equal(Object.keys(snap.votes[pollId]).length,2);
+    assert.equal(snap.votes[pollId][reader],'right');
+    await apply(reader,{type:'vote',msgId:'v4',pollId,choice:null});
+    snap=await snapshot();
+    assert.deepEqual(snap.votes[pollId],{[third]:'right'});
+    await assert.rejects(apply(reader,{type:'votes_reset',msgId:'unauthorized-reset',pollId}),/ADMIN_REQUIRED/);
+    await apply(admin,{type:'votes_reset',msgId:'reset',pollId});
+    assert.equal((await snapshot()).votes[pollId],undefined);
+    await assert.rejects(as(db,null,'select public.voc_apply($1::jsonb,0)',[JSON.stringify({type:'vote',pollId,choice:'left'})]),/permission denied/);
+  } finally {await db.close();}
+});

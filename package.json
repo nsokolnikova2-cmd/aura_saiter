@@ -21,6 +21,7 @@
   "devDependencies": {
     "@electric-sql/pglite": "^0.6.1",
     "@supabase/realtime-js": "^2.120.0",
-    "esbuild": "^0.28.2"
+    "esbuild": "^0.28.2",
+    "jsdom": "^31.0.1"
   }
 }

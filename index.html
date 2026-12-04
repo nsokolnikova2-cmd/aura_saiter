@@ -123,8 +123,11 @@
 
       <!-- ЦЕНТРАЛЬНАЯ КОЛОНКА -->
       <section class="voc-center-col">
+        <section id="portalCard" class="portal-card" aria-label="Новости и разделы"></section>
         <!-- ГЛАВНАЯ КАРТОЧКА ПУБЛИКАЦИИ -->
-        <article class="voc-main-card" id="mainArticleCard">
+        <article class="voc-main-card" id="mainArticleCard" hidden>
+          <div class="portal-article-nav"><button type="button" id="articleBackBtn" class="ed-btn">← В раздел</button></div>
+          <div id="articleSectionTools" class="portal-article-nav" hidden><label for="articleSectionSelect">Раздел публикации</label> <select id="articleSectionSelect" class="voc-input"></select></div>
           <div class="voc-hero-banner" id="heroBanner">
             <div class="voc-hero-bg" id="heroBg"></div>
             <div class="voc-hero-scanlines"></div>
@@ -204,7 +207,7 @@
             <ul id="alsoInNewsList" class="voc-bullet-list"></ul>
           </section>
 
-          <section class="voc-subcard voc-poll-card">
+          <section class="voc-subcard voc-poll-card" id="pollCard">
             <div class="voc-subcard-header">
               <h2 id="pollTitle" class="voc-section-heading" data-poll-edit="title">ОПРОС</h2>
               <button type="button" class="mini-add-btn" id="editPollVotesBtn" hidden title="Настроить опрос">⚙</button>
@@ -215,15 +218,19 @@
             <div class="voc-poll-options">
               <button type="button" id="pollBtnLeft" class="voc-poll-choice">
                 <span id="pollLeftLabel" data-poll-edit="leftLabel">Нет</span>
-                <span id="pollLeftPct">(69%)</span>
+                <span id="pollLeftPct">0 · 0%</span>
               </button>
               <button type="button" id="pollBtnRight" class="voc-poll-choice">
                 <span id="pollRightLabel" data-poll-edit="rightLabel">Да</span>
-                <span id="pollRightPct">(31%)</span>
+                <span id="pollRightPct">0 · 0%</span>
               </button>
             </div>
-            <div class="voc-poll-bar" aria-hidden="true">
-              <div id="pollBarFill" class="voc-poll-bar-fill" style="width: 69%"></div>
+            <button type="button" id="pollArticleLink" class="portal-poll-article"></button>
+            <p id="pollTotal" class="portal-poll-total" aria-live="polite"></p>
+            <p id="pollStatus" class="portal-muted"></p>
+            <button type="button" class="ed-btn" id="pollCancelBtn" hidden>Отменить голос</button>
+            <div class="voc-poll-bar" id="pollBar" aria-hidden="true">
+              <div id="pollBarFill" class="voc-poll-bar-fill" style="width: 0%"></div>
             </div>
           </section>
         </div>
@@ -596,6 +603,7 @@
   <script src="vendor/supabase-realtime.js"></script>
   <script src="vendor/cloud-live.js"></script>
   <script src="vendor/cloud-sync.js"></script>
+  <script src="vendor/portal-model.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
