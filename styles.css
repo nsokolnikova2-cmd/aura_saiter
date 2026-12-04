@@ -2507,3 +2507,13 @@ body.is-editing [contenteditable="true"]:focus {
 .chat-msg-top, .disc-item-top { flex-wrap:wrap; }
 .msg-author { flex-wrap:wrap;min-width:0;max-width:100%;overflow-wrap:anywhere; }
 .msg-author-btn { min-width:0;overflow-wrap:anywhere; }
+
+/* Nested section folders. Expansion is local UI state, not a shared edit. */
+.voc-nav-branch { min-width:0; }
+.voc-nav-name { min-width:0;overflow-wrap:anywhere; }
+.voc-nav-chevron { flex-shrink:0;color:#9abcf4;font-size:14px;line-height:1;margin-left:7px; }
+.voc-nav-children { display:flex;flex-direction:column;gap:6px;margin:6px 0 0 7px;padding-left:7px;border-left:1px solid #2a4670; }
+.voc-nav-children .voc-nav-item { font-size:10px;padding:8px 7px;border-left-width:2px; }
+.voc-nav-item.has-active-child { border-left-color:#799bce; }
+.voc-nav-item:focus-visible { outline:2px solid #9bc0ff;outline-offset:2px; }
+@media (prefers-reduced-motion:reduce) { .voc-nav-item { transition:none; } }

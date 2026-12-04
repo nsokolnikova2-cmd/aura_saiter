@@ -7,7 +7,7 @@
 (function () {
   "use strict";
 
-  const APP_BUILD = "20261204-profiles-4";
+  const APP_BUILD = "20261204-nav-folders-5";
   window.VocBuildGuard?.loaded(APP_BUILD);
   if (window.VocBuildGuard && window.VocBuildGuard.build !== APP_BUILD) return;
   const Portal = window.VocPortal;
@@ -340,6 +340,8 @@
 
   let viewMode = "home"; // home | section | article | archive
   let currentNavId = "main";
+  const expandedSectionIds = new Set();
+  let lastNavRevealPath = "";
   let currentArticleId = "post-1";
   let lastLeadPostId = null;
   let lastBroadcastSeq = 0;
@@ -2175,38 +2177,84 @@
     }
   }
 
+  function revealSectionBranch(id, includeSelf) {
+    const sections = new Map(Portal.sections(state).map(item => [item.id,item]));
+    let item = sections.get(id);
+    if (includeSelf && item) expandedSectionIds.add(item.id);
+    const seen = new Set();
+    while (item?.parentId && !seen.has(item.parentId)) {
+      seen.add(item.parentId);
+      expandedSectionIds.add(item.parentId);
+      item = sections.get(item.parentId);
+    }
+  }
+
   function renderLeftNav() {
     const navEl = document.getElementById("leftNav");
     if (!navEl) return;
-    const sectionList = Portal.sections(state);
-    const items = (state.navItems || []).map(item => ({...item, depth: sectionList.find(section => section.id === item.id)?.depth || 0}));
-    navEl.innerHTML = items
-      .map((item) => {
-        const activeNav = viewMode === "article" ? Portal.sectionOf(state, getCurrentArticle() || {}) : currentNavId;
-        const isActive = activeNav === item.id;
-        return `<button type="button" class="voc-nav-item ${isActive ? "active" : ""}" style="padding-left:${12 + item.depth * 12}px" data-nav-id="${escapeHtml(item.id)}">${item.depth ? "↳ " : ""}${escapeHtml(item.label)}</button>`;
-      })
-      .join("") + (isEditing ? '<button type="button" id="manageSectionsBtn" class="ed-btn section-manage-button">⚙ Разделы и подразделы</button>' : "");
-    document.getElementById('manageSectionsBtn')?.addEventListener('click', () => openSectionManager());
-
-    navEl.querySelectorAll("[data-nav-id]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const navId = btn.getAttribute("data-nav-id");
-        const navObj = (state.navItems || []).find((n) => n.id === navId);
-        if (!navObj) return;
-        currentNavId = navObj.id;
-        if (navObj.mode === "archive") {
-          viewMode = "archive";
-          archivePage = 1;
-        } else if (navObj.id === "main") {
-          viewMode = "home";
-        } else {
-          viewMode = "section";
-          sectionPage = 1;
-        }
-        renderAll();
-      });
+    const focusedId = navEl.contains(document.activeElement) ? document.activeElement.dataset.navId : null;
+    const sections = Portal.sections(state);
+    const byId = new Map(sections.map(item => [item.id,item]));
+    const children = new Map();
+    sections.forEach(item => {
+      if (!children.has(item.parentId)) children.set(item.parentId,[]);
+      children.get(item.parentId).push(item);
     });
+    for (const id of expandedSectionIds) if (!byId.has(id)) expandedSectionIds.delete(id);
+    const activeNav = viewMode === "article" ? Portal.sectionOf(state, getCurrentArticle() || {}) : currentNavId;
+    const activePath = [];
+    let active = byId.get(activeNav);
+    while (active) { activePath.unshift(active.id); active=byId.get(active.parentId); }
+    const revealPath = JSON.stringify([viewMode,activeNav,activePath]);
+    // Reveal routes reached from articles/home cards or after a remote reparent.
+    // Do not reopen a deliberately collapsed branch on ordinary re-renders.
+    if (revealPath !== lastNavRevealPath) {
+      revealSectionBranch(activeNav,viewMode === "article");
+      lastNavRevealPath = revealPath;
+    }
+    const groupIds = new Map(sections.map((item,index) => [item.id,"section-children-"+index]));
+    function itemMarkup(item) {
+      const nested = children.get(item.id) || [];
+      const expanded = expandedSectionIds.has(item.id);
+      const isActive = activeNav === item.id;
+      const isAncestor = !isActive && activePath.includes(item.id);
+      return `<div class="voc-nav-branch">
+        <button type="button" class="voc-nav-item ${isActive ? "active" : ""} ${isAncestor ? "has-active-child" : ""}"
+          data-nav-id="${escapeHtml(item.id)}" ${isActive ? 'aria-current="page"' : ''}
+          ${nested.length ? `aria-expanded="${expanded}" aria-controls="${groupIds.get(item.id)}" title="Открыть раздел · ${expanded ? 'Свернуть' : 'Раскрыть'} подразделы"` : ''}>
+          <span class="voc-nav-name">${escapeHtml(item.label)}</span>
+          ${nested.length ? `<span class="voc-nav-chevron" aria-hidden="true">${expanded ? '▾' : '▸'}</span>` : ''}
+        </button>
+        ${nested.length ? `<div id="${groupIds.get(item.id)}" class="voc-nav-children" role="group" aria-label="${escapeHtml('Подразделы: '+item.label)}" ${expanded ? '' : 'hidden'}>${nested.map(itemMarkup).join('')}</div>` : ''}
+      </div>`;
+    }
+    navEl.innerHTML = (state.navItems || []).filter(item => !byId.get(item.id)?.parentId).map(itemMarkup).join('') +
+      (isEditing ? '<button type="button" id="manageSectionsBtn" class="ed-btn section-manage-button">⚙ Разделы и подразделы</button>' : '');
+    document.getElementById('manageSectionsBtn')?.addEventListener('click', () => openSectionManager());
+    navEl.querySelectorAll('[data-nav-id]').forEach(button => button.addEventListener('click', () => {
+      const id=button.dataset.navId;
+      const navObj=(state.navItems || []).find(item=>item.id===id);
+      if (!navObj) return;
+      if (children.has(id)) {
+        if (viewMode==='section' && currentNavId===id) {
+          if (expandedSectionIds.has(id)) expandedSectionIds.delete(id);
+          else expandedSectionIds.add(id);
+          renderLeftNav();
+          return;
+        }
+        expandedSectionIds.add(id);
+      }
+      revealSectionBranch(id,false);
+      currentNavId=id;
+      if (id==='archive') { viewMode='archive';archivePage=1; }
+      else if (id==='main') viewMode='home';
+      else {viewMode='section';sectionPage=1;}
+      renderAll();
+    }));
+    if (focusedId) {
+      const target=Array.from(navEl.querySelectorAll('[data-nav-id]')).find(button=>button.dataset.navId===focusedId);
+      if (target && !target.closest('[hidden]')) target.focus({preventScroll:true});
+    }
   }
 
   function sectionOptionLabel(item) {
@@ -2885,6 +2933,7 @@
     container.querySelectorAll("[data-portal-post]").forEach(button => button.addEventListener("click", () => openPortalArticle(button.dataset.portalPost)));
     container.querySelectorAll("[data-portal-section]").forEach(button => button.addEventListener("click", () => {
       currentNavId = button.dataset.portalSection;
+      revealSectionBranch(currentNavId,true);
       viewMode = "section";
       sectionPage = 1;
       renderAll();
@@ -5212,6 +5261,7 @@
     document.getElementById("pollCancelBtn").addEventListener("click", () => handlePollClick(null));
     document.getElementById("articleBackBtn").addEventListener("click", () => {
       currentNavId = Portal.sectionOf(state, getCurrentArticle());
+      revealSectionBranch(currentNavId,true);
       viewMode = "section";
       sectionPage = 1;
       renderAll();
