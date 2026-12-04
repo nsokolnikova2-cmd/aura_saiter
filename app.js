@@ -1,1805 +1,3806 @@
 /* ==========================================================================
-   VOICE OF CORUSCANT — Live HoloNet Client & Real-Time WYSIWYG Editor
-   Works both with Node WebSocket server (/ws) AND statically on GitHub Pages
-   via multi-broker WSS HoloNet relay + BroadcastChannel.
+   VOICE OF CORUSCANT — ГОЛОС КОРУСАНТА (v4 Live HoloNet Engine)
+   Реалтайм-синхронизация (WebSocket + WSS MQTT + BroadcastChannel),
+   8 эталонных выпусков, История изменений в стиле Google Docs с Diff,
+   Регистрация пользователей, Живой чат, Обсуждения, Ctrl+V фото и Видео.
    ========================================================================== */
-
 (function () {
   "use strict";
 
-  // --------------------------------------------------------------------------
-  // 1. ЭТАЛОННОЕ СОСТОЯНИЕ (1:1 КОПИЯ ОРИГИНАЛА)
-  // --------------------------------------------------------------------------
-  const INITIAL_STATE = {
-    version: 1,
-    updatedAt: 1764843600000,
-    allowGuestEdit: false,
-    pinHash: "501", // по умолчанию код редакции: 501
-    siteTitle: "VOICE OF CORUSCANT",
-    siteSubtitle: "ГОЛОС КОРУСАНТА | ОФИЦИАЛЬНЫЙ КАНАЛ ПРЕСС-СЛУЖБЫ ВАР",
-    activeArticleId: "gendai-main",
-    navItems: [
-      { id: "main", label: "ГЛАВНАЯ", articleId: "gendai-main" },
-      { id: "core-worlds", label: "ЦЕНТРАЛЬНЫЕ МИРЫ", articleId: "core-security" },
-      { id: "society", label: "ОБЩЕСТВО", articleId: "gendai-shift" },
-      { id: "army", label: "АРМИЯ", articleId: "clones-frontline" },
-      { id: "politics", label: "ПОЛИТИКА", articleId: "senate-measures" },
-      { id: "holonet", label: "ГОЛОНЕТ", articleId: "cis-propaganda" },
-      { id: "archive", label: "АРХИВ", articleId: "gendai-main" }
-    ],
-    sidebarTitle: "ГЛАВНЫЕ ЗАГОЛОВКИ",
-    sidebarItems: [
-      {
-        id: "sb-1",
-        articleId: "gendai-shift",
-        image: "assets/thumb-gendai.jpg",
-        title: "«Ген'Дай»: от защиты клонов к угрозе для них",
-        excerpt: "Как движение совершило столь резкий разворот..."
-      },
-      {
-        id: "sb-2",
-        articleId: "clones-frontline",
-        image: "assets/thumb-clones.jpg",
-        title: "Клоны на передовой: «Мы не инструменты»",
-        excerpt: "Реакция солдат на заявление радикалов..."
-      },
-      {
-        id: "sb-3",
-        articleId: "cis-propaganda",
-        image: "assets/thumb-cis.jpg",
-        title: "КНС: «Республика потеряла контроль над радикалами»",
-        excerpt: "Сепаратисты используют раскол в движении..."
-      }
-    ],
-    otherHeadlinesTitle: "ДРУГИЕ ЗАГОЛОВКИ",
-    otherHeadlines: [
-      {
-        id: "oh-1",
-        text: "Правозащитники осудили новую риторику «Ген'Дай»",
-        articleId: "gendai-shift"
-      },
-      {
-        id: "oh-2",
-        text: "Гвардия усиливает охрану казарм клонов на Корусанте",
-        articleId: "core-security"
-      }
-    ],
-    alsoInNewsTitle: "ТАКЖЕ В НОВОСТЯХ",
-    alsoInNews: [
-      {
-        id: "an-1",
-        text: "Бывшие соратники «Ген'Дай» дистанцируются от радикалов",
-        articleId: "gendai-shift"
-      },
-      {
-        id: "an-2",
-        text: "Сенат обсуждает новые меры безопасности в столице",
-        articleId: "senate-measures"
-      }
-    ],
-    poll: {
-      id: "poll-gendai-1",
-      title: "ОПРОС",
-      question: "Оправдываете ли вы переход «Ген'Дай» к насилию против клонов?",
-      leftLabel: "Нет",
-      rightLabel: "Да",
-      baseLeft: 69,
-      baseRight: 31
-    },
-    tickerLabel: "ЭКСТРЕННЫЕ НОВОСТИ",
-    tickerItems: [
-      "«Ген'Дай» объявляет клонов «безнадёжными инструментами войны» и отказывается от их защиты",
-      "Движение заявляет о готовности причинять вред клонам ради остановки войны",
-      "Правозащитники осудили новую риторику «Ген'Дай»"
-    ],
-    articles: {
-      "gendai-main": {
-        id: "gendai-main",
-        badge: "ГОРЯЧИЕ НОВОСТИ",
-        categoryLine: "ОБЩЕСТВО | КОРУСАНТ",
-        bannerImage: "assets/banner-coruscant.jpg",
-        title: "«Ген'Дай» объявляет клонов «безнадёжными инструментами войны»: движение переходит к тотальной борьбе",
-        lead: "После серии попыток «вразумить» солдат-клонов руководство группировки заявило, что больше не намерено их защищать и готово на любые меры, включая причинение вреда клонам, ради остановки войны.",
-        paragraphs: [
-          "<span class=\"hl-prefix\">КОРУСАНТ</span> — Радикальное движение «Ген'Дай», ранее выступавшее под лозунгами защиты прав клонов, сделало неожиданное и пугающее заявление. В распространённом через закрытые каналы Голонета обращении руководство группировки сообщило, что все попытки «вразумить» солдат-клонов и склонить их к отказу от участия в войне провалились.",
-          "«Мы видели, как клоны снова и снова возвращаются на фронт, — говорится в заявлении. — Мы пытались достучаться до них, объяснить, что они — не пушечное мясо, что их жизнь имеет ценность. Но каждый раз мы натыкались на стену. Теперь мы понимаем: клоны — это не жертвы системы. Это помешанные на войне инструменты Республики, добровольно ставшие её оружием. Они не хотят мира — они хотят воевать».",
-          "<span class=\"hl-prefix\">СМЕНА КУРСА:</span> Согласно заявлению, с этого момента «Ген'Дай» больше не считает клонов объектом защиты. Более того, руководство движения прямо объявило, что готово причинять вред клонам, если это поможет остановить войну. «Наша цель — прекратить эту бойню любыми методами, — подчёркивается в обращении. — И если для этого придётся уничтожать тех, кто стал её главным инструментом, мы пойдём на это. Мы больше не будем выбирать средства».",
-          "Заявление вызвало шок даже среди тех, кто ранее симпатизировал движению. Правозащитные организации, ещё недавно поддерживавшие «Ген'Дай», поспешили дистанцироваться от новой риторики, назвав её «опасной и неприемлемой». «Мы боролись за права клонов, а не за их уничтожение, — заявил один из бывших соратников движения. — Это уже не борьба за справедливость. Это объявление войны всем, кто носит белую броню».",
-          "Офис Канцлера Палпатина пока не дал официального комментария, однако источники в Корусантской гвардии сообщают о резком повышении уровня угрозы и усилении охраны военных объектов и казарм клонов. Сенаторы призывают к сдержанности, но признают, что ситуация выходит из-под контроля.",
-          "«Голос Корусанта» продолжит следить за развитием событий. Очевидно одно: конфликт между радикалами и Республикой вступает в новую, гораздо более опасную фазу."
-        ]
-      },
-      "gendai-shift": {
-        id: "gendai-shift",
-        badge: "АНАЛИТИКА",
-        categoryLine: "ОБЩЕСТВО | НИЖНИЕ УРОВНИ КОРУСАНТА",
-        bannerImage: "assets/banner-coruscant.jpg",
-        title: "«Ген'Дай»: от защиты клонов к прямой угрозе для Великой Армии Республики",
-        lead: "Хроника радикализации подпольного движения: почему бывшие правозащитники отвернулись от группировки после ультиматума в Голонете.",
-        paragraphs: [
-          "<span class=\"hl-prefix\">КОРУСАНТ</span> — Ещё несколько месяцев назад активисты «Ген'Дай» проводили мирные пикеты у Сенатского сектора, требуя признать солдат-клонов полноправными гражданами Республики и предоставить им право покидать службу.",
-          "Однако по мере затягивания боевых действий во Внешнем Кольце внутри движения взяло верх радикальное крыло. Аналитики Службы безопасности Республики отмечают, что смена риторики произошла после провала подпольной агитационной кампании среди гарнизонов столицы.",
-          "<span class=\"hl-prefix\">РАСКОЛ В ДВИЖЕНИИ:</span> Десятки координаторов уже объявили о выходе из структуры «Ген'Дай», предупредив об угрозе провокаций вблизи логистических узлов ВАР и медицинских центров на Корусанте."
-        ]
-      },
-      "clones-frontline": {
-        id: "clones-frontline",
-        badge: "РЕПОРТАЖ ВАР",
-        categoryLine: "АРМИЯ | ВНЕШНЕЕ КОЛЬЦО",
-        bannerImage: "assets/banner-coruscant.jpg",
-        title: "Клоны на передовой: «Мы не инструменты — мы защищаем Республику»",
-        lead: "Бойцы действующих легионов Великой Армии Республики ответили на обвинения радикалов в нежелании прекращать войну.",
-        paragraphs: [
-          "<span class=\"hl-prefix\">ПЕРЕДОВАЯ</span> — Сообщения об ультиматуме «Ген'Дай» дошли до частей Великой Армии Республики за считаные часы. В полевых штабах заявление радикалов восприняли с холодной решимостью.",
-          "«Те, кто прячется на нижних уровнях столицы, не видели сожжённых сепаратистами городов, — отметил один из офицеров-клонов ударного батальона. — Мы возвращаемся на фронт не ради войны как таковой, а ради наших братьев и миллиардов граждан, за спиной которых стоим только мы».",
-          "<span class=\"hl-prefix\">БЕЗОПАСНОСТЬ ТЫЛА:</span> Командование ВАР усилило пропускной режим на всех пересыльных базах и космопортах Центральных Миров."
-        ]
-      },
-      "cis-propaganda": {
-        id: "cis-propaganda",
-        badge: "МОНИТОРИНГ ГОЛОНЕТА",
-        categoryLine: "ГОЛОНЕТ | СЕКТОР НАБЛЮДЕНИЯ",
-        bannerImage: "assets/banner-coruscant.jpg",
-        title: "КНС: «Республика потеряла контроль над собственными радикалами»",
-        lead: "Информационные ретрансляторы Конфедерации Независимых Систем развернули масштабную кампанию вокруг кризиса на Корусанте.",
-        paragraphs: [
-          "<span class=\"hl-prefix\">МОНИТОРИНГ ВАР</span> — Теневые вещательные станции Сепаратистов немедленно подхватили обращение «Ген'Дай», транслируя выдержки на спорные сектора Среднего Кольца.",
-          "Эксперты пресс-службы ВАР подчёркивают, что подобная синхронность вызывает серьёзные вопросы о возможных внешних источниках финансирования радикального крыла группировки.",
-          "<span class=\"hl-prefix\">ПРЕДУПРЕЖДЕНИЕ:</span> Комиссия по охране Голонета призывает граждан доверять исключительно верифицированным каналам Республиканской информационной сети."
-        ]
-      },
-      "core-security": {
-        id: "core-security",
-        badge: "СВОДКА БЕЗОПАСНОСТИ",
-        categoryLine: "ЦЕНТРАЛЬНЫЕ МИРЫ | КОРУСАНТ",
-        bannerImage: "assets/banner-coruscant.jpg",
-        title: "Корусантская гвардия переведена на усиленный режим несения службы",
-        lead: "Дополнительные патрули ударных клонов размещены у периметра казарм, правительственных платформ и транспортных тоннелей.",
-        paragraphs: [
-          "<span class=\"hl-prefix\">СЕКТОР СЕНАТА</span> — В связи с прямыми угрозами со стороны группировки «Ген'Дай» командование Корусантской гвардии ввело повышенный протокол досмотра воздушного транспорта вблизи военных объектов.",
-          "Жителей верхних уровней предупреждают о возможных кратковременных задержках на линиях орбитальных шаттлов и просят немедленно сообщать о подозрительной активности."
-        ]
-      },
-      "senate-measures": {
-        id: "senate-measures",
-        badge: "СЕНАТСКИЙ ВЕСТНИК",
-        categoryLine: "ПОЛИТИКА | ГАЛАКТИЧЕСКИЙ СЕНАТ",
-        bannerImage: "assets/banner-coruscant.jpg",
-        title: "Сенат обсуждает экстренный пакет мер по защите военнослужащих в столице",
-        lead: "Комитет внутренней безопасности собрался на внеочередное заседание после публикации угроз в закрытых сегментах Голонета.",
-        paragraphs: [
-          "<span class=\"hl-prefix\">ГАЛАКТИЧЕСКИЙ СЕНАТ</span> — Представители ключевых систем Центральных Миров выступили за ужесточение ответственности за посягательства на бойцов Великой Армии Республики в тылу.",
-          "Часть сенаторов настаивает на сохранении баланса между мерами безопасности и гражданскими свободами, однако большинство сходится во мнении: прямые призывы к насилию против солдат перешли допустимую черту."
-        ]
-      }
-    }
+  const CHANNEL_NS = "voc_holonet_v4_republic_2026_12";
+  const ADMIN_SALT = "voc_var_holonet_2026::";
+  const USER_SALT = "voc_usr_2026::";
+  const DEFAULT_PIN_HASH = "sha256:8933892abf5d025b3b24fc71c36a0a11f1ed8d67658bfbd14675cd791ddefe4d";
+
+  const LS_KEYS = {
+    STATE: "voc_state_v4_2026",
+    ACCOUNTS: "voc_accounts_v4_2026",
+    CURRENT_USER: "voc_current_user_v4_2026",
+    CHAT: "voc_chat_v4_2026",
+    DISCUSSIONS: "voc_disc_v4_2026",
+    VISITS: "voc_visits_v4_2026",
+    REVISIONS: "voc_revisions_v4_2026",
+    VOTES: "voc_votes_v4_2026",
+    VISITOR_ID: "voc_visitor_uid_v4",
+    ADMIN_UNLOCKED: "voc_admin_session_v4"
   };
 
-  // --------------------------------------------------------------------------
-  // 2. УТИЛИТЫ БЕЗОПАСНОСТИ И САНИТИЗАЦИИ
-  // --------------------------------------------------------------------------
+  const MQTT_BROKERS = [
+    "wss://broker.emqx.io:8084/mqtt",
+    "wss://broker.hivemq.com:8884/mqtt",
+    "wss://test.mosquitto.org:8081/mqtt"
+  ];
+
+  const ARCHIVE_PAGE_SIZE = 5;
+  const PRESENCE_TTL_MS = 38000;
+  const HEARTBEAT_MS = 12000;
+
+  /* ------------------------------------------------------------------------
+     ЧИСТЫЙ JS SHA-256 (РАБОТАЕТ ВЕЗДЕ, ВКЛЮЧАЯ HTTP И HTTPS)
+     ------------------------------------------------------------------------ */
+  function sha256Hex(asciiInput) {
+    const utf8 = unescape(encodeURIComponent(String(asciiInput)));
+    const K = [
+      0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+      0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+      0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+      0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+      0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+      0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+      0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+      0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2
+    ];
+    const H = [
+      0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
+      0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19
+    ];
+
+    const l = utf8.length;
+    const bitLenHi = Math.floor((l * 8) / 0x100000000);
+    const bitLenLo = (l * 8) >>> 0;
+    const totalWords = (((l + 9 + 63) >> 6) << 4);
+    const words = new Int32Array(totalWords);
+
+    for (let i = 0; i < l; i++) {
+      words[i >> 2] |= (utf8.charCodeAt(i) & 0xff) << (24 - (i % 4) * 8);
+    }
+    words[l >> 2] |= 0x80 << (24 - (l % 4) * 8);
+    words[totalWords - 2] = bitLenHi;
+    words[totalWords - 1] = bitLenLo;
+
+    const W = new Int32Array(64);
+    const rotr = (n, x) => (x >>> n) | (x << (32 - n));
+
+    for (let offset = 0; offset < totalWords; offset += 16) {
+      for (let i = 0; i < 16; i++) W[i] = words[offset + i];
+      for (let i = 16; i < 64; i++) {
+        const s0 = rotr(7, W[i - 15]) ^ rotr(18, W[i - 15]) ^ (W[i - 15] >>> 3);
+        const s1 = rotr(17, W[i - 2]) ^ rotr(19, W[i - 2]) ^ (W[i - 2] >>> 10);
+        W[i] = (W[i - 16] + s0 + W[i - 7] + s1) | 0;
+      }
+
+      let a = H[0], b = H[1], c = H[2], d = H[3];
+      let e = H[4], f = H[5], g = H[6], h = H[7];
+
+      for (let i = 0; i < 64; i++) {
+        const S1 = rotr(6, e) ^ rotr(11, e) ^ rotr(25, e);
+        const ch = (e & f) ^ (~e & g);
+        const temp1 = (h + S1 + ch + K[i] + W[i]) | 0;
+        const S0 = rotr(2, a) ^ rotr(13, a) ^ rotr(22, a);
+        const maj = (a & b) ^ (a & c) ^ (b & c);
+        const temp2 = (S0 + maj) | 0;
+
+        h = g; g = f; f = e;
+        e = (d + temp1) | 0;
+        d = c; c = b; b = a;
+        a = (temp1 + temp2) | 0;
+      }
+
+      H[0] = (H[0] + a) | 0;
+      H[1] = (H[1] + b) | 0;
+      H[2] = (H[2] + c) | 0;
+      H[3] = (H[3] + d) | 0;
+      H[4] = (H[4] + e) | 0;
+      H[5] = (H[5] + f) | 0;
+      H[6] = (H[6] + g) | 0;
+      H[7] = (H[7] + h) | 0;
+    }
+
+    return Array.from(H)
+      .map((v) => (v >>> 0).toString(16).padStart(8, "0"))
+      .join("");
+  }
+
+  function hashAdminKey(raw) {
+    return "sha256:" + sha256Hex(ADMIN_SALT + String(raw || "").trim());
+  }
+
+  function hashUserPassword(raw) {
+    return "sha256:" + sha256Hex(USER_SALT + String(raw || ""));
+  }
+
+  /* ------------------------------------------------------------------------
+     УТИЛИТЫ И ФОРМАТИРОВАНИЕ МОСКОВСКОГО ВРЕМЕНИ (МСК)
+     ------------------------------------------------------------------------ */
   function deepClone(obj) {
     return JSON.parse(JSON.stringify(obj));
   }
 
-  function simpleHash(str) {
-    const clean = String(str || "").trim();
-    if (clean === "501") return "501";
-    let h = 2166136261;
-    for (let i = 0; i < clean.length; i++) {
-      h ^= clean.charCodeAt(i);
-      h = Math.imul(h, 16777619);
-    }
-    return "h_" + (h >>> 0).toString(16);
+  function uid(prefix) {
+    return (prefix || "id") + "_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 7);
   }
 
-  // Безопасная очистка текста абзаца (разрешаем только span.hl-prefix, b, strong, i, em, br)
-  function sanitizeRichHtml(html) {
-    const template = document.createElement("template");
-    template.innerHTML = String(html || "");
+  function escapeHtml(str) {
+    return String(str == null ? "" : str)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function stripHtml(html) {
+    const tmp = document.createElement("div");
+    tmp.innerHTML = String(html || "");
+    return (tmp.textContent || tmp.innerText || "").trim();
+  }
+
+  function sanitizeRichParagraph(html) {
+    const wrap = document.createElement("div");
+    wrap.innerHTML = String(html || "");
+    const allowedClasses = new Set(["hl-prefix", "hl-gold", "hl-green", "hl-red"]);
+
     function cleanNode(node) {
       if (node.nodeType === Node.TEXT_NODE) {
-        return document.createTextNode(node.textContent || "");
+        return escapeHtml(node.nodeValue);
       }
-      if (node.nodeType !== Node.ELEMENT_NODE) {
-        return document.createTextNode("");
-      }
+      if (node.nodeType !== Node.ELEMENT_NODE) return "";
       const tag = node.tagName.toLowerCase();
-      if (tag === "br") {
-        return document.createElement("br");
-      }
-      let outEl = null;
-      if (tag === "span" && node.classList.contains("hl-prefix")) {
-        outEl = document.createElement("span");
-        outEl.className = "hl-prefix";
-      } else if (tag === "b" || tag === "strong" || tag === "i" || tag === "em") {
-        outEl = document.createElement(tag);
-      }
-      const frag = outEl || document.createDocumentFragment();
-      Array.from(node.childNodes).forEach((child) => {
-        frag.appendChild(cleanNode(child));
+      let inner = "";
+      node.childNodes.forEach((ch) => {
+        inner += cleanNode(ch);
       });
-      return frag;
+      if (tag === "br") return "<br>";
+      if (tag === "b" || tag === "strong") return `<strong>${inner}</strong>`;
+      if (tag === "i" || tag === "em") return `<em>${inner}</em>`;
+      if (tag === "span") {
+        const cls = Array.from(node.classList).find((c) => allowedClasses.has(c));
+        return cls ? `<span class="${cls}">${inner}</span>` : inner;
+      }
+      return inner;
     }
-    const container = document.createElement("div");
-    Array.from(template.content.childNodes).forEach((n) => {
-      container.appendChild(cleanNode(n));
+
+    let out = "";
+    wrap.childNodes.forEach((n) => {
+      out += cleanNode(n);
     });
-    return container.innerHTML.trim();
+    return out.trim();
   }
 
-  function sanitizeImageUrl(url, fallback) {
-    const s = String(url || "").trim();
-    if (!s) return fallback;
-    if (
-      s.startsWith("assets/") ||
-      s.startsWith("./assets/") ||
-      s.startsWith("https://") ||
-      s.startsWith("http://") ||
-      /^data:image\/(jpeg|jpg|png|webp|gif);base64,/i.test(s)
-    ) {
-      return s;
-    }
-    return fallback;
-  }
-
-  // --------------------------------------------------------------------------
-  // 3. ЛОКАЛЬНАЯ ИДЕНТИФИКАЦИЯ УЧАСТНИКА И СОСТОЯНИЕ СЕССИИ
-  // --------------------------------------------------------------------------
-  const STORAGE_KEYS = {
-    CLIENT_ID: "voc_client_id_v1",
-    CALLSIGN: "voc_callsign_v1",
-    STATE_CACHE: "voc_state_cache_v1",
-    VOTES_CACHE: "voc_votes_cache_v1",
-    EDITOR_UNLOCKED: "voc_editor_unlocked_v1",
-    GH_TOKEN: "voc_gh_token_v1"
-  };
-
-  let clientId = localStorage.getItem(STORAGE_KEYS.CLIENT_ID);
-  if (!clientId) {
-    clientId = "u_" + Math.random().toString(36).slice(2, 10);
-    localStorage.setItem(STORAGE_KEYS.CLIENT_ID, clientId);
-  }
-
-  let myCallsign =
-    localStorage.getItem(STORAGE_KEYS.CALLSIGN) ||
-    "Гость-" + clientId.slice(-4).toUpperCase();
-
-  let state = deepClone(INITIAL_STATE);
-  try {
-    const cached = JSON.parse(localStorage.getItem(STORAGE_KEYS.STATE_CACHE) || "null");
-    if (cached && cached.updatedAt && cached.articles) {
-      state = cached;
-    }
-  } catch (_) {}
-
-  // Текущая открытая у этого пользователя статья (по умолчанию GЛАВНАЯ)
-  let currentArticleId = state.activeArticleId || "gendai-main";
-  let currentNavId = "main";
-
-  // Карта голосов посетителей { [clientId]: "left" | "right" }
-  let userVotes = {};
-  try {
-    userVotes = JSON.parse(localStorage.getItem(STORAGE_KEYS.VOTES_CACHE) || "{}") || {};
-  } catch (_) {}
-
-  // Онлайн-присутствие { [clientId]: { id, name, isEditor, ts } }
-  const presenceMap = new Map();
-  presenceMap.set(clientId, {
-    id: clientId,
-    name: myCallsign,
-    isEditor: false,
-    ts: Date.now()
+  const mskFullFormatter = new Intl.DateTimeFormat("ru-RU", {
+    timeZone: "Europe/Moscow",
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false
   });
 
-  let isEditorUnlocked = sessionStorage.getItem(STORAGE_KEYS.EDITOR_UNLOCKED) === "1";
+  const mskDateFormatter = new Intl.DateTimeFormat("ru-RU", {
+    timeZone: "Europe/Moscow",
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric"
+  });
+
+  const mskShortFormatter = new Intl.DateTimeFormat("ru-RU", {
+    timeZone: "Europe/Moscow",
+    day: "2-digit",
+    month: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false
+  });
+
+  function getMskParts(ts) {
+    const d = new Date(ts || Date.now());
+    const parts = {};
+    mskFullFormatter.formatToParts(d).forEach((p) => {
+      parts[p.type] = p.value;
+    });
+    return parts;
+  }
+
+  function formatMskClockHeader(ts) {
+    const p = getMskParts(ts);
+    return `${p.day}.${p.month}.${p.year} | ${p.hour}:${p.minute}:${p.second} МСК`;
+  }
+
+  function formatMskDateTime(ts) {
+    if (!ts) return "—";
+    const p = getMskParts(ts);
+    return `${p.day}.${p.month}.${p.year} ${p.hour}:${p.minute}:${p.second} МСК`;
+  }
+
+  function formatMskDateOnly(ts) {
+    if (!ts) return "";
+    return mskDateFormatter.format(new Date(ts)) + " · МСК";
+  }
+
+  function formatMskShort(ts) {
+    if (!ts) return "";
+    return mskShortFormatter.format(new Date(ts)).replace(",", "") + " МСК";
+  }
+
+  function detectDeviceInfo() {
+    const ua = navigator.userAgent || "";
+    let browser = "Браузер";
+    if (/Edg\//i.test(ua)) browser = "Edge";
+    else if (/OPR\//i.test(ua)) browser = "Opera";
+    else if (/YaBrowser/i.test(ua)) browser = "Яндекс";
+    else if (/Chrome\//i.test(ua)) browser = "Chrome";
+    else if (/Firefox\//i.test(ua)) browser = "Firefox";
+    else if (/Safari\//i.test(ua)) browser = "Safari";
+
+    let os = "Устройство";
+    if (/Windows/i.test(ua)) os = "Windows";
+    else if (/Android/i.test(ua)) os = "Android";
+    else if (/iPhone|iPad|iPod/i.test(ua)) os = "iOS";
+    else if (/Mac OS/i.test(ua)) os = "macOS";
+    else if (/Linux/i.test(ua)) os = "Linux";
+    return `${browser} · ${os}`;
+  }
+
+  function readLsJson(key, fallback) {
+    try {
+      const raw = localStorage.getItem(key);
+      return raw ? JSON.parse(raw) : fallback;
+    } catch (_) {
+      return fallback;
+    }
+  }
+
+  function writeLsJson(key, val) {
+    try {
+      localStorage.setItem(key, JSON.stringify(val));
+    } catch (_) {}
+  }
+
+  function mergeById(existingArr, incomingArr, maxItems, sortAsc) {
+    const map = new Map();
+    (existingArr || []).forEach((item) => {
+      if (item && item.id) map.set(item.id, item);
+    });
+    (incomingArr || []).forEach((item) => {
+      if (item && item.id) {
+        const prev = map.get(item.id);
+        map.set(item.id, prev ? Object.assign({}, prev, item) : item);
+      }
+    });
+    const list = Array.from(map.values()).sort((a, b) =>
+      sortAsc ? (a.ts || 0) - (b.ts || 0) : (b.ts || 0) - (a.ts || 0)
+    );
+    return sortAsc ? list.slice(-maxItems) : list.slice(0, maxItems);
+  }
+
+  /* ------------------------------------------------------------------------
+     СОСТОЯНИЕ ПРИЛОЖЕНИЯ
+     ------------------------------------------------------------------------ */
+  let canonicalDefaultState = null;
+  let state = null;
+
+  let visitorId = localStorage.getItem(LS_KEYS.VISITOR_ID);
+  if (!visitorId) {
+    visitorId = "u_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 7);
+    try { localStorage.setItem(LS_KEYS.VISITOR_ID, visitorId); } catch (_) {}
+  }
+  const sessionId = uid("sess");
+  const visitId = uid("vis");
+  const sessionStartedAt = Date.now();
+  const deviceLabel = detectDeviceInfo();
+
+  let accounts = readLsJson(LS_KEYS.ACCOUNTS, {});
+  let currentUser = readLsJson(LS_KEYS.CURRENT_USER, null);
+  let chatMessages = readLsJson(LS_KEYS.CHAT, []);
+  let discussionComments = readLsJson(LS_KEYS.DISCUSSIONS, []);
+  let visitLog = readLsJson(LS_KEYS.VISITS, []);
+  let revisions = readLsJson(LS_KEYS.REVISIONS, []);
+  let pollVotes = readLsJson(LS_KEYS.VOTES, {});
+
+  let isAdminUnlocked = sessionStorage.getItem(LS_KEYS.ADMIN_UNLOCKED) === "1";
   let isEditing = false;
 
-  // --------------------------------------------------------------------------
-  // 4. ЧАСЫ КОРУСАНТА (LST) В РЕАЛЬНОМ ВРЕМЕНИ
-  // --------------------------------------------------------------------------
-  const lstClockEl = document.getElementById("lstClock");
-  function updateLstClock() {
-    const now = new Date();
-    const hh = String(now.getHours()).padStart(2, "0");
-    const mm = String(now.getMinutes()).padStart(2, "0");
-    const ss = String(now.getSeconds()).padStart(2, "0");
-    lstClockEl.textContent = `${hh}:${mm}:${ss} LST`;
-  }
-  updateLstClock();
-  setInterval(updateLstClock, 1000);
-
-  // --------------------------------------------------------------------------
-  // 5. ЕДИНАЯ ССЫЛКА ДЛЯ ВХОДА
-  // --------------------------------------------------------------------------
-  const PUBLIC_GITHUB_PAGES_URL = "https://nsokolnikova2-cmd.github.io/aura_saiter/";
-
-  function getCanonicalShareUrl() {
-    const u = new URL(window.location.href);
-    const room = u.searchParams.get("room");
-    // Если открыто внутри временного превью песочницы, показываем постоянную публичную ссылку для всех людей
-    if (/\.e2b\.app$/i.test(u.hostname)) {
-      return room
-        ? `${PUBLIC_GITHUB_PAGES_URL}?room=${encodeURIComponent(room)}`
-        : PUBLIC_GITHUB_PAGES_URL;
-    }
-    u.hash = "";
-    u.search = room ? `?room=${encodeURIComponent(room)}` : "";
-    return u.toString();
-  }
-
-  function getChannelNamespace() {
-    const params = new URLSearchParams(window.location.search);
-    const customRoom = params.get("room");
-    if (customRoom) {
-      return "voc-holonet-room-" + customRoom.replace(/[^a-zA-Z0-9_-]/g, "");
-    }
-    // Единый глобальный канал сайта (синхронизирует и GitHub Pages, и превью в реальном времени)
-    return "voc_coruscant_nsokolnikova2_aura_saiter_live_v1";
-  }
-
-  const CHANNEL_NS = getChannelNamespace();
-
-  // --------------------------------------------------------------------------
-  // 6. РЕНДЕРИНГ ИНТЕРФЕЙСА (CARE-SAFE ДЛЯ РЕДАКТИРОВАНИЯ НА ЛЕТУ)
-  // --------------------------------------------------------------------------
-  function setEditableAttr(el, enabled) {
-    if (!el) return;
-    if (enabled) {
-      el.setAttribute("contenteditable", "true");
-      el.setAttribute("spellcheck", "false");
-    } else {
-      el.removeAttribute("contenteditable");
-    }
-  }
-
-  function safeUpdateText(el, newText) {
-    if (!el) return;
-    if (document.activeElement === el) return; // Не сбиваем курсор при вводе
-    if (el.textContent !== newText) {
-      el.textContent = newText;
-    }
-  }
-
-  function renderAll(skipFocused) {
-    if (!state.articles[currentArticleId]) {
-      currentArticleId = state.activeArticleId || Object.keys(state.articles)[0] || "gendai-main";
-    }
-    const article = state.articles[currentArticleId] || INITIAL_STATE.articles["gendai-main"];
-
-    document.body.classList.toggle("is-editing", isEditing);
-    document.getElementById("editorToolbar").hidden = !isEditing;
-    document.getElementById("bannerQuickEditBtn").hidden = !isEditing;
-    document.getElementById("addOtherHeadlineBtn").hidden = !isEditing;
-    document.getElementById("addAlsoNewsBtn").hidden = !isEditing;
-    document.getElementById("editPollVotesBtn").hidden = !isEditing;
-    document.getElementById("addSidebarItemBtn").hidden = !isEditing;
-    document.getElementById("tickerQuickEditBtn").hidden = !isEditing;
-
-    // 1. Шапка
-    const siteTitleEl = document.getElementById("siteTitle");
-    const siteSubtitleEl = document.getElementById("siteSubtitle");
-    safeUpdateText(siteTitleEl, state.siteTitle);
-    safeUpdateText(siteSubtitleEl, state.siteSubtitle);
-    setEditableAttr(siteTitleEl, isEditing);
-    setEditableAttr(siteSubtitleEl, isEditing);
-
-    // 2. Левое меню навигации
-    renderLeftNav();
-
-    // 3. Баннер и заголовки статьи
-    const heroBg = document.getElementById("heroBg");
-    const safeBanner = sanitizeImageUrl(article.bannerImage, "assets/banner-coruscant.jpg");
-    heroBg.style.backgroundImage = `url("${safeBanner.replace(/"/g, '\\"')}")`;
-
-    const badgeEl = document.getElementById("articleBadge");
-    const catEl = document.getElementById("articleCategory");
-    const titleEl = document.getElementById("articleTitle");
-    const leadEl = document.getElementById("articleLead");
-
-    safeUpdateText(badgeEl, article.badge);
-    safeUpdateText(catEl, article.categoryLine);
-    safeUpdateText(titleEl, article.title);
-    safeUpdateText(leadEl, article.lead);
-
-    [badgeEl, catEl, titleEl, leadEl].forEach((el) => setEditableAttr(el, isEditing));
-
-    // 4. Абзацы статьи
-    renderArticleParagraphs(article, skipFocused);
-
-    // 5. Правая колонка: Главные заголовки
-    const sbTitleEl = document.getElementById("sidebarTitle");
-    safeUpdateText(sbTitleEl, state.sidebarTitle);
-    setEditableAttr(sbTitleEl, isEditing);
-    renderSidebarItems();
-
-    // 6. Нижние карточки: Другие заголовки + Также в новостях + Опрос
-    const ohTitleEl = document.getElementById("otherHeadlinesTitle");
-    const anTitleEl = document.getElementById("alsoInNewsTitle");
-    safeUpdateText(ohTitleEl, state.otherHeadlinesTitle);
-    safeUpdateText(anTitleEl, state.alsoInNewsTitle);
-    setEditableAttr(ohTitleEl, isEditing);
-    setEditableAttr(anTitleEl, isEditing);
-
-    renderBulletList("otherHeadlinesList", state.otherHeadlines, "otherHeadlines");
-    renderBulletList("alsoInNewsList", state.alsoInNews, "alsoInNews");
-    renderPoll();
-
-    // 7. Нижняя бегущая строка
-    const tickerLabelEl = document.getElementById("tickerLabel");
-    safeUpdateText(tickerLabelEl, state.tickerLabel || "ЭКСТРЕННЫЕ НОВОСТИ");
-    setEditableAttr(tickerLabelEl, isEditing);
-    renderTicker();
-  }
-
-  function renderLeftNav() {
-    const navContainer = document.getElementById("leftNav");
-    // Если редактируется активный пункт меню, не пересоздаём DOM, чтобы сохранить курсор
-    if (skipRebuildIfFocused(navContainer)) return;
-
-    navContainer.innerHTML = "";
-    (state.navItems || []).forEach((item, idx) => {
-      const btn = document.createElement("div");
-      btn.className = "voc-nav-item" + (item.id === currentNavId ? " active" : "");
-      btn.setAttribute("role", "button");
-      btn.tabIndex = 0;
-
-      const labelSpan = document.createElement("span");
-      labelSpan.className = "voc-nav-label";
-      labelSpan.textContent = item.label;
-      setEditableAttr(labelSpan, isEditing);
-
-      if (isEditing) {
-        labelSpan.addEventListener("input", () => {
-          state.navItems[idx].label = labelSpan.textContent.trim() || "РАЗДЕЛ";
-          scheduleLiveSync();
-        });
-        labelSpan.addEventListener("keydown", preventNewlineOnEnter);
-      }
-
-      btn.addEventListener("click", (e) => {
-        if (isEditing && e.target === labelSpan) return;
-        currentNavId = item.id;
-        if (item.articleId && state.articles[item.articleId]) {
-          currentArticleId = item.articleId;
-        }
-        renderAll(false);
-      });
-
-      if (isEditing) {
-        const openBtn = document.createElement("span");
-        openBtn.textContent = "↗";
-        openBtn.title = "Перейти к статье раздела";
-        openBtn.style.cssText = "font-size:10px;color:#6ba3ff;padding-left:6px;cursor:pointer;";
-        openBtn.addEventListener("click", (e) => {
-          e.stopPropagation();
-          currentNavId = item.id;
-          if (item.articleId && state.articles[item.articleId]) {
-            currentArticleId = item.articleId;
-          }
-          renderAll(false);
-        });
-        btn.appendChild(labelSpan);
-        btn.appendChild(openBtn);
-      } else {
-        btn.appendChild(labelSpan);
-      }
-
-      navContainer.appendChild(btn);
-    });
-  }
-
-  function renderArticleParagraphs(article, skipFocused) {
-    const bodyEl = document.getElementById("articleBody");
-    if (skipFocused && skipRebuildIfFocused(bodyEl)) return;
-
-    bodyEl.innerHTML = "";
-    (article.paragraphs || []).forEach((paraHtml, idx) => {
-      const wrap = document.createElement("div");
-      wrap.className = "voc-paragraph-wrap";
-
-      const p = document.createElement("p");
-      p.className = "voc-paragraph";
-      p.innerHTML = sanitizeRichHtml(paraHtml);
-      setEditableAttr(p, isEditing);
-
-      if (isEditing) {
-        p.addEventListener("input", () => {
-          article.paragraphs[idx] = sanitizeRichHtml(p.innerHTML);
-          scheduleLiveSync();
-        });
-
-        if (article.paragraphs.length > 1) {
-          const delBtn = document.createElement("button");
-          delBtn.type = "button";
-          delBtn.className = "para-delete-btn";
-          delBtn.title = "Удалить абзац";
-          delBtn.textContent = "×";
-          delBtn.addEventListener("click", () => {
-            article.paragraphs.splice(idx, 1);
-            renderAll(false);
-            commitStateNow();
-          });
-          wrap.appendChild(delBtn);
-        }
-      }
-
-      wrap.appendChild(p);
-      bodyEl.appendChild(wrap);
-    });
-  }
-
-  function renderSidebarItems() {
-    const listEl = document.getElementById("sidebarList");
-    if (skipRebuildIfFocused(listEl)) return;
-
-    listEl.innerHTML = "";
-    (state.sidebarItems || []).forEach((item, idx) => {
-      const row = document.createElement("div");
-      row.className = "voc-sidebar-item";
-
-      const thumbWrap = document.createElement("div");
-      thumbWrap.className = "voc-sidebar-thumb-wrap";
-
-      const img = document.createElement("img");
-      img.className = "voc-sidebar-thumb";
-      img.src = sanitizeImageUrl(item.image, "assets/thumb-gendai.jpg");
-      img.alt = item.title;
-      thumbWrap.appendChild(img);
-
-      if (isEditing) {
-        const badge = document.createElement("div");
-        badge.className = "thumb-edit-badge";
-        badge.textContent = "🖼 Фото";
-        thumbWrap.appendChild(badge);
-        thumbWrap.addEventListener("click", (e) => {
-          e.stopPropagation();
-          openImagePickerModal("Миниатюра в боковой колонке", item.image, (newUrl) => {
-            state.sidebarItems[idx].image = newUrl;
-            renderAll(false);
-            commitStateNow();
-          });
-        });
-      }
-
-      const textCol = document.createElement("div");
-      const titleDiv = document.createElement("div");
-      titleDiv.className = "voc-sidebar-item-title";
-      titleDiv.textContent = item.title;
-      setEditableAttr(titleDiv, isEditing);
-
-      const excerptDiv = document.createElement("div");
-      excerptDiv.className = "voc-sidebar-item-excerpt";
-      excerptDiv.textContent = item.excerpt;
-      setEditableAttr(excerptDiv, isEditing);
-
-      if (isEditing) {
-        titleDiv.addEventListener("input", () => {
-          state.sidebarItems[idx].title = titleDiv.textContent.trim();
-          scheduleLiveSync();
-        });
-        titleDiv.addEventListener("keydown", preventNewlineOnEnter);
-
-        excerptDiv.addEventListener("input", () => {
-          state.sidebarItems[idx].excerpt = excerptDiv.textContent.trim();
-          scheduleLiveSync();
-        });
-        excerptDiv.addEventListener("keydown", preventNewlineOnEnter);
-
-        if (state.sidebarItems.length > 1) {
-          const del = document.createElement("button");
-          del.type = "button";
-          del.className = "sidebar-del-btn";
-          del.title = "Удалить блок";
-          del.textContent = "×";
-          del.addEventListener("click", (e) => {
-            e.stopPropagation();
-            state.sidebarItems.splice(idx, 1);
-            renderAll(false);
-            commitStateNow();
-          });
-          row.appendChild(del);
-        }
-      } else {
-        row.addEventListener("click", () => {
-          if (item.articleId && state.articles[item.articleId]) {
-            currentArticleId = item.articleId;
-            currentNavId = "";
-            renderAll(false);
-            window.scrollTo({ top: 0, behavior: "smooth" });
-          }
-        });
-      }
-
-      textCol.appendChild(titleDiv);
-      textCol.appendChild(excerptDiv);
-      row.appendChild(thumbWrap);
-      row.appendChild(textCol);
-      listEl.appendChild(row);
-    });
-  }
-
-  function renderBulletList(containerId, items, stateKey) {
-    const ul = document.getElementById(containerId);
-    if (skipRebuildIfFocused(ul)) return;
-
-    ul.innerHTML = "";
-    (items || []).forEach((entry, idx) => {
-      const li = document.createElement("li");
-      li.className = "voc-bullet-item";
-
-      const span = document.createElement("span");
-      span.style.flex = "1";
-      span.textContent = entry.text;
-      setEditableAttr(span, isEditing);
-
-      if (isEditing) {
-        span.addEventListener("input", () => {
-          state[stateKey][idx].text = span.textContent.trim();
-          scheduleLiveSync();
-        });
-        span.addEventListener("keydown", preventNewlineOnEnter);
-
-        const delBtn = document.createElement("button");
-        delBtn.type = "button";
-        delBtn.className = "bullet-del-btn";
-        delBtn.textContent = "×";
-        delBtn.title = "Удалить строку";
-        delBtn.addEventListener("click", (e) => {
-          e.stopPropagation();
-          state[stateKey].splice(idx, 1);
-          renderAll(false);
-          commitStateNow();
-        });
-        li.appendChild(span);
-        li.appendChild(delBtn);
-      } else {
-        li.appendChild(span);
-        li.addEventListener("click", () => {
-          if (entry.articleId && state.articles[entry.articleId]) {
-            currentArticleId = entry.articleId;
-            currentNavId = "";
-            renderAll(false);
-            window.scrollTo({ top: 0, behavior: "smooth" });
-          }
-        });
-      }
-
-      ul.appendChild(li);
-    });
-  }
-
-  function renderPoll() {
-    const poll = state.poll || INITIAL_STATE.poll;
-    const pollTitleEl = document.getElementById("pollTitle");
-    const pollQEl = document.getElementById("pollQuestion");
-    const leftLabelEl = document.getElementById("pollLeftLabel");
-    const rightLabelEl = document.getElementById("pollRightLabel");
-
-    safeUpdateText(pollTitleEl, poll.title);
-    safeUpdateText(pollQEl, poll.question);
-    safeUpdateText(leftLabelEl, poll.leftLabel);
-    safeUpdateText(rightLabelEl, poll.rightLabel);
-
-    [pollTitleEl, pollQEl, leftLabelEl, rightLabelEl].forEach((el) =>
-      setEditableAttr(el, isEditing)
-    );
-
-    let extraLeft = 0;
-    let extraRight = 0;
-    Object.values(userVotes).forEach((choice) => {
-      if (choice === "left") extraLeft++;
-      else if (choice === "right") extraRight++;
-    });
-
-    const totalLeft = Math.max(0, Number(poll.baseLeft || 0) + extraLeft);
-    const totalRight = Math.max(0, Number(poll.baseRight || 0) + extraRight);
-    const sum = totalLeft + totalRight;
-    const leftPct = sum > 0 ? Math.round((totalLeft / sum) * 100) : 50;
-    const rightPct = 100 - leftPct;
-
-    document.getElementById("pollLeftPct").textContent = `(${leftPct}%)`;
-    document.getElementById("pollRightPct").textContent = `(${rightPct}%)`;
-    document.getElementById("pollBarFill").style.width = `${leftPct}%`;
-
-    const myVote = userVotes[clientId];
-    const pollCard = document.querySelector(".voc-poll-card");
-    pollCard.classList.toggle("has-voted", Boolean(myVote));
-    document.getElementById("pollBtnLeft").classList.toggle("voted", myVote === "left");
-    document.getElementById("pollBtnRight").classList.toggle("voted", myVote === "right");
-  }
-
-  let lastTickerSignature = "";
-  function renderTicker() {
-    const items =
-      state.tickerItems && state.tickerItems.length
-        ? state.tickerItems
-        : INITIAL_STATE.tickerItems;
-    const sig = JSON.stringify(items);
-    if (sig === lastTickerSignature) return;
-    lastTickerSignature = sig;
-
-    const track = document.getElementById("tickerTrack");
-    track.innerHTML = "";
-
-    // Дублируем ленту дважды для идеально бесшовной прокрутки (-50%)
-    for (let pass = 0; pass < 2; pass++) {
-      const group = document.createElement("div");
-      group.className = "voc-ticker-segment";
-      items.forEach((text) => {
-        const span = document.createElement("span");
-        span.textContent = text;
-        const sep = document.createElement("span");
-        sep.className = "voc-ticker-sep";
-        sep.textContent = "///";
-        group.appendChild(span);
-        group.appendChild(sep);
-      });
-      track.appendChild(group);
-    }
-  }
-
-  function skipRebuildIfFocused(container) {
-    const active = document.activeElement;
-    return Boolean(active && container && container.contains(active));
-  }
-
-  function preventNewlineOnEnter(e) {
-    if (e.key === "Enter") {
-      e.preventDefault();
-      e.currentTarget.blur();
-    }
-  }
-
-  // Перехват вставки: вставляем чистый текст без внешних стилей
-  document.addEventListener("paste", (e) => {
-    const target = e.target;
-    if (target && target.isContentEditable) {
-      e.preventDefault();
-      const text = (e.clipboardData || window.clipboardData).getData("text/plain");
-      document.execCommand("insertText", false, text);
-    }
-  });
-
-  // --------------------------------------------------------------------------
-  // 7. ПРИВЯЗКА INLINE-СОБЫТИЙ РЕДАКТИРОВАНИЯ НА ГЛАВНЫХ ЭЛЕМЕНТАХ
-  // --------------------------------------------------------------------------
-  function bindStaticEditableFields() {
-    document.querySelectorAll("[data-edit]").forEach((el) => {
-      const key = el.getAttribute("data-edit");
-      el.addEventListener("input", () => {
-        if (!isEditing) return;
-        state[key] = el.textContent.trim();
-        if (key === "tickerLabel") lastTickerSignature = "";
-        scheduleLiveSync();
-      });
-      el.addEventListener("keydown", preventNewlineOnEnter);
-    });
-
-    document.querySelectorAll("[data-article-edit]").forEach((el) => {
-      const field = el.getAttribute("data-article-edit");
-      el.addEventListener("input", () => {
-        if (!isEditing) return;
-        const art = state.articles[currentArticleId];
-        if (!art) return;
-        art[field] = el.textContent.trim();
-        scheduleLiveSync();
-      });
-      el.addEventListener("keydown", preventNewlineOnEnter);
-    });
-
-    document.querySelectorAll("[data-poll-edit]").forEach((el) => {
-      const field = el.getAttribute("data-poll-edit");
-      el.addEventListener("input", () => {
-        if (!isEditing) return;
-        state.poll[field] = el.textContent.trim();
-        scheduleLiveSync();
-      });
-      el.addEventListener("keydown", preventNewlineOnEnter);
-    });
-  }
-
-  // --------------------------------------------------------------------------
-  // 8. МНОГОКАНАЛЬНАЯ REAL-TIME СИНХРОНИЗАЦИЯ (WS + WSS MQTT + BroadcastChannel)
-  // --------------------------------------------------------------------------
+  let viewMode = "article"; // "article" | "archive"
+  let currentNavId = "main";
+  let currentArticleId = "post-1";
+  let archivePage = 1;
+  let currentTopicId = "topic-main";
+  let selectedRevisionId = null;
+  let savedSelectionRange = null;
+
+  const undoStack = [];
+  const redoStack = [];
+  let undoCaptureBase = null;
+  let commitDebounceTimer = null;
+  let liveDebounceTimer = null;
+
+  const presenceMap = new Map();
   const seenMsgIds = new Set();
-  function makeMsgId() {
-    const id = clientId + "_" + Date.now() + "_" + Math.random().toString(36).slice(2, 7);
-    seenMsgIds.add(id);
-    if (seenMsgIds.size > 400) {
-      const first = seenMsgIds.values().next().value;
-      seenMsgIds.delete(first);
-    }
-    return id;
-  }
 
   let wsClient = null;
   let wsConnected = false;
   const mqttClients = [];
-  let mqttConnectedCount = 0;
+  let bcChannel = null;
 
-  const bc =
-    typeof BroadcastChannel !== "undefined"
-      ? new BroadcastChannel("voc_sync_" + CHANNEL_NS)
-      : null;
+  let activePasteHandler = null;
+  let pendingFileCallback = null;
+  let pendingVideoFileCallback = null;
 
-  if (bc) {
-    bc.onmessage = (ev) => {
-      if (ev && ev.data) handleIncomingPacket(ev.data);
-    };
-  }
-
-  function updateConnectionIndicators() {
-    const anyOnline = wsConnected || mqttConnectedCount > 0;
-    const dot = document.getElementById("syncDot");
-    dot.classList.toggle("online", anyOnline);
-
-    // Очищаем устаревшие записи присутствия (>45 сек без пульса)
-    const now = Date.now();
-    for (const [id, info] of presenceMap.entries()) {
-      if (id !== clientId && now - (info.ts || 0) > 45000) {
-        presenceMap.delete(id);
-      }
+  /* ------------------------------------------------------------------------
+     НОРМАЛИЗАЦИЯ STATE И ПРОВЕРКА ДОСТУПА / БЛОКИРОВОК
+     ------------------------------------------------------------------------ */
+  function normalizeState(raw) {
+    const s = deepClone(raw || canonicalDefaultState || {});
+    s.version = Math.max(4, Number(s.version) || 4);
+    s.pinHash = s.pinHash || DEFAULT_PIN_HASH;
+    s.siteTitle = s.siteTitle || "VOICE OF CORUSCANT";
+    s.siteSubtitle = s.siteSubtitle || "ГОЛОС КОРУСАНТА | ОФИЦИАЛЬНЫЙ КАНАЛ ПРЕСС-СЛУЖБЫ РЕСПУБЛИКИ";
+    s.articles = s.articles || {};
+    if (!Array.isArray(s.postOrder) || !s.postOrder.length) {
+      s.postOrder = Object.keys(s.articles).sort(
+        (a, b) => ((s.articles[b] && s.articles[b].createdAt) || 0) - ((s.articles[a] && s.articles[a].createdAt) || 0)
+      );
     }
-    presenceMap.set(clientId, {
-      id: clientId,
-      name: myCallsign,
-      isEditor: isEditing,
-      ts: now
+    s.postOrder = s.postOrder.filter((id) => Boolean(s.articles[id]));
+    Object.keys(s.articles).forEach((id) => {
+      if (!s.postOrder.includes(id)) s.postOrder.push(id);
+      const art = s.articles[id];
+      art.paragraphs = Array.isArray(art.paragraphs) ? art.paragraphs : [];
+      art.inlineImages = Array.isArray(art.inlineImages) ? art.inlineImages : [];
+      art.videos = Array.isArray(art.videos) ? art.videos : [];
+      art.bannerStyle = Object.assign(
+        { saturate: 45, brightness: 94, contrast: 104, posY: 36 },
+        art.bannerStyle || {}
+      );
     });
-
-    const count = Math.max(1, presenceMap.size);
-    document.getElementById("onlineCount").textContent = String(count);
-    document.getElementById("modalOnlineCount").textContent = String(count);
-
-    const listEl = document.getElementById("onlineUsersList");
-    if (listEl) {
-      listEl.innerHTML = "";
-      Array.from(presenceMap.values())
-        .sort((a, b) => (b.isEditor ? 1 : 0) - (a.isEditor ? 1 : 0))
-        .forEach((u) => {
-          const li = document.createElement("li");
-          li.className = "online-user-chip" + (u.isEditor ? " is-editor" : "");
-          const dotSpan = document.createElement("span");
-          dotSpan.className = "online-user-dot";
-          const nameSpan = document.createElement("span");
-          const suffix = u.id === clientId ? " (вы)" : "";
-          const role = u.isEditor ? " · Редактор" : "";
-          nameSpan.textContent = `${u.name || "Гость"}${suffix}${role}`;
-          li.appendChild(dotSpan);
-          li.appendChild(nameSpan);
-          listEl.appendChild(li);
-        });
+    if (!s.activeArticleId || !s.articles[s.activeArticleId]) {
+      s.activeArticleId = s.postOrder[0] || "post-1";
     }
+    s.bannedUsers = s.bannedUsers || {};
+    if (!Array.isArray(s.discussionTopics) || !s.discussionTopics.length) {
+      s.discussionTopics = [
+        {
+          id: "topic-main",
+          title: "Обсуждение событий на Корусанте и заявлений «Ген'Дай»",
+          author: "Пресс-служба Республики",
+          isEditor: true,
+          createdAt: 1764850000000
+        }
+      ];
+    }
+    return s;
   }
 
+  function isCurrentUserBanned() {
+    if (!state || !state.bannedUsers) return false;
+    if (isAdminUnlocked) return false;
+    if (state.bannedUsers[visitorId]) return true;
+    if (currentUser && currentUser.key && state.bannedUsers["acc:" + currentUser.key.toLowerCase()]) {
+      return true;
+    }
+    return false;
+  }
+
+  function isSenderBanned(senderId, accountKey) {
+    if (!state || !state.bannedUsers) return false;
+    if (senderId && state.bannedUsers[senderId]) return true;
+    if (accountKey && state.bannedUsers["acc:" + String(accountKey).toLowerCase()]) return true;
+    return false;
+  }
+
+  function canEditWithoutPin() {
+    return Boolean(state && state.allowGuestEdit && currentUser && !isCurrentUserBanned());
+  }
+
+  function getActorDisplayName() {
+    if (currentUser && currentUser.username) return currentUser.username;
+    if (isAdminUnlocked) return "Пресс-служба Республики";
+    return "Гость-" + visitorId.slice(-4).toUpperCase();
+  }
+
+  function getActorRoleLabel() {
+    if (isAdminUnlocked) return "Администратор";
+    if (currentUser && currentUser.role) return currentUser.role;
+    return "Читатель";
+  }
+
+  function getCurrentArticle() {
+    if (!state || !state.articles) return null;
+    if (!state.articles[currentArticleId]) {
+      currentArticleId = state.postOrder[0] || Object.keys(state.articles)[0];
+    }
+    return state.articles[currentArticleId] || null;
+  }
+
+  /* ------------------------------------------------------------------------
+     ЧАСЫ МСК В ШАПКЕ
+     ------------------------------------------------------------------------ */
+  function startMoscowClock() {
+    const el = document.getElementById("mskClock");
+    const tick = () => {
+      if (el) el.textContent = formatMskClockHeader(Date.now());
+    };
+    tick();
+    setInterval(tick, 1000);
+  }
+
+  /* ------------------------------------------------------------------------
+     УВЕДОМЛЕНИЯ (TOAST)
+     ------------------------------------------------------------------------ */
   let toastTimer = null;
-  function showLiveToast(message) {
-    if (isEditing) return;
-    const toast = document.getElementById("liveBroadcastToast");
-    document.getElementById("liveBroadcastText").textContent = message;
-    toast.hidden = false;
+  function showToast(text) {
+    const box = document.getElementById("liveBroadcastToast");
+    const lbl = document.getElementById("liveBroadcastText");
+    if (!box || !lbl) return;
+    lbl.textContent = text;
+    box.hidden = false;
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => {
-      toast.hidden = true;
-    }, 2600);
+      box.hidden = true;
+    }, 2800);
+  }
+
+  /* ------------------------------------------------------------------------
+     СЕТЕВАЯ СИНХРОНИЗАЦИЯ (WEBSOCKET + WSS MQTT + BROADCASTCHANNEL)
+     ------------------------------------------------------------------------ */
+  function markPacketSeen(msgId) {
+    if (!msgId) return false;
+    if (seenMsgIds.has(msgId)) return true;
+    seenMsgIds.add(msgId);
+    if (seenMsgIds.size > 600) {
+      const first = seenMsgIds.values().next().value;
+      seenMsgIds.delete(first);
+    }
+    return false;
+  }
+
+  function sendPacket(pkt, mqttSubtopic, retainMqtt) {
+    const packet = Object.assign({ msgId: uid("m"), senderSession: sessionId }, pkt);
+    seenMsgIds.add(packet.msgId);
+
+    if (wsClient && wsClient.readyState === WebSocket.OPEN) {
+      try {
+        wsClient.send(JSON.stringify(packet));
+      } catch (_) {}
+    }
+
+    if (bcChannel) {
+      try {
+        bcChannel.postMessage(packet);
+      } catch (_) {}
+    }
+
+    const topic = `${CHANNEL_NS}/${mqttSubtopic || "events"}`;
+    const raw = JSON.stringify(packet);
+    mqttClients.forEach((cli) => {
+      if (cli && cli.connected) {
+        try {
+          cli.publish(topic, raw, { qos: 0, retain: Boolean(retainMqtt) });
+        } catch (_) {}
+      }
+    });
+  }
+
+  function updateSyncIndicator() {
+    const dot = document.getElementById("syncDot");
+    const anyMqtt = mqttClients.some((c) => c && c.connected);
+    if (dot) {
+      dot.classList.toggle("is-synced", Boolean(wsConnected || anyMqtt));
+    }
   }
 
   function handleIncomingPacket(pkt) {
     if (!pkt || typeof pkt !== "object") return;
-    if (pkt.msgId) {
-      if (seenMsgIds.has(pkt.msgId)) return;
-      seenMsgIds.add(pkt.msgId);
-    }
+    if (pkt.senderSession === sessionId && pkt.type !== "accounts_sync") return;
+    if (pkt.msgId && markPacketSeen(pkt.msgId)) return;
 
-    if (pkt.type === "state_live" || pkt.type === "state_commit" || pkt.type === "init") {
-      if (pkt.state && pkt.state.articles) {
-        const incomingTs = Number(pkt.state.updatedAt || 0);
-        const currentTs = Number(state.updatedAt || 0);
-        if (pkt.force || incomingTs >= currentTs) {
-          const prevGuestAllowed = state.allowGuestEdit;
-          state = pkt.state;
-          localStorage.setItem(STORAGE_KEYS.STATE_CACHE, JSON.stringify(state));
-
-          if (pkt.focusArticleId && state.articles[pkt.focusArticleId] && pkt.senderId !== clientId) {
-            currentArticleId = pkt.focusArticleId;
-          }
-
-          // Если гостевое редактирование было выключено владельцем, закрываем редактор у гостей
-          if (prevGuestAllowed && !state.allowGuestEdit && !isEditorUnlocked && isEditing) {
-            isEditing = false;
-          }
-
-          renderAll(true);
-          if (pkt.senderId && pkt.senderId !== clientId && pkt.type !== "init") {
-            showLiveToast(
-              pkt.focusArticleId
-                ? "Редакция переключила прямой эфир Голонета"
-                : "Эфир Голонета обновлён в реальном времени"
-            );
-          }
+    if (pkt.type === "init") {
+      if (pkt.state && pkt.state.articles && Number(pkt.state.version || 0) >= 4) {
+        if (!state || (pkt.state.updatedAt || 0) >= (state.updatedAt || 0)) {
+          state = normalizeState(pkt.state);
+          writeLsJson(LS_KEYS.STATE, state);
         }
+      }
+      if (pkt.accounts && typeof pkt.accounts === "object") {
+        accounts = Object.assign({}, accounts, pkt.accounts);
+        writeLsJson(LS_KEYS.ACCOUNTS, accounts);
+      }
+      if (Array.isArray(pkt.chat)) {
+        chatMessages = mergeById(chatMessages, pkt.chat, 100, true);
+        writeLsJson(LS_KEYS.CHAT, chatMessages);
+      }
+      if (Array.isArray(pkt.discussions)) {
+        discussionComments = mergeById(discussionComments, pkt.discussions, 150, true);
+        writeLsJson(LS_KEYS.DISCUSSIONS, discussionComments);
+      }
+      if (Array.isArray(pkt.visits)) {
+        visitLog = mergeById(visitLog, pkt.visits, 120, false);
+        writeLsJson(LS_KEYS.VISITS, visitLog);
+      }
+      if (Array.isArray(pkt.revisions) && pkt.revisions.length) {
+        revisions = mergeById(revisions, pkt.revisions, 40, false);
+        writeLsJson(LS_KEYS.REVISIONS, revisions);
       }
       if (pkt.votes && typeof pkt.votes === "object") {
-        userVotes = Object.assign({}, userVotes, pkt.votes);
-        localStorage.setItem(STORAGE_KEYS.VOTES_CACHE, JSON.stringify(userVotes));
-        renderPoll();
+        Object.keys(pkt.votes).forEach((pid) => {
+          pollVotes[pid] = Object.assign({}, pollVotes[pid] || {}, pkt.votes[pid]);
+        });
+        writeLsJson(LS_KEYS.VOTES, pollVotes);
       }
       if (Array.isArray(pkt.presence)) {
-        presenceMap.clear();
         pkt.presence.forEach((u) => {
-          if (u && u.id) presenceMap.set(u.id, Object.assign({}, u, { ts: Date.now() }));
+          if (u && u.id) presenceMap.set(u.id, Object.assign({}, u, { lastSeen: Date.now() }));
         });
-        updateConnectionIndicators();
       }
-    } else if (pkt.type === "vote" && pkt.voterId) {
-      if (pkt.choice === "left" || pkt.choice === "right") {
-        userVotes[pkt.voterId] = pkt.choice;
-      } else {
-        delete userVotes[pkt.voterId];
-      }
-      localStorage.setItem(STORAGE_KEYS.VOTES_CACHE, JSON.stringify(userVotes));
-      renderPoll();
-    } else if (pkt.type === "votes_reset") {
-      userVotes = {};
-      localStorage.setItem(STORAGE_KEYS.VOTES_CACHE, "{}");
-      renderPoll();
-    } else if (pkt.type === "presence" && pkt.user && pkt.user.id) {
+      ensureInitialRevision();
+      renderAll();
+      return;
+    }
+
+    if (pkt.type === "presence" && pkt.user && pkt.user.id) {
       if (pkt.offline) {
-        if (pkt.user.id !== clientId) presenceMap.delete(pkt.user.id);
+        presenceMap.delete(pkt.user.id);
       } else {
-        presenceMap.set(pkt.user.id, Object.assign({}, pkt.user, { ts: Date.now() }));
+        presenceMap.set(pkt.user.id, Object.assign({}, pkt.user, { lastSeen: Date.now() }));
       }
-      updateConnectionIndicators();
+      renderPresenceUI();
+      return;
+    }
+
+    if (pkt.type === "visit_entry" && pkt.entry && pkt.entry.id) {
+      visitLog = mergeById(visitLog, [pkt.entry], 120, false);
+      writeLsJson(LS_KEYS.VISITS, visitLog);
+      renderAnalyticsModalIfOpen();
+      return;
+    }
+
+    if (pkt.type === "visits_clear") {
+      visitLog = [];
+      writeLsJson(LS_KEYS.VISITS, visitLog);
+      renderAnalyticsModalIfOpen();
+      return;
+    }
+
+    if (pkt.type === "account_register" && pkt.account && pkt.account.key) {
+      const k = String(pkt.account.key).toLowerCase();
+      if (!accounts[k]) {
+        accounts[k] = pkt.account;
+        writeLsJson(LS_KEYS.ACCOUNTS, accounts);
+      }
+      return;
+    }
+
+    if (pkt.type === "accounts_sync" && pkt.accounts) {
+      accounts = Object.assign({}, accounts, pkt.accounts);
+      writeLsJson(LS_KEYS.ACCOUNTS, accounts);
+      return;
+    }
+
+    if (pkt.type === "chat_msg" && pkt.message && pkt.message.id) {
+      if (isSenderBanned(pkt.message.senderId, pkt.message.accountKey)) return;
+      chatMessages = mergeById(chatMessages, [pkt.message], 100, true);
+      writeLsJson(LS_KEYS.CHAT, chatMessages);
+      renderChat();
+      return;
+    }
+
+    if (pkt.type === "chat_delete" && pkt.id) {
+      chatMessages = chatMessages.filter((m) => m.id !== pkt.id);
+      writeLsJson(LS_KEYS.CHAT, chatMessages);
+      renderChat();
+      return;
+    }
+
+    if (pkt.type === "disc_msg" && pkt.comment && pkt.comment.id) {
+      if (isSenderBanned(pkt.comment.senderId, pkt.comment.accountKey)) return;
+      discussionComments = mergeById(discussionComments, [pkt.comment], 150, true);
+      writeLsJson(LS_KEYS.DISCUSSIONS, discussionComments);
+      renderDiscussions();
+      return;
+    }
+
+    if (pkt.type === "disc_delete" && pkt.id) {
+      discussionComments = discussionComments.filter((c) => c.id !== pkt.id);
+      writeLsJson(LS_KEYS.DISCUSSIONS, discussionComments);
+      renderDiscussions();
+      return;
+    }
+
+    if (pkt.type === "revision_add" && pkt.revision && pkt.revision.id) {
+      revisions = mergeById(revisions, [pkt.revision], 40, false);
+      writeLsJson(LS_KEYS.REVISIONS, revisions);
+      if (!document.getElementById("historyModal").hidden) {
+        renderHistoryModal();
+      }
+      return;
+    }
+
+    if ((pkt.type === "state_live" || pkt.type === "state_commit") && pkt.state && pkt.state.articles) {
+      if (Number(pkt.state.version || 0) < 4) return;
+      state = normalizeState(pkt.state);
+      if (pkt.type === "state_commit") {
+        writeLsJson(LS_KEYS.STATE, state);
+        showToast("Эфир обновлён в реальном времени");
+      }
+      renderAll(true);
+      return;
+    }
+
+    if (pkt.type === "vote" && pkt.pollId && pkt.voterId) {
+      if (!pollVotes[pkt.pollId]) pollVotes[pkt.pollId] = {};
+      if (pkt.choice === "left" || pkt.choice === "right") {
+        pollVotes[pkt.pollId][pkt.voterId] = pkt.choice;
+      } else {
+        delete pollVotes[pkt.pollId][pkt.voterId];
+      }
+      writeLsJson(LS_KEYS.VOTES, pollVotes);
+      renderPoll();
+      return;
+    }
+
+    if (pkt.type === "votes_reset" && pkt.pollId) {
+      pollVotes[pkt.pollId] = {};
+      writeLsJson(LS_KEYS.VOTES, pollVotes);
+      renderPoll();
     }
   }
 
-  function broadcastPacket(pkt, options) {
-    const opts = options || {};
-    pkt.msgId = pkt.msgId || makeMsgId();
-    pkt.senderId = clientId;
-
-    if (bc) {
+  function connectNetworking() {
+    // 1. BroadcastChannel для мгновенной синхронизации соседних вкладок
+    if (typeof BroadcastChannel !== "undefined") {
       try {
-        bc.postMessage(pkt);
+        bcChannel = new BroadcastChannel(CHANNEL_NS);
+        bcChannel.onmessage = (ev) => handleIncomingPacket(ev.data);
       } catch (_) {}
     }
 
-    if (wsClient && wsConnected && wsClient.readyState === WebSocket.OPEN) {
+    // 2. Прямой WebSocket к Node-серверу (/ws)
+    function connectWs() {
+      if (location.protocol !== "http:" && location.protocol !== "https:") return;
+      const proto = location.protocol === "https:" ? "wss:" : "ws:";
+      const wsUrl = `${proto}//${location.host}/ws?channel=${encodeURIComponent(CHANNEL_NS)}`;
       try {
-        wsClient.send(JSON.stringify(pkt));
-      } catch (_) {}
-    }
-
-    // Публикация в публичные WSS-ретрансляторы (для GitHub Pages и внешних клиентов)
-    if (mqttClients.length > 0) {
-      const subTopic = opts.topic || "live";
-      const fullTopic = `${CHANNEL_NS}/${subTopic}`;
-      const payload = JSON.stringify(pkt);
-      mqttClients.forEach((mc) => {
-        if (mc && mc.connected) {
+        const ws = new WebSocket(wsUrl);
+        wsClient = ws;
+        ws.onopen = () => {
+          wsConnected = true;
+          updateSyncIndicator();
+          broadcastMyPresence(false);
+          broadcastMyVisitEntry();
+          // Синхронизируем локально зарегистрированные аккаунты с сервером
+          Object.values(accounts).forEach((acc) => {
+            if (acc && acc.key) {
+              try {
+                ws.send(JSON.stringify({ type: "account_register", account: acc, msgId: uid("acc") }));
+              } catch (_) {}
+            }
+          });
+        };
+        ws.onmessage = (ev) => {
           try {
-            mc.publish(fullTopic, payload, {
-              qos: opts.retain ? 1 : 0,
-              retain: Boolean(opts.retain)
-            });
+            handleIncomingPacket(JSON.parse(ev.data));
           } catch (_) {}
-        }
-      });
+        };
+        ws.onclose = () => {
+          wsConnected = false;
+          updateSyncIndicator();
+          setTimeout(connectWs, 4000);
+        };
+        ws.onerror = () => {};
+      } catch (_) {}
     }
-  }
+    connectWs();
 
-  // Плавная отправка во время набора текста (~120мс) + фиксация снимка (~650мс)
-  let liveSyncTimer = null;
-  let commitSyncTimer = null;
-
-  function scheduleLiveSync() {
-    state.updatedAt = Date.now();
-    localStorage.setItem(STORAGE_KEYS.STATE_CACHE, JSON.stringify(state));
-
-    const statusEl = document.getElementById("editorSyncStatus");
-    if (statusEl) statusEl.textContent = "Передача в эфир...";
-
-    if (!liveSyncTimer) {
-      liveSyncTimer = setTimeout(() => {
-        liveSyncTimer = null;
-        broadcastPacket({ type: "state_live", state }, { topic: "live", retain: false });
-      }, 120);
-    }
-
-    clearTimeout(commitSyncTimer);
-    commitSyncTimer = setTimeout(() => {
-      commitStateNow();
-    }, 650);
-  }
-
-  function commitStateNow(extra) {
-    clearTimeout(commitSyncTimer);
-    state.updatedAt = Date.now();
-    localStorage.setItem(STORAGE_KEYS.STATE_CACHE, JSON.stringify(state));
-
-    const pkt = Object.assign({ type: "state_commit", state }, extra || {});
-    broadcastPacket(pkt, { topic: "state", retain: true });
-
-    const statusEl = document.getElementById("editorSyncStatus");
-    if (statusEl) {
-      const t = new Date().toLocaleTimeString("ru-RU");
-      statusEl.textContent = `В эфире · синхронизировано (${t})`;
-    }
-  }
-
-  function publishPresence(offline) {
-    const userObj = {
-      id: clientId,
-      name: myCallsign,
-      isEditor: isEditing,
-      ts: Date.now()
-    };
-    presenceMap.set(clientId, userObj);
-    updateConnectionIndicators();
-
-    broadcastPacket(
-      { type: "presence", user: userObj, offline: Boolean(offline) },
-      { topic: `presence/${clientId}`, retain: true }
-    );
-  }
-
-  // Подключение к родному Node.js WebSocket серверу (если сайт запущен на сервере)
-  function connectNativeBackend() {
-    if (window.location.protocol === "file:") return;
-    // На github.io нет серверного WebSocket — сразу пропускаем лишние попытки
-    if (/\.github\.io$/i.test(window.location.hostname)) return;
-
-    const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
-    const wsUrl = `${proto}//${window.location.host}/ws?channel=${encodeURIComponent(CHANNEL_NS)}`;
-
-    try {
-      const socket = new WebSocket(wsUrl);
-      wsClient = socket;
-
-      socket.addEventListener("open", () => {
-        wsConnected = true;
-        updateConnectionIndicators();
-        publishPresence(false);
-      });
-
-      socket.addEventListener("message", (ev) => {
+    // 3. Публичные WSS MQTT ретрансляторы (для статического GitHub Pages и резерва)
+    if (typeof window.mqtt !== "undefined") {
+      MQTT_BROKERS.forEach((brokerUrl) => {
         try {
-          const data = JSON.parse(ev.data);
-          handleIncomingPacket(data);
+          const cli = window.mqtt.connect(brokerUrl, {
+            clientId: "voc_" + sessionId + "_" + Math.random().toString(36).slice(2, 6),
+            clean: true,
+            connectTimeout: 8000,
+            reconnectPeriod: 6000
+          });
+          cli.on("connect", () => {
+            updateSyncIndicator();
+            cli.subscribe(`${CHANNEL_NS}/#`, { qos: 0 });
+            broadcastMyPresence(false);
+          });
+          cli.on("close", updateSyncIndicator);
+          cli.on("message", (_topic, payload) => {
+            try {
+              const pkt = JSON.parse(payload.toString());
+              handleIncomingPacket(pkt);
+            } catch (_) {}
+          });
+          mqttClients.push(cli);
         } catch (_) {}
       });
+    }
 
-      socket.addEventListener("close", () => {
-        wsConnected = false;
-        updateConnectionIndicators();
-        setTimeout(connectNativeBackend, 3500);
-      });
-
-      socket.addEventListener("error", () => {
-        wsConnected = false;
-      });
-    } catch (_) {}
-  }
-
-  // Подключение к облачному WSS-ретранслятору (обеспечивает real-time на GitHub Pages по одной ссылке!)
-  function connectHoloNetRelays() {
-    if (typeof window.mqtt === "undefined") return;
-
-    const brokers = [
-      "wss://broker.emqx.io:8084/mqtt",
-      "wss://broker.hivemq.com:8884/mqtt",
-      "wss://test.mosquitto.org:8081"
-    ];
-
-    brokers.forEach((brokerUrl, idx) => {
-      try {
-        const willPayload = JSON.stringify({
-          msgId: makeMsgId(),
-          type: "presence",
-          user: { id: clientId, name: myCallsign, isEditor: false },
-          offline: true
-        });
-
-        const client = window.mqtt.connect(brokerUrl, {
-          clientId: `voc_${clientId}_${idx}_${Math.random().toString(16).slice(2, 6)}`,
-          clean: true,
-          connectTimeout: 8000,
-          reconnectPeriod: 5000,
-          will: {
-            topic: `${CHANNEL_NS}/presence/${clientId}`,
-            payload: willPayload,
-            qos: 1,
-            retain: true
-          }
-        });
-
-        client.on("connect", () => {
-          mqttConnectedCount++;
-          updateConnectionIndicators();
-          client.subscribe(
-            [
-              `${CHANNEL_NS}/state`,
-              `${CHANNEL_NS}/live`,
-              `${CHANNEL_NS}/votes`,
-              `${CHANNEL_NS}/presence/+`
-            ],
-            { qos: 1 }
-          );
-          publishPresence(false);
-        });
-
-        client.on("message", (_topic, payloadBuf) => {
-          try {
-            const str = payloadBuf.toString();
-            if (!str) return;
-            const pkt = JSON.parse(str);
-            handleIncomingPacket(pkt);
-          } catch (_) {}
-        });
-
-        client.on("close", () => {
-          mqttConnectedCount = Math.max(0, mqttConnectedCount - 1);
-          updateConnectionIndicators();
-        });
-
-        mqttClients.push(client);
-      } catch (_) {}
-    });
-  }
-
-  // Загрузка базового state.json из репозитория/сервера при старте
-  async function loadInitialRemoteState() {
-    try {
-      const res = await fetch(`./state.json?t=${Date.now()}`, { cache: "no-store" });
-      if (res.ok) {
-        const fileState = await res.json();
-        if (fileState && fileState.articles && Number(fileState.updatedAt || 0) > Number(state.updatedAt || 0)) {
-          state = fileState;
-          localStorage.setItem(STORAGE_KEYS.STATE_CACHE, JSON.stringify(state));
-          renderAll(false);
+    // Пульс онлайна и очистка неактивных сессий
+    setInterval(() => {
+      broadcastMyPresence(false);
+      const now = Date.now();
+      let changed = false;
+      for (const [id, meta] of presenceMap.entries()) {
+        if (id !== sessionId && now - (meta.lastSeen || 0) > PRESENCE_TTL_MS) {
+          presenceMap.delete(id);
+          changed = true;
         }
       }
-    } catch (_) {}
+      if (changed) renderPresenceUI();
+    }, HEARTBEAT_MS);
+
+    window.addEventListener("beforeunload", () => {
+      const myVisit = visitLog.find((v) => v.id === visitId);
+      if (myVisit && !myVisit.leftAt) {
+        myVisit.leftAt = Date.now();
+        writeLsJson(LS_KEYS.VISITS, visitLog);
+        sendPacket({ type: "visit_entry", entry: myVisit }, "events", false);
+      }
+      broadcastMyPresence(true);
+    });
   }
 
-  // --------------------------------------------------------------------------
-  // 9. ГОЛОСОВАНИЕ В ОПРОСЕ В РЕАЛЬНОМ ВРЕМЕНИ
-  // --------------------------------------------------------------------------
-  function castVote(side) {
-    if (isEditing) return; // В режиме редактора клик редактирует подпись кнопки
-    if (userVotes[clientId] === side) {
-      delete userVotes[clientId];
+  function buildMyPresenceObject() {
+    return {
+      id: sessionId,
+      visitorId,
+      visitId,
+      name: getActorDisplayName(),
+      role: getActorRoleLabel(),
+      isEditor: Boolean(isAdminUnlocked || isEditing),
+      isRegistered: Boolean(currentUser),
+      device: deviceLabel,
+      enteredAt: sessionStartedAt,
+      lastSeen: Date.now()
+    };
+  }
+
+  function broadcastMyPresence(offline) {
+    const me = buildMyPresenceObject();
+    if (offline) {
+      presenceMap.delete(sessionId);
     } else {
-      userVotes[clientId] = side;
+      presenceMap.set(sessionId, me);
     }
-    localStorage.setItem(STORAGE_KEYS.VOTES_CACHE, JSON.stringify(userVotes));
-    renderPoll();
-
-    broadcastPacket(
-      {
-        type: "vote",
-        voterId: clientId,
-        choice: userVotes[clientId] || null,
-        votes: userVotes
-      },
-      { topic: "votes", retain: true }
-    );
+    renderPresenceUI();
+    sendPacket({ type: "presence", user: me, offline: Boolean(offline) }, "presence", false);
   }
 
-  document.getElementById("pollBtnLeft").addEventListener("click", () => castVote("left"));
-  document.getElementById("pollBtnRight").addEventListener("click", () => castVote("right"));
+  function broadcastMyVisitEntry() {
+    let entry = visitLog.find((v) => v.id === visitId);
+    if (!entry) {
+      entry = {
+        id: visitId,
+        visitorId,
+        sessionId,
+        name: getActorDisplayName(),
+        role: getActorRoleLabel(),
+        device: deviceLabel,
+        ts: sessionStartedAt,
+        enteredAt: sessionStartedAt,
+        leftAt: null
+      };
+    } else {
+      entry.name = getActorDisplayName();
+      entry.role = getActorRoleLabel();
+    }
+    visitLog = mergeById(visitLog, [entry], 120, false);
+    writeLsJson(LS_KEYS.VISITS, visitLog);
+    sendPacket({ type: "visit_entry", entry }, "events", false);
+  }
 
-  // --------------------------------------------------------------------------
-  // 10. УПРАВЛЕНИЕ РЕЖИМОМ РЕДАКТОРА, МОДАЛКАМИ И КАРТИНКАМИ
-  // --------------------------------------------------------------------------
-  function openHolonetModal() {
-    const modal = document.getElementById("holonetModal");
-    document.getElementById("shareUrlInput").value = getCanonicalShareUrl();
-    document.getElementById("callsignInput").value = myCallsign;
-    document.getElementById("allowGuestEditCheckbox").checked = Boolean(state.allowGuestEdit);
-    document.getElementById("ghTokenInput").value = localStorage.getItem(STORAGE_KEYS.GH_TOKEN) || "";
+  /* ------------------------------------------------------------------------
+     ИСТОРИЯ ИЗМЕНЕНИЙ В СТИЛЕ GOOGLE ДОКУМЕНТОВ + UNDO / REDO
+     ------------------------------------------------------------------------ */
+  function createCompactStateSnapshot(srcState) {
+    const snap = deepClone(srcState || state);
+    return snap;
+  }
 
-    const canEnterWithoutPin = isEditorUnlocked || Boolean(state.allowGuestEdit);
-    document.getElementById("pinPromptRow").style.display = canEnterWithoutPin ? "none" : "flex";
-    document.getElementById("ownerSettingsBlock").hidden = !isEditorUnlocked;
+  function ensureInitialRevision() {
+    if (!state) return;
+    if (!revisions.length) {
+      const baseRev = {
+        id: "rev_initial_v4",
+        ts: state.updatedAt || 1764852000000,
+        author: "Пресс-служба Республики",
+        role: "Система",
+        action: "Исходная точка (все 8 эталонных выпусков)",
+        activeArticleId: state.activeArticleId || "post-1",
+        stateSnap: createCompactStateSnapshot(canonicalDefaultState || state)
+      };
+      revisions = [baseRev];
+      writeLsJson(LS_KEYS.REVISIONS, revisions);
+    }
+  }
 
-    const hintEl = document.getElementById("editorAuthHint");
-    if (isEditing) {
-      hintEl.innerHTML = "Вы уже находитесь в <b>режиме Live-редактора</b>. Кликните на любой текст на странице, чтобы изменить его.";
-    } else if (canEnterWithoutPin) {
-      hintEl.innerHTML = '<button type="button" id="quickEnterEditorInsideModal" class="ed-btn ed-btn-primary">Включить режим Live-редактора</button>';
-      const qBtn = document.getElementById("quickEnterEditorInsideModal");
-      if (qBtn) {
-        qBtn.addEventListener("click", () => {
-          enableEditorMode();
-          modal.hidden = true;
+  function recordRevision(actionLabel, targetState) {
+    const snapState = createCompactStateSnapshot(targetState || state);
+    if (revisions.length > 0) {
+      const latest = revisions[0];
+      // Не создаём дубль, если содержимое идентично последней ревизии
+      if (
+        latest &&
+        latest.stateSnap &&
+        JSON.stringify(latest.stateSnap.articles) === JSON.stringify(snapState.articles) &&
+        latest.stateSnap.siteTitle === snapState.siteTitle &&
+        latest.stateSnap.siteSubtitle === snapState.siteSubtitle &&
+        !String(actionLabel || "").startsWith("📌")
+      ) {
+        return;
+      }
+    }
+    const rev = {
+      id: uid("rev"),
+      ts: Date.now(),
+      author: getActorDisplayName(),
+      role: getActorRoleLabel(),
+      action: actionLabel || "Редактирование страницы",
+      activeArticleId: currentArticleId,
+      stateSnap: snapState
+    };
+    revisions = mergeById(revisions, [rev], 40, false);
+    writeLsJson(LS_KEYS.REVISIONS, revisions);
+    sendPacket({ type: "revision_add", revision: rev }, "events", false);
+    updateUndoRedoButtons();
+  }
+
+  function pushUndoBeforeMutation() {
+    if (!state) return;
+    const snap = deepClone(state);
+    if (undoStack.length > 0) {
+      const top = undoStack[undoStack.length - 1];
+      if (JSON.stringify(top) === JSON.stringify(snap)) return;
+    }
+    undoStack.push(snap);
+    if (undoStack.length > 30) undoStack.shift();
+    redoStack.length = 0;
+    updateUndoRedoButtons();
+  }
+
+  function updateUndoRedoButtons() {
+    const u = document.getElementById("btnUndo");
+    const r = document.getElementById("btnRedo");
+    if (u) u.disabled = undoStack.length === 0;
+    if (r) r.disabled = redoStack.length === 0;
+  }
+
+  function performUndo() {
+    if (!isEditing || !undoStack.length) return;
+    redoStack.push(deepClone(state));
+    const prev = undoStack.pop();
+    state = normalizeState(prev);
+    state.updatedAt = Date.now();
+    updateUndoRedoButtons();
+    commitStateImmediate("Отмена действия (Undo)");
+    renderAll();
+    showToast("Действие отменено");
+  }
+
+  function performRedo() {
+    if (!isEditing || !redoStack.length) return;
+    undoStack.push(deepClone(state));
+    const next = redoStack.pop();
+    state = normalizeState(next);
+    state.updatedAt = Date.now();
+    updateUndoRedoButtons();
+    commitStateImmediate("Повтор действия (Redo)");
+    renderAll();
+    showToast("Действие возвращено");
+  }
+
+  function broadcastLiveStateDebounced() {
+    state.updatedAt = Date.now();
+    clearTimeout(liveDebounceTimer);
+    liveDebounceTimer = setTimeout(() => {
+      sendPacket({ type: "state_live", state }, "live", false);
+    }, 110);
+  }
+
+  function scheduleStateCommit(actionLabel) {
+    state.updatedAt = Date.now();
+    broadcastLiveStateDebounced();
+    clearTimeout(commitDebounceTimer);
+    commitDebounceTimer = setTimeout(() => {
+      commitStateImmediate(actionLabel || "Правка текста публикации");
+      undoCaptureBase = null;
+    }, 1500);
+  }
+
+  function commitStateImmediate(actionLabel) {
+    clearTimeout(commitDebounceTimer);
+    state.updatedAt = Date.now();
+    // Синхронизируем глобальные поля главной страницы с первым выпуском
+    const leadId = state.postOrder[0];
+    const leadArt = leadId && state.articles[leadId];
+    if (leadArt) {
+      if (leadArt.issueSidebar) state.sidebarItems = deepClone(leadArt.issueSidebar);
+      if (leadArt.issueOther) state.otherHeadlines = deepClone(leadArt.issueOther);
+      if (leadArt.issueAlso) state.alsoInNews = deepClone(leadArt.issueAlso);
+      if (leadArt.issuePoll) state.poll = deepClone(leadArt.issuePoll);
+      if (leadArt.issueTicker) state.tickerItems = deepClone(leadArt.issueTicker);
+    }
+
+    writeLsJson(LS_KEYS.STATE, state);
+    // На MQTT отправляем облегчённую копию если есть тяжёлые data:image, а на WS — полную
+    sendPacket({ type: "state_commit", state }, "state", true);
+    if (actionLabel) {
+      recordRevision(actionLabel, state);
+    }
+    const st = document.getElementById("editorSyncStatus");
+    if (st) {
+      st.textContent = "Сохранено в эфире · " + formatMskShort(Date.now());
+    }
+  }
+
+  /* ------------------------------------------------------------------------
+     ВИЗУАЛЬНОЕ СРАВНЕНИЕ ВЕРСИЙ (WORD-DIFF КАК В GOOGLE DOCS)
+     ------------------------------------------------------------------------ */
+  function computeWordDiffHtml(oldText, newText) {
+    const a = String(oldText || "").trim();
+    const b = String(newText || "").trim();
+    if (a === b) return `<span>${escapeHtml(b || "—")}</span>`;
+    if (!a) return `<ins class="diff-ins">${escapeHtml(b)}</ins>`;
+    if (!b) return `<del class="diff-del">${escapeHtml(a)}</del>`;
+
+    const wordsA = a.split(/(\s+)/);
+    const wordsB = b.split(/(\s+)/);
+
+    if (wordsA.length * wordsB.length > 32000) {
+      return `<del class="diff-del">${escapeHtml(a)}</del> → <ins class="diff-ins">${escapeHtml(b)}</ins>`;
+    }
+
+    const m = wordsA.length;
+    const n = wordsB.length;
+    const dp = Array.from({ length: m + 1 }, () => new Uint16Array(n + 1));
+    for (let i = m - 1; i >= 0; i--) {
+      for (let j = n - 1; j >= 0; j--) {
+        if (wordsA[i] === wordsB[j]) dp[i][j] = dp[i + 1][j + 1] + 1;
+        else dp[i][j] = Math.max(dp[i + 1][j], dp[i][j + 1]);
+      }
+    }
+
+    let i = 0, j = 0;
+    const chunks = [];
+    while (i < m && j < n) {
+      if (wordsA[i] === wordsB[j]) {
+        chunks.push({ type: "eq", val: wordsA[i] });
+        i++; j++;
+      } else if (dp[i + 1][j] >= dp[i][j + 1]) {
+        chunks.push({ type: "del", val: wordsA[i++] });
+      } else {
+        chunks.push({ type: "ins", val: wordsB[j++] });
+      }
+    }
+    while (i < m) chunks.push({ type: "del", val: wordsA[i++] });
+    while (j < n) chunks.push({ type: "ins", val: wordsB[j++] });
+
+    let html = "";
+    let idx = 0;
+    while (idx < chunks.length) {
+      const t = chunks[idx].type;
+      let buf = "";
+      while (idx < chunks.length && chunks[idx].type === t) {
+        buf += chunks[idx].val;
+        idx++;
+      }
+      if (t === "eq") html += escapeHtml(buf);
+      else if (t === "del") html += `<del class="diff-del">${escapeHtml(buf)}</del>`;
+      else html += `<ins class="diff-ins">${escapeHtml(buf)}</ins>`;
+    }
+    return html;
+  }
+
+  function buildStateDiffRows(prevSnap, currSnap) {
+    const rows = [];
+    if (!currSnap) return rows;
+    if (!prevSnap) {
+      rows.push({
+        label: "БАЗОВЫЙ СНИМОК САЙТА",
+        html: `Содержит выпусков: <strong>${(currSnap.postOrder || []).length}</strong>. Заголовок канала: <ins class="diff-ins">${escapeHtml(currSnap.siteTitle)}</ins>`
+      });
+      return rows;
+    }
+
+    if (prevSnap.siteTitle !== currSnap.siteTitle) {
+      rows.push({
+        label: "Название канала",
+        html: computeWordDiffHtml(prevSnap.siteTitle, currSnap.siteTitle)
+      });
+    }
+    if (prevSnap.siteSubtitle !== currSnap.siteSubtitle) {
+      rows.push({
+        label: "Подзаголовок шапки",
+        html: computeWordDiffHtml(prevSnap.siteSubtitle, currSnap.siteSubtitle)
+      });
+    }
+
+    const prevIds = new Set(prevSnap.postOrder || Object.keys(prevSnap.articles || {}));
+    const currIds = new Set(currSnap.postOrder || Object.keys(currSnap.articles || {}));
+
+    currIds.forEach((id) => {
+      if (!prevIds.has(id) && currSnap.articles[id]) {
+        rows.push({
+          label: "Добавлена новая публикация",
+          html: `<ins class="diff-ins">+ ${escapeHtml(currSnap.articles[id].title)}</ins>`
         });
       }
-    } else {
-      hintEl.innerHTML = "Код редакции по умолчанию: <b>501</b>. Быстрый вызов окна: <b>Alt + E</b>.";
-    }
-
-    updateConnectionIndicators();
-    modal.hidden = false;
-  }
-
-  function enableEditorMode() {
-    isEditing = true;
-    renderAll(false);
-    publishPresence(false);
-  }
-
-  function disableEditorMode() {
-    isEditing = false;
-    renderAll(false);
-    commitStateNow();
-    publishPresence(false);
-  }
-
-  document.getElementById("presenceBtn").addEventListener("click", openHolonetModal);
-
-  document.getElementById("editorToggleBtn").addEventListener("click", () => {
-    if (isEditing) {
-      disableEditorMode();
-    } else if (isEditorUnlocked || state.allowGuestEdit) {
-      enableEditorMode();
-    } else {
-      openHolonetModal();
-      setTimeout(() => document.getElementById("editorPinInput").focus(), 60);
-    }
-  });
-
-  // Горячая клавиша Alt+E / Ctrl+Shift+E
-  document.addEventListener("keydown", (e) => {
-    if ((e.altKey && e.code === "KeyE") || (e.ctrlKey && e.shiftKey && e.code === "KeyE")) {
-      e.preventDefault();
-      document.getElementById("editorToggleBtn").click();
-    }
-  });
-
-  // Закрытие модальных окон
-  document.querySelectorAll("[data-close-modal]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const id = btn.getAttribute("data-close-modal");
-      document.getElementById(id).hidden = true;
     });
-  });
 
-  document.querySelectorAll(".voc-modal-backdrop").forEach((backdrop) => {
-    backdrop.addEventListener("click", (e) => {
-      if (e.target === backdrop) backdrop.hidden = true;
-    });
-  });
-
-  // Копирование единой ссылки
-  document.getElementById("copyShareUrlBtn").addEventListener("click", async () => {
-    const url = getCanonicalShareUrl();
-    const btn = document.getElementById("copyShareUrlBtn");
-    try {
-      await navigator.clipboard.writeText(url);
-      btn.textContent = "Скопировано!";
-    } catch (_) {
-      document.getElementById("shareUrlInput").select();
-      document.execCommand("copy");
-      btn.textContent = "Скопировано!";
-    }
-    setTimeout(() => {
-      btn.textContent = "Скопировать";
-    }, 1800);
-  });
-
-  // Сохранение позывного участника
-  document.getElementById("saveCallsignBtn").addEventListener("click", () => {
-    const val = document.getElementById("callsignInput").value.trim();
-    if (val) {
-      myCallsign = val.slice(0, 32);
-      localStorage.setItem(STORAGE_KEYS.CALLSIGN, myCallsign);
-      publishPresence(false);
-    }
-  });
-
-  // Проверка кода редактора
-  function tryUnlockEditor() {
-    const pinInput = document.getElementById("editorPinInput");
-    const entered = pinInput.value.trim();
-    const expected = state.pinHash || "501";
-    if (entered === expected || simpleHash(entered) === expected) {
-      isEditorUnlocked = true;
-      sessionStorage.setItem(STORAGE_KEYS.EDITOR_UNLOCKED, "1");
-      pinInput.value = "";
-      document.getElementById("holonetModal").hidden = true;
-      enableEditorMode();
-    } else {
-      pinInput.style.borderColor = "#e04848";
-      setTimeout(() => {
-        pinInput.style.borderColor = "";
-      }, 1200);
-    }
-  }
-
-  document.getElementById("unlockEditorBtn").addEventListener("click", tryUnlockEditor);
-  document.getElementById("editorPinInput").addEventListener("keydown", (e) => {
-    if (e.key === "Enter") tryUnlockEditor();
-  });
-
-  // Настройки совместного доступа и смены ПИН-кода
-  document.getElementById("allowGuestEditCheckbox").addEventListener("change", (e) => {
-    state.allowGuestEdit = Boolean(e.target.checked);
-    commitStateNow();
-  });
-
-  document.getElementById("saveNewPinBtn").addEventListener("click", () => {
-    const raw = document.getElementById("newPinInput").value.trim();
-    if (!raw) return;
-    state.pinHash = simpleHash(raw);
-    document.getElementById("newPinInput").value = "";
-    commitStateNow();
-    alert("Код редакции обновлён и синхронизирован.");
-  });
-
-  // Опциональное сохранение напрямую в GitHub API (state.json)
-  document.getElementById("saveToGithubBtn").addEventListener("click", async () => {
-    const statusEl = document.getElementById("ghSaveStatus");
-    const token = document.getElementById("ghTokenInput").value.trim();
-    if (!token) {
-      statusEl.textContent = "Введите GitHub Personal Access Token с правом Contents: Read & Write.";
-      return;
-    }
-    localStorage.setItem(STORAGE_KEYS.GH_TOKEN, token);
-    statusEl.textContent = "Сохранение state.json в репозиторий GitHub...";
-
-    // Определяем owner/repo из URL github.io или используем nsokolnikova2-cmd/aura_saiter
-    let owner = "nsokolnikova2-cmd";
-    let repo = "aura_saiter";
-    if (/\.github\.io$/i.test(window.location.hostname)) {
-      owner = window.location.hostname.split(".")[0];
-      const seg = window.location.pathname.split("/").filter(Boolean)[0];
-      if (seg) repo = seg;
-    }
-
-    try {
-      const apiBase = `https://api.github.com/repos/${owner}/${repo}/contents/state.json`;
-      const headers = {
-        Authorization: `Bearer ${token}`,
-        Accept: "application/vnd.github+json"
-      };
-      let sha = undefined;
-      const getRes = await fetch(apiBase, { headers });
-      if (getRes.ok) {
-        const meta = await getRes.json();
-        sha = meta.sha;
+    prevIds.forEach((id) => {
+      if (!currIds.has(id) && prevSnap.articles[id]) {
+        rows.push({
+          label: "Удалена публикация",
+          html: `<del class="diff-del">− ${escapeHtml(prevSnap.articles[id].title)}</del>`
+        });
       }
-      const jsonText = JSON.stringify(state, null, 2);
-      const b64 = btoa(unescape(encodeURIComponent(jsonText)));
-      const putRes = await fetch(apiBase, {
-        method: "PUT",
-        headers: Object.assign({ "Content-Type": "application/json" }, headers),
-        body: JSON.stringify({
-          message: "Update Voice of Coruscant live state",
-          content: b64,
-          sha
-        })
+    });
+
+    currIds.forEach((id) => {
+      if (!prevIds.has(id)) return;
+      const a = prevSnap.articles[id] || {};
+      const b = currSnap.articles[id] || {};
+      const tag = `Выпуск «${(b.title || a.title || id).slice(0, 46)}»`;
+
+      if (a.title !== b.title) {
+        rows.push({ label: `${tag} — Заголовок`, html: computeWordDiffHtml(a.title, b.title) });
+      }
+      if (a.lead !== b.lead) {
+        rows.push({ label: `${tag} — Лид (подзаголовок)`, html: computeWordDiffHtml(a.lead, b.lead) });
+      }
+      if (a.categoryLine !== b.categoryLine || a.badge !== b.badge) {
+        rows.push({
+          label: `${tag} — Рубрика / плашка`,
+          html: computeWordDiffHtml(`${a.badge} | ${a.categoryLine}`, `${b.badge} | ${b.categoryLine}`)
+        });
+      }
+      if (a.bannerImage !== b.bannerImage) {
+        rows.push({
+          label: `${tag} — Главное фото в центре`,
+          html: `<del class="diff-del">Прежнее фото</del> → <ins class="diff-ins">Новое фото баннера</ins>`
+        });
+      }
+
+      const oldParas = (a.paragraphs || []).map(stripHtml).join("\n\n");
+      const newParas = (b.paragraphs || []).map(stripHtml).join("\n\n");
+      if (oldParas !== newParas) {
+        rows.push({
+          label: `${tag} — Текст статьи`,
+          html: computeWordDiffHtml(oldParas, newParas).replace(/\n\n/g, "<br><br>")
+        });
+      }
+
+      if ((a.inlineImages || []).length !== (b.inlineImages || []).length) {
+        rows.push({
+          label: `${tag} — Встроенные фотографии`,
+          html: `Было фото: <del class="diff-del">${(a.inlineImages || []).length}</del> → Стало: <ins class="diff-ins">${(b.inlineImages || []).length}</ins>`
+        });
+      }
+      if ((a.videos || []).length !== (b.videos || []).length) {
+        rows.push({
+          label: `${tag} — Видеоролики`,
+          html: `Было видео: <del class="diff-del">${(a.videos || []).length}</del> → Стало: <ins class="diff-ins">${(b.videos || []).length}</ins>`
+        });
+      }
+
+      const oldTicker = (a.issueTicker || []).join(" • ");
+      const newTicker = (b.issueTicker || []).join(" • ");
+      if (oldTicker !== newTicker) {
+        rows.push({
+          label: `${tag} — Бегущая строка`,
+          html: computeWordDiffHtml(oldTicker, newTicker)
+        });
+      }
+    });
+
+    if (!rows.length) {
+      rows.push({
+        label: "Контрольная точка",
+        html: "Структура и текст выпусков совпадают с предыдущей точкой сохранения."
       });
-      if (putRes.ok) {
-        statusEl.textContent = "Успешно сохранено в GitHub репозиторий (state.json)!";
-      } else {
-        const err = await putRes.json().catch(() => ({}));
-        statusEl.textContent = `Ошибка GitHub API: ${err.message || putRes.status}`;
-      }
-    } catch (e) {
-      statusEl.textContent = `Ошибка соединения: ${e.message}`;
     }
-  });
+    return rows;
+  }
 
-  // --------------------------------------------------------------------------
-  // 11. ИНСТРУМЕНТЫ ПАНЕЛИ LIVE-РЕДАКТОРА
-  // --------------------------------------------------------------------------
-  document.getElementById("btnExitEditor").addEventListener("click", disableEditorMode);
-  document.getElementById("btnAccessSettings").addEventListener("click", openHolonetModal);
+  function renderHistoryModal() {
+    ensureInitialRevision();
+    const timelineEl = document.getElementById("historyTimelineCol");
+    const detailEl = document.getElementById("historyDetailCol");
+    if (!timelineEl || !detailEl) return;
 
-  // Синий акцент (КОРУСАНТ / СМЕНА КУРСА:)
-  document.getElementById("btnBluePrefix").addEventListener("click", () => {
-    const sel = window.getSelection();
-    if (!sel || sel.rangeCount === 0 || sel.isCollapsed) {
-      alert("Выделите мышью слово в начале абзаца (например, СВОДКА:), чтобы окрасить его фирменным синим цветом Голонета.");
+    if (!selectedRevisionId || !revisions.some((r) => r.id === selectedRevisionId)) {
+      selectedRevisionId = revisions[0] ? revisions[0].id : null;
+    }
+
+    timelineEl.innerHTML = revisions
+      .map((rev, idx) => {
+        const isCurrent = idx === 0;
+        const activeCls = rev.id === selectedRevisionId ? "active" : "";
+        return `
+          <button type="button" class="history-rev-item ${activeCls}" data-rev-id="${escapeHtml(rev.id)}">
+            <div class="history-rev-time">${escapeHtml(formatMskDateTime(rev.ts))}${isCurrent ? " · ТЕКУЩАЯ" : ""}</div>
+            <div class="history-rev-action">${escapeHtml(rev.action || "Изменение")}</div>
+            <div class="history-rev-author">👤 ${escapeHtml(rev.author || "Редакция")} (${escapeHtml(rev.role || "Админ")})</div>
+          </button>
+        `;
+      })
+      .join("");
+
+    timelineEl.querySelectorAll("[data-rev-id]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        selectedRevisionId = btn.getAttribute("data-rev-id");
+        renderHistoryModal();
+      });
+    });
+
+    const selIdx = revisions.findIndex((r) => r.id === selectedRevisionId);
+    const selRev = selIdx >= 0 ? revisions[selIdx] : revisions[0];
+    if (!selRev) {
+      detailEl.innerHTML = `<div class="disc-empty">История изменений пока пуста.</div>`;
       return;
     }
-    const range = sel.getRangeAt(0);
-    const parentEl =
-      range.commonAncestorContainer.nodeType === 1
-        ? range.commonAncestorContainer
-        : range.commonAncestorContainer.parentElement;
-    if (!parentEl || !parentEl.closest(".voc-paragraph")) return;
 
-    const existingPrefix = parentEl.closest(".hl-prefix");
-    if (existingPrefix) {
-      const txt = document.createTextNode(existingPrefix.textContent);
-      existingPrefix.replaceWith(txt);
+    const prevRev = selIdx + 1 < revisions.length ? revisions[selIdx + 1] : null;
+    const diffRows = buildStateDiffRows(prevRev ? prevRev.stateSnap : null, selRev.stateSnap);
+    const snapOrder = (selRev.stateSnap && selRev.stateSnap.postOrder) || [];
+
+    detailEl.innerHTML = `
+      <div class="history-diff-card" style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+        <div>
+          <div style="font-size:13.5px;font-weight:700;color:#eef5ff;">${escapeHtml(selRev.action)}</div>
+          <div style="font-size:11.5px;color:#84a3d6;margin-top:3px;">
+            Время: <strong>${escapeHtml(formatMskDateTime(selRev.ts))}</strong> · Автор: <strong>${escapeHtml(selRev.author)}</strong> · Выпусков в снимке: <strong>${snapOrder.length}</strong>
+          </div>
+        </div>
+        <button type="button" id="restoreSelectedRevBtn" class="ed-btn ed-btn-primary" style="padding:7px 14px;">
+          ↺ Восстановить эту версию
+        </button>
+      </div>
+
+      <div class="history-diff-card">
+        <div class="modal-label">ЧТО ИЗМЕНИЛОСЬ В ЭТОЙ ВЕРСИИ (ЗЕЛЁНЫМ — ДОБАВЛЕНО, КРАСНЫМ — УДАЛЕНО)</div>
+        ${diffRows
+          .map(
+            (r) => `
+            <div class="diff-row">
+              <div class="diff-field-title">${escapeHtml(r.label)}</div>
+              <div>${r.html}</div>
+            </div>
+          `
+          )
+          .join("")}
+      </div>
+
+      <div class="history-diff-card">
+        <div class="modal-label">ПУБЛИКАЦИИ ВНУТРИ ЭТОГО СНИМКА (${snapOrder.length})</div>
+        <div style="display:flex;flex-direction:column;gap:5px;font-size:12px;color:#c7d8f4;">
+          ${snapOrder
+            .map((pid, i) => {
+              const pa = selRev.stateSnap.articles && selRev.stateSnap.articles[pid];
+              return pa
+                ? `<div>${i + 1}. <strong>${escapeHtml(pa.title)}</strong> <span style="color:#6f88b0;">(${escapeHtml(pa.categoryLine || "")})</span></div>`
+                : "";
+            })
+            .join("")}
+        </div>
+      </div>
+    `;
+
+    const restoreBtn = document.getElementById("restoreSelectedRevBtn");
+    if (restoreBtn) {
+      restoreBtn.addEventListener("click", () => {
+        if (!selRev.stateSnap) return;
+        pushUndoBeforeMutation();
+        state = normalizeState(selRev.stateSnap);
+        currentArticleId = state.activeArticleId || state.postOrder[0] || "post-1";
+        viewMode = "article";
+        commitStateImmediate(`Восстановлена версия от ${formatMskShort(selRev.ts)}`);
+        renderAll();
+        closeModal("historyModal");
+        showToast("Выбранная версия успешно восстановлена!");
+      });
+    }
+  }
+
+  /* ------------------------------------------------------------------------
+     РЕНДЕРИНГ ВСЕГО ИНТЕРФЕЙСА
+     ------------------------------------------------------------------------ */
+  function renderAll(preserveActiveFocus) {
+    if (!state) return;
+    document.body.classList.toggle("is-editing", isEditing);
+
+    const toolbar = document.getElementById("editorToolbar");
+    if (toolbar) toolbar.hidden = !isEditing;
+
+    const editTrigger = document.getElementById("editorToggleBtn");
+    if (editTrigger) editTrigger.classList.toggle("is-active", isEditing);
+
+    // Показываем/скрываем кнопки быстрого редактирования
+    [
+      "bannerQuickEditBtn",
+      "addOtherHeadlineBtn",
+      "addAlsoNewsBtn",
+      "editPollVotesBtn",
+      "addSidebarItemBtn",
+      "tickerQuickEditBtn"
+    ].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) el.hidden = !isEditing;
+    });
+
+    const bannedKeysCount = Object.keys(state.bannedUsers || {}).length;
+    const bcEl = document.getElementById("bannedCount");
+    if (bcEl) bcEl.textContent = String(bannedKeysCount);
+
+    updateUndoRedoButtons();
+    renderHeaderBranding(preserveActiveFocus);
+    renderUserAccountBadge();
+    renderLeftNav();
+
+    if (viewMode === "archive") {
+      document.getElementById("mainArticleCard").hidden = true;
+      document.getElementById("archiveCard").hidden = false;
+      renderArchive();
     } else {
-      const span = document.createElement("span");
-      span.className = "hl-prefix";
-      span.textContent = sel.toString();
-      range.deleteContents();
-      range.insertNode(span);
+      document.getElementById("mainArticleCard").hidden = false;
+      document.getElementById("archiveCard").hidden = true;
+      renderMainArticle(preserveActiveFocus);
     }
 
-    // Синхронизируем абзацы текущей статьи
-    const art = state.articles[currentArticleId];
-    if (art) {
-      art.paragraphs = Array.from(document.querySelectorAll("#articleBody .voc-paragraph")).map(
-        (p) => sanitizeRichHtml(p.innerHTML)
-      );
-      commitStateNow();
-    }
-  });
+    renderSidebar(preserveActiveFocus);
+    renderBottomCards(preserveActiveFocus);
+    renderPoll(preserveActiveFocus);
+    renderTicker();
+    renderDiscussions();
+    renderChat();
+    renderPresenceUI();
+  }
 
-  // Добавление абзаца
-  document.getElementById("btnAddParagraph").addEventListener("click", () => {
-    const art = state.articles[currentArticleId];
+  function setEditableText(el, val, preserveFocus) {
+    if (!el) return;
+    el.contentEditable = isEditing ? "true" : "false";
+    if (preserveFocus && document.activeElement === el) return;
+    el.textContent = val || "";
+  }
+
+  function renderHeaderBranding(preserveFocus) {
+    setEditableText(document.getElementById("siteTitle"), state.siteTitle, preserveFocus);
+    setEditableText(document.getElementById("siteSubtitle"), state.siteSubtitle, preserveFocus);
+  }
+
+  function renderUserAccountBadge() {
+    const hdrLbl = document.getElementById("headerUserLabel");
+    const chatNick = document.getElementById("chatCurrentNick");
+    if (currentUser && currentUser.username) {
+      if (hdrLbl) hdrLbl.textContent = currentUser.username;
+      if (chatNick) chatNick.textContent = currentUser.username;
+    } else if (isAdminUnlocked) {
+      if (hdrLbl) hdrLbl.textContent = "Редакция";
+      if (chatNick) chatNick.textContent = "Редакция";
+    } else {
+      if (hdrLbl) hdrLbl.textContent = "Вход";
+      if (chatNick) chatNick.textContent = "Войти";
+    }
+  }
+
+  function renderLeftNav() {
+    const navEl = document.getElementById("leftNav");
+    if (!navEl) return;
+    const items = state.navItems || [];
+    navEl.innerHTML = items
+      .map((item) => {
+        let isActive = false;
+        if (viewMode === "archive" && item.mode === "archive") {
+          isActive = true;
+        } else if (viewMode === "article") {
+          if (currentNavId === item.id) isActive = true;
+        }
+        return `<button type="button" class="voc-nav-item ${isActive ? "active" : ""}" data-nav-id="${escapeHtml(item.id)}">${escapeHtml(item.label)}</button>`;
+      })
+      .join("");
+
+    navEl.querySelectorAll("[data-nav-id]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const navId = btn.getAttribute("data-nav-id");
+        const navObj = (state.navItems || []).find((n) => n.id === navId);
+        if (!navObj) return;
+        currentNavId = navObj.id;
+        if (navObj.mode === "archive") {
+          viewMode = "archive";
+          archivePage = 1;
+        } else if (navObj.mode === "featured") {
+          viewMode = "article";
+          currentArticleId = state.postOrder[0] || "post-1";
+        } else {
+          viewMode = "article";
+          if (navObj.articleId && state.articles[navObj.articleId]) {
+            currentArticleId = navObj.articleId;
+          } else {
+            currentArticleId = state.postOrder[0] || "post-1";
+          }
+        }
+        renderAll();
+      });
+    });
+  }
+
+  function applyBannerStyleToElement(el, imgUrl, styleObj) {
+    if (!el) return;
+    const st = Object.assign({ saturate: 45, brightness: 94, contrast: 104, posY: 36 }, styleObj || {});
+    el.style.backgroundImage = imgUrl ? `url("${imgUrl}")` : "none";
+    el.style.backgroundPosition = `center ${Number(st.posY) || 36}%`;
+    el.style.filter = `saturate(${Number(st.saturate)}%) brightness(${Number(st.brightness)}%) contrast(${Number(st.contrast)}%)`;
+  }
+
+  function renderMainArticle(preserveFocus) {
+    const art = getCurrentArticle();
     if (!art) return;
-    art.paragraphs.push(
-      "<span class=\"hl-prefix\">ОБНОВЛЕНО:</span> Введите новый текст экстренного сообщения Голонета..."
+
+    applyBannerStyleToElement(document.getElementById("heroBg"), art.bannerImage, art.bannerStyle);
+
+    setEditableText(document.getElementById("articleBadge"), art.badge || "ГОРЯЧИЕ НОВОСТИ", preserveFocus);
+    setEditableText(document.getElementById("articleCategory"), art.categoryLine || "КОРУСАНТ", preserveFocus);
+    setEditableText(document.getElementById("articleTitle"), art.title || "", preserveFocus);
+    setEditableText(document.getElementById("articleLead"), art.lead || "", preserveFocus);
+
+    const dateStamp = document.getElementById("articleDateStamp");
+    if (dateStamp) {
+      dateStamp.textContent = formatMskDateOnly(art.createdAt);
+    }
+
+    // Абзацы текста
+    const bodyEl = document.getElementById("articleBody");
+    if (bodyEl && !(preserveFocus && bodyEl.contains(document.activeElement))) {
+      bodyEl.innerHTML = (art.paragraphs || [])
+        .map(
+          (pHtml, idx) => `
+          <div class="voc-paragraph-wrap" style="position:relative;">
+            <p class="voc-paragraph" data-para-idx="${idx}" contenteditable="${isEditing ? "true" : "false"}">${pHtml}</p>
+            ${isEditing && art.paragraphs.length > 1 ? `<button type="button" class="para-delete-btn" data-del-para="${idx}" title="Удалить абзац">✕</button>` : ""}
+          </div>
+        `
+        )
+        .join("");
+
+      bodyEl.querySelectorAll("[data-para-idx]").forEach((pEl) => {
+        pEl.addEventListener("focus", () => {
+          if (!undoCaptureBase) undoCaptureBase = deepClone(state);
+        });
+        pEl.addEventListener("mouseup", saveCurrentSelection);
+        pEl.addEventListener("keyup", saveCurrentSelection);
+        pEl.addEventListener("input", () => {
+          const idx = Number(pEl.getAttribute("data-para-idx"));
+          if (undoCaptureBase) {
+            pushUndoSnapshotDirect(undoCaptureBase);
+            undoCaptureBase = null;
+          }
+          art.paragraphs[idx] = sanitizeRichParagraph(pEl.innerHTML);
+          scheduleStateCommit(`Редактирование текста: «${(art.title || "").slice(0, 36)}»`);
+        });
+      });
+
+      bodyEl.querySelectorAll("[data-del-para]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const idx = Number(btn.getAttribute("data-del-para"));
+          pushUndoBeforeMutation();
+          art.paragraphs.splice(idx, 1);
+          commitStateImmediate("Удалён абзац публикации");
+          renderMainArticle();
+        });
+      });
+    }
+
+    renderInlineImages(art);
+    renderArticleVideos(art);
+    renderPostPager();
+  }
+
+  function pushUndoSnapshotDirect(snap) {
+    undoStack.push(snap);
+    if (undoStack.length > 30) undoStack.shift();
+    redoStack.length = 0;
+    updateUndoRedoButtons();
+  }
+
+  function renderInlineImages(art) {
+    const box = document.getElementById("articleInlineImages");
+    if (!box) return;
+    const list = art.inlineImages || [];
+    if (!list.length) {
+      box.hidden = true;
+      box.innerHTML = "";
+      return;
+    }
+    box.hidden = false;
+    box.innerHTML = list
+      .map((img, idx) => {
+        const controls = isEditing
+          ? `
+          <div class="media-ctrl-group">
+            <button type="button" class="mod-mini-btn" data-img-layout="${idx}" title="Переключить вид (сбоку / по центру)">⇄ Вид</button>
+            <button type="button" class="mod-mini-btn" data-img-edit="${idx}" title="Заменить фото или подпись">✎</button>
+            <button type="button" class="mod-mini-btn danger" data-img-del="${idx}" title="Удалить фото">✕</button>
+          </div>`
+          : "";
+
+        if (img.layout === "side") {
+          return `
+            <div class="inline-side-row">
+              ${img.caption ? `<div class="inline-side-caption">${escapeHtml(img.caption)}</div>` : ""}
+              <div class="inline-img-card" style="width:${Math.min(100, Math.max(25, Number(img.width) || 52))}%;">
+                <img src="${escapeHtml(img.url)}" alt="${escapeHtml(img.caption || art.title)}" loading="lazy" />
+                ${isEditing ? `<div class="media-caption-bar"><span>Фото #${idx + 1} (сбоку)</span>${controls}</div>` : ""}
+              </div>
+            </div>
+          `;
+        }
+
+        return `
+          <div class="inline-img-card" style="max-width:${Math.min(100, Math.max(30, Number(img.width) || 92))}%;margin:0 auto;">
+            <img src="${escapeHtml(img.url)}" alt="${escapeHtml(img.caption || art.title)}" loading="lazy" />
+            ${
+              img.caption || isEditing
+                ? `<div class="media-caption-bar">
+                    <span>${escapeHtml(img.caption || "")}</span>
+                    ${controls}
+                  </div>`
+                : ""
+            }
+          </div>
+        `;
+      })
+      .join("");
+
+    box.querySelectorAll("[data-img-layout]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const idx = Number(btn.getAttribute("data-img-layout"));
+        pushUndoBeforeMutation();
+        const item = art.inlineImages[idx];
+        item.layout = item.layout === "side" ? "center" : "side";
+        item.width = item.layout === "side" ? 52 : 90;
+        commitStateImmediate("Изменён макет встроенного фото");
+        renderInlineImages(art);
+      });
+    });
+
+    box.querySelectorAll("[data-img-edit]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const idx = Number(btn.getAttribute("data-img-edit"));
+        openInlineImageModal(idx);
+      });
+    });
+
+    box.querySelectorAll("[data-img-del]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const idx = Number(btn.getAttribute("data-img-del"));
+        pushUndoBeforeMutation();
+        art.inlineImages.splice(idx, 1);
+        commitStateImmediate("Удалено встроенное фото из статьи");
+        renderInlineImages(art);
+      });
+    });
+  }
+
+  function parseVideoEmbed(rawUrl) {
+    const url = String(rawUrl || "").trim();
+    if (!url) return null;
+
+    if (/^data:video\//i.test(url) || /\.(mp4|webm|ogg)(\?.*)?$/i.test(url) || url.startsWith("assets/uploads/")) {
+      return { kind: "native", src: url };
+    }
+
+    // YouTube
+    let m = url.match(/(?:youtube\.com\/(?:watch\?v=|embed\/|shorts\/)|youtu\.be\/)([A-Za-z0-9_-]{6,15})/i);
+    if (m) {
+      return { kind: "iframe", src: `https://www.youtube.com/embed/${m[1]}?rel=0` };
+    }
+
+    // VK Video
+    if (/vk\.com\/video_ext\.php/i.test(url)) {
+      return { kind: "iframe", src: url };
+    }
+    m = url.match(/(?:vk\.com|vkvideo\.ru)\/(?:video|clip)(-?\d+)_(\d+)/i);
+    if (m) {
+      return { kind: "iframe", src: `https://vk.com/video_ext.php?oid=${m[1]}&id=${m[2]}&hd=2` };
+    }
+
+    // RuTube
+    m = url.match(/rutube\.ru\/(?:video|play\/embed)\/([a-f0-9]{20,40})/i);
+    if (m) {
+      return { kind: "iframe", src: `https://rutube.ru/play/embed/${m[1]}` };
+    }
+
+    return { kind: "iframe", src: url };
+  }
+
+  function renderArticleVideos(art) {
+    const box = document.getElementById("articleVideos");
+    if (!box) return;
+    const list = art.videos || [];
+    if (!list.length) {
+      box.hidden = true;
+      box.innerHTML = "";
+      return;
+    }
+    box.hidden = false;
+    box.innerHTML = list
+      .map((vid, idx) => {
+        const parsed = parseVideoEmbed(vid.url);
+        if (!parsed) return "";
+        const playerHtml =
+          parsed.kind === "native"
+            ? `<video src="${escapeHtml(parsed.src)}" controls preload="metadata"></video>`
+            : `<iframe src="${escapeHtml(parsed.src)}" allow="autoplay; encrypted-media; fullscreen; picture-in-picture" allowfullscreen loading="lazy"></iframe>`;
+
+        return `
+          <div class="video-card">
+            <div class="video-frame-wrap">${playerHtml}</div>
+            <div class="media-caption-bar">
+              <span>🎬 ${escapeHtml(vid.title || "Видеоматериал выпуска")}</span>
+              ${
+                isEditing
+                  ? `<div class="media-ctrl-group">
+                      <button type="button" class="mod-mini-btn danger" data-vid-del="${idx}">✕ Удалить видео</button>
+                    </div>`
+                  : ""
+              }
+            </div>
+          </div>
+        `;
+      })
+      .join("");
+
+    box.querySelectorAll("[data-vid-del]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const idx = Number(btn.getAttribute("data-vid-del"));
+        pushUndoBeforeMutation();
+        art.videos.splice(idx, 1);
+        commitStateImmediate("Удалён видеоролик из выпуска");
+        renderArticleVideos(art);
+      });
+    });
+  }
+
+  function renderPostPager() {
+    const order = state.postOrder || [];
+    const idx = order.indexOf(currentArticleId);
+    const prevBtn = document.getElementById("prevPostBtn");
+    const nextBtn = document.getElementById("nextPostBtn");
+    const info = document.getElementById("pagerInfoText");
+
+    if (info) {
+      info.textContent = `Выпуск ${idx >= 0 ? idx + 1 : 1} из ${order.length}`;
+    }
+    if (prevBtn) prevBtn.disabled = idx <= 0;
+    if (nextBtn) nextBtn.disabled = idx < 0 || idx >= order.length - 1;
+  }
+
+  function renderArchive() {
+    const listEl = document.getElementById("archivePostsList");
+    const pagEl = document.getElementById("archivePagination");
+    if (!listEl || !pagEl) return;
+
+    const order = state.postOrder || [];
+    const totalPages = Math.max(1, Math.ceil(order.length / ARCHIVE_PAGE_SIZE));
+    if (archivePage > totalPages) archivePage = totalPages;
+    if (archivePage < 1) archivePage = 1;
+
+    const start = (archivePage - 1) * ARCHIVE_PAGE_SIZE;
+    const slice = order.slice(start, start + ARCHIVE_PAGE_SIZE);
+
+    listEl.innerHTML = slice
+      .map((pid, localIdx) => {
+        const globalIdx = start + localIdx;
+        const art = state.articles[pid];
+        if (!art) return "";
+        return `
+          <div class="archive-item-card" data-open-post="${escapeHtml(pid)}">
+            <img class="archive-item-thumb" src="${escapeHtml(art.bannerImage || "assets/banner-coruscant.jpg")}" alt="" loading="lazy" />
+            <div style="min-width:0;">
+              <div class="archive-item-meta">
+                <span class="voc-hot-badge" style="font-size:9px;padding:1px 6px;">#${globalIdx + 1}</span>
+                <span>${escapeHtml(art.categoryLine || "КОРУСАНТ")}</span>
+                <span>· ${escapeHtml(formatMskDateOnly(art.createdAt))}</span>
+              </div>
+              <div class="archive-item-title">${escapeHtml(art.title)}</div>
+              <div class="archive-item-lead">${escapeHtml(art.lead || "")}</div>
+              ${
+                isEditing
+                  ? `<div style="margin-top:8px;display:flex;gap:6px;" data-stop-prop="1">
+                      ${globalIdx > 0 ? `<button type="button" class="mod-mini-btn" data-move-post="${escapeHtml(pid)}" data-dir="-1">↑ Выше</button>` : ""}
+                      ${globalIdx < order.length - 1 ? `<button type="button" class="mod-mini-btn" data-move-post="${escapeHtml(pid)}" data-dir="1">↓ Ниже</button>` : ""}
+                      ${order.length > 1 ? `<button type="button" class="mod-mini-btn danger" data-del-post="${escapeHtml(pid)}">✕ Удалить выпуск</button>` : ""}
+                    </div>`
+                  : ""
+              }
+            </div>
+          </div>
+        `;
+      })
+      .join("");
+
+    listEl.querySelectorAll("[data-stop-prop]").forEach((el) => {
+      el.addEventListener("click", (e) => e.stopPropagation());
+    });
+
+    listEl.querySelectorAll("[data-open-post]").forEach((card) => {
+      card.addEventListener("click", () => {
+        const pid = card.getAttribute("data-open-post");
+        if (state.articles[pid]) {
+          currentArticleId = pid;
+          viewMode = "article";
+          currentNavId = pid === state.postOrder[0] ? "main" : "";
+          renderAll();
+          window.scrollTo({ top: 0, behavior: "smooth" });
+        }
+      });
+    });
+
+    listEl.querySelectorAll("[data-move-post]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const pid = btn.getAttribute("data-move-post");
+        const dir = Number(btn.getAttribute("data-dir"));
+        const i = state.postOrder.indexOf(pid);
+        const j = i + dir;
+        if (i >= 0 && j >= 0 && j < state.postOrder.length) {
+          pushUndoBeforeMutation();
+          const tmp = state.postOrder[i];
+          state.postOrder[i] = state.postOrder[j];
+          state.postOrder[j] = tmp;
+          commitStateImmediate("Изменён порядок публикаций в Архиве");
+          renderArchive();
+        }
+      });
+    });
+
+    listEl.querySelectorAll("[data-del-post]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const pid = btn.getAttribute("data-del-post");
+        const art = state.articles[pid];
+        if (!art || state.postOrder.length <= 1) return;
+        pushUndoBeforeMutation();
+        const titleRemoved = art.title;
+        delete state.articles[pid];
+        state.postOrder = state.postOrder.filter((x) => x !== pid);
+        if (currentArticleId === pid) currentArticleId = state.postOrder[0];
+        state.activeArticleId = state.postOrder[0];
+        commitStateImmediate(`Удалён выпуск: «${titleRemoved.slice(0, 40)}»`);
+        renderArchive();
+        showToast("Выпуск удалён (доступен к возврату в Истории)");
+      });
+    });
+
+    if (totalPages <= 1) {
+      pagEl.innerHTML = "";
+    } else {
+      let btns = "";
+      for (let p = 1; p <= totalPages; p++) {
+        btns += `<button type="button" class="page-num-btn ${p === archivePage ? "active" : ""}" data-arch-page="${p}">${p}</button>`;
+      }
+      pagEl.innerHTML = btns;
+      pagEl.querySelectorAll("[data-arch-page]").forEach((b) => {
+        b.addEventListener("click", () => {
+          archivePage = Number(b.getAttribute("data-arch-page"));
+          renderArchive();
+        });
+      });
+    }
+  }
+
+  /* ------------------------------------------------------------------------
+     ПРАВАЯ КОЛОНКА (ГЛАВНЫЕ ЗАГОЛОВКИ ВЫПУСКА) И НИЖНИЕ БЛОКИ + ОПРОС
+     ------------------------------------------------------------------------ */
+  function getActiveSidebarList() {
+    const art = getCurrentArticle();
+    if (art) {
+      if (!Array.isArray(art.issueSidebar)) {
+        art.issueSidebar = deepClone(state.sidebarItems || []);
+      }
+      return art.issueSidebar;
+    }
+    return state.sidebarItems || [];
+  }
+
+  function getActiveOtherList() {
+    const art = getCurrentArticle();
+    if (art) {
+      if (!Array.isArray(art.issueOther)) {
+        art.issueOther = deepClone(state.otherHeadlines || []);
+      }
+      return art.issueOther;
+    }
+    return state.otherHeadlines || [];
+  }
+
+  function getActiveAlsoList() {
+    const art = getCurrentArticle();
+    if (art) {
+      if (!Array.isArray(art.issueAlso)) {
+        art.issueAlso = deepClone(state.alsoInNews || []);
+      }
+      return art.issueAlso;
+    }
+    return state.alsoInNews || [];
+  }
+
+  function getActivePoll() {
+    const art = getCurrentArticle();
+    if (art) {
+      if (!art.issuePoll) {
+        art.issuePoll = deepClone(
+          state.poll || {
+            id: "poll-" + art.id,
+            title: "ОПРОС",
+            question: "Поддерживаете ли вы меры Республики?",
+            leftLabel: "Да",
+            rightLabel: "Нет",
+            baseLeft: 60,
+            baseRight: 40
+          }
+        );
+      }
+      return art.issuePoll;
+    }
+    return state.poll;
+  }
+
+  function getActiveTickerList() {
+    const art = getCurrentArticle();
+    if (art && Array.isArray(art.issueTicker) && art.issueTicker.length) {
+      return art.issueTicker;
+    }
+    return state.tickerItems || [];
+  }
+
+  function renderSidebar(preserveFocus) {
+    setEditableText(document.getElementById("sidebarTitle"), state.sidebarTitle || "ГЛАВНЫЕ ЗАГОЛОВКИ", preserveFocus);
+    const box = document.getElementById("sidebarList");
+    if (!box || (preserveFocus && box.contains(document.activeElement))) return;
+
+    const items = getActiveSidebarList();
+    box.innerHTML = items
+      .map(
+        (it, idx) => `
+        <div class="voc-sidebar-item" data-sb-idx="${idx}" data-sb-target="${escapeHtml(it.articleId || "")}">
+          <div class="voc-sidebar-thumb-wrap" style="position:relative;">
+            <img class="voc-sidebar-thumb" src="${escapeHtml(it.image || "assets/thumb-gendai.jpg")}" alt="" loading="lazy" />
+            ${
+              isEditing
+                ? `<button type="button" class="mod-mini-btn" data-sb-img="${idx}" title="Сменить миниатюру (Ctrl+V)" style="position:absolute;inset:2px auto auto 2px;font-size:9px;padding:1px 4px;">🖼</button>`
+                : ""
+            }
+          </div>
+          <div class="voc-sidebar-text">
+            <h3 class="voc-sidebar-item-title" data-sb-field="title" data-idx="${idx}" contenteditable="${isEditing ? "true" : "false"}">${escapeHtml(it.title)}</h3>
+            <p class="voc-sidebar-item-desc" data-sb-field="excerpt" data-idx="${idx}" contenteditable="${isEditing ? "true" : "false"}">${escapeHtml(it.excerpt)}</p>
+            ${
+              isEditing
+                ? `<button type="button" class="mod-mini-btn danger" data-sb-del="${idx}" style="margin-top:4px;">✕ Удалить</button>`
+                : ""
+            }
+          </div>
+        </div>
+      `
+      )
+      .join("");
+
+    box.querySelectorAll(".voc-sidebar-item").forEach((el) => {
+      el.addEventListener("click", (e) => {
+        if (isEditing) return;
+        if (e.target.closest("button")) return;
+        const targetId = el.getAttribute("data-sb-target");
+        if (targetId && state.articles[targetId]) {
+          currentArticleId = targetId;
+          viewMode = "article";
+          renderAll();
+          window.scrollTo({ top: 0, behavior: "smooth" });
+        }
+      });
+    });
+
+    box.querySelectorAll("[data-sb-field]").forEach((el) => {
+      el.addEventListener("focus", () => {
+        if (!undoCaptureBase) undoCaptureBase = deepClone(state);
+      });
+      el.addEventListener("input", () => {
+        const idx = Number(el.getAttribute("data-idx"));
+        const field = el.getAttribute("data-sb-field");
+        if (undoCaptureBase) {
+          pushUndoSnapshotDirect(undoCaptureBase);
+          undoCaptureBase = null;
+        }
+        items[idx][field] = el.textContent.trim();
+        scheduleStateCommit("Обновлены «Главные заголовки»");
+      });
+    });
+
+    box.querySelectorAll("[data-sb-img]").forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const idx = Number(btn.getAttribute("data-sb-img"));
+        openSidebarThumbModal(idx);
+      });
+    });
+
+    box.querySelectorAll("[data-sb-del]").forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const idx = Number(btn.getAttribute("data-sb-del"));
+        pushUndoBeforeMutation();
+        items.splice(idx, 1);
+        commitStateImmediate("Удалён пункт в «Главных заголовках»");
+        renderSidebar();
+      });
+    });
+  }
+
+  function renderBottomCards(preserveFocus) {
+    setEditableText(document.getElementById("otherHeadlinesTitle"), state.otherHeadlinesTitle || "ДРУГИЕ ЗАГОЛОВКИ", preserveFocus);
+    setEditableText(document.getElementById("alsoInNewsTitle"), state.alsoInNewsTitle || "ТАКЖЕ В НОВОСТЯХ", preserveFocus);
+
+    renderBulletList("otherHeadlinesList", getActiveOtherList(), "Другие заголовки", preserveFocus);
+    renderBulletList("alsoInNewsList", getActiveAlsoList(), "Также в новостях", preserveFocus);
+  }
+
+  function renderBulletList(containerId, list, labelForHistory, preserveFocus) {
+    const ul = document.getElementById(containerId);
+    if (!ul || (preserveFocus && ul.contains(document.activeElement))) return;
+
+    ul.innerHTML = list
+      .map(
+        (item, idx) => `
+        <li class="voc-bullet-item" data-target-post="${escapeHtml(item.articleId || "")}" style="position:relative;">
+          <span class="voc-bullet-text" data-b-idx="${idx}" contenteditable="${isEditing ? "true" : "false"}">${escapeHtml(item.text)}</span>
+          ${
+            isEditing
+              ? `<button type="button" class="mod-mini-btn danger" data-b-del="${idx}" style="margin-left:6px;padding:0 4px;">✕</button>`
+              : ""
+          }
+        </li>
+      `
+      )
+      .join("");
+
+    ul.querySelectorAll(".voc-bullet-item").forEach((li) => {
+      li.addEventListener("click", (e) => {
+        if (isEditing || e.target.closest("button")) return;
+        const pid = li.getAttribute("data-target-post");
+        if (pid && state.articles[pid]) {
+          currentArticleId = pid;
+          viewMode = "article";
+          renderAll();
+          window.scrollTo({ top: 0, behavior: "smooth" });
+        }
+      });
+    });
+
+    ul.querySelectorAll("[data-b-idx]").forEach((sp) => {
+      sp.addEventListener("focus", () => {
+        if (!undoCaptureBase) undoCaptureBase = deepClone(state);
+      });
+      sp.addEventListener("input", () => {
+        const idx = Number(sp.getAttribute("data-b-idx"));
+        if (undoCaptureBase) {
+          pushUndoSnapshotDirect(undoCaptureBase);
+          undoCaptureBase = null;
+        }
+        list[idx].text = sp.textContent.trim();
+        scheduleStateCommit(`Правка блока «${labelForHistory}»`);
+      });
+    });
+
+    ul.querySelectorAll("[data-b-del]").forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const idx = Number(btn.getAttribute("data-b-del"));
+        pushUndoBeforeMutation();
+        list.splice(idx, 1);
+        commitStateImmediate(`Удалён пункт в «${labelForHistory}»`);
+        renderBottomCards();
+      });
+    });
+  }
+
+  function renderPoll(preserveFocus) {
+    const poll = getActivePoll();
+    if (!poll) return;
+
+    setEditableText(document.getElementById("pollTitle"), poll.title || "ОПРОС", preserveFocus);
+    setEditableText(document.getElementById("pollQuestion"), poll.question || "", preserveFocus);
+    setEditableText(document.getElementById("pollLeftLabel"), poll.leftLabel || "Нет", preserveFocus);
+    setEditableText(document.getElementById("pollRightLabel"), poll.rightLabel || "Да", preserveFocus);
+
+    const pid = poll.id || "poll-main";
+    const votesMap = pollVotes[pid] || {};
+    let leftCount = Math.max(0, Number(poll.baseLeft) || 0);
+    let rightCount = Math.max(0, Number(poll.baseRight) || 0);
+
+    Object.values(votesMap).forEach((ch) => {
+      if (ch === "left") leftCount += 1;
+      else if (ch === "right") rightCount += 1;
+    });
+
+    const total = leftCount + rightCount;
+    const leftPct = total > 0 ? Math.round((leftCount / total) * 100) : 50;
+    const rightPct = 100 - leftPct;
+
+    const lPctEl = document.getElementById("pollLeftPct");
+    const rPctEl = document.getElementById("pollRightPct");
+    const fillEl = document.getElementById("pollBarFill");
+    if (lPctEl) lPctEl.textContent = `(${leftPct}%)`;
+    if (rPctEl) rPctEl.textContent = `(${rightPct}%)`;
+    if (fillEl) fillEl.style.width = `${leftPct}%`;
+
+    const myVote = votesMap[visitorId];
+    document.getElementById("pollBtnLeft").classList.toggle("voted", myVote === "left");
+    document.getElementById("pollBtnRight").classList.toggle("voted", myVote === "right");
+  }
+
+  function handlePollClick(side) {
+    if (isEditing) return;
+    const poll = getActivePoll();
+    if (!poll) return;
+    const pid = poll.id || "poll-main";
+    if (!pollVotes[pid]) pollVotes[pid] = {};
+    const nextChoice = pollVotes[pid][visitorId] === side ? null : side;
+    if (nextChoice) pollVotes[pid][visitorId] = nextChoice;
+    else delete pollVotes[pid][visitorId];
+    writeLsJson(LS_KEYS.VOTES, pollVotes);
+    renderPoll();
+    sendPacket({ type: "vote", pollId: pid, voterId: visitorId, choice: nextChoice }, "events", false);
+  }
+
+  function renderTicker() {
+    setEditableText(document.getElementById("tickerLabel"), state.tickerLabel || "ЭКСТРЕННЫЕ НОВОСТИ", false);
+    const track = document.getElementById("tickerTrack");
+    if (!track) return;
+    const items = getActiveTickerList();
+    const rowHtml = (items.length ? items : ["Канал Пресс-службы Республики работает в штатном режиме"])
+      .map((txt) => `<span class="voc-ticker-segment">${escapeHtml(txt)}<span class="voc-ticker-sep">•</span></span>`)
+      .join("");
+    track.innerHTML = `<div>${rowHtml}</div><div>${rowHtml}</div>`;
+  }
+
+  /* ------------------------------------------------------------------------
+     РЕГИСТРАЦИЯ И АВТОРИЗАЦИЯ ПОЛЬЗОВАТЕЛЕЙ + ЧАТ И ОБСУЖДЕНИЯ
+     ------------------------------------------------------------------------ */
+  let authTabMode = "register"; // "register" | "login"
+
+  function openUserAuthModal(preferredMode) {
+    authTabMode = preferredMode || "register";
+    syncUserAuthModalView();
+    openModal("userAuthModal");
+  }
+
+  function syncUserAuthModalView() {
+    const guestView = document.getElementById("userGuestView");
+    const loggedView = document.getElementById("userLoggedView");
+    const errEl = document.getElementById("uaErrorMsg");
+    if (errEl) errEl.hidden = true;
+
+    if (currentUser && currentUser.username) {
+      guestView.hidden = true;
+      loggedView.hidden = false;
+      document.getElementById("loggedUsernameDisplay").textContent = currentUser.username;
+      document.getElementById("loggedRoleDisplay").textContent = "Статус: " + (currentUser.role || "Гражданин Республики");
+    } else {
+      guestView.hidden = false;
+      loggedView.hidden = true;
+      const isReg = authTabMode === "register";
+      document.getElementById("tabRegisterBtn").classList.toggle("active", isReg);
+      document.getElementById("tabLoginBtn").classList.toggle("active", !isReg);
+      document.getElementById("uaRoleRow").hidden = !isReg;
+      document.getElementById("uaSubmitBtn").textContent = isReg ? "Зарегистрироваться и войти" : "Войти в аккаунт";
+    }
+  }
+
+  function handleUserAuthSubmit(e) {
+    e.preventDefault();
+    const errEl = document.getElementById("uaErrorMsg");
+    const showErr = (msg) => {
+      errEl.textContent = msg;
+      errEl.hidden = false;
+    };
+
+    const rawName = document.getElementById("uaUsername").value.trim().replace(/\s+/g, " ");
+    const rawPass = document.getElementById("uaPassword").value;
+    const role = document.getElementById("uaRole").value || "Гражданин";
+
+    if (rawName.length < 2 || rawName.length > 24) {
+      showErr("Никнейм должен быть от 2 до 24 символов.");
+      return;
+    }
+    if (rawPass.length < 4) {
+      showErr("Пароль должен содержать минимум 4 символа.");
+      return;
+    }
+
+    const key = rawName.toLowerCase();
+    const passHash = hashUserPassword(rawPass);
+
+    if (authTabMode === "register") {
+      if (accounts[key]) {
+        if (accounts[key].passHash === passHash) {
+          // Удобный вход, если пользователь ввёл свои же данные во вкладке регистрации
+          currentUser = { key, username: accounts[key].username, role: accounts[key].role };
+        } else {
+          showErr("Этот позывной уже зарегистрирован. Переключитесь на «Вход в аккаунт» или выберите другой.");
+          return;
+        }
+      } else {
+        const newAcc = {
+          key,
+          username: rawName,
+          passHash,
+          role,
+          createdAt: Date.now()
+        };
+        accounts[key] = newAcc;
+        writeLsJson(LS_KEYS.ACCOUNTS, accounts);
+        sendPacket({ type: "account_register", account: newAcc }, "accounts", true);
+        currentUser = { key, username: rawName, role };
+      }
+    } else {
+      const existing = accounts[key];
+      if (!existing) {
+        showErr("Аккаунт с таким позывным не найден. Зарегистрируйтесь во вкладке «Регистрация».");
+        return;
+      }
+      if (existing.passHash !== passHash) {
+        showErr("Неверный пароль аккаунта.");
+        return;
+      }
+      currentUser = { key: existing.key, username: existing.username, role: existing.role };
+    }
+
+    if (state.bannedUsers && state.bannedUsers["acc:" + currentUser.key]) {
+      showErr("Этот аккаунт заблокирован администратором канала.");
+      currentUser = null;
+      return;
+    }
+
+    writeLsJson(LS_KEYS.CURRENT_USER, currentUser);
+    document.getElementById("uaPassword").value = "";
+    errEl.hidden = true;
+
+    if (canEditWithoutPin() && !isEditing) {
+      // Пользователь теперь имеет право открыть редактор если включено совместное редактирование
+    }
+
+    broadcastMyPresence(false);
+    broadcastMyVisitEntry();
+    renderAll();
+    closeModal("userAuthModal");
+    showToast(`Добро пожаловать в Голонет, ${currentUser.username}!`);
+  }
+
+  function handleUserLogout() {
+    currentUser = null;
+    try { localStorage.removeItem(LS_KEYS.CURRENT_USER); } catch (_) {}
+    if (!isAdminUnlocked && isEditing) {
+      isEditing = false;
+    }
+    broadcastMyPresence(false);
+    renderAll();
+    closeModal("userAuthModal");
+    showToast("Вы вышли из аккаунта");
+  }
+
+  function canPostInChatAndDiscussions() {
+    if (isCurrentUserBanned()) return false;
+    return Boolean((currentUser && currentUser.username) || isAdminUnlocked);
+  }
+
+  function renderChat() {
+    const box = document.getElementById("chatMessagesBox");
+    const gate = document.getElementById("chatAuthGate");
+    const form = document.getElementById("chatForm");
+    const banNotice = document.getElementById("chatBanNotice");
+    if (!box) return;
+
+    const banned = isCurrentUserBanned();
+    const logged = Boolean((currentUser && currentUser.username) || isAdminUnlocked);
+
+    if (banned) {
+      if (gate) gate.hidden = true;
+      if (form) form.hidden = true;
+      if (banNotice) banNotice.hidden = false;
+    } else if (!logged) {
+      if (gate) gate.hidden = false;
+      if (form) form.hidden = true;
+      if (banNotice) banNotice.hidden = true;
+    } else {
+      if (gate) gate.hidden = true;
+      if (form) form.hidden = false;
+      if (banNotice) banNotice.hidden = true;
+    }
+
+    const visible = chatMessages.filter((m) => !isSenderBanned(m.senderId, m.accountKey));
+    if (!visible.length) {
+      box.innerHTML = `<div class="chat-empty">Канал связи открыт. Напишите первое сообщение!</div>`;
+    } else {
+      box.innerHTML = visible
+        .map((m) => {
+          const canMod = isEditing || isAdminUnlocked;
+          return `
+            <div class="chat-msg">
+              <div class="chat-msg-top">
+                <span class="msg-author">
+                  ${escapeHtml(m.author || "Участник")}
+                  ${m.isEditor ? `<span class="badge-editor-tag">РЕДАКЦИЯ</span>` : m.role ? `<span class="role-badge">${escapeHtml(m.role)}</span>` : ""}
+                </span>
+                <span style="display:inline-flex;align-items:center;gap:5px;">
+                  <span class="msg-time">${escapeHtml(formatMskShort(m.ts))}</span>
+                  ${
+                    canMod
+                      ? `<span class="mod-actions">
+                          ${!m.isEditor ? `<button type="button" class="mod-mini-btn danger" data-ban-chat="${escapeHtml(m.id)}" title="Заблокировать автора">🚫</button>` : ""}
+                          <button type="button" class="mod-mini-btn danger" data-del-chat="${escapeHtml(m.id)}" title="Удалить сообщение">✕</button>
+                        </span>`
+                      : ""
+                  }
+                </span>
+              </div>
+              <div class="chat-msg-text">${escapeHtml(m.text)}</div>
+            </div>
+          `;
+        })
+        .join("");
+      box.scrollTop = box.scrollHeight;
+    }
+
+    box.querySelectorAll("[data-del-chat]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const id = btn.getAttribute("data-del-chat");
+        chatMessages = chatMessages.filter((x) => x.id !== id);
+        writeLsJson(LS_KEYS.CHAT, chatMessages);
+        sendPacket({ type: "chat_delete", id }, "events", false);
+        renderChat();
+      });
+    });
+
+    box.querySelectorAll("[data-ban-chat]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const id = btn.getAttribute("data-ban-chat");
+        const msg = chatMessages.find((x) => x.id === id);
+        if (msg) banAuthorRecord(msg.senderId, msg.accountKey, msg.author);
+      });
+    });
+  }
+
+  function renderDiscussions() {
+    const select = document.getElementById("discussionTopicSelect");
+    const countEl = document.getElementById("discussionCount");
+    const listEl = document.getElementById("discussionList");
+    const gate = document.getElementById("discussionAuthGate");
+    const form = document.getElementById("discussionForm");
+    const banNotice = document.getElementById("discussionBanNotice");
+    if (!select || !listEl) return;
+
+    const topics = state.discussionTopics || [];
+    if (!topics.some((t) => t.id === currentTopicId)) {
+      currentTopicId = topics[0] ? topics[0].id : "topic-main";
+    }
+
+    select.innerHTML = topics
+      .map((t) => `<option value="${escapeHtml(t.id)}" ${t.id === currentTopicId ? "selected" : ""}>${escapeHtml(t.title)}</option>`)
+      .join("");
+
+    const banned = isCurrentUserBanned();
+    const logged = Boolean((currentUser && currentUser.username) || isAdminUnlocked);
+
+    if (banned) {
+      if (gate) gate.hidden = true;
+      if (form) form.hidden = true;
+      if (banNotice) banNotice.hidden = false;
+    } else if (!logged) {
+      if (gate) gate.hidden = false;
+      if (form) form.hidden = true;
+      if (banNotice) banNotice.hidden = true;
+    } else {
+      if (gate) gate.hidden = true;
+      if (form) form.hidden = false;
+      if (banNotice) banNotice.hidden = true;
+    }
+
+    const items = discussionComments.filter(
+      (c) => c.topicId === currentTopicId && !isSenderBanned(c.senderId, c.accountKey)
     );
-    renderAll(false);
-    commitStateNow();
-  });
+    if (countEl) countEl.textContent = String(items.length);
 
-  // Добавление пунктов в нижние карточки и боковую панель
-  document.getElementById("addOtherHeadlineBtn").addEventListener("click", () => {
-    state.otherHeadlines.push({
-      id: "oh_" + Date.now(),
-      text: "Новый заголовок сводки Корусанта",
-      articleId: currentArticleId
+    if (!items.length) {
+      listEl.innerHTML = `<div class="disc-empty">Пока нет комментариев в этой теме. Выскажите мнение первым!</div>`;
+    } else {
+      listEl.innerHTML = items
+        .map((c) => {
+          const canMod = isEditing || isAdminUnlocked;
+          return `
+            <div class="disc-item">
+              <div class="disc-item-top">
+                <span class="msg-author">
+                  ${escapeHtml(c.author || "Гражданин")}
+                  ${c.isEditor ? `<span class="badge-editor-tag">РЕДАКЦИЯ</span>` : c.role ? `<span class="role-badge">${escapeHtml(c.role)}</span>` : ""}
+                </span>
+                <span style="display:inline-flex;align-items:center;gap:6px;">
+                  <span class="msg-time">${escapeHtml(formatMskDateTime(c.ts))}</span>
+                  ${
+                    canMod
+                      ? `<span class="mod-actions">
+                          ${!c.isEditor ? `<button type="button" class="mod-mini-btn danger" data-ban-disc="${escapeHtml(c.id)}" title="Заблокировать пользователя">🚫 Блок</button>` : ""}
+                          <button type="button" class="mod-mini-btn danger" data-del-disc="${escapeHtml(c.id)}" title="Удалить комментарий">✕</button>
+                        </span>`
+                      : ""
+                  }
+                </span>
+              </div>
+              <div class="disc-item-text">${escapeHtml(c.text)}</div>
+            </div>
+          `;
+        })
+        .join("");
+      listEl.scrollTop = listEl.scrollHeight;
+    }
+
+    listEl.querySelectorAll("[data-del-disc]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const id = btn.getAttribute("data-del-disc");
+        discussionComments = discussionComments.filter((x) => x.id !== id);
+        writeLsJson(LS_KEYS.DISCUSSIONS, discussionComments);
+        sendPacket({ type: "disc_delete", id }, "events", false);
+        renderDiscussions();
+      });
     });
-    renderAll(false);
-    commitStateNow();
-  });
 
-  document.getElementById("addAlsoNewsBtn").addEventListener("click", () => {
-    state.alsoInNews.push({
-      id: "an_" + Date.now(),
-      text: "Новое сообщение пресс-службы ВАР",
-      articleId: currentArticleId
+    listEl.querySelectorAll("[data-ban-disc]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const id = btn.getAttribute("data-ban-disc");
+        const cm = discussionComments.find((x) => x.id === id);
+        if (cm) banAuthorRecord(cm.senderId, cm.accountKey, cm.author);
+      });
     });
-    renderAll(false);
-    commitStateNow();
-  });
+  }
 
-  document.getElementById("addSidebarItemBtn").addEventListener("click", () => {
-    state.sidebarItems.push({
-      id: "sb_" + Date.now(),
-      articleId: currentArticleId,
-      image: "assets/thumb-gendai.jpg",
-      title: "Новый экстренный материал",
-      excerpt: "Краткое описание материала..."
+  function banAuthorRecord(senderId, accountKey, authorName) {
+    pushUndoBeforeMutation();
+    state.bannedUsers = state.bannedUsers || {};
+    const now = Date.now();
+    const info = { name: authorName || "Нарушитель", bannedAt: now };
+    if (senderId) state.bannedUsers[senderId] = info;
+    if (accountKey) state.bannedUsers["acc:" + String(accountKey).toLowerCase()] = info;
+    commitStateImmediate(`Заблокирован пользователь «${authorName || accountKey}»`);
+    renderAll();
+    showToast(`Пользователь «${authorName || accountKey}» заблокирован`);
+  }
+
+  /* ------------------------------------------------------------------------
+     ОНЛАЙН И МОНИТОРИНГ ВХОДОВ ПО МСК
+     ------------------------------------------------------------------------ */
+  function getUniqueOnlineList() {
+    const byVisitor = new Map();
+    presenceMap.set(sessionId, buildMyPresenceObject());
+    for (const [, u] of presenceMap.entries()) {
+      const key = u.visitorId || u.id;
+      const prev = byVisitor.get(key);
+      if (!prev || (u.lastSeen || 0) > (prev.lastSeen || 0)) {
+        byVisitor.set(key, u);
+      }
+    }
+    return Array.from(byVisitor.values());
+  }
+
+  function renderPresenceUI() {
+    const onlineUsers = getUniqueOnlineList();
+    const count = Math.max(1, onlineUsers.length);
+
+    ["onlineCount", "toolbarOnlineCount", "modalOnlineCount"].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) el.textContent = String(count);
     });
-    renderAll(false);
-    commitStateNow();
-  });
 
-  // Смена изображения (сжатие через Canvas для мгновенной передачи всем участникам)
-  function compressImageFile(file, maxWidth, maxHeight, quality) {
+    const ul = document.getElementById("onlineUsersList");
+    if (ul) {
+      ul.innerHTML = onlineUsers
+        .map(
+          (u) => `
+          <li class="holonet-pill" style="cursor:default;">
+            <span class="visit-status-dot is-online"></span>
+            <span>${escapeHtml(u.name || "Гость")}</span>
+            ${u.isEditor ? `<span class="badge-editor-tag">АДМИН</span>` : ""}
+          </li>
+        `
+        )
+        .join("");
+    }
+
+    const shareInput = document.getElementById("shareUrlInput");
+    if (shareInput) shareInput.value = window.location.origin + window.location.pathname;
+
+    renderAnalyticsModalIfOpen();
+  }
+
+  function renderAnalyticsModalIfOpen() {
+    const modal = document.getElementById("analyticsModal");
+    if (!modal || modal.hidden) return;
+
+    const onlineUsers = getUniqueOnlineList();
+    const uniqueSet = new Set(onlineUsers.map((u) => u.visitorId || u.id));
+    visitLog.forEach((v) => {
+      if (v.visitorId) uniqueSet.add(v.visitorId);
+    });
+
+    document.getElementById("statOnlineNow").textContent = String(Math.max(1, onlineUsers.length));
+    document.getElementById("statUniqueVisitors").textContent = String(Math.max(1, uniqueSet.size));
+    document.getElementById("statTotalVisits").textContent = String(Math.max(1, visitLog.length));
+
+    const activeBox = document.getElementById("activeVisitorsTable");
+    activeBox.innerHTML = onlineUsers
+      .map(
+        (u) => `
+        <div class="visitor-row">
+          <div class="visitor-row-main">
+            <div class="visitor-name-line">
+              <span class="visit-status-dot is-online"></span>
+              <span>${escapeHtml(u.name || "Гость")}</span>
+              <span class="role-badge">${escapeHtml(u.role || "Читатель")}</span>
+            </div>
+            <div class="visitor-meta-line">${escapeHtml(u.device || "Браузер")}</div>
+          </div>
+          <div class="visitor-time-col">Вход: ${escapeHtml(formatMskDateTime(u.enteredAt))}</div>
+        </div>
+      `
+      )
+      .join("");
+
+    const onlineSessionIds = new Set(Array.from(presenceMap.keys()));
+    const histBox = document.getElementById("visitHistoryList");
+    if (!visitLog.length) {
+      histBox.innerHTML = `<div class="disc-empty">Журнал входов пуст.</div>`;
+    } else {
+      histBox.innerHTML = visitLog
+        .map((v) => {
+          const isNow = onlineSessionIds.has(v.sessionId) && !v.leftAt;
+          return `
+            <div class="visit-log-row">
+              <div class="visit-log-main">
+                <div class="visitor-name-line">
+                  <span class="visit-status-dot ${isNow ? "is-online" : "is-offline"}"></span>
+                  <span>${escapeHtml(v.name || "Гость")}</span>
+                  <span class="role-badge">${escapeHtml(v.role || "Читатель")}</span>
+                </div>
+                <div class="visitor-meta-line">${escapeHtml(v.device || "")} · ${isNow ? "Сейчас на сайте" : v.leftAt ? "Вышел: " + escapeHtml(formatMskDateTime(v.leftAt)) : "Сессия завершена"}</div>
+              </div>
+              <div class="visitor-time-col">${escapeHtml(formatMskDateTime(v.enteredAt || v.ts))}</div>
+            </div>
+          `;
+        })
+        .join("");
+    }
+  }
+
+  /* ------------------------------------------------------------------------
+     ЗАГРУЗКА ФАЙЛОВ И СТУДИЯ КАРТИНОК (CTRL+V / DRAG&DROP / UPLOAD)
+     ------------------------------------------------------------------------ */
+  function readFileAsDataUrl(file) {
     return new Promise((resolve, reject) => {
       const reader = new FileReader();
-      reader.onload = () => {
-        const img = new Image();
-        img.onload = () => {
-          let w = img.width;
-          let h = img.height;
-          const ratio = Math.min(maxWidth / w, maxHeight / h, 1);
-          w = Math.round(w * ratio);
-          h = Math.round(h * ratio);
-          const canvas = document.createElement("canvas");
-          canvas.width = w;
-          canvas.height = h;
-          const ctx = canvas.getContext("2d");
-          ctx.drawImage(img, 0, 0, w, h);
-          resolve(canvas.toDataURL("image/jpeg", quality));
-        };
-        img.onerror = reject;
-        img.src = reader.result;
-      };
-      reader.onerror = reject;
+      reader.onload = () => resolve(String(reader.result || ""));
+      reader.onerror = () => reject(new Error("Ошибка чтения файла"));
       reader.readAsDataURL(file);
     });
   }
 
-  function openImagePickerModal(title, currentUrl, onApply, isBanner) {
-    const modal = document.getElementById("utilityModal");
-    document.getElementById("utilityModalTitle").textContent = title;
-    const body = document.getElementById("utilityModalBody");
-    body.innerHTML = `
-      <div class="modal-block">
-        <div class="modal-label">ЗАГРУЗИТЬ ФАЙЛ С УСТРОЙСТВА (СИНХРОНИЗИРУЕТСЯ У ВСЕХ)</div>
-        <button type="button" id="pickLocalImgBtn" class="ed-btn ed-btn-primary">Выбрать изображение с компьютера / телефона</button>
-      </div>
-      <div class="modal-block">
-        <div class="modal-label">ИЛИ УКАЗАТЬ ССЫЛКУ НА ИЗОБРАЖЕНИЕ (URL)</div>
-        <div class="share-row">
-          <input type="text" id="imgUrlModalInput" class="voc-input" placeholder="https://... или assets/..." />
-          <button type="button" id="applyImgUrlBtn" class="ed-btn ed-btn-primary">Применить</button>
-        </div>
-      </div>
-    `;
-    const urlInput = document.getElementById("imgUrlModalInput");
-    urlInput.value = currentUrl && !currentUrl.startsWith("data:") ? currentUrl : "";
-
-    document.getElementById("applyImgUrlBtn").addEventListener("click", () => {
-      const val = urlInput.value.trim();
-      if (val) {
-        onApply(val);
-        modal.hidden = true;
-      }
-    });
-
-    document.getElementById("pickLocalImgBtn").addEventListener("click", () => {
-      const fileInput = document.getElementById("imageFileInput");
-      fileInput.value = "";
-      fileInput.onchange = async () => {
-        const file = fileInput.files && fileInput.files[0];
-        if (!file) return;
-        try {
-          const dataUrl = isBanner
-            ? await compressImageFile(file, 1080, 520, 0.76)
-            : await compressImageFile(file, 180, 180, 0.82);
-          onApply(dataUrl);
-          modal.hidden = true;
-        } catch (_) {
-          alert("Не удалось обработать изображение.");
+  function compressImageDataUrl(dataUrl, maxWidth, quality) {
+    return new Promise((resolve) => {
+      const img = new Image();
+      img.onload = () => {
+        let w = img.naturalWidth || img.width;
+        let h = img.naturalHeight || img.height;
+        const limit = maxWidth || 1280;
+        if (w > limit) {
+          h = Math.round((h * limit) / w);
+          w = limit;
         }
+        const canvas = document.createElement("canvas");
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext("2d");
+        ctx.drawImage(img, 0, 0, w, h);
+        resolve(canvas.toDataURL("image/jpeg", quality || 0.85));
       };
-      fileInput.click();
+      img.onerror = () => resolve(dataUrl);
+      img.src = dataUrl;
     });
-
-    modal.hidden = false;
   }
 
-  function triggerBannerChange() {
-    const art = state.articles[currentArticleId];
+  async function uploadMediaBlobOrFile(file, isVideo) {
+    const rawDataUrl = await readFileAsDataUrl(file);
+    try {
+      const resp = await fetch("/api/upload", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ dataUrl: rawDataUrl })
+      });
+      if (resp.ok) {
+        const data = await resp.json();
+        if (data && data.url) return data.url;
+      }
+    } catch (_) {}
+
+    if (isVideo) return rawDataUrl;
+    return await compressImageDataUrl(rawDataUrl, 1180, 0.83);
+  }
+
+  function openModal(id) {
+    const el = document.getElementById(id);
+    if (el) el.hidden = false;
+  }
+
+  function closeModal(id) {
+    const el = document.getElementById(id);
+    if (el) el.hidden = true;
+    if (id === "utilityModal") {
+      activePasteHandler = null;
+    }
+  }
+
+  function openUtilityModal(title, html, setupFn) {
+    document.getElementById("utilityModalTitle").textContent = title;
+    const body = document.getElementById("utilityModalBody");
+    body.innerHTML = html;
+    openModal("utilityModal");
+    if (typeof setupFn === "function") setupFn(body);
+  }
+
+  // 1. Студия центрального фото баннера
+  function openHeroBannerModal(preloadedUrl) {
+    const art = getCurrentArticle();
     if (!art) return;
-    openImagePickerModal(
-      "Смена фонового баннера статьи",
-      art.bannerImage,
-      (newUrl) => {
-        art.bannerImage = newUrl;
-        renderAll(false);
-        commitStateNow();
-      },
-      true
+    const st = Object.assign({ saturate: 45, brightness: 94, contrast: 104, posY: 36 }, art.bannerStyle || {});
+    let currentUrl = preloadedUrl || art.bannerImage || "assets/banner-coruscant.jpg";
+
+    openUtilityModal(
+      "ФОТО В ЦЕНТРЕ ВЫПУСКА (ПОДДЕРЖКА CTRL+V)",
+      `
+      <div id="bannerDropZone" class="paste-drop-zone">
+        <strong>Нажмите Ctrl+V</strong>, перетащите картинку сюда или <u>кликните для выбора файла</u>
+      </div>
+      <div id="bannerPreviewStage" class="img-preview-stage"></div>
+      <div>
+        <div class="modal-label">ИЛИ ПРЯМАЯ ССЫЛКА (URL) НА ИЗОБРАЖЕНИЕ</div>
+        <input type="text" id="bannerUrlInput" class="voc-input" style="width:100%;" value="${escapeHtml(currentUrl)}" />
+      </div>
+      <div class="sliders-grid">
+        <label class="slider-field">Позиция по вертикали (<span id="valPosY">${st.posY}</span>%)
+          <input type="range" id="rngPosY" min="0" max="100" value="${st.posY}" />
+        </label>
+        <label class="slider-field">Яркость (<span id="valBri">${st.brightness}</span>%)
+          <input type="range" id="rngBri" min="35" max="150" value="${st.brightness}" />
+        </label>
+        <label class="slider-field">Насыщенность (<span id="valSat">${st.saturate}</span>%)
+          <input type="range" id="rngSat" min="0" max="160" value="${st.saturate}" />
+        </label>
+        <label class="slider-field">Контраст (<span id="valCon">${st.contrast}</span>%)
+          <input type="range" id="rngCon" min="60" max="160" value="${st.contrast}" />
+        </label>
+      </div>
+      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:6px;">
+        <button type="button" class="ed-btn" data-close-modal="utilityModal">Отмена</button>
+        <button type="button" id="saveHeroBannerBtn" class="ed-btn ed-btn-primary">Применить к выпуску</button>
+      </div>
+      `,
+      (body) => {
+        const stage = body.querySelector("#bannerPreviewStage");
+        const urlInp = body.querySelector("#bannerUrlInput");
+        const syncPreview = () => {
+          st.posY = Number(body.querySelector("#rngPosY").value);
+          st.brightness = Number(body.querySelector("#rngBri").value);
+          st.saturate = Number(body.querySelector("#rngSat").value);
+          st.contrast = Number(body.querySelector("#rngCon").value);
+          body.querySelector("#valPosY").textContent = st.posY;
+          body.querySelector("#valBri").textContent = st.brightness;
+          body.querySelector("#valSat").textContent = st.saturate;
+          body.querySelector("#valCon").textContent = st.contrast;
+          applyBannerStyleToElement(stage, currentUrl, st);
+        };
+        syncPreview();
+
+        ["#rngPosY", "#rngBri", "#rngSat", "#rngCon"].forEach((sel) => {
+          body.querySelector(sel).addEventListener("input", syncPreview);
+        });
+        urlInp.addEventListener("input", () => {
+          currentUrl = urlInp.value.trim();
+          syncPreview();
+        });
+
+        const applyFile = async (file) => {
+          showToast("Загрузка изображения...");
+          currentUrl = await uploadMediaBlobOrFile(file, false);
+          urlInp.value = currentUrl;
+          syncPreview();
+          showToast("Картинка готова!");
+        };
+
+        activePasteHandler = applyFile;
+        bindDropZone(body.querySelector("#bannerDropZone"), applyFile);
+
+        body.querySelectorAll("[data-close-modal]").forEach((b) =>
+          b.addEventListener("click", () => closeModal("utilityModal"))
+        );
+
+        body.querySelector("#saveHeroBannerBtn").addEventListener("click", () => {
+          pushUndoBeforeMutation();
+          art.bannerImage = currentUrl || "assets/banner-coruscant.jpg";
+          art.bannerStyle = Object.assign({}, st);
+          commitStateImmediate("Обновлено главное фото выпуска");
+          renderAll();
+          closeModal("utilityModal");
+        });
+      }
     );
   }
 
-  document.getElementById("btnChangeBanner").addEventListener("click", triggerBannerChange);
-  document.getElementById("bannerQuickEditBtn").addEventListener("click", triggerBannerChange);
+  // 2. Вставка/редактирование картинки внутри статьи
+  function openInlineImageModal(editIndex, preloadedUrl) {
+    const art = getCurrentArticle();
+    if (!art) return;
+    const isEdit = typeof editIndex === "number" && art.inlineImages[editIndex];
+    const existing = isEdit
+      ? art.inlineImages[editIndex]
+      : { url: preloadedUrl || "", caption: "", layout: "side", width: 55 };
 
-  // Редактор бегущей строки ЭКСТРЕННЫЕ НОВОСТИ
-  function openTickerModal() {
-    const modal = document.getElementById("utilityModal");
-    document.getElementById("utilityModalTitle").textContent = "ЭКСТРЕННЫЕ НОВОСТИ — БЕГУЩАЯ СТРОКА";
-    const body = document.getElementById("utilityModalBody");
+    let currentUrl = preloadedUrl || existing.url || "";
 
-    function renderRows() {
-      body.innerHTML = `<div class="util-list" id="tickerModalRows"></div>
-        <div style="display:flex;gap:8px;justify-content:space-between;">
-          <button type="button" id="addTickerLineBtn" class="ed-btn">+ Добавить новость в строку</button>
-          <button type="button" id="saveTickerLinesBtn" class="ed-btn ed-btn-primary">Сохранить и передать в эфир</button>
-        </div>`;
-
-      const list = document.getElementById("tickerModalRows");
-      state.tickerItems.forEach((line, i) => {
-        const row = document.createElement("div");
-        row.className = "util-row";
-        const inp = document.createElement("input");
-        inp.type = "text";
-        inp.className = "voc-input ticker-line-inp";
-        inp.value = line;
-        const del = document.createElement("button");
-        del.type = "button";
-        del.className = "ed-btn ed-btn-danger";
-        del.textContent = "✕";
-        del.addEventListener("click", () => {
-          state.tickerItems.splice(i, 1);
-          renderRows();
-        });
-        row.appendChild(inp);
-        row.appendChild(del);
-        list.appendChild(row);
-      });
-
-      document.getElementById("addTickerLineBtn").addEventListener("click", () => {
-        state.tickerItems.push("Новое экстренное сообщение Голонета");
-        renderRows();
-      });
-
-      document.getElementById("saveTickerLinesBtn").addEventListener("click", () => {
-        const inputs = Array.from(body.querySelectorAll(".ticker-line-inp"));
-        state.tickerItems = inputs.map((el) => el.value.trim()).filter(Boolean);
-        if (state.tickerItems.length === 0) {
-          state.tickerItems = ["Прямой эфир канала «Голос Корусанта»"];
+    openUtilityModal(
+      isEdit ? "РЕДАКТИРОВАНИЕ ФОТО В СТАТЬЕ" : "ВСТАВИТЬ КАРТИНКУ В СТАТЬЮ (CTRL+V)",
+      `
+      <div id="inlineDropZone" class="paste-drop-zone">
+        <strong>Нажмите Ctrl+V</strong>, перетащите фото или <u>кликните для загрузки с компьютера</u>
+      </div>
+      <div id="inlinePreviewStage" class="img-preview-stage" style="background-size:contain;background-repeat:no-repeat;background-position:center;"></div>
+      <div>
+        <div class="modal-label">ССЫЛКА НА КАРТИНКУ</div>
+        <input type="text" id="inlineUrlInput" class="voc-input" style="width:100%;" placeholder="https://... или вставьте через Ctrl+V" value="${escapeHtml(currentUrl)}" />
+      </div>
+      <div class="sliders-grid">
+        <div>
+          <div class="modal-label">РАСПОЛОЖЕНИЕ В СТАТЬЕ</div>
+          <select id="inlineLayoutSelect" class="voc-input" style="width:100%;">
+            <option value="side" ${existing.layout === "side" ? "selected" : ""}>Справа + подпись слева (как в сводках ВАР)</option>
+            <option value="center" ${existing.layout !== "side" ? "selected" : ""}>По центру на ширину статьи</option>
+          </select>
+        </div>
+        <label class="slider-field">Ширина блока (<span id="inlineWidthVal">${existing.width || 55}</span>%)
+          <input type="range" id="inlineWidthRng" min="30" max="100" value="${existing.width || 55}" />
+        </label>
+      </div>
+      <div>
+        <div class="modal-label">ПОДПИСЬ К ФОТОГРАФИИ (МОЖНО В НЕСКОЛЬКО СТРОК)</div>
+        <textarea id="inlineCaptionInput" class="voc-textarea" rows="3" placeholder="Например: Командование операции / описание кадра...">${escapeHtml(existing.caption || "")}</textarea>
+      </div>
+      <div style="display:flex;justify-content:flex-end;gap:8px;">
+        ${
+          preloadedUrl
+            ? `<button type="button" id="switchToBannerBtn" class="ed-btn">Сделать главным фото в центре</button>`
+            : ""
         }
-        lastTickerSignature = "";
-        renderTicker();
-        commitStateNow();
-        modal.hidden = true;
-      });
-    }
+        <button type="button" class="ed-btn" data-close-modal="utilityModal">Отмена</button>
+        <button type="button" id="saveInlineImgBtn" class="ed-btn ed-btn-primary">${isEdit ? "Сохранить" : "Вставить в пост"}</button>
+      </div>
+      `,
+      (body) => {
+        const stage = body.querySelector("#inlinePreviewStage");
+        const urlInp = body.querySelector("#inlineUrlInput");
+        const wRng = body.querySelector("#inlineWidthRng");
+        const wVal = body.querySelector("#inlineWidthVal");
 
-    renderRows();
-    modal.hidden = false;
+        const refresh = () => {
+          stage.style.backgroundImage = currentUrl ? `url("${currentUrl}")` : "none";
+          wVal.textContent = wRng.value;
+        };
+        refresh();
+
+        wRng.addEventListener("input", refresh);
+        urlInp.addEventListener("input", () => {
+          currentUrl = urlInp.value.trim();
+          refresh();
+        });
+
+        const applyFile = async (file) => {
+          showToast("Загрузка фотографии...");
+          currentUrl = await uploadMediaBlobOrFile(file, false);
+          urlInp.value = currentUrl;
+          refresh();
+          showToast("Фото загружено!");
+        };
+
+        activePasteHandler = applyFile;
+        bindDropZone(body.querySelector("#inlineDropZone"), applyFile);
+
+        const switchBtn = body.querySelector("#switchToBannerBtn");
+        if (switchBtn) {
+          switchBtn.addEventListener("click", () => {
+            openHeroBannerModal(currentUrl);
+          });
+        }
+
+        body.querySelectorAll("[data-close-modal]").forEach((b) =>
+          b.addEventListener("click", () => closeModal("utilityModal"))
+        );
+
+        body.querySelector("#saveInlineImgBtn").addEventListener("click", () => {
+          if (!currentUrl) {
+            showToast("Сначала вставьте или выберите картинку");
+            return;
+          }
+          pushUndoBeforeMutation();
+          const obj = {
+            id: existing.id || uid("img"),
+            url: currentUrl,
+            layout: body.querySelector("#inlineLayoutSelect").value,
+            width: Number(wRng.value) || 55,
+            caption: body.querySelector("#inlineCaptionInput").value.trim()
+          };
+          if (isEdit) art.inlineImages[editIndex] = obj;
+          else art.inlineImages.push(obj);
+          commitStateImmediate(isEdit ? "Обновлено встроенное фото" : "Добавлена фотография в статью");
+          renderMainArticle();
+          closeModal("utilityModal");
+        });
+      }
+    );
   }
 
-  document.getElementById("btnManageTicker").addEventListener("click", openTickerModal);
-  document.getElementById("tickerQuickEditBtn").addEventListener("click", openTickerModal);
+  // 3. Миниатюра правой колонки
+  function openSidebarThumbModal(sbIdx) {
+    const items = getActiveSidebarList();
+    const item = items[sbIdx];
+    if (!item) return;
+    let currentUrl = item.image || "assets/thumb-gendai.jpg";
 
-  // Настройка базовых голосов опроса
-  document.getElementById("editPollVotesBtn").addEventListener("click", () => {
-    const modal = document.getElementById("utilityModal");
-    document.getElementById("utilityModalTitle").textContent = "НАСТРОЙКА ГОЛОСОВ ОПРОСА";
-    const body = document.getElementById("utilityModalBody");
-    body.innerHTML = `
-      <div class="modal-block">
-        <div class="modal-label">БАЗОВОЕ СООТНОШЕНИЕ ГОЛОСОВ</div>
-        <div class="util-list">
-          <div class="util-row">
-            <span style="min-width:110px;font-size:12px;">Голосов «${state.poll.leftLabel}»:</span>
-            <input type="number" min="0" id="baseLeftInput" class="voc-input" value="${Number(state.poll.baseLeft || 0)}" />
-          </div>
-          <div class="util-row">
-            <span style="min-width:110px;font-size:12px;">Голосов «${state.poll.rightLabel}»:</span>
-            <input type="number" min="0" id="baseRightInput" class="voc-input" value="${Number(state.poll.baseRight || 0)}" />
-          </div>
+    openUtilityModal(
+      "МИНИАТЮРА ЗАГОЛОВКА СПРАВА (CTRL+V)",
+      `
+      <div id="sbDropZone" class="paste-drop-zone">
+        <strong>Нажмите Ctrl+V</strong>, перетащите картинку или <u>выберите файл</u>
+      </div>
+      <div id="sbPreview" class="img-preview-stage" style="height:110px;width:160px;margin:10px auto 0;"></div>
+      <div>
+        <div class="modal-label">ССЫЛКА НА МИНИАТЮРУ</div>
+        <input type="text" id="sbUrlInput" class="voc-input" style="width:100%;" value="${escapeHtml(currentUrl)}" />
+      </div>
+      <div>
+        <div class="modal-label">ПЕРЕХОД НА ВЫПУСК ПРИ КЛИКЕ</div>
+        <select id="sbTargetPost" class="voc-input" style="width:100%;">
+          <option value="">— Без перехода —</option>
+          ${(state.postOrder || [])
+            .map((pid) => {
+              const pa = state.articles[pid];
+              return pa
+                ? `<option value="${escapeHtml(pid)}" ${item.articleId === pid ? "selected" : ""}>${escapeHtml(pa.title.slice(0, 62))}</option>`
+                : "";
+            })
+            .join("")}
+        </select>
+      </div>
+      <div style="display:flex;justify-content:flex-end;gap:8px;">
+        <button type="button" class="ed-btn" data-close-modal="utilityModal">Отмена</button>
+        <button type="button" id="saveSbThumbBtn" class="ed-btn ed-btn-primary">Сохранить</button>
+      </div>
+      `,
+      (body) => {
+        const stage = body.querySelector("#sbPreview");
+        const inp = body.querySelector("#sbUrlInput");
+        const sync = () => {
+          stage.style.backgroundImage = currentUrl ? `url("${currentUrl}")` : "none";
+        };
+        sync();
+        inp.addEventListener("input", () => {
+          currentUrl = inp.value.trim();
+          sync();
+        });
+        const applyFile = async (file) => {
+          currentUrl = await uploadMediaBlobOrFile(file, false);
+          inp.value = currentUrl;
+          sync();
+        };
+        activePasteHandler = applyFile;
+        bindDropZone(body.querySelector("#sbDropZone"), applyFile);
+        body.querySelectorAll("[data-close-modal]").forEach((b) =>
+          b.addEventListener("click", () => closeModal("utilityModal"))
+        );
+        body.querySelector("#saveSbThumbBtn").addEventListener("click", () => {
+          pushUndoBeforeMutation();
+          item.image = currentUrl || "assets/thumb-gendai.jpg";
+          item.articleId = body.querySelector("#sbTargetPost").value;
+          commitStateImmediate("Обновлена миниатюра боковой колонки");
+          renderSidebar();
+          closeModal("utilityModal");
+        });
+      }
+    );
+  }
+
+  function bindDropZone(zoneEl, onFile) {
+    if (!zoneEl) return;
+    zoneEl.addEventListener("click", () => {
+      pendingFileCallback = onFile;
+      const inp = document.getElementById("imageFileInput");
+      inp.value = "";
+      inp.click();
+    });
+    zoneEl.addEventListener("dragover", (e) => {
+      e.preventDefault();
+      zoneEl.classList.add("dragover");
+    });
+    zoneEl.addEventListener("dragleave", () => zoneEl.classList.remove("dragover"));
+    zoneEl.addEventListener("drop", (e) => {
+      e.preventDefault();
+      zoneEl.classList.remove("dragover");
+      const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+      if (f && f.type.startsWith("image/")) onFile(f);
+    });
+  }
+
+  // 4. Прикрепление видеоролика
+  function openAttachVideoModal() {
+    const art = getCurrentArticle();
+    if (!art) return;
+    let videoUrl = "";
+
+    openUtilityModal(
+      "ПРИКРЕПИТЬ ВИДЕОРОЛИК К ПУБЛИКАЦИИ",
+      `
+      <div>
+        <div class="modal-label">ССЫЛКА НА YOUTUBE, VK ВИДЕО, RUTUBE ИЛИ ПРЯМОЙ .MP4 / .WEBM</div>
+        <input type="text" id="vidUrlInput" class="voc-input" style="width:100%;" placeholder="https://www.youtube.com/watch?v=... или https://vk.com/video..." />
+      </div>
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+        <button type="button" id="uploadLocalVideoBtn" class="ed-btn">📁 Загрузить видеофайл (.mp4 / .webm до 20 МБ)</button>
+        <span id="vidUploadStatus" class="modal-hint" style="margin:0;"></span>
+      </div>
+      <div>
+        <div class="modal-label">ПОДПИСЬ / ЗАГОЛОВОК ВИДЕО</div>
+        <input type="text" id="vidTitleInput" class="voc-input" style="width:100%;" placeholder="Например: Экстренное включение с Корусанта" />
+      </div>
+      <div style="display:flex;justify-content:flex-end;gap:8px;">
+        <button type="button" class="ed-btn" data-close-modal="utilityModal">Отмена</button>
+        <button type="button" id="saveVideoBtn" class="ed-btn ed-btn-primary">Прикрепить видео</button>
+      </div>
+      `,
+      (body) => {
+        const urlInp = body.querySelector("#vidUrlInput");
+        const statusEl = body.querySelector("#vidUploadStatus");
+
+        body.querySelector("#uploadLocalVideoBtn").addEventListener("click", () => {
+          pendingVideoFileCallback = async (file) => {
+            if (file.size > 21 * 1024 * 1024) {
+              statusEl.textContent = "Файл больше 20 МБ — используйте ссылку или ролик меньшего размера.";
+              return;
+            }
+            statusEl.textContent = "Загрузка видео на сервер...";
+            videoUrl = await uploadMediaBlobOrFile(file, true);
+            urlInp.value = videoUrl;
+            statusEl.textContent = "Видео успешно загружено!";
+          };
+          const vInp = document.getElementById("videoFileInput");
+          vInp.value = "";
+          vInp.click();
+        });
+
+        body.querySelectorAll("[data-close-modal]").forEach((b) =>
+          b.addEventListener("click", () => closeModal("utilityModal"))
+        );
+
+        body.querySelector("#saveVideoBtn").addEventListener("click", () => {
+          const finalUrl = urlInp.value.trim();
+          if (!finalUrl) {
+            showToast("Укажите ссылку на видео или загрузите файл");
+            return;
+          }
+          pushUndoBeforeMutation();
+          art.videos = art.videos || [];
+          art.videos.push({
+            id: uid("vid"),
+            url: finalUrl,
+            title: body.querySelector("#vidTitleInput").value.trim() || "Видеоматериал Голонета"
+          });
+          commitStateImmediate("Прикреплён видеоролик к выпуску");
+          renderMainArticle();
+          closeModal("utilityModal");
+        });
+      }
+    );
+  }
+
+  // 5. Создание нового поста (старые автоматически сдвигаются вниз и в Архив)
+  function openNewPostModal() {
+    let bannerUrl = "assets/banner-coruscant.jpg";
+
+    openUtilityModal(
+      "ОПУБЛИКОВАТЬ НОВЫЙ ВЫПУСК (СТАНЕТ ПЕРВЫМ НА ГЛАВНОЙ)",
+      `
+      <div class="sliders-grid">
+        <div>
+          <div class="modal-label">РУБРИКА ВЫПУСКА</div>
+          <input type="text" id="npCategory" class="voc-input" style="width:100%;" value="ГОРЯЧИЕ СВОДКИ | КОРУСАНТ" />
         </div>
-        <div style="display:flex;gap:8px;margin-top:12px;justify-content:space-between;">
-          <button type="button" id="clearVisitorVotesBtn" class="ed-btn ed-btn-danger">Сбросить голоса гостей</button>
-          <button type="button" id="applyPollBaseBtn" class="ed-btn ed-btn-primary">Сохранить</button>
+        <div>
+          <div class="modal-label">ПЛАШКА</div>
+          <input type="text" id="npBadge" class="voc-input" style="width:100%;" value="ГОРЯЧИЕ НОВОСТИ" />
         </div>
       </div>
-    `;
+      <div>
+        <div class="modal-label">ЗАГОЛОВОК ПУБЛИКАЦИИ</div>
+        <input type="text" id="npTitle" class="voc-input" style="width:100%;" placeholder="Введите громкий заголовок выпуска..." />
+      </div>
+      <div>
+        <div class="modal-label">КРАТКИЙ ЛИД (ПОДЗАГОЛОВОК НА БАННЕРЕ)</div>
+        <textarea id="npLead" class="voc-textarea" rows="2" placeholder="Краткая суть новости в 1–2 предложениях..."></textarea>
+      </div>
+      <div id="npDropZone" class="paste-drop-zone" style="padding:10px;">
+        Главное фото выпуска: <strong>Ctrl+V</strong>, перетащите или <u>выберите файл</u> (по умолчанию панорама Корусанта)
+      </div>
+      <div id="npPreview" class="img-preview-stage" style="height:105px;"></div>
+      <div>
+        <div class="modal-label">ТЕКСТ СТАТЬИ (РАЗДЕЛЯЙТЕ АБЗАЦЫ ПУСТОЙ СТРОКОЙ)</div>
+        <textarea id="npBody" class="voc-textarea" rows="5" placeholder="КОРУСАНТ — Текст первого абзаца...\n\nТекст второго абзаца..."></textarea>
+      </div>
+      <div style="display:flex;justify-content:flex-end;gap:8px;">
+        <button type="button" class="ed-btn" data-close-modal="utilityModal">Отмена</button>
+        <button type="button" id="publishNewPostBtn" class="ed-btn ed-btn-primary">🚀 Опубликовать выпуск</button>
+      </div>
+      `,
+      (body) => {
+        const prev = body.querySelector("#npPreview");
+        const sync = () => applyBannerStyleToElement(prev, bannerUrl, { saturate: 50, brightness: 90, contrast: 105, posY: 36 });
+        sync();
 
-    document.getElementById("clearVisitorVotesBtn").addEventListener("click", () => {
-      userVotes = {};
-      localStorage.setItem(STORAGE_KEYS.VOTES_CACHE, "{}");
-      broadcastPacket({ type: "votes_reset" }, { topic: "votes", retain: true });
-      renderPoll();
-    });
+        const onFile = async (file) => {
+          bannerUrl = await uploadMediaBlobOrFile(file, false);
+          sync();
+        };
+        activePasteHandler = onFile;
+        bindDropZone(body.querySelector("#npDropZone"), onFile);
 
-    document.getElementById("applyPollBaseBtn").addEventListener("click", () => {
-      state.poll.baseLeft = Math.max(0, parseInt(document.getElementById("baseLeftInput").value, 10) || 0);
-      state.poll.baseRight = Math.max(0, parseInt(document.getElementById("baseRightInput").value, 10) || 0);
-      renderPoll();
-      commitStateNow();
-      modal.hidden = true;
-    });
+        body.querySelectorAll("[data-close-modal]").forEach((b) =>
+          b.addEventListener("click", () => closeModal("utilityModal"))
+        );
 
-    modal.hidden = false;
-  });
+        body.querySelector("#publishNewPostBtn").addEventListener("click", () => {
+          const title = body.querySelector("#npTitle").value.trim();
+          if (!title) {
+            showToast("Введите заголовок нового выпуска");
+            return;
+          }
+          const rawBody = body.querySelector("#npBody").value.trim();
+          const paragraphs = rawBody
+            ? rawBody
+                .split(/\n\s*\n/)
+                .map((p) => escapeHtml(p.trim()))
+                .filter(Boolean)
+            : ["<span class=\"hl-prefix\">КОРУСАНТ</span> — Подробности уточняются корреспондентами Пресс-службы Республики."];
 
-  // Управление статьями и переключение главного эфира у всех зрителей
-  document.getElementById("btnManageArticles").addEventListener("click", () => {
-    const modal = document.getElementById("utilityModal");
-    document.getElementById("utilityModalTitle").textContent = "УПРАВЛЕНИЕ СТАТЬЯМИ И ГЛАВНЫМ ЭФИРОМ";
-    const body = document.getElementById("utilityModalBody");
+          pushUndoBeforeMutation();
+          const newId = "post-" + Date.now().toString(36);
+          const prevLead = state.articles[state.postOrder[0]];
 
-    function renderArticlesManager() {
-      const entries = Object.values(state.articles);
-      body.innerHTML = `
+          state.articles[newId] = {
+            id: newId,
+            createdAt: Date.now(),
+            badge: body.querySelector("#npBadge").value.trim() || "ГОРЯЧИЕ НОВОСТИ",
+            categoryLine: body.querySelector("#npCategory").value.trim() || "ОБЩЕСТВО | КОРУСАНТ",
+            bannerImage: bannerUrl,
+            bannerStyle: { saturate: 50, brightness: 90, contrast: 105, posY: 36 },
+            title,
+            lead: body.querySelector("#npLead").value.trim() || "Экстренное сообщение официального канала Пресс-службы Республики.",
+            paragraphs,
+            inlineImages: [],
+            videos: [],
+            issueSidebar: deepClone((prevLead && prevLead.issueSidebar) || state.sidebarItems || []),
+            issueOther: deepClone((prevLead && prevLead.issueOther) || state.otherHeadlines || []),
+            issueAlso: deepClone((prevLead && prevLead.issueAlso) || state.alsoInNews || []),
+            issuePoll: {
+              id: "poll-" + newId,
+              title: "ОПРОС",
+              question: "Поддерживаете ли вы позицию Республики по данному вопросу?",
+              leftLabel: "Да",
+              rightLabel: "Нет",
+              baseLeft: 65,
+              baseRight: 35
+            },
+            issueTicker: [title, ...((prevLead && prevLead.issueTicker) || []).slice(0, 2)]
+          };
+
+          state.postOrder.unshift(newId);
+          state.activeArticleId = newId;
+          const mainNav = (state.navItems || []).find((n) => n.id === "main");
+          if (mainNav) mainNav.articleId = newId;
+
+          currentArticleId = newId;
+          currentNavId = "main";
+          viewMode = "article";
+
+          commitStateImmediate(`Опубликован новый выпуск: «${title.slice(0, 42)}»`);
+          renderAll();
+          closeModal("utilityModal");
+          showToast("Новый выпуск опубликован! Предыдущие сдвинуты в Архив.");
+        });
+      }
+    );
+  }
+
+  // 6. Окраска выделенного текста (Синий / Золотой / Зелёный / Красный)
+  function saveCurrentSelection() {
+    const sel = window.getSelection();
+    if (!sel || sel.rangeCount === 0) return;
+    const range = sel.getRangeAt(0);
+    const bodyEl = document.getElementById("articleBody");
+    if (bodyEl && bodyEl.contains(range.commonAncestorContainer) && !range.collapsed) {
+      savedSelectionRange = range.cloneRange();
+    }
+  }
+
+  function openColorHighlightModal() {
+    const selectedPreview = savedSelectionRange ? savedSelectionRange.toString().trim() : "";
+    openUtilityModal(
+      "ЦВЕТОВОЕ ВЫДЕЛЕНИЕ ТЕКСТА В СТАТЬЕ",
+      `
+      <div class="modal-block">
+        <div class="modal-label">ВЫДЕЛЕННЫЙ ФРАГМЕНТ</div>
+        <div style="font-size:13px;color:#dce8fc;">
+          ${selectedPreview ? `«${escapeHtml(selectedPreview)}»` : "Выделите нужные слова мышкой прямо в абзаце статьи или введите текст ниже для вставки в конец абзаца:"}
+        </div>
+        ${
+          !selectedPreview
+            ? `<input type="text" id="customColorWords" class="voc-input" style="width:100%;margin-top:8px;" placeholder="Например: 9995 Полковник Торн" />`
+            : ""
+        }
+      </div>
+      <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:8px;">
+        <button type="button" class="ed-btn" data-apply-hl="hl-prefix" style="color:#63a4ff;font-weight:700;">🔵 Синий акцент (ВАР / КОРУСАНТ)</button>
+        <button type="button" class="ed-btn" data-apply-hl="hl-gold" style="color:#f5c451;font-weight:700;">🟡 Золотой (Гвардия / Батальон)</button>
+        <button type="button" class="ed-btn" data-apply-hl="hl-green" style="color:#4ade80;font-weight:700;">🟢 Зелёный (Крейсер / Объект)</button>
+        <button type="button" class="ed-btn" data-apply-hl="hl-red" style="color:#f87171;font-weight:700;">🔴 Красный (Командир / Угроза)</button>
+      </div>
+      ${
+        selectedPreview
+          ? `<button type="button" class="ed-btn" data-apply-hl="none" style="margin-top:4px;">Сбросить цвет у выделенного фрагмента</button>`
+          : ""
+      }
+      `,
+      (body) => {
+        body.querySelectorAll("[data-apply-hl]").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            const cls = btn.getAttribute("data-apply-hl");
+            const art = getCurrentArticle();
+            if (!art) return;
+
+            if (savedSelectionRange) {
+              const pEl = savedSelectionRange.commonAncestorContainer.nodeType === 1
+                ? savedSelectionRange.commonAncestorContainer.closest("[data-para-idx]")
+                : savedSelectionRange.commonAncestorContainer.parentElement.closest("[data-para-idx]");
+
+              if (pEl) {
+                pushUndoBeforeMutation();
+                const text = savedSelectionRange.toString();
+                savedSelectionRange.deleteContents();
+                if (cls === "none") {
+                  savedSelectionRange.insertNode(document.createTextNode(text));
+                } else {
+                  const span = document.createElement("span");
+                  span.className = cls;
+                  span.textContent = text;
+                  savedSelectionRange.insertNode(span);
+                }
+                const idx = Number(pEl.getAttribute("data-para-idx"));
+                art.paragraphs[idx] = sanitizeRichParagraph(pEl.innerHTML);
+                savedSelectionRange = null;
+                commitStateImmediate("Добавлено цветовое выделение текста");
+                renderMainArticle();
+                closeModal("utilityModal");
+                return;
+              }
+            }
+
+            const inp = body.querySelector("#customColorWords");
+            const customTxt = inp ? inp.value.trim() : "";
+            if (customTxt && art.paragraphs.length) {
+              pushUndoBeforeMutation();
+              const tag = cls === "none" ? escapeHtml(customTxt) : `<span class="${cls}">${escapeHtml(customTxt)}</span>`;
+              art.paragraphs[art.paragraphs.length - 1] += " " + tag;
+              commitStateImmediate("Добавлен цветной акцент в статью");
+              renderMainArticle();
+              closeModal("utilityModal");
+            } else {
+              showToast("Выделите слова мышкой в тексте статьи");
+            }
+          });
+        });
+      }
+    );
+  }
+
+  // 7. Настройка бегущей строки, опроса и блокировок
+  function openTickerModal() {
+    const list = getActiveTickerList();
+    openUtilityModal(
+      "РЕДАКТИРОВАНИЕ БЕГУЩЕЙ СТРОКИ ЭКСТРЕННЫХ НОВОСТЕЙ",
+      `
+      <div>
+        <div class="modal-label">КАЖДАЯ НОВОСТЬ — С НОВОЙ СТРОКИ</div>
+        <textarea id="tickerLinesInput" class="voc-textarea" rows="6">${escapeHtml(list.join("\n"))}</textarea>
+      </div>
+      <div style="display:flex;justify-content:flex-end;gap:8px;">
+        <button type="button" class="ed-btn" data-close-modal="utilityModal">Отмена</button>
+        <button type="button" id="saveTickerBtn" class="ed-btn ed-btn-primary">Сохранить строку</button>
+      </div>
+      `,
+      (body) => {
+        body.querySelectorAll("[data-close-modal]").forEach((b) =>
+          b.addEventListener("click", () => closeModal("utilityModal"))
+        );
+        body.querySelector("#saveTickerBtn").addEventListener("click", () => {
+          const lines = body
+            .querySelector("#tickerLinesInput")
+            .value.split("\n")
+            .map((s) => s.trim())
+            .filter(Boolean);
+          pushUndoBeforeMutation();
+          const art = getCurrentArticle();
+          if (art) art.issueTicker = lines;
+          state.tickerItems = lines;
+          commitStateImmediate("Обновлена бегущая строка экстренных новостей");
+          renderTicker();
+          closeModal("utilityModal");
+        });
+      }
+    );
+  }
+
+  function openPollSettingsModal() {
+    const poll = getActivePoll();
+    if (!poll) return;
+    openUtilityModal(
+      "НАСТРОЙКА ОПРОСА ВЫПУСКА",
+      `
+      <div>
+        <div class="modal-label">ВОПРОС ОПРОСА</div>
+        <input type="text" id="psQuestion" class="voc-input" style="width:100%;" value="${escapeHtml(poll.question)}" />
+      </div>
+      <div class="sliders-grid">
+        <div>
+          <div class="modal-label">ЛЕВАЯ КНОПКА</div>
+          <input type="text" id="psLeftLbl" class="voc-input" style="width:100%;" value="${escapeHtml(poll.leftLabel)}" />
+        </div>
+        <div>
+          <div class="modal-label">ПРАВАЯ КНОПКА</div>
+          <input type="text" id="psRightLbl" class="voc-input" style="width:100%;" value="${escapeHtml(poll.rightLabel)}" />
+        </div>
+        <div>
+          <div class="modal-label">БАЗОВЫЕ ГОЛОСА СЛЕВА</div>
+          <input type="number" id="psBaseL" class="voc-input" style="width:100%;" min="0" value="${Number(poll.baseLeft) || 50}" />
+        </div>
+        <div>
+          <div class="modal-label">БАЗОВЫЕ ГОЛОСА СПРАВА</div>
+          <input type="number" id="psBaseR" class="voc-input" style="width:100%;" min="0" value="${Number(poll.baseRight) || 50}" />
+        </div>
+      </div>
+      <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+        <button type="button" id="resetLiveVotesBtn" class="ed-btn ed-btn-danger">Обнулить голоса читателей</button>
+        <div style="display:flex;gap:8px;">
+          <button type="button" class="ed-btn" data-close-modal="utilityModal">Отмена</button>
+          <button type="button" id="savePollCfgBtn" class="ed-btn ed-btn-primary">Сохранить</button>
+        </div>
+      </div>
+      `,
+      (body) => {
+        body.querySelectorAll("[data-close-modal]").forEach((b) =>
+          b.addEventListener("click", () => closeModal("utilityModal"))
+        );
+        body.querySelector("#resetLiveVotesBtn").addEventListener("click", () => {
+          pollVotes[poll.id] = {};
+          writeLsJson(LS_KEYS.VOTES, pollVotes);
+          sendPacket({ type: "votes_reset", pollId: poll.id }, "events", false);
+          renderPoll();
+          showToast("Голоса читателей обнулены");
+        });
+        body.querySelector("#savePollCfgBtn").addEventListener("click", () => {
+          pushUndoBeforeMutation();
+          poll.question = body.querySelector("#psQuestion").value.trim() || poll.question;
+          poll.leftLabel = body.querySelector("#psLeftLbl").value.trim() || "Нет";
+          poll.rightLabel = body.querySelector("#psRightLbl").value.trim() || "Да";
+          poll.baseLeft = Math.max(0, Number(body.querySelector("#psBaseL").value) || 0);
+          poll.baseRight = Math.max(0, Number(body.querySelector("#psBaseR").value) || 0);
+          commitStateImmediate("Обновлены параметры опроса");
+          renderPoll();
+          closeModal("utilityModal");
+        });
+      }
+    );
+  }
+
+  function openBanManagerModal() {
+    const renderContent = () => {
+      const entries = Object.entries(state.bannedUsers || {});
+      openUtilityModal(
+        "УПРАВЛЕНИЕ БЛОКИРОВКАМИ ЧАТА И ОБСУЖДЕНИЙ",
+        `
         <div class="modal-block">
-          <div class="modal-label">ТЕКУЩАЯ СТАТЬЯ НА ГЛАВНОЙ СТРАНИЦЕ У ВСЕХ ГОСТЕЙ</div>
-          <p class="modal-hint" style="margin-top:0;margin-bottom:10px;">
-            Выберите статью для редактирования или нажмите <b>«В эфир всем»</b>, чтобы мгновенно открыть её на экранах всех подключённых посетителей и сделать главной.
-          </p>
-          <div class="util-list" id="articlesMgrList"></div>
-          <div style="margin-top:12px;">
-            <button type="button" id="createNewArticleBtn" class="ed-btn ed-btn-primary">+ Создать новую статью</button>
+          <div class="modal-label">ЗАБЛОКИРОВАТЬ ПО ПОЗЫВНОМУ (НИКНЕЙМУ АККАУНТА)</div>
+          <div class="share-row">
+            <input type="text" id="manualBanNick" class="voc-input" placeholder="Введите никнейм пользователя..." />
+            <button type="button" id="manualBanBtn" class="ed-btn ed-btn-danger">Заблокировать</button>
           </div>
         </div>
-      `;
+        <div class="modal-block">
+          <div class="modal-label">СПИСОК ЗАБЛОКИРОВАННЫХ (${entries.length})</div>
+          ${
+            !entries.length
+              ? `<div class="disc-empty">Заблокированных пользователей нет.</div>`
+              : `<div class="visitor-list-box">
+                  ${entries
+                    .map(
+                      ([k, info]) => `
+                      <div class="visitor-row">
+                        <div>
+                          <div style="font-weight:700;color:#ffd0d0;">${escapeHtml((info && info.name) || k)}</div>
+                          <div style="font-size:10.5px;color:#8397b8;">ID: ${escapeHtml(k)} · ${escapeHtml(formatMskDateTime(info && info.bannedAt))}</div>
+                        </div>
+                        <button type="button" class="ed-btn" data-unban-key="${escapeHtml(k)}">Разблокировать</button>
+                      </div>
+                    `
+                    )
+                    .join("")}
+                </div>`
+          }
+        </div>
+        `,
+        (body) => {
+          body.querySelector("#manualBanBtn").addEventListener("click", () => {
+            const nick = body.querySelector("#manualBanNick").value.trim();
+            if (!nick) return;
+            pushUndoBeforeMutation();
+            state.bannedUsers = state.bannedUsers || {};
+            state.bannedUsers["acc:" + nick.toLowerCase()] = { name: nick, bannedAt: Date.now() };
+            commitStateImmediate(`Заблокирован аккаунт «${nick}»`);
+            renderAll();
+            renderContent();
+          });
 
-      const list = document.getElementById("articlesMgrList");
-      entries.forEach((art) => {
-        const row = document.createElement("div");
-        row.className = "util-row";
-        row.style.cssText = "justify-content:space-between;padding:7px 9px;background:#0b1326;border:1px solid #1e3a6d;border-radius:4px;";
+          body.querySelectorAll("[data-unban-key]").forEach((btn) => {
+            btn.addEventListener("click", () => {
+              const k = btn.getAttribute("data-unban-key");
+              pushUndoBeforeMutation();
+              delete state.bannedUsers[k];
+              commitStateImmediate("Снята блокировка пользователя");
+              renderAll();
+              renderContent();
+            });
+          });
+        }
+      );
+    };
+    renderContent();
+  }
 
-        const titleSpan = document.createElement("span");
-        titleSpan.style.cssText = "font-size:12px;color:#dce8fc;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;";
-        const mainMark = state.activeArticleId === art.id ? "★ " : "";
-        titleSpan.textContent = mainMark + (art.title || art.id);
-
-        const actions = document.createElement("div");
-        actions.style.cssText = "display:flex;gap:6px;flex-shrink:0;";
-
-        const openBtn = document.createElement("button");
-        openBtn.type = "button";
-        openBtn.className = "ed-btn";
-        openBtn.textContent = currentArticleId === art.id ? "Открыта" : "Открыть";
-        openBtn.addEventListener("click", () => {
-          currentArticleId = art.id;
-          renderAll(false);
-          modal.hidden = true;
-        });
-
-        const broadcastBtn = document.createElement("button");
-        broadcastBtn.type = "button";
-        broadcastBtn.className = "ed-btn ed-btn-primary";
-        broadcastBtn.textContent = "В эфир всем";
-        broadcastBtn.addEventListener("click", () => {
-          currentArticleId = art.id;
-          state.activeArticleId = art.id;
-          if (state.navItems[0]) state.navItems[0].articleId = art.id;
-          renderAll(false);
-          commitStateNow({ focusArticleId: art.id });
-          modal.hidden = true;
-        });
-
-        actions.appendChild(openBtn);
-        actions.appendChild(broadcastBtn);
-        row.appendChild(titleSpan);
-        row.appendChild(actions);
-        list.appendChild(row);
+  /* ------------------------------------------------------------------------
+     ПРИВЯЗКА ВСЕХ СОБЫТИЙ ИНТЕРФЕЙСА
+     ------------------------------------------------------------------------ */
+  function bindEvents() {
+    // Закрытие любых модалок по кнопке крестика или клику в фон
+    document.querySelectorAll("[data-close-modal]").forEach((btn) => {
+      btn.addEventListener("click", () => closeModal(btn.getAttribute("data-close-modal")));
+    });
+    document.querySelectorAll(".voc-modal-backdrop").forEach((backdrop) => {
+      backdrop.addEventListener("click", (e) => {
+        if (e.target === backdrop) closeModal(backdrop.id);
       });
+    });
 
-      document.getElementById("createNewArticleBtn").addEventListener("click", () => {
-        const newId = "article_" + Date.now();
-        state.articles[newId] = {
-          id: newId,
-          badge: "ГОРЯЧИЕ НОВОСТИ",
-          categoryLine: "КОРУСАНТ | СПЕЦВЫПУСК",
-          bannerImage: "assets/banner-coruscant.jpg",
-          title: "Новый специальный выпуск «Голоса Корусанта»",
-          lead: "Введите подзаголовок нового экстренного выпуска прямо на странице...",
-          paragraphs: [
-            "<span class=\"hl-prefix\">КОРУСАНТ</span> — Текст нового выпуска пресс-службы Великой Армии Республики."
-          ]
-        };
-        currentArticleId = newId;
-        renderAll(false);
-        commitStateNow();
-        modal.hidden = true;
+    // Скрытые file inputs
+    document.getElementById("imageFileInput").addEventListener("change", (e) => {
+      const f = e.target.files && e.target.files[0];
+      if (f && pendingFileCallback) {
+        const cb = pendingFileCallback;
+        pendingFileCallback = null;
+        cb(f);
+      }
+    });
+    document.getElementById("videoFileInput").addEventListener("change", (e) => {
+      const f = e.target.files && e.target.files[0];
+      if (f && pendingVideoFileCallback) {
+        const cb = pendingVideoFileCallback;
+        pendingVideoFileCallback = null;
+        cb(f);
+      }
+    });
+
+    // Глобальная поддержка Ctrl+V для вставки скриншотов и картинок
+    document.addEventListener("paste", (e) => {
+      const items = e.clipboardData && e.clipboardData.items;
+      if (!items) return;
+      for (let i = 0; i < items.length; i++) {
+        if (items[i].type && items[i].type.startsWith("image/")) {
+          const file = items[i].getAsFile();
+          if (!file) continue;
+          if (activePasteHandler) {
+            e.preventDefault();
+            activePasteHandler(file);
+            return;
+          }
+          if (isEditing) {
+            e.preventDefault();
+            uploadMediaBlobOrFile(file, false).then((uploadedUrl) => {
+              openInlineImageModal(null, uploadedUrl);
+            });
+            return;
+          }
+        }
+      }
+    });
+
+    // Горячие клавиши Undo / Redo для админа
+    document.addEventListener("keydown", (e) => {
+      if (!isEditing) return;
+      const tag = (e.target && e.target.tagName) || "";
+      if (tag === "INPUT" || tag === "TEXTAREA") return;
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === "z") {
+        e.preventDefault();
+        performUndo();
+      } else if (
+        (e.ctrlKey || e.metaKey) &&
+        (e.key.toLowerCase() === "y" || (e.shiftKey && e.key.toLowerCase() === "z"))
+      ) {
+        e.preventDefault();
+        performRedo();
+      }
+    });
+
+    // Профиль и регистрация пользователей
+    document.getElementById("userAccountBtn").addEventListener("click", () => openUserAuthModal("register"));
+    document.getElementById("chatProfileBtn").addEventListener("click", () => openUserAuthModal("register"));
+    document.querySelectorAll(".open-user-auth-btn").forEach((b) => {
+      b.addEventListener("click", () => openUserAuthModal("register"));
+    });
+    document.getElementById("tabRegisterBtn").addEventListener("click", () => {
+      authTabMode = "register";
+      syncUserAuthModalView();
+    });
+    document.getElementById("tabLoginBtn").addEventListener("click", () => {
+      authTabMode = "login";
+      syncUserAuthModalView();
+    });
+    document.getElementById("userAuthForm").addEventListener("submit", handleUserAuthSubmit);
+    document.getElementById("userLogoutBtn").addEventListener("click", handleUserLogout);
+
+    // Модалка онлайна и единой ссылки
+    document.getElementById("presenceBtn").addEventListener("click", () => {
+      renderPresenceUI();
+      openModal("presenceModal");
+    });
+    document.getElementById("copyShareUrlBtn").addEventListener("click", () => {
+      const inp = document.getElementById("shareUrlInput");
+      navigator.clipboard
+        .writeText(inp.value)
+        .then(() => showToast("Ссылка на сайт скопирована!"))
+        .catch(() => {
+          inp.select();
+          document.execCommand("copy");
+          showToast("Ссылка скопирована!");
+        });
+    });
+
+    // Вход в Админ-мод (строгая проверка без подсказок)
+    document.getElementById("editorToggleBtn").addEventListener("click", () => {
+      if (isEditing) {
+        isEditing = false;
+        renderAll();
+        return;
+      }
+      if (isAdminUnlocked || canEditWithoutPin()) {
+        isEditing = true;
+        broadcastMyPresence(false);
+        renderAll();
+        return;
+      }
+      document.getElementById("editorPinInput").value = "";
+      document.getElementById("authErrorMsg").hidden = true;
+      openModal("authModal");
+      setTimeout(() => document.getElementById("editorPinInput").focus(), 40);
+    });
+
+    const tryUnlockAdmin = () => {
+      const raw = document.getElementById("editorPinInput").value;
+      const computed = hashAdminKey(raw);
+      const expected = (state && state.pinHash) || DEFAULT_PIN_HASH;
+      if (computed === expected) {
+        isAdminUnlocked = true;
+        isEditing = true;
+        try { sessionStorage.setItem(LS_KEYS.ADMIN_UNLOCKED, "1"); } catch (_) {}
+        closeModal("authModal");
+        broadcastMyPresence(false);
+        broadcastMyVisitEntry();
+        renderAll();
+        showToast("Режим администратора активирован");
+      } else {
+        document.getElementById("authErrorMsg").hidden = false;
+      }
+    };
+
+    document.getElementById("unlockEditorBtn").addEventListener("click", tryUnlockAdmin);
+    document.getElementById("editorPinInput").addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        tryUnlockAdmin();
+      }
+    });
+
+    // Кнопки панели администратора
+    document.getElementById("btnUndo").addEventListener("click", performUndo);
+    document.getElementById("btnRedo").addEventListener("click", performRedo);
+
+    document.getElementById("btnVersionHistory").addEventListener("click", () => {
+      selectedRevisionId = revisions[0] ? revisions[0].id : null;
+      renderHistoryModal();
+      openModal("historyModal");
+    });
+
+    document.getElementById("saveNamedCheckpointBtn").addEventListener("click", () => {
+      openUtilityModal(
+        "СОХРАНИТЬ ИМЕНОВАННУЮ ТОЧКУ В ИСТОРИИ",
+        `
+        <div>
+          <div class="modal-label">НАЗВАНИЕ КОНТРОЛЬНОЙ ТОЧКИ</div>
+          <input type="text" id="cpNameInput" class="voc-input" style="width:100%;" placeholder="Например: Перед вечерним выпуском новостей" />
+        </div>
+        <div style="display:flex;justify-content:flex-end;gap:8px;">
+          <button type="button" class="ed-btn" data-close-modal="utilityModal">Отмена</button>
+          <button type="button" id="confirmSaveCpBtn" class="ed-btn ed-btn-primary">📌 Сохранить в истории</button>
+        </div>
+        `,
+        (body) => {
+          body.querySelectorAll("[data-close-modal]").forEach((b) =>
+            b.addEventListener("click", () => closeModal("utilityModal"))
+          );
+          body.querySelector("#confirmSaveCpBtn").addEventListener("click", () => {
+            const name = body.querySelector("#cpNameInput").value.trim() || "Ручная точка сохранения";
+            recordRevision("📌 " + name, state);
+            closeModal("utilityModal");
+            renderHistoryModal();
+            showToast("Контрольная точка сохранена в Истории!");
+          });
+        }
+      );
+    });
+
+    document.getElementById("btnNewPost").addEventListener("click", openNewPostModal);
+    document.getElementById("btnChangeBanner").addEventListener("click", () => openHeroBannerModal());
+    document.getElementById("bannerQuickEditBtn").addEventListener("click", () => openHeroBannerModal());
+    document.getElementById("btnInsertInlineImage").addEventListener("click", () => openInlineImageModal());
+    document.getElementById("btnAttachVideo").addEventListener("click", openAttachVideoModal);
+
+    const colorBtn = document.getElementById("btnColorHighlight");
+    colorBtn.addEventListener("mousedown", (e) => {
+      saveCurrentSelection();
+      e.preventDefault();
+    });
+    colorBtn.addEventListener("click", openColorHighlightModal);
+
+    document.getElementById("btnAddParagraph").addEventListener("click", () => {
+      const art = getCurrentArticle();
+      if (!art) return;
+      pushUndoBeforeMutation();
+      art.paragraphs.push("Новый абзац репортажа Пресс-службы Республики...");
+      commitStateImmediate("Добавлен новый абзац в статью");
+      renderMainArticle();
+    });
+
+    document.getElementById("btnManageTicker").addEventListener("click", openTickerModal);
+    document.getElementById("tickerQuickEditBtn").addEventListener("click", openTickerModal);
+
+    document.getElementById("btnVisitorAnalytics").addEventListener("click", () => {
+      openModal("analyticsModal");
+      renderAnalyticsModalIfOpen();
+    });
+
+    document.getElementById("clearVisitLogBtn").addEventListener("click", () => {
+      visitLog = [];
+      writeLsJson(LS_KEYS.VISITS, visitLog);
+      sendPacket({ type: "visits_clear" }, "events", false);
+      broadcastMyVisitEntry();
+      renderAnalyticsModalIfOpen();
+      showToast("Журнал входов очищен");
+    });
+
+    document.getElementById("btnBanManager").addEventListener("click", openBanManagerModal);
+
+    document.getElementById("btnAccessSettings").addEventListener("click", () => {
+      document.getElementById("allowGuestEditCheckbox").checked = Boolean(state.allowGuestEdit);
+      document.getElementById("newPinInput").value = "";
+      document.getElementById("pinChangeNotice").textContent = "";
+      openModal("accessSettingsModal");
+    });
+
+    document.getElementById("allowGuestEditCheckbox").addEventListener("change", (e) => {
+      pushUndoBeforeMutation();
+      state.allowGuestEdit = Boolean(e.target.checked);
+      commitStateImmediate(
+        state.allowGuestEdit ? "Включено совместное редактирование" : "Выключено совместное редактирование"
+      );
+    });
+
+    document.getElementById("saveNewPinBtn").addEventListener("click", () => {
+      const raw = document.getElementById("newPinInput").value.trim();
+      const notice = document.getElementById("pinChangeNotice");
+      if (raw.length < 4) {
+        notice.textContent = "Ключ должен содержать не менее 4 символов.";
+        return;
+      }
+      state.pinHash = hashAdminKey(raw);
+      document.getElementById("newPinInput").value = "";
+      notice.textContent = "Новый секретный ключ сохранён и синхронизирован.";
+      commitStateImmediate("Обновлён секретный ключ доступа редакции");
+    });
+
+    document.getElementById("btnResetDefault").addEventListener("click", () => {
+      openUtilityModal(
+        "ВОССТАНОВИТЬ ЭТАЛОННЫЕ 8 ПУБЛИКАЦИЙ?",
+        `
+        <div style="font-size:13px;color:#d6e4fb;line-height:1.5;">
+          Текущее состояние предварительно сохранится в <strong>Истории изменений</strong>, после чего на сайте будут восстановлены все 8 исходных выпусков «Голоса Корусанта».
+        </div>
+        <div style="display:flex;justify-content:flex-end;gap:8px;">
+          <button type="button" class="ed-btn" data-close-modal="utilityModal">Отмена</button>
+          <button type="button" id="confirmResetBtn" class="ed-btn ed-btn-danger">↺ Восстановить эталон</button>
+        </div>
+        `,
+        (body) => {
+          body.querySelectorAll("[data-close-modal]").forEach((b) =>
+            b.addEventListener("click", () => closeModal("utilityModal"))
+          );
+          body.querySelector("#confirmResetBtn").addEventListener("click", () => {
+            if (!canonicalDefaultState) return;
+            recordRevision("Снимок перед сбросом к эталону", state);
+            pushUndoBeforeMutation();
+            const keepPin = state.pinHash;
+            const keepBans = deepClone(state.bannedUsers || {});
+            state = normalizeState(canonicalDefaultState);
+            state.pinHash = keepPin || DEFAULT_PIN_HASH;
+            state.bannedUsers = keepBans;
+            currentArticleId = state.postOrder[0] || "post-1";
+            viewMode = "article";
+            currentNavId = "main";
+            commitStateImmediate("Восстановлены все 8 эталонных выпусков");
+            renderAll();
+            closeModal("utilityModal");
+            showToast("Все 8 эталонных выпусков восстановлены!");
+          });
+        }
+      );
+    });
+
+    document.getElementById("btnExitEditor").addEventListener("click", () => {
+      isEditing = false;
+      renderAll();
+    });
+
+    // Добавление пунктов в колонки
+    document.getElementById("addSidebarItemBtn").addEventListener("click", () => {
+      pushUndoBeforeMutation();
+      getActiveSidebarList().push({
+        id: uid("sb"),
+        articleId: state.postOrder[0] || "post-1",
+        image: "assets/thumb-gendai.jpg",
+        title: "Новый сюжет Голонета",
+        excerpt: "Краткое описание материала..."
       });
+      commitStateImmediate("Добавлен сюжет в «Главные заголовки»");
+      renderSidebar();
+    });
+
+    document.getElementById("addOtherHeadlineBtn").addEventListener("click", () => {
+      pushUndoBeforeMutation();
+      getActiveOtherList().push({ id: uid("oh"), text: "Новый заголовок выпуска", articleId: "" });
+      commitStateImmediate("Добавлен пункт в «Другие заголовки»");
+      renderBottomCards();
+    });
+
+    document.getElementById("addAlsoNewsBtn").addEventListener("click", () => {
+      pushUndoBeforeMutation();
+      getActiveAlsoList().push({ id: uid("an"), text: "Новая сводка сектора", articleId: "" });
+      commitStateImmediate("Добавлен пункт в «Также в новостях»");
+      renderBottomCards();
+    });
+
+    document.getElementById("editPollVotesBtn").addEventListener("click", openPollSettingsModal);
+    document.getElementById("pollBtnLeft").addEventListener("click", () => handlePollClick("left"));
+    document.getElementById("pollBtnRight").addEventListener("click", () => handlePollClick("right"));
+
+    // Редактирование заголовков / шапки / полей статьи прямо на месте (contenteditable)
+    document.querySelectorAll("[data-edit]").forEach((el) => {
+      el.addEventListener("focus", () => {
+        if (!undoCaptureBase) undoCaptureBase = deepClone(state);
+      });
+      el.addEventListener("input", () => {
+        if (!isEditing) return;
+        const field = el.getAttribute("data-edit");
+        if (undoCaptureBase) {
+          pushUndoSnapshotDirect(undoCaptureBase);
+          undoCaptureBase = null;
+        }
+        state[field] = el.textContent.trim();
+        scheduleStateCommit("Изменён заголовок раздела / канала");
+      });
+    });
+
+    document.querySelectorAll("[data-article-edit]").forEach((el) => {
+      el.addEventListener("focus", () => {
+        if (!undoCaptureBase) undoCaptureBase = deepClone(state);
+      });
+      el.addEventListener("input", () => {
+        if (!isEditing) return;
+        const art = getCurrentArticle();
+        if (!art) return;
+        const field = el.getAttribute("data-article-edit");
+        if (undoCaptureBase) {
+          pushUndoSnapshotDirect(undoCaptureBase);
+          undoCaptureBase = null;
+        }
+        art[field] = el.textContent.trim();
+        scheduleStateCommit(`Изменён заголовок выпуска: «${(art.title || "").slice(0, 36)}»`);
+      });
+    });
+
+    document.querySelectorAll("[data-poll-edit]").forEach((el) => {
+      el.addEventListener("focus", () => {
+        if (!undoCaptureBase) undoCaptureBase = deepClone(state);
+      });
+      el.addEventListener("input", () => {
+        if (!isEditing) return;
+        const poll = getActivePoll();
+        if (!poll) return;
+        const field = el.getAttribute("data-poll-edit");
+        if (undoCaptureBase) {
+          pushUndoSnapshotDirect(undoCaptureBase);
+          undoCaptureBase = null;
+        }
+        poll[field] = el.textContent.trim();
+        scheduleStateCommit("Изменён текст опроса");
+      });
+    });
+
+    // Навигация между выпусками и Архивом
+    document.getElementById("prevPostBtn").addEventListener("click", () => {
+      const idx = state.postOrder.indexOf(currentArticleId);
+      if (idx > 0) {
+        currentArticleId = state.postOrder[idx - 1];
+        currentNavId = currentArticleId === state.postOrder[0] ? "main" : "";
+        renderAll();
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      }
+    });
+
+    document.getElementById("nextPostBtn").addEventListener("click", () => {
+      const idx = state.postOrder.indexOf(currentArticleId);
+      if (idx >= 0 && idx < state.postOrder.length - 1) {
+        currentArticleId = state.postOrder[idx + 1];
+        currentNavId = "";
+        renderAll();
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      }
+    });
+
+    document.getElementById("openArchiveFromPagerBtn").addEventListener("click", () => {
+      viewMode = "archive";
+      currentNavId = "archive";
+      archivePage = 1;
+      renderAll();
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    });
+
+    document.getElementById("backToMainFromArchiveBtn").addEventListener("click", () => {
+      viewMode = "article";
+      currentArticleId = state.postOrder[0] || "post-1";
+      currentNavId = "main";
+      renderAll();
+    });
+
+    // Отправка сообщений в ЧАТ ГОЛОНЕТА
+    document.getElementById("chatForm").addEventListener("submit", (e) => {
+      e.preventDefault();
+      if (!canPostInChatAndDiscussions()) {
+        openUserAuthModal("register");
+        return;
+      }
+      const inp = document.getElementById("chatInput");
+      const text = inp.value.trim();
+      if (!text) return;
+
+      const msg = {
+        id: uid("chat"),
+        senderId: visitorId,
+        accountKey: currentUser ? currentUser.key : "",
+        author: getActorDisplayName(),
+        role: currentUser ? currentUser.role : "Редакция",
+        isEditor: Boolean(isAdminUnlocked),
+        text,
+        ts: Date.now()
+      };
+      inp.value = "";
+      chatMessages = mergeById(chatMessages, [msg], 100, true);
+      writeLsJson(LS_KEYS.CHAT, chatMessages);
+      renderChat();
+      sendPacket({ type: "chat_msg", message: msg }, "chat", false);
+    });
+
+    // Обсуждения и создание новой темы
+    document.getElementById("discussionTopicSelect").addEventListener("change", (e) => {
+      currentTopicId = e.target.value;
+      renderDiscussions();
+    });
+
+    document.getElementById("newDiscussionTopicBtn").addEventListener("click", () => {
+      if (!canPostInChatAndDiscussions()) {
+        openUserAuthModal("register");
+        return;
+      }
+      openUtilityModal(
+        "СОЗДАТЬ НОВУЮ ТЕМУ ОБСУЖДЕНИЯ",
+        `
+        <div>
+          <div class="modal-label">НАЗВАНИЕ ТЕМЫ</div>
+          <input type="text" id="newTopicTitleInp" class="voc-input" style="width:100%;" maxlength="110" placeholder="Например: Реакция сенаторов на события в секторе 7" />
+        </div>
+        <div>
+          <div class="modal-label">ПЕРВОЕ СООБЩЕНИЕ В ТЕМЕ (НЕОБЯЗАТЕЛЬНО)</div>
+          <textarea id="newTopicFirstMsg" class="voc-textarea" rows="3" placeholder="Начните обсуждение..."></textarea>
+        </div>
+        <div style="display:flex;justify-content:flex-end;gap:8px;">
+          <button type="button" class="ed-btn" data-close-modal="utilityModal">Отмена</button>
+          <button type="button" id="createTopicConfirmBtn" class="ed-btn ed-btn-primary">Создать тему</button>
+        </div>
+        `,
+        (body) => {
+          body.querySelectorAll("[data-close-modal]").forEach((b) =>
+            b.addEventListener("click", () => closeModal("utilityModal"))
+          );
+          body.querySelector("#createTopicConfirmBtn").addEventListener("click", () => {
+            const title = body.querySelector("#newTopicTitleInp").value.trim();
+            if (!title) {
+              showToast("Введите название темы");
+              return;
+            }
+            const tId = uid("topic");
+            state.discussionTopics = state.discussionTopics || [];
+            state.discussionTopics.unshift({
+              id: tId,
+              title,
+              author: getActorDisplayName(),
+              isEditor: Boolean(isAdminUnlocked),
+              createdAt: Date.now()
+            });
+            currentTopicId = tId;
+
+            const firstText = body.querySelector("#newTopicFirstMsg").value.trim();
+            if (firstText) {
+              const cm = {
+                id: uid("disc"),
+                topicId: tId,
+                senderId: visitorId,
+                accountKey: currentUser ? currentUser.key : "",
+                author: getActorDisplayName(),
+                role: currentUser ? currentUser.role : "Редакция",
+                isEditor: Boolean(isAdminUnlocked),
+                text: firstText,
+                ts: Date.now()
+              };
+              discussionComments = mergeById(discussionComments, [cm], 150, true);
+              writeLsJson(LS_KEYS.DISCUSSIONS, discussionComments);
+              sendPacket({ type: "disc_msg", comment: cm }, "disc", false);
+            }
+
+            commitStateImmediate(`Создана тема обсуждения: «${title.slice(0, 36)}»`);
+            renderDiscussions();
+            closeModal("utilityModal");
+          });
+        }
+      );
+    });
+
+    document.getElementById("discussionForm").addEventListener("submit", (e) => {
+      e.preventDefault();
+      if (!canPostInChatAndDiscussions()) {
+        openUserAuthModal("register");
+        return;
+      }
+      const inp = document.getElementById("discussionInput");
+      const text = inp.value.trim();
+      if (!text) return;
+
+      const cm = {
+        id: uid("disc"),
+        topicId: currentTopicId,
+        senderId: visitorId,
+        accountKey: currentUser ? currentUser.key : "",
+        author: getActorDisplayName(),
+        role: currentUser ? currentUser.role : "Редакция",
+        isEditor: Boolean(isAdminUnlocked),
+        text,
+        ts: Date.now()
+      };
+      inp.value = "";
+      discussionComments = mergeById(discussionComments, [cm], 150, true);
+      writeLsJson(LS_KEYS.DISCUSSIONS, discussionComments);
+      renderDiscussions();
+      sendPacket({ type: "disc_msg", comment: cm }, "disc", false);
+    });
+  }
+
+  /* ------------------------------------------------------------------------
+     ИНИЦИАЛИЗАЦИЯ
+     ------------------------------------------------------------------------ */
+  async function init() {
+    startMoscowClock();
+
+    let liveServerState = null;
+    try {
+      const [factoryResp, stateResp] = await Promise.all([
+        fetch("assets/factory-default.json?v=4", { cache: "no-cache" }).catch(() => null),
+        fetch("state.json?v=4_" + Date.now(), { cache: "no-store" }).catch(() => null)
+      ]);
+      if (factoryResp && factoryResp.ok) {
+        canonicalDefaultState = await factoryResp.json();
+      }
+      if (stateResp && stateResp.ok) {
+        liveServerState = await stateResp.json();
+        if (!canonicalDefaultState) canonicalDefaultState = deepClone(liveServerState);
+      }
+    } catch (_) {}
+
+    const cached = readLsJson(LS_KEYS.STATE, null);
+    if (liveServerState && liveServerState.articles && Number(liveServerState.version || 0) >= 4) {
+      if (cached && cached.articles && Number(cached.version || 0) >= 4 && (cached.updatedAt || 0) > (liveServerState.updatedAt || 0)) {
+        state = normalizeState(cached);
+      } else {
+        state = normalizeState(liveServerState);
+      }
+    } else if (cached && cached.articles && Number(cached.version || 0) >= 4) {
+      state = normalizeState(cached);
+    } else if (canonicalDefaultState) {
+      state = normalizeState(canonicalDefaultState);
+    } else {
+      state = normalizeState({ version: 4, articles: {}, postOrder: [] });
     }
 
-    renderArticlesManager();
-    modal.hidden = false;
-  });
-
-  // Сброс к исходному виду копии
-  document.getElementById("btnResetDefault").addEventListener("click", () => {
-    if (!confirm("Вернуть все тексты, опрос и заголовки к исходной точной копии «Voice of Coruscant»?")) {
-      return;
+    if (!canonicalDefaultState) {
+      canonicalDefaultState = deepClone(state);
     }
-    const keepPin = state.pinHash;
-    state = deepClone(INITIAL_STATE);
-    state.pinHash = keepPin || "501";
-    state.updatedAt = Date.now();
-    currentArticleId = "gendai-main";
-    currentNavId = "main";
-    userVotes = {};
-    localStorage.setItem(STORAGE_KEYS.VOTES_CACHE, "{}");
-    lastTickerSignature = "";
-    renderAll(false);
-    commitStateNow({ force: true, focusArticleId: "gendai-main" });
-    broadcastPacket({ type: "votes_reset" }, { topic: "votes", retain: true });
-  });
 
-  // Пульс онлайн-присутствия каждые 15 секунд и очистка при закрытии вкладки
-  setInterval(() => {
-    publishPresence(false);
-  }, 15000);
+    currentArticleId = state.activeArticleId || state.postOrder[0] || "post-1";
+    ensureInitialRevision();
+    bindEvents();
+    renderAll();
+    broadcastMyVisitEntry();
+    connectNetworking();
+  }
 
-  window.addEventListener("beforeunload", () => {
-    publishPresence(true);
-  });
-
-  // --------------------------------------------------------------------------
-  // 12. ИНИЦИАЛИЗАЦИЯ ПРИ ЗАГРУЗКЕ
-  // --------------------------------------------------------------------------
-  bindStaticEditableFields();
-  renderAll(false);
-  updateConnectionIndicators();
-
-  loadInitialRemoteState();
-  connectNativeBackend();
-  connectHoloNetRelays();
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", init);
+  } else {
+    init();
+  }
 })();
