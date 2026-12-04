@@ -1,0 +1,19 @@
+{
+  "name": "voice-of-coruscant",
+  "version": "1.0.0",
+  "description": "VOICE OF CORUSCANT — Голос Корусанта | Live HoloNet Portal with real-time editing",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node server.js"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/nsokolnikova2-cmd/aura_saiter.git"
+  },
+  "license": "ISC",
+  "dependencies": {
+    "mqtt": "^5.17.0",
+    "ws": "^8.23.1"
+  }
+}

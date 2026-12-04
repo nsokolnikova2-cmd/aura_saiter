@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>VOICE OF CORUSCANT — Голос Корусанта | Официальный канал пресс-службы ВАР</title>
+  <meta name="description" content="ГОЛОС КОРУСАНТА | Официальный канал пресс-службы Великой Армии Республики" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Exo+2:ital,wght@0,400;0,500;0,600;0,700;0,800;1,400;1,500&family=Inter:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Orbitron:wght@700;800;900&family=Share+Tech+Mono&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <!-- Скрытый input для загрузки изображений в режиме редактора -->
+  <input type="file" id="imageFileInput" accept="image/*" hidden />
+
+  <!-- ВЕРХНЯЯ ШАПКА VOICE OF CORUSCANT -->
+  <header class="voc-header">
+    <div class="voc-header-center">
+      <div class="voc-logo-wrap">
+        <span id="siteTitle" class="voc-logo" data-edit="siteTitle">VOICE OF CORUSCANT</span>
+      </div>
+      <div id="siteSubtitle" class="voc-subtitle" data-edit="siteSubtitle">
+        ГОЛОС КОРУСАНТА | ОФИЦИАЛЬНЫЙ КАНАЛ ПРЕСС-СЛУЖБЫ ВАР
+      </div>
+    </div>
+
+    <div class="voc-header-right">
+      <button type="button" id="presenceBtn" class="holonet-pill" title="Голонет: участники онлайн, единая ссылка и вход в редакцию">
+        <span id="syncDot" class="sync-dot"></span>
+        <span id="onlineCount">1</span>
+      </button>
+      <button type="button" id="editorToggleBtn" class="holonet-edit-trigger" title="Режим редактора (Alt+E)">
+        ✎
+      </button>
+      <div id="lstClock" class="lst-clock" aria-label="Coruscant Local Standard Time">11:20:02 LST</div>
+    </div>
+  </header>
+
+  <!-- ПАНЕЛЬ РЕДАКТОРА В РЕАЛЬНОМ ВРЕМЕНИ (появляется только в режиме редактора) -->
+  <div id="editorToolbar" class="editor-toolbar" hidden>
+    <div class="editor-toolbar-inner">
+      <div class="editor-status-group">
+        <span class="editor-live-badge">● LIVE-РЕДАКТОР</span>
+        <span id="editorSyncStatus" class="editor-sync-note">Все правки мгновенно видны всем по ссылке</span>
+      </div>
+      <div class="editor-actions-group">
+        <button type="button" class="ed-btn" id="btnBluePrefix" title="Выделите текст в абзаце и нажмите, чтобы сделать синим акцентом (как КОРУСАНТ / СМЕНА КУРСА)">
+          Синий акцент
+        </button>
+        <button type="button" class="ed-btn" id="btnChangeBanner">
+          🖼 Баннер
+        </button>
+        <button type="button" class="ed-btn" id="btnAddParagraph">
+          + Абзац
+        </button>
+        <button type="button" class="ed-btn" id="btnManageTicker">
+          ⚡ Бегущая строка
+        </button>
+        <button type="button" class="ed-btn" id="btnManageArticles">
+          📰 Статьи / Эфир
+        </button>
+        <button type="button" class="ed-btn" id="btnAccessSettings">
+          🔑 Доступ и ссылка
+        </button>
+        <button type="button" class="ed-btn ed-btn-danger" id="btnResetDefault" title="Вернуть исходный вид копии">
+          ↺ Сброс
+        </button>
+        <button type="button" class="ed-btn ed-btn-primary" id="btnExitEditor">
+          Готово
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ИНДИКАТОР ВХОДЯЩЕГО ЭФИРА ДЛЯ ЧИТАТЕЛЕЙ -->
+  <div id="liveBroadcastToast" class="live-toast" hidden>
+    <span class="live-toast-dot"></span>
+    <span id="liveBroadcastText">Эфир Голонета обновлён в реальном времени</span>
+  </div>
+
+  <!-- ОСНОВНАЯ СЕТКА САЙТА (3 КОЛОНКИ — ТОЧНАЯ КОПИЯ) -->
+  <main class="voc-page">
+    <div class="voc-grid">
+      <!-- ЛЕВАЯ КОЛОНКА: НАВИГАЦИЯ -->
+      <aside class="voc-left-col" aria-label="Разделы">
+        <nav id="leftNav" class="voc-nav-box">
+          <!-- Рендерится из state -->
+        </nav>
+      </aside>
+
+      <!-- ЦЕНТРАЛЬНАЯ КОЛОНКА: ГЛАВНАЯ СТАТЬЯ + 3 НИЖНИХ БЛОКА -->
+      <section class="voc-center-col">
+        <article class="voc-main-card" id="mainArticleCard">
+          <!-- БАННЕР СТАТЬИ -->
+          <div class="voc-hero-banner" id="heroBanner">
+            <div class="voc-hero-bg" id="heroBg"></div>
+            <div class="voc-hero-scanlines"></div>
+            <div class="voc-hero-shade"></div>
+
+            <button type="button" id="bannerQuickEditBtn" class="img-edit-overlay-btn" hidden>
+              🖼 Сменить фон баннера
+            </button>
+
+            <div class="voc-hero-content">
+              <div class="voc-badge-row">
+                <span id="articleBadge" class="voc-hot-badge" data-article-edit="badge">ГОРЯЧИЕ НОВОСТИ</span>
+              </div>
+              <div id="articleCategory" class="voc-category-line" data-article-edit="categoryLine">
+                ОБЩЕСТВО | КОРУСАНТ
+              </div>
+              <h1 id="articleTitle" class="voc-article-title" data-article-edit="title">
+                «Ген'Дай» объявляет клонов «безнадёжными инструментами войны»: движение переходит к тотальной борьбе
+              </h1>
+              <p id="articleLead" class="voc-article-lead" data-article-edit="lead">
+                После серии попыток «вразумить» солдат-клонов руководство группировки заявило, что больше не намерено их защищать и готово на любые меры, включая причинение вреда клонам, ради остановки войны.
+              </p>
+            </div>
+          </div>
+
+          <!-- ТЕКСТ СТАТЬИ -->
+          <div id="articleBody" class="voc-article-body">
+            <!-- Абзацы рендерятся из state -->
+          </div>
+        </article>
+
+        <!-- НИЖНИЕ 3 КАРТОЧКИ (ДРУГИЕ ЗАГОЛОВКИ | ТАКЖЕ В НОВОСТЯХ | ОПРОС) -->
+        <div class="voc-bottom-grid">
+          <!-- Карточка 1 -->
+          <section class="voc-subcard">
+            <div class="voc-subcard-header">
+              <h2 id="otherHeadlinesTitle" class="voc-section-heading" data-edit="otherHeadlinesTitle">ДРУГИЕ ЗАГОЛОВКИ</h2>
+              <button type="button" class="mini-add-btn" id="addOtherHeadlineBtn" hidden title="Добавить пункт">+</button>
+            </div>
+            <ul id="otherHeadlinesList" class="voc-bullet-list"></ul>
+          </section>
+
+          <!-- Карточка 2 -->
+          <section class="voc-subcard">
+            <div class="voc-subcard-header">
+              <h2 id="alsoInNewsTitle" class="voc-section-heading" data-edit="alsoInNewsTitle">ТАКЖЕ В НОВОСТЯХ</h2>
+              <button type="button" class="mini-add-btn" id="addAlsoNewsBtn" hidden title="Добавить пункт">+</button>
+            </div>
+            <ul id="alsoInNewsList" class="voc-bullet-list"></ul>
+          </section>
+
+          <!-- Карточка 3: ОПРОС -->
+          <section class="voc-subcard voc-poll-card">
+            <div class="voc-subcard-header">
+              <h2 id="pollTitle" class="voc-section-heading" data-poll-edit="title">ОПРОС</h2>
+              <button type="button" class="mini-add-btn" id="editPollVotesBtn" hidden title="Настроить голоса опроса">⚙</button>
+            </div>
+            <p id="pollQuestion" class="voc-poll-question" data-poll-edit="question">
+              Оправдываете ли вы переход «Ген'Дай» к насилию против клонов?
+            </p>
+            <div class="voc-poll-options">
+              <button type="button" id="pollBtnLeft" class="voc-poll-choice">
+                <span id="pollLeftLabel" data-poll-edit="leftLabel">Нет</span>
+                <span id="pollLeftPct">(69%)</span>
+              </button>
+              <button type="button" id="pollBtnRight" class="voc-poll-choice">
+                <span id="pollRightLabel" data-poll-edit="rightLabel">Да</span>
+                <span id="pollRightPct">(31%)</span>
+              </button>
+            </div>
+            <div class="voc-poll-bar" aria-hidden="true">
+              <div id="pollBarFill" class="voc-poll-bar-fill" style="width: 69%"></div>
+            </div>
+          </section>
+        </div>
+      </section>
+
+      <!-- ПРАВАЯ КОЛОНКА: ГЛАВНЫЕ ЗАГОЛОВКИ -->
+      <aside class="voc-right-col" aria-label="Главные заголовки">
+        <div class="voc-sidebar-card">
+          <div class="voc-subcard-header">
+            <h2 id="sidebarTitle" class="voc-section-heading" data-edit="sidebarTitle">ГЛАВНЫЕ ЗАГОЛОВКИ</h2>
+            <button type="button" class="mini-add-btn" id="addSidebarItemBtn" hidden title="Добавить заголовок">+</button>
+          </div>
+          <div id="sidebarList" class="voc-sidebar-list">
+            <!-- Рендерится из state -->
+          </div>
+        </div>
+      </aside>
+    </div>
+  </main>
+
+  <!-- НИЖНЯЯ БЕГУЩАЯ СТРОКА: ЭКСТРЕННЫЕ НОВОСТИ -->
+  <footer class="voc-ticker-bar">
+    <div id="tickerLabel" class="voc-ticker-badge" data-edit="tickerLabel">ЭКСТРЕННЫЕ НОВОСТИ</div>
+    <div class="voc-ticker-viewport" id="tickerViewport">
+      <div class="voc-ticker-track" id="tickerTrack">
+        <!-- Бегущая строка рендерится из state -->
+      </div>
+    </div>
+    <button type="button" id="tickerQuickEditBtn" class="ticker-edit-btn" hidden title="Редактировать экстренные новости">
+      ✎ Строка
+    </button>
+  </footer>
+
+  <!-- МОДАЛЬНОЕ ОКНО ГОЛОНЕТА: УЧАСТНИКИ ОНЛАЙН / ССЫЛКА / ВХОД В РЕДАКТОР -->
+  <div id="holonetModal" class="voc-modal-backdrop" hidden>
+    <div class="voc-modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+      <div class="voc-modal-header">
+        <h3 id="modalTitle" class="voc-modal-title">КАНАЛ ГОЛОНЕТА — СВЯЗЬ И РЕДАКЦИЯ</h3>
+        <button type="button" class="voc-modal-close" data-close-modal="holonetModal">✕</button>
+      </div>
+      <div class="voc-modal-body" id="holonetModalBody">
+        <!-- Единая ссылка -->
+        <div class="modal-block">
+          <div class="modal-label">ЕДИНАЯ ССЫЛКА ДЛЯ ПРИСОЕДИНЕНИЯ К САЙТУ</div>
+          <div class="share-row">
+            <input type="text" id="shareUrlInput" class="voc-input" readonly />
+            <button type="button" id="copyShareUrlBtn" class="ed-btn ed-btn-primary">Скопировать</button>
+          </div>
+          <p class="modal-hint">
+            Любой, кто откроет эту ссылку, сразу попадёт на сайт в общий эфир Голонета и будет видеть ваши изменения в реальном времени.
+          </p>
+        </div>
+
+        <!-- Позывной и список онлайн -->
+        <div class="modal-block">
+          <div class="modal-label">СЕЙЧАС НА САЙТЕ ОНЛАЙН: <span id="modalOnlineCount">1</span></div>
+          <div class="callsign-row">
+            <input type="text" id="callsignInput" class="voc-input" maxlength="32" placeholder="Ваш позывной (например: Клон CT-7567)" />
+            <button type="button" id="saveCallsignBtn" class="ed-btn">Сохранить</button>
+          </div>
+          <ul id="onlineUsersList" class="online-users-list"></ul>
+        </div>
+
+        <!-- Вход в режим редактора -->
+        <div class="modal-block" id="editorAuthBlock">
+          <div class="modal-label">УПРАВЛЕНИЕ И РЕДАКТИРОВАНИЕ В РЕАЛЬНОМ ВРЕМЕНИ</div>
+          <div id="pinPromptRow" class="share-row">
+            <input type="password" id="editorPinInput" class="voc-input" placeholder="Код редакции (по умолчанию: 501)" />
+            <button type="button" id="unlockEditorBtn" class="ed-btn ed-btn-primary">Войти в редактор</button>
+          </div>
+          <p class="modal-hint" id="editorAuthHint">
+            Код редакции по умолчанию: <b>501</b> (можно изменить в настройках доступа). Быстрый вызов: <b>Alt + E</b>.
+          </p>
+        </div>
+
+        <!-- Расширенные настройки владельца (видны в режиме редактора) -->
+        <div class="modal-block" id="ownerSettingsBlock" hidden>
+          <div class="modal-label">НАСТРОЙКИ ДОСТУПА РЕДАКЦИИ</div>
+          <label class="voc-checkbox-row">
+            <input type="checkbox" id="allowGuestEditCheckbox" />
+            <span>Разрешить всем вошедшим по ссылке редактировать сайт вместе со мной (без кода)</span>
+          </label>
+          <div class="share-row" style="margin-top:10px;">
+            <input type="text" id="newPinInput" class="voc-input" placeholder="Новый код редакции (оставьте пустым, чтобы не менять)" />
+            <button type="button" id="saveNewPinBtn" class="ed-btn">Обновить код</button>
+          </div>
+
+          <details class="gh-persist-details">
+            <summary>Постоянное сохранение в GitHub репозиторий (опционально)</summary>
+            <p class="modal-hint" style="margin-top:8px;">
+              Синхронизация в реальном времени уже работает автоматически! Если вы открываете сайт через GitHub Pages и хотите дополнительно записывать изменения напрямую в файл <code>state.json</code> вашего репозитория GitHub, укажите Fine-Grained PAT токен (хранится только локально в вашем браузере).
+            </p>
+            <div class="share-row" style="margin-top:8px;">
+              <input type="password" id="ghTokenInput" class="voc-input" placeholder="github_pat_... (только локально в браузере)" />
+              <button type="button" id="saveToGithubBtn" class="ed-btn ed-btn-primary">Сохранить в GitHub</button>
+            </div>
+            <div id="ghSaveStatus" class="modal-hint"></div>
+          </details>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- МОДАЛЬНОЕ ОКНО РЕДАКТИРОВАНИЯ БЕГУЩЕЙ СТРОКИ / ОПРОСА / СТАТЕЙ / КАРТИНОК -->
+  <div id="utilityModal" class="voc-modal-backdrop" hidden>
+    <div class="voc-modal" role="dialog" aria-modal="true">
+      <div class="voc-modal-header">
+        <h3 id="utilityModalTitle" class="voc-modal-title">НАСТРОЙКА</h3>
+        <button type="button" class="voc-modal-close" data-close-modal="utilityModal">✕</button>
+      </div>
+      <div id="utilityModalBody" class="voc-modal-body"></div>
+    </div>
+  </div>
+
+  <script src="vendor/mqtt.min.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
