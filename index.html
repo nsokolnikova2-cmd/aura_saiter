@@ -3,108 +3,132 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>VOICE OF CORUSCANT — Голос Корусанта | Официальный канал пресс-службы ВАР</title>
-  <meta name="description" content="ГОЛОС КОРУСАНТА | Официальный канал пресс-службы Великой Армии Республики" />
+  <title>VOICE OF CORUSCANT — Голос Корусанта | Пресс-служба Республики</title>
+  <meta name="description" content="ГОЛОС КОРУСАНТА | Официальный канал Пресс-службы Республики" />
+  <link rel="icon" type="image/svg+xml" href="assets/favicon.svg" />
+  <link rel="icon" type="image/png" href="assets/favicon.png" />
+  <link rel="apple-touch-icon" href="assets/favicon.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Exo+2:ital,wght@0,400;0,500;0,600;0,700;0,800;1,400;1,500&family=Inter:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Orbitron:wght@700;800;900&family=Share+Tech+Mono&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
-  <!-- Скрытый input для загрузки изображений в режиме редактора -->
   <input type="file" id="imageFileInput" accept="image/*" hidden />
+  <input type="file" id="videoFileInput" accept="video/mp4,video/webm,video/ogg" hidden />
 
-  <!-- ВЕРХНЯЯ ШАПКА VOICE OF CORUSCANT -->
+  <!-- ВЕРХНЯЯ ШАПКА VOICE OF CORUSCANT (синий градиент Голонета со сканлайнами) -->
   <header class="voc-header">
     <div class="voc-header-center">
       <div class="voc-logo-wrap">
         <span id="siteTitle" class="voc-logo" data-edit="siteTitle">VOICE OF CORUSCANT</span>
       </div>
       <div id="siteSubtitle" class="voc-subtitle" data-edit="siteSubtitle">
-        ГОЛОС КОРУСАНТА | ОФИЦИАЛЬНЫЙ КАНАЛ ПРЕСС-СЛУЖБЫ ВАР
+        ГОЛОС КОРУСАНТА | ОФИЦИАЛЬНЫЙ КАНАЛ ПРЕСС-СЛУЖБЫ РЕСПУБЛИКИ
       </div>
     </div>
 
     <div class="voc-header-right">
-      <button type="button" id="presenceBtn" class="holonet-pill" title="Голонет: участники онлайн, единая ссылка и вход в редакцию">
+      <button type="button" id="userAccountBtn" class="holonet-pill" title="Профиль пользователя / Регистрация">
+        <span>👤</span>
+        <span id="headerUserLabel">Вход</span>
+      </button>
+      <button type="button" id="presenceBtn" class="holonet-pill" title="Активность на сайте">
         <span id="syncDot" class="sync-dot"></span>
+        <span>ОНЛАЙН:</span>
         <span id="onlineCount">1</span>
       </button>
-      <button type="button" id="editorToggleBtn" class="holonet-edit-trigger" title="Режим редактора (Alt+E)">
+      <button type="button" id="editorToggleBtn" class="holonet-edit-trigger" aria-label="Управление">
         ✎
       </button>
-      <div id="lstClock" class="lst-clock" aria-label="Coruscant Local Standard Time">11:20:02 LST</div>
+      <div id="mskClock" class="lst-clock" aria-label="Московское время">--.--.---- | --:--:-- МСК</div>
     </div>
   </header>
 
-  <!-- ПАНЕЛЬ РЕДАКТОРА В РЕАЛЬНОМ ВРЕМЕНИ (появляется только в режиме редактора) -->
+  <!-- ПАНЕЛЬ АДМИНА / LIVE-РЕДАКТОРА -->
   <div id="editorToolbar" class="editor-toolbar" hidden>
     <div class="editor-toolbar-inner">
       <div class="editor-status-group">
-        <span class="editor-live-badge">● LIVE-РЕДАКТОР</span>
-        <span id="editorSyncStatus" class="editor-sync-note">Все правки мгновенно видны всем по ссылке</span>
+        <span class="editor-live-badge">● АДМИН / LIVE</span>
+        <span id="editorSyncStatus" class="editor-sync-note">Правки передаются всем в реальном времени</span>
       </div>
       <div class="editor-actions-group">
-        <button type="button" class="ed-btn" id="btnBluePrefix" title="Выделите текст в абзаце и нажмите, чтобы сделать синим акцентом (как КОРУСАНТ / СМЕНА КУРСА)">
-          Синий акцент
+        <button type="button" class="ed-btn" id="btnUndo" title="Отменить действие (Ctrl+Z)" disabled>↶</button>
+        <button type="button" class="ed-btn" id="btnRedo" title="Вернуть действие (Ctrl+Y)" disabled>↷</button>
+        <button type="button" class="ed-btn ed-btn-history" id="btnVersionHistory" title="История изменений как в Google Документах">
+          🕒 История
         </button>
-        <button type="button" class="ed-btn" id="btnChangeBanner">
-          🖼 Баннер
+        <button type="button" class="ed-btn ed-btn-primary" id="btnNewPost">
+          ➕ Новый пост
+        </button>
+        <button type="button" class="ed-btn" id="btnChangeBanner" title="Поменять фото в центре (поддерживается Ctrl+V)">
+          🖼 Фото в центре
+        </button>
+        <button type="button" class="ed-btn" id="btnInsertInlineImage" title="Вставить фото внутрь статьи (или Ctrl+V)">
+          🖼 + Картинка
+        </button>
+        <button type="button" class="ed-btn" id="btnAttachVideo" title="Прикрепить видеоролик">
+          🎬 + Видео
+        </button>
+        <button type="button" class="ed-btn" id="btnColorHighlight" title="Окрасить выделенный текст (Синий / Золотой / Зелёный / Красный)">
+          🎨 Цвет текста
         </button>
         <button type="button" class="ed-btn" id="btnAddParagraph">
           + Абзац
         </button>
         <button type="button" class="ed-btn" id="btnManageTicker">
-          ⚡ Бегущая строка
+          ⚡ Строка
         </button>
-        <button type="button" class="ed-btn" id="btnManageArticles">
-          📰 Статьи / Эфир
+        <button type="button" class="ed-btn ed-btn-online" id="btnVisitorAnalytics">
+          👥 Онлайн и входы (<span id="toolbarOnlineCount">1</span>)
+        </button>
+        <button type="button" class="ed-btn ed-btn-warn" id="btnBanManager">
+          🚫 Блокировки (<span id="bannedCount">0</span>)
         </button>
         <button type="button" class="ed-btn" id="btnAccessSettings">
-          🔑 Доступ и ссылка
+          🔑 Доступ
         </button>
-        <button type="button" class="ed-btn ed-btn-danger" id="btnResetDefault" title="Вернуть исходный вид копии">
+        <button type="button" class="ed-btn ed-btn-danger" id="btnResetDefault" title="Вернуть все 8 эталонных публикаций">
           ↺ Сброс
         </button>
-        <button type="button" class="ed-btn ed-btn-primary" id="btnExitEditor">
-          Готово
+        <button type="button" class="ed-btn" id="btnExitEditor">
+          Выйти
         </button>
       </div>
     </div>
   </div>
 
-  <!-- ИНДИКАТОР ВХОДЯЩЕГО ЭФИРА ДЛЯ ЧИТАТЕЛЕЙ -->
+  <!-- ИНДИКАТОР ЖИВОГО ОБНОВЛЕНИЯ -->
   <div id="liveBroadcastToast" class="live-toast" hidden>
     <span class="live-toast-dot"></span>
-    <span id="liveBroadcastText">Эфир Голонета обновлён в реальном времени</span>
+    <span id="liveBroadcastText">Эфир обновлён</span>
   </div>
 
-  <!-- ОСНОВНАЯ СЕТКА САЙТА (3 КОЛОНКИ — ТОЧНАЯ КОПИЯ) -->
+  <!-- ОСНОВНАЯ 3-КОЛОНОЧНАЯ СТРАНИЦА -->
   <main class="voc-page">
     <div class="voc-grid">
-      <!-- ЛЕВАЯ КОЛОНКА: НАВИГАЦИЯ -->
+      <!-- ЛЕВАЯ КОЛОНКА: РАЗДЕЛЫ -->
       <aside class="voc-left-col" aria-label="Разделы">
-        <nav id="leftNav" class="voc-nav-box">
-          <!-- Рендерится из state -->
-        </nav>
+        <nav id="leftNav" class="voc-nav-box"></nav>
       </aside>
 
-      <!-- ЦЕНТРАЛЬНАЯ КОЛОНКА: ГЛАВНАЯ СТАТЬЯ + 3 НИЖНИХ БЛОКА -->
+      <!-- ЦЕНТРАЛЬНАЯ КОЛОНКА -->
       <section class="voc-center-col">
+        <!-- ГЛАВНАЯ КАРТОЧКА ПУБЛИКАЦИИ -->
         <article class="voc-main-card" id="mainArticleCard">
-          <!-- БАННЕР СТАТЬИ -->
           <div class="voc-hero-banner" id="heroBanner">
             <div class="voc-hero-bg" id="heroBg"></div>
             <div class="voc-hero-scanlines"></div>
             <div class="voc-hero-shade"></div>
 
             <button type="button" id="bannerQuickEditBtn" class="img-edit-overlay-btn" hidden>
-              🖼 Сменить фон баннера
+              🖼 Сменить фото в центре (Ctrl+V)
             </button>
 
             <div class="voc-hero-content">
               <div class="voc-badge-row">
                 <span id="articleBadge" class="voc-hot-badge" data-article-edit="badge">ГОРЯЧИЕ НОВОСТИ</span>
+                <span id="articleDateStamp" class="voc-post-date"></span>
               </div>
               <div id="articleCategory" class="voc-category-line" data-article-edit="categoryLine">
                 ОБЩЕСТВО | КОРУСАНТ
@@ -118,15 +142,40 @@
             </div>
           </div>
 
-          <!-- ТЕКСТ СТАТЬИ -->
-          <div id="articleBody" class="voc-article-body">
-            <!-- Абзацы рендерятся из state -->
+          <div id="articleBody" class="voc-article-body"></div>
+
+          <!-- КАРТИНКИ ВНУТРИ ПОСТА -->
+          <div id="articleInlineImages" class="voc-media-section" hidden></div>
+
+          <!-- ВИДЕО ВНУТРИ ПОСТА -->
+          <div id="articleVideos" class="voc-media-section" hidden></div>
+
+          <!-- НАВИГАЦИЯ ПО ВЫПУСКАМ (НОВЫЕ ↔ СТАРЫЕ ПУБЛИКАЦИИ) -->
+          <div id="postPagerBar" class="voc-pager-bar">
+            <button type="button" id="prevPostBtn" class="pager-btn">← Новее</button>
+            <div class="pager-center">
+              <span id="pagerInfoText" class="pager-info">Выпуск 1 из 8</span>
+              <button type="button" id="openArchiveFromPagerBtn" class="pager-archive-link">Все публикации в Архиве</button>
+            </div>
+            <button type="button" id="nextPostBtn" class="pager-btn">Старее →</button>
           </div>
         </article>
 
-        <!-- НИЖНИЕ 3 КАРТОЧКИ (ДРУГИЕ ЗАГОЛОВКИ | ТАКЖЕ В НОВОСТЯХ | ОПРОС) -->
+        <!-- СТРАНИЦА АРХИВА (ВСЕ ПУБЛИКАЦИИ В ПОРЯДКЕ УБЫВАНИЯ) -->
+        <section class="voc-main-card voc-archive-card" id="archiveCard" hidden>
+          <div class="voc-archive-header">
+            <div>
+              <div class="voc-category-line" style="margin-bottom:3px;">АРХИВ ПРЕСС-СЛУЖБЫ РЕСПУБЛИКИ</div>
+              <h2 class="voc-archive-title">Все выпуски (от новых к старым)</h2>
+            </div>
+            <button type="button" id="backToMainFromArchiveBtn" class="ed-btn ed-btn-primary">← На главную</button>
+          </div>
+          <div id="archivePostsList" class="voc-archive-list"></div>
+          <div id="archivePagination" class="voc-archive-pages"></div>
+        </section>
+
+        <!-- НИЖНИЕ 3 БЛОКА: ДРУГИЕ ЗАГОЛОВКИ | ТАКЖЕ В НОВОСТЯХ | ОПРОС -->
         <div class="voc-bottom-grid">
-          <!-- Карточка 1 -->
           <section class="voc-subcard">
             <div class="voc-subcard-header">
               <h2 id="otherHeadlinesTitle" class="voc-section-heading" data-edit="otherHeadlinesTitle">ДРУГИЕ ЗАГОЛОВКИ</h2>
@@ -135,7 +184,6 @@
             <ul id="otherHeadlinesList" class="voc-bullet-list"></ul>
           </section>
 
-          <!-- Карточка 2 -->
           <section class="voc-subcard">
             <div class="voc-subcard-header">
               <h2 id="alsoInNewsTitle" class="voc-section-heading" data-edit="alsoInNewsTitle">ТАКЖЕ В НОВОСТЯХ</h2>
@@ -144,11 +192,10 @@
             <ul id="alsoInNewsList" class="voc-bullet-list"></ul>
           </section>
 
-          <!-- Карточка 3: ОПРОС -->
           <section class="voc-subcard voc-poll-card">
             <div class="voc-subcard-header">
               <h2 id="pollTitle" class="voc-section-heading" data-poll-edit="title">ОПРОС</h2>
-              <button type="button" class="mini-add-btn" id="editPollVotesBtn" hidden title="Настроить голоса опроса">⚙</button>
+              <button type="button" class="mini-add-btn" id="editPollVotesBtn" hidden title="Настроить опрос">⚙</button>
             </div>
             <p id="pollQuestion" class="voc-poll-question" data-poll-edit="question">
               Оправдываете ли вы переход «Ген'Дай» к насилию против клонов?
@@ -168,17 +215,70 @@
             </div>
           </section>
         </div>
+
+        <!-- ОБСУЖДЕНИЯ ВЫПУСКОВ И ТЕМЫ -->
+        <section class="voc-subcard voc-discussions-card" id="discussionsCard">
+          <div class="voc-subcard-header">
+            <div class="disc-header-left">
+              <h2 class="voc-section-heading">ОБСУЖДЕНИЯ (<span id="discussionCount">0</span>)</h2>
+              <select id="discussionTopicSelect" class="voc-select" title="Тема обсуждения"></select>
+            </div>
+            <button type="button" id="newDiscussionTopicBtn" class="ed-btn" style="padding:3px 9px;font-size:10.5px;">
+              + Создать обсуждение
+            </button>
+          </div>
+
+          <div id="discussionList" class="disc-messages-list"></div>
+
+          <div id="discussionAuthGate" class="chat-auth-gate" hidden>
+            <div class="chat-auth-gate-text">Чтобы участвовать в обсуждениях, войдите или зарегистрируйтесь (5 сек)</div>
+            <div>
+              <button type="button" class="ed-btn ed-btn-primary open-user-auth-btn">Войти / Регистрация</button>
+            </div>
+          </div>
+
+          <form id="discussionForm" class="disc-form">
+            <input type="text" id="discussionInput" class="voc-input" maxlength="600" placeholder="Написать комментарий в обсуждении..." required />
+            <button type="submit" id="discussionSubmitBtn" class="ed-btn ed-btn-primary">Отправить</button>
+          </form>
+          <div id="discussionBanNotice" class="ban-notice" hidden>
+            Ваш аккаунт заблокирован администратором канала.
+          </div>
+        </section>
       </section>
 
-      <!-- ПРАВАЯ КОЛОНКА: ГЛАВНЫЕ ЗАГОЛОВКИ -->
-      <aside class="voc-right-col" aria-label="Главные заголовки">
+      <!-- ПРАВАЯ КОЛОНКА: ГЛАВНЫЕ ЗАГОЛОВКИ + ЖИВОЙ ЧАТ -->
+      <aside class="voc-right-col" aria-label="Боковая панель">
         <div class="voc-sidebar-card">
           <div class="voc-subcard-header">
             <h2 id="sidebarTitle" class="voc-section-heading" data-edit="sidebarTitle">ГЛАВНЫЕ ЗАГОЛОВКИ</h2>
             <button type="button" class="mini-add-btn" id="addSidebarItemBtn" hidden title="Добавить заголовок">+</button>
           </div>
-          <div id="sidebarList" class="voc-sidebar-list">
-            <!-- Рендерится из state -->
+          <div id="sidebarList" class="voc-sidebar-list"></div>
+        </div>
+
+        <!-- ЖИВОЙ ЧАТ С РЕГИСТРАЦИЕЙ -->
+        <div class="voc-sidebar-card voc-chat-card" id="liveChatCard">
+          <div class="voc-subcard-header">
+            <h2 class="voc-section-heading">ЧАТ ГОЛОНЕТА</h2>
+            <button type="button" id="chatProfileBtn" class="chat-nick-btn" title="Профиль / Аккаунт">
+              👤 <span id="chatCurrentNick">Войти</span>
+            </button>
+          </div>
+
+          <div id="chatMessagesBox" class="chat-messages-box"></div>
+
+          <div id="chatAuthGate" class="chat-auth-gate" hidden>
+            <div class="chat-auth-gate-text">Зарегистрируйтесь или войдите, чтобы писать в общий чат</div>
+            <button type="button" class="ed-btn ed-btn-primary open-user-auth-btn">Регистрация / Вход</button>
+          </div>
+
+          <form id="chatForm" class="chat-form">
+            <input type="text" id="chatInput" class="voc-input chat-input" maxlength="350" placeholder="Сообщение в чат..." required />
+            <button type="submit" id="chatSendBtn" class="ed-btn ed-btn-primary chat-send-btn" title="Отправить">➤</button>
+          </form>
+          <div id="chatBanNotice" class="ban-notice" hidden>
+            Вы заблокированы администратором канала.
           </div>
         </div>
       </aside>
@@ -189,88 +289,205 @@
   <footer class="voc-ticker-bar">
     <div id="tickerLabel" class="voc-ticker-badge" data-edit="tickerLabel">ЭКСТРЕННЫЕ НОВОСТИ</div>
     <div class="voc-ticker-viewport" id="tickerViewport">
-      <div class="voc-ticker-track" id="tickerTrack">
-        <!-- Бегущая строка рендерится из state -->
-      </div>
+      <div class="voc-ticker-track" id="tickerTrack"></div>
     </div>
-    <button type="button" id="tickerQuickEditBtn" class="ticker-edit-btn" hidden title="Редактировать экстренные новости">
+    <button type="button" id="tickerQuickEditBtn" class="ticker-edit-btn" hidden title="Редактировать строку">
       ✎ Строка
     </button>
   </footer>
 
-  <!-- МОДАЛЬНОЕ ОКНО ГОЛОНЕТА: УЧАСТНИКИ ОНЛАЙН / ССЫЛКА / ВХОД В РЕДАКТОР -->
-  <div id="holonetModal" class="voc-modal-backdrop" hidden>
-    <div class="voc-modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+  <!-- МОДАЛКА РЕГИСТРАЦИИ / ВХОДА ПОЛЬЗОВАТЕЛЕЙ ДЛЯ ЧАТА И ОБСУЖДЕНИЙ -->
+  <div id="userAuthModal" class="voc-modal-backdrop" hidden>
+    <div class="voc-modal voc-modal-compact" role="dialog" aria-modal="true">
       <div class="voc-modal-header">
-        <h3 id="modalTitle" class="voc-modal-title">КАНАЛ ГОЛОНЕТА — СВЯЗЬ И РЕДАКЦИЯ</h3>
-        <button type="button" class="voc-modal-close" data-close-modal="holonetModal">✕</button>
+        <h3 class="voc-modal-title">ПРОФИЛЬ УЧАСТНИКА ГОЛОНЕТА</h3>
+        <button type="button" class="voc-modal-close" data-close-modal="userAuthModal">✕</button>
       </div>
-      <div class="voc-modal-body" id="holonetModalBody">
-        <!-- Единая ссылка -->
-        <div class="modal-block">
-          <div class="modal-label">ЕДИНАЯ ССЫЛКА ДЛЯ ПРИСОЕДИНЕНИЯ К САЙТУ</div>
-          <div class="share-row">
-            <input type="text" id="shareUrlInput" class="voc-input" readonly />
-            <button type="button" id="copyShareUrlBtn" class="ed-btn ed-btn-primary">Скопировать</button>
-          </div>
-          <p class="modal-hint">
-            Любой, кто откроет эту ссылку, сразу попадёт на сайт в общий эфир Голонета и будет видеть ваши изменения в реальном времени.
-          </p>
-        </div>
-
-        <!-- Позывной и список онлайн -->
-        <div class="modal-block">
-          <div class="modal-label">СЕЙЧАС НА САЙТЕ ОНЛАЙН: <span id="modalOnlineCount">1</span></div>
-          <div class="callsign-row">
-            <input type="text" id="callsignInput" class="voc-input" maxlength="32" placeholder="Ваш позывной (например: Клон CT-7567)" />
-            <button type="button" id="saveCallsignBtn" class="ed-btn">Сохранить</button>
-          </div>
-          <ul id="onlineUsersList" class="online-users-list"></ul>
-        </div>
-
-        <!-- Вход в режим редактора -->
-        <div class="modal-block" id="editorAuthBlock">
-          <div class="modal-label">УПРАВЛЕНИЕ И РЕДАКТИРОВАНИЕ В РЕАЛЬНОМ ВРЕМЕНИ</div>
-          <div id="pinPromptRow" class="share-row">
-            <input type="password" id="editorPinInput" class="voc-input" placeholder="Код редакции (по умолчанию: 501)" />
-            <button type="button" id="unlockEditorBtn" class="ed-btn ed-btn-primary">Войти в редактор</button>
-          </div>
-          <p class="modal-hint" id="editorAuthHint">
-            Код редакции по умолчанию: <b>501</b> (можно изменить в настройках доступа). Быстрый вызов: <b>Alt + E</b>.
-          </p>
-        </div>
-
-        <!-- Расширенные настройки владельца (видны в режиме редактора) -->
-        <div class="modal-block" id="ownerSettingsBlock" hidden>
-          <div class="modal-label">НАСТРОЙКИ ДОСТУПА РЕДАКЦИИ</div>
-          <label class="voc-checkbox-row">
-            <input type="checkbox" id="allowGuestEditCheckbox" />
-            <span>Разрешить всем вошедшим по ссылке редактировать сайт вместе со мной (без кода)</span>
-          </label>
-          <div class="share-row" style="margin-top:10px;">
-            <input type="text" id="newPinInput" class="voc-input" placeholder="Новый код редакции (оставьте пустым, чтобы не менять)" />
-            <button type="button" id="saveNewPinBtn" class="ed-btn">Обновить код</button>
+      <div class="voc-modal-body">
+        <!-- Блок когда пользователь НЕ вошёл -->
+        <div id="userGuestView">
+          <div class="auth-tabs">
+            <button type="button" id="tabRegisterBtn" class="auth-tab-btn active">Регистрация</button>
+            <button type="button" id="tabLoginBtn" class="auth-tab-btn">Вход в аккаунт</button>
           </div>
 
-          <details class="gh-persist-details">
-            <summary>Постоянное сохранение в GitHub репозиторий (опционально)</summary>
-            <p class="modal-hint" style="margin-top:8px;">
-              Синхронизация в реальном времени уже работает автоматически! Если вы открываете сайт через GitHub Pages и хотите дополнительно записывать изменения напрямую в файл <code>state.json</code> вашего репозитория GitHub, укажите Fine-Grained PAT токен (хранится только локально в вашем браузере).
-            </p>
-            <div class="share-row" style="margin-top:8px;">
-              <input type="password" id="ghTokenInput" class="voc-input" placeholder="github_pat_... (только локально в браузере)" />
-              <button type="button" id="saveToGithubBtn" class="ed-btn ed-btn-primary">Сохранить в GitHub</button>
+          <form id="userAuthForm" class="util-list">
+            <div>
+              <div class="modal-label">ПОЗЫВНОЙ / НИКНЕЙМ</div>
+              <input type="text" id="uaUsername" class="voc-input" style="width:100%;" minlength="2" maxlength="24" placeholder="Например: CT-5555 Fives" required />
             </div>
-            <div id="ghSaveStatus" class="modal-hint"></div>
-          </details>
+            <div>
+              <div class="modal-label">ПАРОЛЬ АККАУНТА</div>
+              <input type="password" id="uaPassword" class="voc-input" style="width:100%;" minlength="4" maxlength="48" placeholder="Минимум 4 символа" required />
+            </div>
+            <div id="uaRoleRow">
+              <div class="modal-label">ПРИНАДЛЕЖНОСТЬ / СТАТУС</div>
+              <select id="uaRole" class="voc-input" style="width:100%;">
+                <option value="Гражданин">Гражданин Республики</option>
+                <option value="ВАР">Великая Армия Республики (ВАР)</option>
+                <option value="Гвардия">Корусантская гвардия</option>
+                <option value="Сенат">Галактический Сенат</option>
+                <option value="Голонет">Корреспондент Голонета</option>
+              </select>
+            </div>
+            <div id="uaErrorMsg" class="auth-error-msg" hidden></div>
+            <button type="submit" id="uaSubmitBtn" class="ed-btn ed-btn-primary" style="padding:8px;margin-top:4px;">
+              Зарегистрироваться и войти
+            </button>
+          </form>
+        </div>
+
+        <!-- Блок когда пользователь УЖЕ вошёл -->
+        <div id="userLoggedView" hidden>
+          <div class="modal-block">
+            <div class="modal-label">ВЫ АВТОРИЗОВАНЫ КАК</div>
+            <div style="font-size:15px;font-weight:700;color:#eef4ff;margin-bottom:4px;" id="loggedUsernameDisplay"></div>
+            <div style="font-size:12px;color:#7fa8ed;margin-bottom:12px;" id="loggedRoleDisplay"></div>
+            <button type="button" id="userLogoutBtn" class="ed-btn ed-btn-danger">Выйти из аккаунта</button>
+          </div>
         </div>
       </div>
     </div>
   </div>
 
-  <!-- МОДАЛЬНОЕ ОКНО РЕДАКТИРОВАНИЯ БЕГУЩЕЙ СТРОКИ / ОПРОСА / СТАТЕЙ / КАРТИНОК -->
-  <div id="utilityModal" class="voc-modal-backdrop" hidden>
+  <!-- МОДАЛКА ОНЛАЙНА И ССЫЛКИ ДЛЯ ГОСТЕЙ -->
+  <div id="presenceModal" class="voc-modal-backdrop" hidden>
     <div class="voc-modal" role="dialog" aria-modal="true">
+      <div class="voc-modal-header">
+        <h3 class="voc-modal-title">АКТИВНОСТЬ КАНАЛА ГОЛОНЕТА</h3>
+        <button type="button" class="voc-modal-close" data-close-modal="presenceModal">✕</button>
+      </div>
+      <div class="voc-modal-body">
+        <div class="modal-block">
+          <div class="modal-label">СЕЙЧАС НА САЙТЕ ОНЛАЙН: <span id="modalOnlineCount">1</span></div>
+          <ul id="onlineUsersList" class="online-users-list"></ul>
+        </div>
+
+        <div class="modal-block">
+          <div class="modal-label">ЕДИНАЯ ССЫЛКА НА САЙТ</div>
+          <div class="share-row">
+            <input type="text" id="shareUrlInput" class="voc-input" readonly />
+            <button type="button" id="copyShareUrlBtn" class="ed-btn ed-btn-primary">Скопировать</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- СТРОГИЙ ВХОД В РЕДАКТОР / АДМИН-МОД (БЕЗ ЛЮБЫХ ПОДСКАЗОК) -->
+  <div id="authModal" class="voc-modal-backdrop" hidden>
+    <div class="voc-modal voc-modal-compact" role="dialog" aria-modal="true">
+      <div class="voc-modal-header">
+        <h3 class="voc-modal-title">АВТОРИЗАЦИЯ РЕДАКЦИИ</h3>
+        <button type="button" class="voc-modal-close" data-close-modal="authModal">✕</button>
+      </div>
+      <div class="voc-modal-body">
+        <div class="modal-block">
+          <div class="modal-label">КЛЮЧ ДОСТУПА</div>
+          <div class="share-row">
+            <input type="password" id="editorPinInput" class="voc-input" placeholder="Введите ключ доступа" autocomplete="off" />
+            <button type="button" id="unlockEditorBtn" class="ed-btn ed-btn-primary">Войти</button>
+          </div>
+          <div id="authErrorMsg" class="auth-error-msg" hidden>Отказано в доступе</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- МОНИТОРИНГ ОНЛАЙНА И ЖУРНАЛ ВХОДОВ (ТОЛЬКО ДЛЯ АДМИНА) -->
+  <div id="analyticsModal" class="voc-modal-backdrop" hidden>
+    <div class="voc-modal voc-modal-wide" role="dialog" aria-modal="true">
+      <div class="voc-modal-header">
+        <h3 class="voc-modal-title">МОНИТОРИНГ — КТО И КОГДА ЗАХОДИТ (МСК)</h3>
+        <button type="button" class="voc-modal-close" data-close-modal="analyticsModal">✕</button>
+      </div>
+      <div class="voc-modal-body">
+        <div class="analytics-stats-grid">
+          <div class="stat-box">
+            <div class="stat-box-val" id="statOnlineNow">1</div>
+            <div class="stat-box-lbl">Сейчас онлайн</div>
+          </div>
+          <div class="stat-box">
+            <div class="stat-box-val" id="statUniqueVisitors">1</div>
+            <div class="stat-box-lbl">Уникальных людей</div>
+          </div>
+          <div class="stat-box">
+            <div class="stat-box-val" id="statTotalVisits">1</div>
+            <div class="stat-box-lbl">Всего входов</div>
+          </div>
+        </div>
+
+        <div class="modal-block">
+          <div class="modal-label">СЕЙЧАС НА САЙТЕ (В РЕАЛЬНОМ ВРЕМЕНИ)</div>
+          <div id="activeVisitorsTable" class="visitor-list-box"></div>
+        </div>
+
+        <div class="modal-block">
+          <div class="modal-header-inline">
+            <div class="modal-label" style="margin-bottom:0;">ЖУРНАЛ ВХОДОВ ПО ВРЕМЕНИ (МСК)</div>
+            <button type="button" id="clearVisitLogBtn" class="ed-btn ed-btn-danger" style="padding:3px 8px;font-size:10.5px;">
+              Очистить журнал
+            </button>
+          </div>
+          <div id="visitHistoryList" class="visit-history-box"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- НАСТРОЙКИ ДОСТУПА АДМИНА -->
+  <div id="accessSettingsModal" class="voc-modal-backdrop" hidden>
+    <div class="voc-modal" role="dialog" aria-modal="true">
+      <div class="voc-modal-header">
+        <h3 class="voc-modal-title">УПРАВЛЕНИЕ РЕДАКТОРСКИМ ДОСТУПОМ</h3>
+        <button type="button" class="voc-modal-close" data-close-modal="accessSettingsModal">✕</button>
+      </div>
+      <div class="voc-modal-body">
+        <div class="modal-block">
+          <div class="modal-label">СОВМЕСТНОЕ РЕДАКТИРОВАНИЕ</div>
+          <label class="voc-checkbox-row">
+            <input type="checkbox" id="allowGuestEditCheckbox" />
+            <span>Разрешить зарегистрированным участникам редактировать без ключа</span>
+          </label>
+        </div>
+
+        <div class="modal-block">
+          <div class="modal-label">СМЕНА СЕКРЕТНОГО КЛЮЧА АДМИНА</div>
+          <div class="share-row">
+            <input type="password" id="newPinInput" class="voc-input" placeholder="Новый секретный ключ" autocomplete="new-password" />
+            <button type="button" id="saveNewPinBtn" class="ed-btn ed-btn-primary">Сохранить</button>
+          </div>
+          <div id="pinChangeNotice" class="modal-hint"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ИСТОРИЯ ИЗМЕНЕНИЙ В СТИЛЕ GOOGLE DOCS (ТОЛЬКО ДЛЯ АДМИНА) -->
+  <div id="historyModal" class="voc-modal-backdrop" hidden>
+    <div class="voc-modal voc-modal-xl" role="dialog" aria-modal="true">
+      <div class="voc-modal-header">
+        <h3 class="voc-modal-title">ИСТОРИЯ ИЗМЕНЕНИЙ САЙТА (КАК В GOOGLE ДОКУМЕНТАХ)</h3>
+        <button type="button" class="voc-modal-close" data-close-modal="historyModal">✕</button>
+      </div>
+      <div class="voc-modal-body">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+          <span class="modal-hint" style="margin:0;">Выберите любую версию слева, чтобы посмотреть, что именно менялось, и восстановить её в 1 клик.</span>
+          <button type="button" id="saveNamedCheckpointBtn" class="ed-btn ed-btn-primary">
+            📌 Сохранить текущую точку
+          </button>
+        </div>
+        <div class="history-split-layout">
+          <div id="historyTimelineCol" class="history-timeline-col"></div>
+          <div id="historyDetailCol" class="history-detail-col"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- УНИВЕРСАЛЬНОЕ МОДАЛЬНОЕ ОКНО (НОВЫЙ ПОСТ / ФОТО CTRL+V / ВИДЕО / БЛОКИРОВКИ) -->
+  <div id="utilityModal" class="voc-modal-backdrop" hidden>
+    <div class="voc-modal voc-modal-wide" role="dialog" aria-modal="true">
       <div class="voc-modal-header">
         <h3 id="utilityModalTitle" class="voc-modal-title">НАСТРОЙКА</h3>
         <button type="button" class="voc-modal-close" data-close-modal="utilityModal">✕</button>
