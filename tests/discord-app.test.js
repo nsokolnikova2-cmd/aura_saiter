@@ -184,3 +184,55 @@ test('Public Discord configuration preserves the owner application snowflake as 
   const html=fs.readFileSync('index.html','utf8');
   assert.ok(html.indexOf('src="discord-config.js?')<html.indexOf('src="vendor/discord-activity.js?'));
 });
+
+test('Single-file Dashboard function matches source build, boots without imports and verifies a signed PING',async()=>{
+  const vm=require('node:vm');
+  const source=fs.readFileSync('cloud/discord-interactions.ts','utf8');
+  const built=require('esbuild').buildSync({entryPoints:['supabase/functions/discord-interactions/index.ts'],bundle:true,format:'esm',platform:'neutral',target:'es2022',charset:'utf8',banner:{js:'// GENERATED: paste this entire file into Supabase Edge Functions index.ts. No secrets belong here.'},outfile:'cloud/discord-interactions.ts',write:false});
+  assert.equal(source,built.outputFiles[0].text,'regenerate dashboard bundle when changing its source');
+  assert.doesNotMatch(source,/^\s*import\s/m);
+  const pair=await webcrypto.subtle.generateKey('Ed25519',true,['sign','verify']);
+  const env={DISCORD_APPLICATION_ID:'1578512413030875296',DISCORD_GUILD_ID:discord[0],DISCORD_PUBLIC_KEY:Buffer.from(await webcrypto.subtle.exportKey('raw',pair.publicKey)).toString('hex'),SUPABASE_URL:'https://project.supabase.co',SUPABASE_ANON_KEY:'anon',SUPABASE_SERVICE_ROLE_KEY:'server',VOC_SITE_URL:'https://example.test/'};
+  let handle;
+  vm.runInNewContext(source,{Deno:{env:{get:key=>env[key]},serve:fn=>{handle=fn;}},EdgeRuntime:{waitUntil(){}},fetch:()=>{throw Error('PING must not call the network');},crypto:webcrypto,TextEncoder,TextDecoder,Response,URL,AbortSignal});
+  const stamp=String(Math.floor(Date.now()/1000));
+  const raw=JSON.stringify({type:1,application_id:env.DISCORD_APPLICATION_ID});
+  const signature=Buffer.from(await webcrypto.subtle.sign('Ed25519',pair.privateKey,Buffer.from(stamp+raw))).toString('hex');
+  const response=await handle(new Request('https://edge.test/',{method:'POST',headers:{'x-signature-timestamp':stamp,'x-signature-ed25519':signature},body:raw}));
+  assert.deepEqual(await response.json(),{type:1});
+  assert.equal((await handle(new Request('https://edge.test/',{method:'POST',body:raw}))).status,401);
+});
+
+test('Command registration: exact IDs, schema, no secret in errors, safe Discord diagnostics and no network without config',async()=>{
+  const {registerDiscordCommands}=await import('../scripts/register-discord-commands.mjs');
+  const {commands}=await import('../supabase/functions/discord-interactions/handler.mjs');
+  const config={app:'1578512413030875296',guild:'1331265854062596198',token:'private-test-token'};
+  let calls=0;
+  await registerDiscordCommands(config,async(url,options)=>{
+    calls++;
+    assert.equal(url,'https://discord.com/api/v10/applications/1578512413030875296/guilds/1331265854062596198/commands');
+    assert.equal(options.method,'PUT');assert.equal(options.headers.Authorization,'Bot '+config.token);
+    assert.deepEqual(JSON.parse(options.body),commands);
+    return {ok:true};
+  });
+  assert.equal(calls,1);
+  for(const bad of [{...config,token:''},{...config,app:'${process.env.SECRET}'},{...config,guild:1331265854062596198}]) {
+    await assert.rejects(registerDiscordCommands(bad,async()=>{throw Error('must not request');}),error=>!error.message.includes(config.token)&&!error.message.includes('must not request'));
+  }
+  for(const [status,code,expected] of [[403,40333,/internal network error/],[403,50001,/Missing Access/],[401,0,/Bot Token/],[429,0,/Лимит запросов/]]) {
+    await assert.rejects(registerDiscordCommands(config,async()=>({ok:false,status,json:async()=>({code,message:config.token})})),error=>expected.test(error.message)&&!error.message.includes(config.token));
+  }
+  await assert.rejects(registerDiscordCommands(config,async()=>{throw Error('Headers Authorization: '+config.token);}),error=>/подключиться/.test(error.message)&&!error.message.includes(config.token));
+});
+
+test('Cloud command registration workflow is manual-only, least-privilege, secret-env based and dependency-free',()=>{
+  const workflow=fs.readFileSync('.github/workflows/register-discord-commands.yml','utf8');
+  assert.match(workflow,/workflow_dispatch:/);
+  assert.doesNotMatch(workflow,/^\s*(push|pull_request|pull_request_target|schedule|workflow_run):/m);
+  assert.match(workflow,/contents: read/);assert.match(workflow,/persist-credentials: false/);
+  assert.match(workflow,/if: \$\{\{ inputs.confirm_replace \}\}/);
+  assert.match(workflow,/DISCORD_BOT_TOKEN: \$\{\{ secrets.DISCORD_BOT_TOKEN \}\}/);
+  assert.match(workflow,/DISCORD_APPLICATION_ID: \$\{\{ inputs.application_id \}\}/);
+  assert.match(workflow,/run: node scripts\/register-discord-commands.mjs/);
+  assert.doesNotMatch(workflow,/npm (ci|install)|echo.*DISCORD_BOT_TOKEN/);
+});
