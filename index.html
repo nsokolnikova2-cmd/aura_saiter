@@ -91,6 +91,9 @@
         <button type="button" class="ed-btn" id="btnAttachVideo" title="Прикрепить видеоролик">
           🎬 + Видео
         </button>
+        <button type="button" class="ed-btn" id="btnAttachDoc" title="Прикрепить Google Документ, Таблицу, Презентацию или файл Drive (можно вставить Ctrl+V)">
+          📄 + Гугл Док
+        </button>
         <button type="button" class="ed-btn" id="btnColorHighlight" title="Окрасить выделенный текст (Синий / Золотой / Зелёный / Красный)">
           🎨 Цвет текста
         </button>
@@ -170,6 +173,9 @@
 
           <!-- ВИДЕО ВНУТРИ ПОСТА -->
           <div id="articleVideos" class="voc-media-section" hidden></div>
+
+          <!-- GOOGLE ДОКУМЕНТЫ ВНУТРИ ПОСТА -->
+          <div id="articleDocs" class="voc-media-section" hidden></div>
 
           <!-- НАВИГАЦИЯ ПО ВЫПУСКАМ (НОВЫЕ ↔ СТАРЫЕ ПУБЛИКАЦИИ) -->
           <div id="postPagerBar" class="voc-pager-bar">
@@ -259,7 +265,7 @@
           </div>
 
           <form id="discussionForm" class="disc-form">
-            <input type="text" id="discussionInput" class="voc-input" maxlength="600" placeholder="Написать комментарий в обсуждении..." required />
+            <input type="text" id="discussionInput" class="voc-input" maxlength="900" placeholder="Комментарий или ссылка на Google Документ (отобразится прямо здесь)..." required />
             <button type="submit" id="discussionSubmitBtn" class="ed-btn ed-btn-primary">Отправить</button>
           </form>
           <div id="discussionBanNotice" class="ban-notice" hidden>
@@ -295,7 +301,7 @@
           </div>
 
           <form id="chatForm" class="chat-form">
-            <input type="text" id="chatInput" class="voc-input chat-input" maxlength="350" placeholder="Сообщение в чат..." required />
+            <input type="text" id="chatInput" class="voc-input chat-input" maxlength="600" placeholder="Сообщение или ссылка на Google Док..." required />
             <button type="submit" id="chatSendBtn" class="ed-btn ed-btn-primary chat-send-btn" title="Отправить">➤</button>
           </form>
           <div id="chatBanNotice" class="ban-notice" hidden>
@@ -514,6 +520,24 @@
         <button type="button" class="voc-modal-close" data-close-modal="utilityModal">✕</button>
       </div>
       <div id="utilityModalBody" class="voc-modal-body"></div>
+    </div>
+  </div>
+
+  <!-- ПОЛНОЭКРАННЫЙ ПРОСМОТР GOOGLE ДОКУМЕНТОВ ПРЯМО НА САЙТЕ -->
+  <div id="docViewerModal" class="voc-modal-backdrop" hidden>
+    <div class="voc-modal voc-modal-docview" role="dialog" aria-modal="true">
+      <div class="voc-modal-header">
+        <h3 id="docViewerTitle" class="voc-modal-title">📄 ПРОСМОТР ДОКУМЕНТА ГОЛОНЕТА</h3>
+        <div style="display:flex;align-items:center;gap:8px;">
+          <a id="docViewerExternalLink" href="#" target="_blank" rel="noopener noreferrer" class="ed-btn ed-btn-primary" style="text-decoration:none;padding:4px 10px;">
+            ↗ Открыть в новой вкладке
+          </a>
+          <button type="button" class="voc-modal-close" data-close-modal="docViewerModal">✕</button>
+        </div>
+      </div>
+      <div class="voc-modal-body" style="padding:0;">
+        <iframe id="docViewerFrame" class="doc-viewer-fullframe" src="about:blank" allowfullscreen></iframe>
+      </div>
     </div>
   </div>
 
