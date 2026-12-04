@@ -16,7 +16,7 @@ function client(host = 'site.github.io', store = new Map(), config = {}, cloudFa
   const ctx = vm.createContext({
     console, URL, URLSearchParams, Intl, Date, Math, Buffer, AbortController,
     location, navigator: { userAgent: 'test' },
-    window: { location, VocSyncWire: wire, VOC_SYNC_CONFIG: config, VocCloudSync: cloudFactory, addEventListener() {} },
+    window: { location, VocPortal: require("../vendor/portal-model"), VocSyncWire: wire, VOC_SYNC_CONFIG: config, VocCloudSync: cloudFactory, addEventListener() {} },
     localStorage: { getItem: (key) => store.get(key), setItem: (key, val) => store.set(key, val) },
     sessionStorage: { getItem() { return null; } },
     document: { readyState: 'loading', addEventListener() {}, getElementById: () => element },
