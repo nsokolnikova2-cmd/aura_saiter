@@ -359,6 +359,7 @@
       art.paragraphs = Array.isArray(art.paragraphs) ? art.paragraphs : [];
       art.inlineImages = Array.isArray(art.inlineImages) ? art.inlineImages : [];
       art.videos = Array.isArray(art.videos) ? art.videos : [];
+      art.docs = Array.isArray(art.docs) ? art.docs : [];
       art.bannerStyle = Object.assign(
         { saturate: 45, brightness: 94, contrast: 104, posY: 36 },
         art.bannerStyle || {}
@@ -1096,6 +1097,12 @@
           html: `Было видео: <del class="diff-del">${(a.videos || []).length}</del> → Стало: <ins class="diff-ins">${(b.videos || []).length}</ins>`
         });
       }
+      if ((a.docs || []).length !== (b.docs || []).length) {
+        rows.push({
+          label: `${tag} — Google Документы`,
+          html: `Было документов: <del class="diff-del">${(a.docs || []).length}</del> → Стало: <ins class="diff-ins">${(b.docs || []).length}</ins>`
+        });
+      }
 
       const oldTicker = (a.issueTicker || []).join(" • ");
       const newTicker = (b.issueTicker || []).join(" • ");
@@ -1406,6 +1413,7 @@
 
     renderInlineImages(art);
     renderArticleVideos(art);
+    renderArticleDocs(art);
     renderPostPager();
   }
 
@@ -1571,6 +1579,300 @@
         art.videos.splice(idx, 1);
         commitStateImmediate("Удалён видеоролик из выпуска");
         renderArticleVideos(art);
+      });
+    });
+  }
+
+  /* ------------------------------------------------------------------------
+     GOOGLE ДОКУМЕНТЫ / ТАБЛИЦЫ / ПРЕЗЕНТАЦИИ / ФОРМЫ / DRIVE (LIVE ПРЕВЬЮ)
+     ------------------------------------------------------------------------ */
+  function parseGoogleDocLink(rawUrl) {
+    const url = String(rawUrl || "").trim();
+    if (!url) return null;
+
+    // 1. Опубликованный в веб Google Документ (/document/d/e/.../pub)
+    let m = url.match(/docs\.google\.com\/document\/(?:u\/\d+\/)?d\/e\/([A-Za-z0-9_-]{15,})/i);
+    if (m) {
+      const base = `https://docs.google.com/document/d/e/${m[1]}/pub`;
+      return {
+        icon: "📄",
+        kindLabel: "GOOGLE ДОКУМЕНТ",
+        defaultTitle: "Официальный документ Голонета",
+        embedUrl: `${base}?embedded=true`,
+        openUrl: base
+      };
+    }
+
+    // 2. Обычная ссылка Google Документа (/document/d/<ID>/edit или /view)
+    m = url.match(/docs\.google\.com\/document\/(?:u\/\d+\/)?d\/([A-Za-z0-9_-]{15,})/i);
+    if (m) {
+      return {
+        icon: "📄",
+        kindLabel: "GOOGLE ДОКУМЕНТ",
+        defaultTitle: "Официальный документ Голонета",
+        embedUrl: `https://docs.google.com/document/d/${m[1]}/preview`,
+        openUrl: `https://docs.google.com/document/d/${m[1]}/edit`
+      };
+    }
+
+    // 3. Опубликованная Google Таблица (/spreadsheets/d/e/.../pubhtml)
+    m = url.match(/docs\.google\.com\/spreadsheets\/(?:u\/\d+\/)?d\/e\/([A-Za-z0-9_-]{15,})/i);
+    if (m) {
+      const base = `https://docs.google.com/spreadsheets/d/e/${m[1]}/pubhtml`;
+      return {
+        icon: "📊",
+        kindLabel: "GOOGLE ТАБЛИЦА",
+        defaultTitle: "Реестр / Таблица Голонета",
+        embedUrl: `${base}?widget=true&headers=false`,
+        openUrl: base
+      };
+    }
+
+    // 4. Обычная Google Таблица (/spreadsheets/d/<ID>)
+    m = url.match(/docs\.google\.com\/spreadsheets\/(?:u\/\d+\/)?d\/([A-Za-z0-9_-]{15,})/i);
+    if (m) {
+      return {
+        icon: "📊",
+        kindLabel: "GOOGLE ТАБЛИЦА",
+        defaultTitle: "Реестр / Таблица Голонета",
+        embedUrl: `https://docs.google.com/spreadsheets/d/${m[1]}/preview`,
+        openUrl: `https://docs.google.com/spreadsheets/d/${m[1]}/edit`
+      };
+    }
+
+    // 5. Google Презентация (/presentation/d/e/... или /presentation/d/<ID>)
+    m = url.match(/docs\.google\.com\/presentation\/(?:u\/\d+\/)?d\/(e\/[A-Za-z0-9_-]{15,}|[A-Za-z0-9_-]{15,})/i);
+    if (m) {
+      return {
+        icon: "📑",
+        kindLabel: "GOOGLE ПРЕЗЕНТАЦИЯ",
+        defaultTitle: "Брифинг / Презентация",
+        embedUrl: `https://docs.google.com/presentation/d/${m[1]}/embed?start=false&loop=false`,
+        openUrl: `https://docs.google.com/presentation/d/${m[1]}/preview`
+      };
+    }
+
+    // 6. Google Форма (/forms/d/e/... или /forms/d/<ID>)
+    m = url.match(/docs\.google\.com\/forms\/(?:u\/\d+\/)?d\/(e\/[A-Za-z0-9_-]{15,}|[A-Za-z0-9_-]{15,})/i);
+    if (m) {
+      return {
+        icon: "📝",
+        kindLabel: "GOOGLE ФОРМА",
+        defaultTitle: "Анкета / Форма Республики",
+        embedUrl: `https://docs.google.com/forms/d/${m[1]}/viewform?embedded=true`,
+        openUrl: `https://docs.google.com/forms/d/${m[1]}/viewform`
+      };
+    }
+
+    // 7. Файл или PDF на Google Диске (drive.google.com/file/d/<ID> или drive.google.com/open?id=<ID>)
+    m =
+      url.match(/drive\.google\.com\/file\/(?:u\/\d+\/)?d\/([A-Za-z0-9_-]{15,})/i) ||
+      url.match(/drive\.google\.com\/open\?[^#\s]*id=([A-Za-z0-9_-]{15,})/i);
+    if (m) {
+      return {
+        icon: "📁",
+        kindLabel: "ФАЙЛ GOOGLE DRIVE",
+        defaultTitle: "Архивный файл Республики",
+        embedUrl: `https://drive.google.com/file/d/${m[1]}/preview`,
+        openUrl: `https://drive.google.com/file/d/${m[1]}/view`
+      };
+    }
+
+    return null;
+  }
+
+  function openFullscreenDocViewer(embedUrl, openUrl, title) {
+    const titleEl = document.getElementById("docViewerTitle");
+    const extEl = document.getElementById("docViewerExternalLink");
+    const frameEl = document.getElementById("docViewerFrame");
+    if (titleEl) titleEl.textContent = "📄 " + (title || "ПРОСМОТР ДОКУМЕНТА ГОЛОНЕТА");
+    if (extEl) extEl.href = openUrl || embedUrl || "#";
+    if (frameEl) frameEl.src = embedUrl || "about:blank";
+    openModal("docViewerModal");
+  }
+
+  function renderArticleDocs(art) {
+    const box = document.getElementById("articleDocs");
+    if (!box) return;
+    const list = art.docs || [];
+    if (!list.length) {
+      box.hidden = true;
+      box.innerHTML = "";
+      return;
+    }
+    box.hidden = false;
+    box.innerHTML = list
+      .map((doc, idx) => {
+        const parsed = parseGoogleDocLink(doc.url) || {
+          icon: "📄",
+          kindLabel: "ДОКУМЕНТ",
+          defaultTitle: "Прикреплённый документ",
+          embedUrl: doc.url,
+          openUrl: doc.url
+        };
+        const title = doc.title || parsed.defaultTitle;
+        const tallCls = doc.tall ? "is-tall" : "";
+
+        return `
+          <div class="gdoc-card" data-doc-card="${idx}">
+            <div class="gdoc-header">
+              <div class="gdoc-header-left">
+                <span class="gdoc-badge">${parsed.icon} ${escapeHtml(parsed.kindLabel)}</span>
+                <span class="gdoc-title" title="${escapeHtml(title)}">${escapeHtml(title)}</span>
+              </div>
+              <div class="gdoc-actions">
+                <button type="button" class="mod-mini-btn" data-doc-full="${idx}" title="Открыть крупно на весь экран сайта">🔍 На весь экран</button>
+                <button type="button" class="mod-mini-btn" data-doc-tall="${idx}" title="Изменить высоту окна документа">${doc.tall ? "⤡ Компактно" : "⤢ Развернуть"}</button>
+                <a class="mod-mini-btn gdoc-btn-link" href="${escapeHtml(parsed.openUrl)}" target="_blank" rel="noopener noreferrer" title="Открыть оригинал в Google">↗ Оригинал</a>
+                ${
+                  isEditing
+                    ? `<button type="button" class="mod-mini-btn" data-doc-edit="${idx}" title="Изменить название или ссылку">✎</button>
+                       <button type="button" class="mod-mini-btn danger" data-doc-del="${idx}" title="Удалить документ из выпуска">✕</button>`
+                    : ""
+                }
+              </div>
+            </div>
+            <div class="gdoc-frame-wrap ${tallCls}">
+              <iframe src="${escapeHtml(parsed.embedUrl)}" loading="lazy" allowfullscreen></iframe>
+            </div>
+          </div>
+        `;
+      })
+      .join("");
+
+    box.querySelectorAll("[data-doc-full]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const idx = Number(btn.getAttribute("data-doc-full"));
+        const doc = art.docs[idx];
+        if (!doc) return;
+        const parsed = parseGoogleDocLink(doc.url) || { embedUrl: doc.url, openUrl: doc.url, defaultTitle: "Документ" };
+        openFullscreenDocViewer(parsed.embedUrl, parsed.openUrl, doc.title || parsed.defaultTitle);
+      });
+    });
+
+    box.querySelectorAll("[data-doc-tall]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const idx = Number(btn.getAttribute("data-doc-tall"));
+        const doc = art.docs[idx];
+        if (!doc) return;
+        doc.tall = !doc.tall;
+        if (isEditing) {
+          scheduleStateCommit("Изменён размер окна Google Документа");
+        }
+        renderArticleDocs(art);
+      });
+    });
+
+    box.querySelectorAll("[data-doc-edit]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const idx = Number(btn.getAttribute("data-doc-edit"));
+        openAttachDocModal(idx);
+      });
+    });
+
+    box.querySelectorAll("[data-doc-del]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const idx = Number(btn.getAttribute("data-doc-del"));
+        pushUndoBeforeMutation();
+        art.docs.splice(idx, 1);
+        commitStateImmediate("Удалён Google Документ из выпуска");
+        renderArticleDocs(art);
+      });
+    });
+  }
+
+  function renderTextAndGoogleEmbeds(rawText, mode) {
+    const str = String(rawText || "");
+    const urlRegex = /https?:\/\/[^\s<>"]+/gi;
+    let lastIndex = 0;
+    let htmlText = "";
+    const foundDocs = [];
+    const seenEmbeds = new Set();
+    let match;
+
+    while ((match = urlRegex.exec(str)) !== null) {
+      htmlText += escapeHtml(str.slice(lastIndex, match.index));
+      let fullMatch = match[0];
+      let trailing = "";
+      while (/[.,;:!?)]$/.test(fullMatch)) {
+        trailing = fullMatch.slice(-1) + trailing;
+        fullMatch = fullMatch.slice(0, -1);
+      }
+      const parsedDoc = parseGoogleDocLink(fullMatch);
+      const linkLabel = parsedDoc ? `${parsedDoc.icon} ${parsedDoc.kindLabel}` : fullMatch;
+      htmlText += `<a class="msg-inline-link" href="${escapeHtml(fullMatch)}" target="_blank" rel="noopener noreferrer">${escapeHtml(linkLabel)}</a>${escapeHtml(trailing)}`;
+
+      if (parsedDoc && !seenEmbeds.has(parsedDoc.embedUrl) && foundDocs.length < 3) {
+        seenEmbeds.add(parsedDoc.embedUrl);
+        foundDocs.push(parsedDoc);
+      }
+      lastIndex = match.index + match[0].length;
+    }
+    htmlText += escapeHtml(str.slice(lastIndex));
+
+    if (!foundDocs.length) return htmlText;
+
+    const embedsHtml = foundDocs
+      .map((d) => {
+        if (mode === "chat") {
+          return `
+            <div class="gdoc-chat-embed">
+              <div class="gdoc-chat-head">
+                <span>${d.icon} ${escapeHtml(d.kindLabel)}</span>
+              </div>
+              <div class="gdoc-chat-frame-wrap">
+                <iframe src="${escapeHtml(d.embedUrl)}" loading="lazy"></iframe>
+              </div>
+              <div class="gdoc-chat-foot">
+                <button type="button" class="mod-mini-btn" data-open-docview="${escapeHtml(d.embedUrl)}" data-open-docorig="${escapeHtml(d.openUrl)}" data-open-doctitle="${escapeHtml(d.defaultTitle)}">🔍 На весь экран</button>
+                <a class="mod-mini-btn" href="${escapeHtml(d.openUrl)}" target="_blank" rel="noopener noreferrer">↗ Открыть</a>
+              </div>
+            </div>
+          `;
+        }
+
+        return `
+          <div class="gdoc-inline-embed">
+            <div class="gdoc-header" style="padding:7px 10px;">
+              <div class="gdoc-header-left">
+                <span class="gdoc-badge">${d.icon} ${escapeHtml(d.kindLabel)}</span>
+                <span class="gdoc-title" style="font-size:11.5px;">${escapeHtml(d.defaultTitle)}</span>
+              </div>
+              <div class="gdoc-actions">
+                <button type="button" class="mod-mini-btn" data-open-docview="${escapeHtml(d.embedUrl)}" data-open-docorig="${escapeHtml(d.openUrl)}" data-open-doctitle="${escapeHtml(d.defaultTitle)}">🔍 На весь экран</button>
+                <button type="button" class="mod-mini-btn" data-toggle-inline-doc="1">⤢ Развернуть</button>
+                <a class="mod-mini-btn gdoc-btn-link" href="${escapeHtml(d.openUrl)}" target="_blank" rel="noopener noreferrer">↗ Оригинал</a>
+              </div>
+            </div>
+            <div class="gdoc-frame-wrap">
+              <iframe src="${escapeHtml(d.embedUrl)}" loading="lazy" allowfullscreen></iframe>
+            </div>
+          </div>
+        `;
+      })
+      .join("");
+
+    return `${htmlText}${embedsHtml}`;
+  }
+
+  function bindEmbeddedDocActions(containerEl) {
+    if (!containerEl) return;
+    containerEl.querySelectorAll("[data-open-docview]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        openFullscreenDocViewer(
+          btn.getAttribute("data-open-docview"),
+          btn.getAttribute("data-open-docorig"),
+          btn.getAttribute("data-open-doctitle")
+        );
+      });
+    });
+    containerEl.querySelectorAll("[data-toggle-inline-doc]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const card = btn.closest(".gdoc-inline-embed");
+        const wrap = card && card.querySelector(".gdoc-frame-wrap");
+        if (!wrap) return;
+        const isTall = wrap.classList.toggle("is-tall");
+        btn.textContent = isTall ? "⤡ Свернуть" : "⤢ Развернуть";
       });
     });
   }
@@ -2155,12 +2457,13 @@
                   }
                 </span>
               </div>
-              <div class="chat-msg-text">${escapeHtml(m.text)}</div>
+              <div class="chat-msg-text">${renderTextAndGoogleEmbeds(m.text, "chat")}</div>
             </div>
           `;
         })
         .join("");
       box.scrollTop = box.scrollHeight;
+      bindEmbeddedDocActions(box);
     }
 
     box.querySelectorAll("[data-del-chat]").forEach((btn) => {
@@ -2247,12 +2550,13 @@
                   }
                 </span>
               </div>
-              <div class="disc-item-text">${escapeHtml(c.text)}</div>
+              <div class="disc-item-text">${renderTextAndGoogleEmbeds(c.text, "disc")}</div>
             </div>
           `;
         })
         .join("");
       listEl.scrollTop = listEl.scrollHeight;
+      bindEmbeddedDocActions(listEl);
     }
 
     listEl.querySelectorAll("[data-del-disc]").forEach((btn) => {
@@ -2454,6 +2758,10 @@
     if (el) el.hidden = true;
     if (id === "utilityModal") {
       activePasteHandler = null;
+    }
+    if (id === "docViewerModal") {
+      const fr = document.getElementById("docViewerFrame");
+      if (fr) fr.src = "about:blank";
     }
   }
 
@@ -2826,6 +3134,116 @@
     );
   }
 
+  // 4b. Прикрепление Google Документа / Таблицы / Презентации / Формы / файла Drive к публикации
+  function openAttachDocModal(editIndex, prefilledUrl) {
+    const art = getCurrentArticle();
+    if (!art) return;
+    art.docs = art.docs || [];
+    const isEdit = typeof editIndex === "number" && art.docs[editIndex];
+    const existing = isEdit
+      ? art.docs[editIndex]
+      : { url: prefilledUrl || "", title: "", tall: false };
+
+    openUtilityModal(
+      isEdit ? "РЕДАКТИРОВАНИЕ ПРИКРЕПЛЁННОГО ДОКУМЕНТА" : "📄 ПРИКРЕПИТЬ GOOGLE ДОКУМЕНТ К ВЫПУСКУ",
+      `
+      <div>
+        <div class="modal-label">ССЫЛКА НА GOOGLE ДОКУМЕНТ / ТАБЛИЦУ / ПРЕЗЕНТАЦИЮ / ФОРМУ / ФАЙЛ DRIVE</div>
+        <input type="text" id="gdocUrlInput" class="voc-input" style="width:100%;" placeholder="https://docs.google.com/document/d/.../edit?usp=sharing" value="${escapeHtml(existing.url || "")}" />
+        <div class="modal-hint">
+          💡 В самом Google Документе нажмите «Настройки доступа» → <strong>«Все, у кого есть ссылка — Читатель»</strong>, чтобы документ сразу отображался у всех посетителей прямо на сайте.
+        </div>
+      </div>
+      <div>
+        <div class="modal-label">ЗАГОЛОВОК / НАЗВАНИЕ ДОКУМЕНТА НА САЙТЕ</div>
+        <input type="text" id="gdocTitleInput" class="voc-input" style="width:100%;" placeholder="Например: Официальный указ Сената / Протокол расследования" value="${escapeHtml(existing.title || "")}" />
+      </div>
+      <label class="voc-checkbox-row" style="display:flex;align-items:center;gap:8px;font-size:12px;color:#bfd3f5;">
+        <input type="checkbox" id="gdocTallCheck" ${existing.tall ? "checked" : ""} />
+        <span>Увеличенная высота чтения по умолчанию (развёрнутый лист)</span>
+      </label>
+      <div id="gdocLivePreviewBox" hidden>
+        <div class="modal-label">ПРЕДПРОСМОТР ДОКУМЕНТА ПРЯМО СЕЙЧАС</div>
+        <div class="gdoc-card">
+          <div class="gdoc-frame-wrap" style="height:260px;">
+            <iframe id="gdocModalPreviewFrame" src="about:blank"></iframe>
+          </div>
+        </div>
+      </div>
+      <div id="gdocModalErr" class="auth-error-msg" hidden></div>
+      <div style="display:flex;justify-content:flex-end;gap:8px;">
+        <button type="button" class="ed-btn" data-close-modal="utilityModal">Отмена</button>
+        <button type="button" id="saveGdocBtn" class="ed-btn ed-btn-primary">${isEdit ? "Сохранить изменения" : "📄 Прикрепить к выпуску"}</button>
+      </div>
+      `,
+      (body) => {
+        const urlInp = body.querySelector("#gdocUrlInput");
+        const titleInp = body.querySelector("#gdocTitleInput");
+        const prevBox = body.querySelector("#gdocLivePreviewBox");
+        const prevFrame = body.querySelector("#gdocModalPreviewFrame");
+        const errEl = body.querySelector("#gdocModalErr");
+
+        const refreshPreview = () => {
+          errEl.hidden = true;
+          const raw = urlInp.value.trim();
+          if (!raw) {
+            prevBox.hidden = true;
+            prevFrame.src = "about:blank";
+            return;
+          }
+          const parsed = parseGoogleDocLink(raw);
+          if (parsed) {
+            prevBox.hidden = false;
+            if (prevFrame.src !== parsed.embedUrl) {
+              prevFrame.src = parsed.embedUrl;
+            }
+            if (!titleInp.value.trim()) {
+              titleInp.placeholder = parsed.defaultTitle;
+            }
+          } else if (/^https?:\/\/.+\.pdf(\?.*)?$/i.test(raw)) {
+            prevBox.hidden = false;
+            prevFrame.src = raw;
+          } else {
+            prevBox.hidden = true;
+            prevFrame.src = "about:blank";
+          }
+        };
+
+        refreshPreview();
+        urlInp.addEventListener("input", refreshPreview);
+
+        body.querySelectorAll("[data-close-modal]").forEach((b) =>
+          b.addEventListener("click", () => closeModal("utilityModal"))
+        );
+
+        body.querySelector("#saveGdocBtn").addEventListener("click", () => {
+          const raw = urlInp.value.trim();
+          const parsed = parseGoogleDocLink(raw);
+          const isPdf = /^https?:\/\/.+\.pdf(\?.*)?$/i.test(raw);
+          if (!parsed && !isPdf) {
+            errEl.textContent = "Вставьте корректную ссылку на Google Документ (docs.google.com/...), файл Google Drive (drive.google.com/...) или прямой .pdf документ.";
+            errEl.hidden = false;
+            return;
+          }
+          pushUndoBeforeMutation();
+          const docObj = {
+            id: existing.id || uid("gdoc"),
+            url: raw,
+            title: titleInp.value.trim() || (parsed ? parsed.defaultTitle : "Официальный документ"),
+            tall: Boolean(body.querySelector("#gdocTallCheck").checked)
+          };
+          if (isEdit) art.docs[editIndex] = docObj;
+          else art.docs.push(docObj);
+
+          commitStateImmediate(isEdit ? "Обновлён Google Документ в выпуске" : `Прикреплён документ: «${docObj.title.slice(0, 36)}»`);
+          renderMainArticle();
+          closeModal("utilityModal");
+          showToast("Google Документ прикреплён и виден всем на сайте!");
+        });
+      }
+    );
+  }
+
   // 5. Создание нового поста (старые автоматически сдвигаются вниз и в Архив)
   function openNewPostModal() {
     let bannerUrl = "assets/banner-coruscant.jpg";
@@ -2857,7 +3275,11 @@
       <div id="npPreview" class="img-preview-stage" style="height:105px;"></div>
       <div>
         <div class="modal-label">ТЕКСТ СТАТЬИ (РАЗДЕЛЯЙТЕ АБЗАЦЫ ПУСТОЙ СТРОКОЙ)</div>
-        <textarea id="npBody" class="voc-textarea" rows="5" placeholder="КОРУСАНТ — Текст первого абзаца...\n\nТекст второго абзаца..."></textarea>
+        <textarea id="npBody" class="voc-textarea" rows="4" placeholder="КОРУСАНТ — Текст первого абзаца...\n\nТекст второго абзаца..."></textarea>
+      </div>
+      <div>
+        <div class="modal-label">ССЫЛКА НА GOOGLE ДОКУМЕНТ (НЕОБЯЗАТЕЛЬНО — СРАЗУ ОТОБРАЗИТСЯ В ПОСТЕ)</div>
+        <input type="text" id="npGdocUrl" class="voc-input" style="width:100%;" placeholder="https://docs.google.com/document/d/.../edit?usp=sharing" />
       </div>
       <div style="display:flex;justify-content:flex-end;gap:8px;">
         <button type="button" class="ed-btn" data-close-modal="utilityModal">Отмена</button>
@@ -2894,6 +3316,12 @@
                 .filter(Boolean)
             : ["<span class=\"hl-prefix\">КОРУСАНТ</span> — Подробности уточняются корреспондентами Пресс-службы Республики."];
 
+          const rawGdoc = body.querySelector("#npGdocUrl").value.trim();
+          const parsedDoc = rawGdoc ? parseGoogleDocLink(rawGdoc) : null;
+          const initialDocs = parsedDoc
+            ? [{ id: uid("gdoc"), url: rawGdoc, title: parsedDoc.defaultTitle, tall: false }]
+            : [];
+
           pushUndoBeforeMutation();
           const newId = "post-" + Date.now().toString(36);
           const prevLead = state.articles[state.postOrder[0]];
@@ -2910,6 +3338,7 @@
             paragraphs,
             inlineImages: [],
             videos: [],
+            docs: initialDocs,
             issueSidebar: deepClone((prevLead && prevLead.issueSidebar) || state.sidebarItems || []),
             issueOther: deepClone((prevLead && prevLead.issueOther) || state.otherHeadlines || []),
             issueAlso: deepClone((prevLead && prevLead.issueAlso) || state.alsoInNews || []),
@@ -3229,25 +3658,44 @@
       }
     });
 
-    // Глобальная поддержка Ctrl+V для вставки скриншотов и картинок
+    // Глобальная поддержка Ctrl+V для вставки скриншотов, картинок и ссылок Google Документов
     document.addEventListener("paste", (e) => {
       const items = e.clipboardData && e.clipboardData.items;
-      if (!items) return;
-      for (let i = 0; i < items.length; i++) {
-        if (items[i].type && items[i].type.startsWith("image/")) {
-          const file = items[i].getAsFile();
-          if (!file) continue;
-          if (activePasteHandler) {
-            e.preventDefault();
-            activePasteHandler(file);
-            return;
+      if (items) {
+        for (let i = 0; i < items.length; i++) {
+          if (items[i].type && items[i].type.startsWith("image/")) {
+            const file = items[i].getAsFile();
+            if (!file) continue;
+            if (activePasteHandler) {
+              e.preventDefault();
+              activePasteHandler(file);
+              return;
+            }
+            if (isEditing) {
+              e.preventDefault();
+              uploadMediaBlobOrFile(file, false).then((uploadedUrl) => {
+                openInlineImageModal(null, uploadedUrl);
+              });
+              return;
+            }
           }
-          if (isEditing) {
+        }
+      }
+
+      // Если админ в режиме редактирования нажал Ctrl+V со ссылкой на Google Документ вне полей ввода
+      if (isEditing && e.clipboardData) {
+        const t = e.target;
+        const isTypingField =
+          t &&
+          (t.tagName === "INPUT" ||
+            t.tagName === "TEXTAREA" ||
+            t.isContentEditable ||
+            (t.closest && t.closest("[contenteditable='true']")));
+        if (!isTypingField) {
+          const pastedText = String(e.clipboardData.getData("text/plain") || "").trim();
+          if (parseGoogleDocLink(pastedText)) {
             e.preventDefault();
-            uploadMediaBlobOrFile(file, false).then((uploadedUrl) => {
-              openInlineImageModal(null, uploadedUrl);
-            });
-            return;
+            openAttachDocModal(null, pastedText);
           }
         }
       }
@@ -3392,6 +3840,7 @@
     document.getElementById("bannerQuickEditBtn").addEventListener("click", () => openHeroBannerModal());
     document.getElementById("btnInsertInlineImage").addEventListener("click", () => openInlineImageModal());
     document.getElementById("btnAttachVideo").addEventListener("click", openAttachVideoModal);
+    document.getElementById("btnAttachDoc").addEventListener("click", () => openAttachDocModal());
 
     const colorBtn = document.getElementById("btnColorHighlight");
     colorBtn.addEventListener("mousedown", (e) => {
