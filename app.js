@@ -7,6 +7,9 @@
 (function () {
   "use strict";
 
+  const APP_BUILD = "20261204-community-3";
+  window.VocBuildGuard?.loaded(APP_BUILD);
+  if (window.VocBuildGuard && window.VocBuildGuard.build !== APP_BUILD) return;
   const Portal = window.VocPortal;
 
   const CHANNEL_NS = "voc_holonet_v4_republic_2026_12";
@@ -321,7 +324,11 @@
   let deletedDiscIds = readLsJson(LS_KEYS.DISC_DEL, {});
   let visitLog = readLsJson(LS_KEYS.VISITS, []);
   let revisions = readLsJson(LS_KEYS.REVISIONS, []);
-  let pollVotes = readLsJson(LS_KEYS.VOTES, {});
+  let pollVotes = CLOUD_ENABLED ? {} : readLsJson(LS_KEYS.VOTES, {});
+  let pendingPollVotes = {};
+  let lastCloudRevision = null;
+  let legacyPollCleanupNeeded = false;
+  let legacyPollCleanupAttempted = false;
 
   let isAdminUnlocked = !CLOUD_ENABLED && sessionStorage.getItem(LS_KEYS.ADMIN_UNLOCKED) === "1";
   let isEditing = false;
@@ -414,19 +421,22 @@
     }
     s.navItems = [
       {id: "main", label: "ГЛАВНАЯ", mode: "featured"},
-      ...Portal.sections(s).map(item => ({...item, mode: "section"})),
+      ...Portal.sections(s).map(({depth, ...item}) => ({...item, mode: "section"})),
       {id: "archive", label: "АРХИВ", mode: "archive"}
     ];
+    s.sectionsVersion = 1;
+    if (s.poll) s.poll.baseLeft = s.poll.baseRight = 0;
     const usedPollIds = new Set();
     Object.entries(s.articles).forEach(([id, art]) => {
       art.id = id;
       art.sectionId = Portal.sectionOf(s, art);
       if (!art.issuePoll) art.issuePoll = Portal.poll(s, art);
       // Old fallback polls sometimes reused the global id across unrelated articles.
-      if (!art.issuePoll.id || art.issuePoll.id === s.poll?.id || usedPollIds.has(art.issuePoll.id)) {
+      if (!art.issuePoll.id || usedPollIds.has(art.issuePoll.id)) {
         art.issuePoll.id = "poll-article-" + id;
       }
       usedPollIds.add(art.issuePoll.id);
+      art.issuePoll.baseLeft = art.issuePoll.baseRight = 0;
     });
     s.bannedUsers = s.bannedUsers || {};
     if (!Array.isArray(s.discussionTopics) || !s.discussionTopics.length) {
@@ -1153,6 +1163,14 @@
     } catch (_) { return ""; }
   }
 
+  function migrateLegacyPollBases() {
+    if (!legacyPollCleanupNeeded || legacyPollCleanupAttempted || !currentUser?.isAdmin || !cloudClient?.ready || cloudClient.pendingCount !== 0 || isEditing || !cloudStateSignature) return;
+    legacyPollCleanupAttempted = true;
+    // normalizeState has already removed demo counts. Save that exact loaded room
+    // only when no user drafts/outbox entries exist, using the normal revision check.
+    commitStateImmediate("Убраны демонстрационные стартовые голоса опросов");
+  }
+
   function connectNetworking() {
     if (CLOUD_ENABLED) {
       currentUser = null;
@@ -1172,7 +1190,14 @@
           status,
           committed() { if (cloudLive) cloudLive.committed(); },
           authChanged() { if (cloudLive) cloudLive.authChanged(); },
+          settled() {
+            const queued = new Set((cloudClient?.pendingVotes || []).map(packet => packet.msgId));
+            Object.entries(pendingPollVotes).forEach(([id, packet]) => { if (!queued.has(packet.msgId)) delete pendingPollVotes[id]; });
+            renderPoll(true);
+            migrateLegacyPollBases();
+          },
           user(user) {
+            if (currentUser?.key !== user?.key) pendingPollVotes = {};
             currentUser = user;
             if (cloudLive) cloudLive.identity(user);
             isAdminUnlocked = Boolean(user && user.isAdmin);
@@ -1180,11 +1205,12 @@
             renderAll();
           },
           snapshot(packet) {
+            lastCloudRevision = packet.cloudRevision ?? null;
+            if (packet.state) legacyPollCleanupNeeded = [packet.state.poll, ...Object.values(packet.state.articles || {}).map(art => art.issuePoll)].some(poll => poll && (Number(poll.baseLeft) > 0 || Number(poll.baseRight) > 0));
             // Re-render only changed sections. Rebuilding the whole page on every chat packet
             // was also reloading document iframes and making the site feel slow.
             const chatChanged = JSON.stringify(chatMessages) !== JSON.stringify(packet.chat || []);
             const discChanged = JSON.stringify(discussionComments) !== JSON.stringify(packet.discussions || []);
-            const votesChanged = JSON.stringify(pollVotes) !== JSON.stringify(packet.votes || {});
             chatMessages = packet.chat || [];
             discussionComments = packet.discussions || [];
             deletedChatIds = packet.deletedChatIds || {};
@@ -1199,7 +1225,7 @@
             } else {
               if (chatChanged) renderChat();
               if (discChanged) renderDiscussions();
-              if (votesChanged) renderPoll(true);
+              renderPoll(true);
             }
             if (chatChanged) writeLsJson(LS_KEYS.CHAT, chatMessages);
             if (discChanged) writeLsJson(LS_KEYS.DISCUSSIONS, discussionComments);
@@ -1219,6 +1245,8 @@
           });
         }
         void cloudClient.start().then(() => {
+          const postId = new URLSearchParams(location.search).get("post");
+          if (postId && state.articles[postId]) openPortalArticle(postId);
           if (cloudLive) cloudLive.start();
           if (new URLSearchParams(location.search).get("join") === "1" && !currentUser) openUserAuthModal("register");
         });
@@ -1895,6 +1923,7 @@
     }
 
     renderSidebar(preserveActiveFocus);
+    renderDiscord();
     renderBottomCards(preserveActiveFocus);
     renderPoll(preserveActiveFocus);
     renderTicker();
@@ -1914,6 +1943,60 @@
   function renderHeaderBranding(preserveFocus) {
     setEditableText(document.getElementById("siteTitle"), state.siteTitle, preserveFocus);
     setEditableText(document.getElementById("siteSubtitle"), state.siteSubtitle, preserveFocus);
+  }
+
+  function discordConfig(raw) {
+    const value = raw || {};
+    const serverId = /^\d{17,20}$/.test(value.serverId || "") ? value.serverId : "";
+    let inviteUrl = "";
+    try {
+      const url = new URL(value.inviteUrl);
+      if (url.protocol === 'https:' && !url.username && !url.password && !url.port && ((url.hostname === 'discord.gg' && /^\/[A-Za-z0-9-]+\/?$/.test(url.pathname)) || (url.hostname === 'discord.com' && /^\/invite\/[A-Za-z0-9-]+\/?$/.test(url.pathname)))) inviteUrl = url.origin + url.pathname;
+    } catch (_) {}
+    return {serverId, inviteUrl};
+  }
+
+  function renderDiscord() {
+    const card = document.getElementById('discordCard');
+    const config = discordConfig(state.discord);
+    const signature = JSON.stringify([config,isEditing]);
+    if (card.dataset.signature === signature) return;
+    card.dataset.signature = signature;
+    card.hidden = !config.serverId && !config.inviteUrl && !isEditing;
+    card.innerHTML = `<div class="voc-subcard-header"><h2 class="voc-section-heading">СООБЩЕСТВО · DISCORD</h2>${isEditing ? '<button type="button" id="discordSettingsBtn" class="ed-btn">⚙</button>' : ''}</div>
+      ${config.inviteUrl ? `<a href="${escapeHtml(config.inviteUrl)}" class="ed-btn discord-join" target="_blank" rel="noopener noreferrer">Присоединиться к серверу ↗</a>` : '<p class="portal-muted">Ссылка на сервер пока не добавлена.</p>'}
+      ${config.serverId ? '<button type="button" id="discordWidgetBtn" class="ed-btn">Показать участников Discord</button><p class="portal-muted">Виджет загружается с Discord только по нажатию. Если недоступен, используйте приглашение.</p><div id="discordWidgetSlot"></div>' : ''}`;
+    card.querySelector('#discordSettingsBtn')?.addEventListener('click', openDiscordSettings);
+    card.querySelector('#discordWidgetBtn')?.addEventListener('click', event => {
+      const frame = document.createElement('iframe');
+      frame.src = `https://discord.com/widget?id=${config.serverId}&theme=dark`;
+      frame.title = 'Участники сервера Discord';
+      frame.loading = 'lazy';
+      frame.setAttribute('sandbox','allow-popups allow-popups-to-escape-sandbox allow-same-origin allow-scripts');
+      frame.className = 'discord-widget';
+      card.querySelector('#discordWidgetSlot').replaceChildren(frame);
+      event.currentTarget.hidden = true;
+    });
+  }
+
+  function openDiscordSettings() {
+    if (!isEditing) return;
+    const config = discordConfig(state.discord);
+    openUtilityModal('ПОДКЛЮЧЕНИЕ DISCORD', `<label class="modal-label" for="discordInvite">ПРИГЛАШЕНИЕ НА СЕРВЕР</label><input class="voc-input" id="discordInvite" placeholder="https://discord.gg/…" value="${escapeHtml(config.inviteUrl)}" />
+      <label class="modal-label" for="discordServerId">ID СЕРВЕРА ДЛЯ ВИДЖЕТА</label><input class="voc-input" id="discordServerId" inputmode="numeric" placeholder="17–20 цифр" value="${escapeHtml(config.serverId)}" />
+      <p class="modal-hint">В Discord: Настройки сервера → Виджет → Включить виджет. ID — публичный, не токен.</p>
+      <p class="modal-hint">Автопубликация новостей настраивается отдельно по инструкции cloud/COMMUNITY.md: серверный SQL, приватный webhook и очередь отправки. Секрет webhook сюда не вставляйте — настройки этой формы публичны. <a href="cloud/discord.sql" target="_blank" rel="noopener">SQL для автопубликации</a></p>
+      <p id="discordSettingsError" class="form-error" role="alert" hidden></p><button type="button" class="ed-btn ed-btn-primary" id="saveDiscordSettings">Сохранить</button>`, body => {
+        body.querySelector('#saveDiscordSettings').onclick = () => {
+          const inviteUrl = body.querySelector('#discordInvite').value.trim(), serverId = body.querySelector('#discordServerId').value.trim();
+          const clean = discordConfig({inviteUrl,serverId});
+          if ((inviteUrl && !clean.inviteUrl) || (serverId && !clean.serverId)) {
+            const error = body.querySelector('#discordSettingsError'); error.hidden=false;error.textContent='Нужны HTTPS-приглашение discord.gg/код или discord.com/invite/код и ID сервера из 17–20 цифр. Не вводите webhook или токен.';return;
+          }
+          pushUndoBeforeMutation();state.discord=clean;
+          commitStateImmediate('Изменены публичные настройки Discord');renderAll();closeModal('utilityModal');
+        };
+      });
   }
 
   function renderUserAccountBadge() {
@@ -1938,14 +2021,16 @@
   function renderLeftNav() {
     const navEl = document.getElementById("leftNav");
     if (!navEl) return;
-    const items = state.navItems || [];
+    const sectionList = Portal.sections(state);
+    const items = (state.navItems || []).map(item => ({...item, depth: sectionList.find(section => section.id === item.id)?.depth || 0}));
     navEl.innerHTML = items
       .map((item) => {
         const activeNav = viewMode === "article" ? Portal.sectionOf(state, getCurrentArticle() || {}) : currentNavId;
         const isActive = activeNav === item.id;
-        return `<button type="button" class="voc-nav-item ${isActive ? "active" : ""}" data-nav-id="${escapeHtml(item.id)}">${escapeHtml(item.label)}</button>`;
+        return `<button type="button" class="voc-nav-item ${isActive ? "active" : ""}" style="padding-left:${12 + item.depth * 12}px" data-nav-id="${escapeHtml(item.id)}">${item.depth ? "↳ " : ""}${escapeHtml(item.label)}</button>`;
       })
-      .join("");
+      .join("") + (isEditing ? '<button type="button" id="manageSectionsBtn" class="ed-btn section-manage-button">⚙ Разделы и подразделы</button>' : "");
+    document.getElementById('manageSectionsBtn')?.addEventListener('click', () => openSectionManager());
 
     navEl.querySelectorAll("[data-nav-id]").forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -1964,6 +2049,73 @@
         }
         renderAll();
       });
+    });
+  }
+
+  function sectionOptionLabel(item) {
+    return "— ".repeat(item.depth || 0) + item.label;
+  }
+
+  function openSectionManager(editId, presetParent) {
+    if (!isEditing) return;
+    const list = Portal.sections(state);
+    const selected = list.find(item => item.id === editId);
+    const excluded = selected ? Portal.descendants(state, selected.id) : new Set();
+    openUtilityModal("РАЗДЕЛЫ И ПОДРАЗДЕЛЫ", `
+      <p class="modal-hint">Разделы и вложенные подразделы имеют свои ленты. Лента родителя включает публикации подразделов. Удаление переносит посты в выбранный раздел, не стирая их.</p>
+      <div class="modal-block">
+        <label class="modal-label" for="sectionName">${selected ? "РЕДАКТИРОВАНИЕ РАЗДЕЛА" : "НОВЫЙ РАЗДЕЛ"}</label>
+        <input id="sectionName" class="voc-input" maxlength="80" value="${escapeHtml(selected?.label || "")}" placeholder="Название раздела" />
+        <label class="modal-label" for="sectionParent">РОДИТЕЛЬСКИЙ РАЗДЕЛ</label>
+        <select id="sectionParent" class="voc-input"><option value="">Без родителя — основной раздел</option>${list.filter(item => !excluded.has(item.id)).map(item => `<option value="${escapeHtml(item.id)}" ${item.id === (selected?.parentId || presetParent) ? "selected" : ""}>${escapeHtml(sectionOptionLabel(item))}</option>`).join("")}</select>
+        <p id="sectionError" class="form-error" role="alert" hidden></p>
+        <div class="section-manager-actions"><button type="button" id="saveSectionBtn" class="ed-btn ed-btn-primary">${selected ? "Сохранить изменения" : "Добавить раздел"}</button>${selected ? '<button type="button" id="newSectionBtn" class="ed-btn">＋ Новый раздел</button>' : ""}</div>
+      </div>
+      <div class="section-manager-list">${list.map(item => `<div class="section-manager-row" style="--section-depth:${item.depth}"><strong>${escapeHtml(sectionOptionLabel(item))}</strong><div class="section-manager-actions"><button type="button" class="ed-btn" data-section-edit="${escapeHtml(item.id)}">Изменить</button><button type="button" class="ed-btn" data-section-child="${escapeHtml(item.id)}">＋ Подраздел</button><button type="button" class="ed-btn" data-section-up="${escapeHtml(item.id)}">↑</button><button type="button" class="ed-btn" data-section-remove="${escapeHtml(item.id)}">Удалить</button></div></div>`).join("")}</div>
+    `, body => {
+      body.querySelector('#saveSectionBtn').onclick = () => {
+        const draft = deepClone(state);
+        try {
+          Portal.saveSection(draft, {id: selected?.id || uid('section'), label:body.querySelector('#sectionName').value, parentId:body.querySelector('#sectionParent').value});
+          pushUndoBeforeMutation(); state = normalizeState(draft);
+          commitStateImmediate(selected ? "Изменён раздел" : "Добавлен раздел");
+          renderAll(); openSectionManager();
+        } catch (err) { const error = body.querySelector('#sectionError'); error.hidden=false; error.textContent=err.message; }
+      };
+      body.querySelector('#newSectionBtn')?.addEventListener('click', () => openSectionManager());
+      body.querySelectorAll('[data-section-edit]').forEach(button => button.onclick = () => openSectionManager(button.dataset.sectionEdit));
+      body.querySelectorAll('[data-section-child]').forEach(button => button.onclick = () => openSectionManager(null, button.dataset.sectionChild));
+      body.querySelectorAll('[data-section-up]').forEach(button => button.onclick = () => {
+        const siblings = list.filter(item => item.parentId === list.find(row => row.id === button.dataset.sectionUp).parentId);
+        const position = siblings.findIndex(item => item.id === button.dataset.sectionUp);
+        if (position < 1) return;
+        pushUndoBeforeMutation();
+        const nav = state.navItems;
+        const i = nav.findIndex(item => item.id === siblings[position].id), j = nav.findIndex(item => item.id === siblings[position-1].id);
+        [nav[i], nav[j]] = [nav[j], nav[i]];
+        state = normalizeState(state);
+        commitStateImmediate("Изменён порядок разделов"); renderAll(); openSectionManager();
+      });
+      body.querySelectorAll('[data-section-remove]').forEach(button => button.onclick = () => openRemoveSectionModal(button.dataset.sectionRemove));
+    });
+  }
+
+  function openRemoveSectionModal(id) {
+    if (!isEditing) return;
+    const removed = Portal.descendants(state,id);
+    const remaining = Portal.sections(state).filter(item => !removed.has(item.id));
+    if (!remaining.length) { showToast("Нельзя удалить все разделы. Создайте другой раздел для переноса публикаций."); return; }
+    openUtilityModal("УДАЛЕНИЕ РАЗДЕЛА", `<p class="modal-hint">Будет удалён раздел и его подразделы. Все их публикации будут перенесены — сами посты останутся.</p><label class="modal-label" for="sectionMoveTarget">КУДА ПЕРЕНЕСТИ ПУБЛИКАЦИИ</label><select id="sectionMoveTarget" class="voc-input">${remaining.map(item => `<option value="${escapeHtml(item.id)}">${escapeHtml(sectionOptionLabel(item))}</option>`).join("")}</select><div class="section-manager-actions"><button type="button" id="confirmRemoveSection" class="ed-btn ed-btn-danger">Удалить раздел и перенести посты</button><button type="button" id="cancelRemoveSection" class="ed-btn">Отмена</button></div>`, body => {
+      body.querySelector('#cancelRemoveSection').onclick = () => openSectionManager();
+      body.querySelector('#confirmRemoveSection').onclick = () => {
+        const target = body.querySelector('#sectionMoveTarget').value;
+        const draft = deepClone(state);
+        Portal.removeSection(draft,id,target);
+        pushUndoBeforeMutation(); state = normalizeState(draft);
+        if (removed.has(currentNavId)) { currentNavId=target; viewMode='section'; }
+        commitStateImmediate("Удалён раздел, публикации перенесены");
+        renderAll(); openSectionManager();
+      };
     });
   }
 
@@ -2039,7 +2191,7 @@
     const sectionTools = document.getElementById("articleSectionTools");
     sectionTools.hidden = !isEditing;
     const sectionSelect = document.getElementById("articleSectionSelect");
-    sectionSelect.innerHTML = Portal.sections(state).map(item => `<option value="${escapeHtml(item.id)}">${escapeHtml(item.label)}</option>`).join("");
+    sectionSelect.innerHTML = Portal.sections(state).map(item => `<option value="${escapeHtml(item.id)}">${escapeHtml(sectionOptionLabel(item))}</option>`).join("");
     sectionSelect.value = Portal.sectionOf(state, art);
     sectionSelect.onchange = () => {
       if (!isEditing) return;
@@ -2567,7 +2719,7 @@
       </section>
       <div class="portal-section-grid">${sections.map(item => {
         const posts = Portal.latest(state, item.id);
-        return `<section class="portal-section-block"><button type="button" class="portal-section-link" data-portal-section="${escapeHtml(item.id)}">${escapeHtml(item.label)} <span>${posts.length} →</span></button>
+        return `<section class="portal-section-block"><button type="button" class="portal-section-link" data-portal-section="${escapeHtml(item.id)}">${escapeHtml(sectionOptionLabel(item))} <span>${posts.length} →</span></button>
           ${posts.length ? `<ul>${posts.slice(0, 3).map(id => `<li><button type="button" data-portal-post="${escapeHtml(id)}">${escapeHtml(state.articles[id].title)}</button><time>${escapeHtml(formatMskDateOnly(state.articles[id].createdAt))}</time></li>`).join("")}</ul>` : '<p class="portal-muted">Публикаций пока нет.</p>'}
           ${createButton(item.id)}</section>`;
       }).join("")}</div>` : `
@@ -2938,25 +3090,29 @@
     pollArticleLink.onclick = () => openPortalArticle(currentArticleId);
     const voter = CLOUD_ENABLED ? currentUser?.key : visitorId;
     const result = Portal.results(pollVotes[poll.id], voter);
-    document.getElementById("pollLeftPct").textContent = `${result.left} · ${result.leftPct}%`;
-    document.getElementById("pollRightPct").textContent = `${result.right} · ${result.rightPct}%`;
+    const resultsReady = !CLOUD_ENABLED || Boolean(cloudClient?.ready);
+    const pending = pendingPollVotes[poll.id] || cloudClient?.pendingVotes?.find(packet => packet.pollId === poll.id);
+    document.getElementById("pollSyncInfo").textContent = `Версия: ${APP_BUILD} · Опрос: ${poll.id} · Ревизия облака: ${lastCloudRevision ?? "ожидание"}`;
+    document.getElementById("pollLeftPct").textContent = resultsReady ? `${result.left} · ${result.leftPct}%` : "—";
+    document.getElementById("pollRightPct").textContent = resultsReady ? `${result.right} · ${result.rightPct}%` : "—";
     document.getElementById("pollBarFill").style.width = `${result.leftPct}%`;
-    document.getElementById("pollBar").hidden = !result.total;
+    document.getElementById("pollBar").hidden = !resultsReady || !result.total;
     for (const side of ["left", "right"]) {
       const button = document.getElementById(side === "left" ? "pollBtnLeft" : "pollBtnRight");
       button.classList.toggle("voted", result.mine === side);
       button.setAttribute("aria-pressed", String(result.mine === side));
-      button.disabled = isEditing;
+      button.disabled = isEditing || Boolean(pending) || Boolean(window.VocBuildGuard?.outdated) || (CLOUD_ENABLED && !cloudClient?.ready);
     }
-    document.getElementById("pollTotal").textContent = `Участников: ${result.total}`;
-    document.getElementById("pollStatus").textContent = isEditing ? "Настройте вопрос и ответы через ⚙. Считаются только голоса читателей." :
+    document.getElementById("pollTotal").textContent = resultsReady ? `Участников: ${result.total}` : "Результаты загружаются…";
+    document.getElementById("pollStatus").textContent = !resultsReady ? "Ожидаем подтверждённые данные из облака." : pending ? "Ваш выбор отправляется в облако. Результат изменится после подтверждения сервера; при обрыве сети запрос остаётся в очереди." : isEditing ? "Настройте вопрос и ответы через ⚙. Считаются только голоса читателей." :
       result.mine ? `Ваш ответ: ${result.mine === "left" ? poll.leftLabel : poll.rightLabel}. Можно изменить выбор.` :
       CLOUD_ENABLED && !currentUser ? "Войдите, чтобы проголосовать. Один голос на аккаунт." : "Выберите ответ. Один голос на участника.";
     document.getElementById("pollCancelBtn").hidden = !result.mine || isEditing;
+    document.getElementById("pollCancelBtn").disabled = Boolean(pending);
   }
 
   function handlePollClick(side) {
-    if (isEditing || !["left", "right", null].includes(side)) return;
+    if (isEditing || window.VocBuildGuard?.outdated || !["left", "right", null].includes(side)) return;
     const poll = getActivePoll();
     if (!poll) return;
     if (isCurrentUserBanned()) { showToast("Голосование недоступно: аккаунт заблокирован"); return; }
@@ -2964,6 +3120,15 @@
     if (CLOUD_ENABLED && (!cloudClient || !cloudClient.ready)) { showToast("Дождитесь подключения к облачной базе"); return; }
     const voter = CLOUD_ENABLED ? currentUser.key : visitorId;
     const pid = poll.id;
+    if (pendingPollVotes[pid] || cloudClient?.pendingVotes?.some(packet => packet.pollId === pid)) return;
+    if (CLOUD_ENABLED) {
+      if ((pollVotes[pid]?.[voter] || null) === side) return;
+      const packet = {type:"vote", msgId:uid("vote"), pollId:pid, voterId:voter, choice:side};
+      pendingPollVotes[pid] = packet;
+      sendPacket(packet, "events", false);
+      renderPoll();
+      return;
+    }
     if (!pollVotes[pid]) pollVotes[pid] = {};
     if (pollVotes[pid][voter] === side) return;
     if (side) pollVotes[pid][voter] = side;
@@ -3659,9 +3824,13 @@
   }
 
   async function uploadMediaBlobOrFile(file, isVideo) {
+    if (CLOUD_ENABLED && isVideo) {
+      if (!cloudClient?.ready || !window.VocMediaStorage) throw new Error("Дождитесь подключения к облачному хранилищу");
+      const media = window.VocMediaStorage({...CLOUD_CONFIG, bucket:"voc-videos", maximumBytes:50*1024*1024}, {user:()=>currentUser, token:()=>cloudClient.accessToken()});
+      return media.upload(file);
+    }
     const rawDataUrl = await readFileAsDataUrl(file);
     if (CLOUD_ENABLED) {
-      if (isVideo) throw new Error("В облачном режиме вставьте ссылку на видео, а не видеофайл");
       return compressImageDataUrl(rawDataUrl, 960, 0.78);
     }
     try {
@@ -4009,9 +4178,10 @@
         <input type="text" id="vidUrlInput" class="voc-input" style="width:100%;" placeholder="https://www.youtube.com/watch?v=... или https://vk.com/video..." />
       </div>
       <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-        <button type="button" id="uploadLocalVideoBtn" class="ed-btn">📁 Загрузить видеофайл (.mp4 / .webm до 20 МБ)</button>
+        <button type="button" id="uploadLocalVideoBtn" class="ed-btn">📁 Загрузить видеофайл (.mp4 / .webm до ${CLOUD_ENABLED ? 50 : 20} МБ)</button>
         <span id="vidUploadStatus" class="modal-hint" style="margin:0;"></span>
       </div>
+      <p class="modal-hint">${CLOUD_ENABLED ? 'Бесплатный режим: до 50 МБ. Перед первой загрузкой владелец должен выполнить cloud/storage.sql. 100 МБ требуют подходящего тарифа или другого хранилища. Файл хранится в облаке, не на вашем ПК. <a href="cloud/storage.sql" target="_blank" rel="noopener">Открыть SQL настройки хранилища</a>' : "Для больших файлов используйте ссылку на облачное видео."}</p>
       <div>
         <div class="modal-label">ПОДПИСЬ / ЗАГОЛОВОК ВИДЕО</div>
         <input type="text" id="vidTitleInput" class="voc-input" style="width:100%;" placeholder="Например: Экстренное включение с Корусанта" />
@@ -4027,14 +4197,18 @@
 
         body.querySelector("#uploadLocalVideoBtn").addEventListener("click", () => {
           pendingVideoFileCallback = async (file) => {
-            if (file.size > 21 * 1024 * 1024) {
-              statusEl.textContent = "Файл больше 20 МБ — используйте ссылку или ролик меньшего размера.";
-              return;
-            }
-            statusEl.textContent = "Загрузка видео на сервер...";
-            videoUrl = await uploadMediaBlobOrFile(file, true);
-            urlInp.value = videoUrl;
-            statusEl.textContent = "Видео успешно загружено!";
+            const limit = (CLOUD_ENABLED ? 50 : 20) * 1024 * 1024;
+            if (file.size > limit) { statusEl.textContent = `Файл больше ${limit/1024/1024} МБ. Выберите меньший файл.`; return; }
+            const upload = body.querySelector("#uploadLocalVideoBtn"), save = body.querySelector("#saveVideoBtn");
+            upload.disabled = save.disabled = true;
+            statusEl.textContent = "Загрузка видео в облако… Не закрывайте окно.";
+            try {
+              const url = await uploadMediaBlobOrFile(file, true);
+              if (!urlInp.isConnected) return;
+              videoUrl = url; urlInp.value = url;
+              statusEl.textContent = "Видео загружено. Нажмите «Прикрепить видео», чтобы сохранить его в публикации.";
+            } catch (err) { statusEl.textContent = err.name === "AbortError" ? "Загрузка прервана по таймауту. Попробуйте снова." : err.message; }
+            finally { upload.disabled = save.disabled = false; }
           };
           const vInp = document.getElementById("videoFileInput");
           vInp.value = "";
@@ -4179,7 +4353,7 @@
   // 5. Создание нового поста (старые автоматически сдвигаются вниз и в Архив)
   function openNewPostModal(sectionOverride) {
     if (!isEditing) return;
-    const selectedSection = typeof sectionOverride === "string" ? sectionOverride : viewMode === "section" ? currentNavId : "society";
+    const selectedSection = typeof sectionOverride === "string" ? sectionOverride : viewMode === "section" ? currentNavId : Portal.sections(state)[0]?.id;
     let bannerUrl = "assets/banner-coruscant.jpg";
 
     openUtilityModal(
@@ -4187,7 +4361,7 @@
       `
       <div>
         <label class="modal-label" for="npSection">РАЗДЕЛ</label>
-        <select id="npSection" class="voc-input">${Portal.sections(state).map(item => `<option value="${escapeHtml(item.id)}" ${item.id === selectedSection ? "selected" : ""}>${escapeHtml(item.label)}</option>`).join("")}</select>
+        <select id="npSection" class="voc-input">${Portal.sections(state).map(item => `<option value="${escapeHtml(item.id)}" ${item.id === selectedSection ? "selected" : ""}>${escapeHtml(sectionOptionLabel(item))}</option>`).join("")}</select>
         <p class="portal-muted">Пост появится в выбранном разделе и в последних новостях на главной.</p>
       </div>
       <div class="sliders-grid">
@@ -4506,8 +4680,10 @@
         );
         body.querySelector("#resetLiveVotesBtn").addEventListener("click", () => {
           if (!confirm("Обнулить голоса всех участников этого опроса?")) return;
-          pollVotes[poll.id] = {};
-          writeLsJson(LS_KEYS.VOTES, pollVotes);
+          if (!CLOUD_ENABLED) {
+            pollVotes[poll.id] = {};
+            writeLsJson(LS_KEYS.VOTES, pollVotes);
+          }
           sendPacket({ type: "votes_reset", pollId: poll.id }, "events", false);
           renderPoll();
           showToast(CLOUD_ENABLED ? "Сброс голосов отправлен. Подтверждение — в статусе облака." : "Голоса читателей обнулены");
@@ -4762,6 +4938,7 @@
 
     // Вход в Админ-мод (строгая проверка без подсказок)
     document.getElementById("editorToggleBtn").addEventListener("click", () => {
+      if (window.VocBuildGuard?.outdated) { showToast("Обновите сайт перед редактированием"); return; }
       if (isEditing) {
         isEditing = false;
         renderAll();

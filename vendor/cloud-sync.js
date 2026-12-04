@@ -124,6 +124,7 @@
         }
       }
       await pull();
+      if (hooks.settled) hooks.settled();
       status(conflict ? 'Конфликт публикации: копия сохранена на устройстве. Скачайте её перед сбросом очереди.' : 'Облачная база подключена · ' + (queue.length ? 'в очереди: ' + queue.length : 'сохранение подтверждено'), !conflict);
     } catch (err) {
       if (err.needsNickname) pendingProfileEmail = session?.user?.email;
@@ -182,6 +183,8 @@
     },
     exportPending() { return JSON.stringify(queue, null, 2); },
     discardPending() { if (working) return Promise.resolve(); generation++; queue = []; persist(); conflict = false; revision = -1; initialized = false; return sync(); },
+    get pendingCount() { return queue.length; },
+    get pendingVotes() { return queue.filter(item => item.packet.type === 'vote').map(item => ({...item.packet})); },
     get ready() { return initialized; }
   };
 });

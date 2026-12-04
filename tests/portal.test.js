@@ -33,7 +33,7 @@ test('poll model: independent fallback ids, zero artificial votes, empty results
   });
 });
 
-async function page(isAdmin=false, state=clone(initial)) {
+async function page(isAdmin=false, state=clone(initial), options={}) {
   const errors=[];
   const virtualConsole=new VirtualConsole();
   virtualConsole.on('jsdomError',error=>errors.push(error.message));
@@ -41,6 +41,18 @@ async function page(isAdmin=false, state=clone(initial)) {
   const w=dom.window;
   const packets=[];
   let hooks;
+  const serverVotes = {};
+  const pending = [];
+  function acknowledge(packet) {
+    if (packet.type === 'vote') {
+      serverVotes[packet.pollId] ||= {};
+      if (packet.choice) serverVotes[packet.pollId]['user-1'] = packet.choice;
+      else delete serverVotes[packet.pollId]['user-1'];
+      pending.splice(pending.indexOf(packet),1);
+      hooks.snapshot({state:clone(state),votes:clone(serverVotes),chat:[],discussions:[],cloudRevision:packets.length});
+      hooks.settled?.();
+    }
+  }
   w.scrollTo=()=>{};
   w.confirm=()=>true;
   w.fetch=async()=>({ok:true,json:async()=>clone(state)});
@@ -52,12 +64,12 @@ async function page(isAdmin=false, state=clone(initial)) {
     return {ready:true,async start(){
       hooks.snapshot({state:clone(state),votes:{},chat:[],discussions:[]});
       hooks.user({key:'user-1',username:'Редактор',isAdmin});
-    },async sync(){}, send(packet){packets.push(clone(packet));}, registrationInfo:async()=>({mailer_autoconfirm:true})};
+    },async sync(){}, get pendingVotes(){return pending;}, get pendingCount(){return pending.length;}, send(packet){packets.push(clone(packet));if(packet.type === 'vote'){pending.push(packet);if(!options.delayVotes) queueMicrotask(()=>acknowledge(packet));}}, registrationInfo:async()=>({mailer_autoconfirm:true})};
   };
   w.eval(fs.readFileSync('app.js','utf8'));
   await tick(); await tick();
   assert.equal(errors.length,0,errors.join('\n'));
-  return {w,doc:w.document,packets,hooks,errors,close:()=>w.close()};
+  return {w,doc:w.document,packets,hooks,errors,acknowledge:()=>pending.slice().forEach(acknowledge),close:()=>w.close()};
 }
 
 test('DOM: home lead, every section, reading article, latest snapshot does not hijack navigation',async()=>{
@@ -128,12 +140,15 @@ test('DOM: polls start at zero, select/change/cancel, snapshot totals, editor ch
   try {
     assert.equal(p.doc.getElementById('pollTotal').textContent,'Участников: 0');
     p.doc.getElementById('pollBtnLeft').click();
+    await tick();
     assert.equal(p.packets.at(-1).type,'vote');
     assert.equal(p.packets.at(-1).choice,'left');
     assert.equal(p.doc.getElementById('pollBtnLeft').getAttribute('aria-pressed'),'true');
     p.doc.getElementById('pollBtnRight').click();
+    await tick();
     assert.equal(p.doc.getElementById('pollTotal').textContent,'Участников: 1');
     p.doc.getElementById('pollCancelBtn').click();
+    await tick();
     assert.equal(p.packets.at(-1).choice,null);
     assert.equal(p.doc.getElementById('pollTotal').textContent,'Участников: 0');
     const pid=initial.articles['post-1'].issuePoll.id;
@@ -183,10 +198,12 @@ test('DOM: legacy shared poll ids are separated, no cross-article vote leakage',
   const p=await page(false,state);
   try {
     p.doc.getElementById('pollBtnLeft').click();
+    await tick();
     const firstId=p.packets.at(-1).pollId;
     p.doc.querySelector('[data-portal-post="post-2"]').click();
     assert.equal(p.doc.getElementById('pollTotal').textContent,'Участников: 0');
     p.doc.getElementById('pollBtnRight').click();
+    await tick();
     assert.notEqual(p.packets.at(-1).pollId,firstId);
     assert.equal(p.doc.getElementById('pollTotal').textContent,'Участников: 1');
   } finally {p.close();}
@@ -204,5 +221,140 @@ test('DOM: fresh visitors see home despite historical broadcast; explicit new br
     p.hooks.snapshot({state:live,votes:{},chat:[],discussions:[]});
     assert.equal(p.doc.getElementById('mainArticleCard').hidden,false);
     assert.equal(p.doc.getElementById('articleTitle').textContent,state.articles['post-7'].title);
+  } finally {p.close();}
+});
+
+test('taxonomy: nested feeds, rename/move cycle protection, safe deletion without restoring deleted defaults',()=>{
+  const state=clone(initial);
+  Portal.saveSection(state,{id:'squad',label:'Подразделения',parentId:'army'});
+  Portal.saveSection(state,{id:'news-squad',label:'Новости части',parentId:'squad'});
+  state.articles.nested={id:'nested',sectionId:'news-squad',createdAt:Date.now()};
+  assert.ok(Portal.latest(state,'army').includes('nested'));
+  assert.ok(Portal.latest(state,'squad').includes('nested'));
+  assert.ok(!Portal.latest(state,'politics').includes('nested'));
+  assert.throws(()=>Portal.saveSection(state,{id:'army',label:'Армия',parentId:'news-squad'}),/внутрь/);
+  assert.throws(()=>Portal.saveSection(state,{id:'other',label:'подразделения',parentId:'army'}),/название уже/);
+  Portal.saveSection(state,{id:'squad',label:'Военные подразделения',parentId:'army'});
+  assert.equal(Portal.sections(state).find(s=>s.id==='squad').label,'Военные подразделения');
+  Portal.removeSection(state,'army','society');
+  assert.ok(!Portal.sections(state).some(s=>['army','squad','news-squad'].includes(s.id)));
+  assert.equal(state.articles.nested.sectionId,'society');
+  assert.equal(state.articles['post-7'].sectionId,'society');
+  assert.ok(state.articles['post-7']);
+});
+
+test('DOM: manage sections/subsections, publish there, rename and delete with post transfer',async()=>{
+  const p=await page(true);
+  try {
+    p.doc.getElementById('editorToggleBtn').click();
+    p.doc.getElementById('manageSectionsBtn').click();
+    p.doc.querySelector('[data-section-child="army"]').click();
+    assert.equal(p.doc.getElementById('sectionParent').value,'army');
+    p.doc.getElementById('sectionName').value='Гарнизоны';
+    p.doc.getElementById('saveSectionBtn').click();
+    const saved=p.packets.filter(packet=>packet.type==='state_commit').at(-1).state;
+    const child=saved.navItems.find(s=>s.label==='Гарнизоны');
+    assert.equal(child.parentId,'army');
+    p.doc.getElementById('utilityModal').hidden=true;
+    p.doc.querySelector(`[data-nav-id="${child.id}"]`).click();
+    p.doc.querySelector(`[data-create-section="${child.id}"]`).click();
+    assert.equal(p.doc.getElementById('npSection').value,child.id);
+    p.doc.getElementById('npTitle').value='Сводка гарнизона';
+    p.doc.getElementById('publishNewPostBtn').click();
+    const post=p.packets.filter(packet=>packet.type==='state_commit').at(-1).state.postOrder[0];
+    p.doc.querySelector('[data-nav-id="army"]').click();
+    assert.ok(p.doc.querySelector(`[data-portal-post="${post}"]`));
+    p.doc.getElementById('manageSectionsBtn').click();
+    p.doc.querySelector(`[data-section-edit="${child.id}"]`).click();
+    p.doc.getElementById('sectionName').value='Новости гарнизонов';
+    p.doc.getElementById('saveSectionBtn').click();
+    assert.match(p.doc.querySelector(`[data-nav-id="${child.id}"]`).textContent,/Новости гарнизонов/);
+    p.doc.querySelector('[data-section-remove="army"]').click();
+    p.doc.getElementById('sectionMoveTarget').value='society';
+    p.doc.getElementById('confirmRemoveSection').click();
+    const final=p.packets.filter(packet=>packet.type==='state_commit').at(-1).state;
+    assert.equal(final.articles[post].sectionId,'society');
+    assert.equal(p.doc.querySelector('[data-nav-id="army"]'),null);
+    assert.equal(p.doc.querySelector(`[data-nav-id="${child.id}"]`),null);
+    assert.deepEqual(p.errors,[]);
+  } finally {p.close();}
+});
+
+test('DOM: pending vote cannot invent confirmed counts, vote remains disabled until SQL snapshot and ACK',async()=>{
+  const p=await page(false,clone(initial),{delayVotes:true});
+  try {
+    p.doc.getElementById('pollBtnLeft').click();
+    assert.equal(p.doc.getElementById('pollTotal').textContent,'Участников: 0');
+    assert.match(p.doc.getElementById('pollStatus').textContent,/отправляется/);
+    assert.equal(p.doc.getElementById('pollBtnLeft').disabled,true);
+    p.doc.getElementById('pollBtnRight').click();
+    assert.equal(p.packets.filter(packet=>packet.type==='vote').length,1);
+    p.acknowledge();await tick();
+    assert.equal(p.doc.getElementById('pollTotal').textContent,'Участников: 1');
+    assert.equal(p.doc.getElementById('pollBtnLeft').disabled,false);
+  } finally {p.close();}
+});
+
+test('DOM: Discord public settings reject secrets/arbitrary URLs and widget loads only on demand',async()=>{
+  const p=await page(true);
+  try {
+    p.doc.getElementById('editorToggleBtn').click();
+    p.doc.getElementById('discordSettingsBtn').click();
+    p.doc.getElementById('discordInvite').value='https://discord.com/api/webhooks/123/secret';
+    p.doc.getElementById('saveDiscordSettings').click();
+    assert.equal(p.doc.getElementById('discordSettingsError').hidden,false);
+    assert.equal(p.packets.filter(packet=>packet.type==='state_commit').length,0);
+    p.doc.getElementById('discordInvite').value='https://discord.gg/public-code';
+    p.doc.getElementById('discordServerId').value='123456789012345678';
+    p.doc.getElementById('saveDiscordSettings').click();
+    assert.equal(p.doc.querySelector('.discord-join').href,'https://discord.gg/public-code');
+    assert.equal(p.doc.querySelector('#discordCard iframe'),null);
+    p.doc.getElementById('discordWidgetBtn').click();
+    assert.equal(p.doc.querySelector('#discordCard iframe').src,'https://discord.com/widget?id=123456789012345678&theme=dark');
+    assert.ok(!JSON.stringify(p.packets).includes('webhooks'));
+  } finally {p.close();}
+});
+
+test('DOM: cloud video upload error is visible, retry attaches public URL without reading video as base64',async()=>{
+  const p=await page(true);
+  try {
+    p.doc.getElementById('editorToggleBtn').click();
+    p.doc.querySelector('[data-portal-post="post-1"]').click();
+    p.doc.getElementById('btnAttachVideo').click();
+    assert.match(p.doc.getElementById('uploadLocalVideoBtn').textContent,/50 МБ/);
+    let fail=true, calls=0;
+    p.w.FileReader=class {constructor(){throw Error('must not read video to base64');}};
+    p.w.VocMediaStorage=()=>({async upload(){calls++;if(fail)throw Error('Выполните cloud/storage.sql');return 'https://project.supabase.co/storage/v1/object/public/voc-videos/u/video.mp4';}});
+    const file=new p.w.File(['video bytes'],'video.mp4',{type:'video/mp4'});
+    const input=p.doc.getElementById('videoFileInput');
+    Object.defineProperty(input,'files',{configurable:true,value:[file]});
+    p.doc.getElementById('uploadLocalVideoBtn').click();input.dispatchEvent(new p.w.Event('change'));await tick();
+    assert.match(p.doc.getElementById('vidUploadStatus').textContent,/storage.sql/);
+    assert.equal(p.doc.getElementById('saveVideoBtn').disabled,false);
+    assert.equal(p.packets.filter(packet=>packet.type==='state_commit').length,0);
+    fail=false;
+    p.doc.getElementById('uploadLocalVideoBtn').click();input.dispatchEvent(new p.w.Event('change'));await tick();
+    assert.match(p.doc.getElementById('vidUrlInput').value,/\/public\/voc-videos\//);
+    p.doc.getElementById('saveVideoBtn').click();
+    const saved=p.packets.filter(packet=>packet.type==='state_commit').at(-1).state;
+    assert.match(saved.articles['post-1'].videos.at(-1).url,/https:/);
+    assert.equal(calls,2);assert.deepEqual(p.errors,[]);
+  } finally {p.close();}
+});
+
+test('DOM: admin legacy-base cleanup is revisioned once and never changes the canonical lead poll ID',async()=>{
+  const state=clone(initial);
+  state.articles['post-1'].issuePoll.baseLeft=65;
+  state.articles['post-1'].issuePoll.baseRight=35;
+  state.poll=clone(state.articles['post-1'].issuePoll);
+  const p=await page(true,state);
+  try {
+    p.hooks.settled();
+    const saved=p.packets.filter(packet=>packet.type==='state_commit').at(-1).state;
+    assert.equal(saved.articles['post-1'].issuePoll.baseLeft,0);
+    assert.equal(saved.poll.baseRight,0);
+    assert.equal(saved.articles['post-1'].issuePoll.id,state.articles['post-1'].issuePoll.id);
+    p.hooks.settled();
+    assert.equal(p.packets.filter(packet=>packet.type==='state_commit').length,1);
   } finally {p.close();}
 });
