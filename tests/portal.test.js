@@ -58,6 +58,8 @@ async function page(isAdmin=false, state=clone(initial), options={}) {
   w.fetch=async()=>({ok:true,json:async()=>clone(state)});
   w.VOC_SYNC_CONFIG={supabase:{url:'https://example.supabase.co',publishableKey:'sb_publishable_test'}};
   w.VocPortal=Portal;
+  w.VocAccess=require('../vendor/access-model');
+  w.eval(fs.readFileSync('vendor/staff-manager.js','utf8'));
   w.VocProfile=options.profileModel || require('../vendor/profile-model');
   w.VocSyncWire=require("../vendor/sync-wire");
   w.VocCloudSync=(_config,h)=>{
@@ -66,6 +68,7 @@ async function page(isAdmin=false, state=clone(initial), options={}) {
       hooks.snapshot({state:clone(state),votes:{},chat:[],discussions:[]});
       hooks.user(options.user || {key:'user-1',username:'Редактор',isAdmin});
     },
+    staffMembers:options.staffMembers,setAccessRole:options.setAccessRole,moderateMember:options.moderateMember,
     discordLinkCode:options.discordLinkCode,discordUnlink:options.discordUnlink,
     publicProfiles:options.profiles ? async(ids,known={})=>ids.map(id=>options.profiles[id]).filter(value=>value&&String(known[value.key])!==String(value.updatedAt)).map(clone) : undefined,
     saveProfile:options.profileSave ? async draft=>{const result=await options.profileSave(draft);hooks.user(result);return result;} : undefined,
@@ -528,5 +531,66 @@ test('DOM: Discord one-time code is private UI, cleared on close/logout; late re
     assert.equal(p.doc.getElementById('discordLinkCode').textContent,'');
     assert.equal(p.packets.length,0);
     assert.deepEqual(p.errors,[]);
+  }finally{p.close();}
+});
+
+
+test('DOM RBAC: editor publishes without settings/moderation, live demotion closes editor; moderator manages participants outside editor',async()=>{
+  const editor={key:'user-1',username:'Редактор',accessRole:'editor',isAdmin:false};
+  const p=await page(false,clone(initial),{user:editor,staffMembers:async()=>[]});
+  try{
+    assert.equal(p.doc.getElementById('staffPanel').hidden,true);
+    p.doc.getElementById('editorToggleBtn').click();
+    assert.equal(p.doc.getElementById('editorToolbar').hidden,false);
+    assert.equal(p.doc.getElementById('siteTitle').contentEditable,'false');
+    assert.equal(p.doc.getElementById('manageSectionsBtn'),null);
+    assert.equal(p.doc.getElementById('discordSettingsBtn'),null);
+    assert.equal(p.doc.getElementById('btnBanManager').hidden,true);
+    assert.equal(p.doc.getElementById('btnResetDefault').hidden,true);
+    p.doc.getElementById('btnNewPost').click();
+    p.doc.getElementById('npTitle').value='Публикация редактора';
+    p.doc.getElementById('publishNewPostBtn').click();
+    assert.ok(p.packets.some(packet=>packet.type==='state_commit'&&Object.values(packet.state.articles).some(a=>a.title==='Публикация редактора')));
+    p.hooks.user({...editor,accessRole:'member'});
+    assert.equal(p.doc.getElementById('editorToolbar').hidden,true);
+    p.hooks.user({...editor,accessRole:'moderator'});
+    assert.equal(p.doc.getElementById('staffPanel').hidden,false);
+    p.doc.getElementById('staffManageBtn').click();await tick();await tick();
+    assert.ok(p.doc.getElementById('staffSearch'));
+    assert.equal(p.doc.getElementById('editorToolbar').hidden,true);
+  }finally{p.close();}
+});
+
+test('DOM RBAC: deputy has settings/restore and role management, owner grants remain server-owned',async()=>{
+  const p=await page(false,clone(initial),{user:{key:'user-1',username:'Помощник',accessRole:'deputy',isAdmin:true}});
+  try{
+    p.doc.getElementById('editorToggleBtn').click();
+    assert.equal(p.doc.getElementById('siteTitle').contentEditable,'true');
+    assert.ok(p.doc.getElementById('manageSectionsBtn'));
+    assert.equal(p.doc.getElementById('btnResetDefault').hidden,false);
+    assert.equal(p.doc.getElementById('staffPanel').hidden,false);
+    p.hooks.user({key:'user-1',username:'Помощник',accessRole:'editor',isAdmin:false});
+    assert.equal(p.doc.getElementById('staffPanel').hidden,true);
+    assert.equal(p.doc.getElementById('siteTitle').contentEditable,'false');
+    assert.equal(p.doc.getElementById('manageSectionsBtn'),null);
+  }finally{p.close();}
+});
+
+
+test('DOM RBAC content boundary: an editor publication cannot run HTML or javascript embeds in a manager browser',async()=>{
+  const malicious=clone(initial),article=malicious.articles['post-1'];
+  article.paragraphs=['<img src=x onerror="window.pwned=true"><span class="hl-gold" onclick="window.pwned=true">News</span><script>window.pwned=true</script><strong>Safe</strong>'];
+  article.videos=[{url:'javascript:window.pwned=true'}];
+  article.docs=[{url:'javascript:window.pwned=true',title:'Unsafe'},{url:'data:text/html,<script>parent.pwned=true</script>',title:'Unsafe data'}];
+  const p=await page(true,malicious);
+  try{
+    p.doc.querySelector('[data-portal-post="post-1"]').click();
+    assert.equal(p.doc.querySelector('#articleBody img'),null);
+    assert.equal(p.doc.querySelector('#articleBody script'),null);
+    assert.equal(p.doc.querySelector('#articleBody [onclick]'),null);
+    assert.equal(p.doc.querySelector('#articleBody .hl-gold').textContent,'News');
+    assert.equal(p.doc.querySelector('#articleBody strong').textContent,'Safe');
+    assert.equal(p.doc.querySelector('iframe[src^="javascript:"],iframe[src^="data:"],a[href^="javascript:"]'),null);
+    assert.ok(!p.w.pwned);
   }finally{p.close();}
 });

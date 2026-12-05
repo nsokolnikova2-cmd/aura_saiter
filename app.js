@@ -7,11 +7,21 @@
 (function () {
   "use strict";
 
-  const APP_BUILD = "20261204-discord-app-7";
+  const APP_BUILD = "20261204-access-roles-8";
   window.VocBuildGuard?.loaded(APP_BUILD);
   if (window.VocBuildGuard && window.VocBuildGuard.build !== APP_BUILD) return;
   const Portal = window.VocPortal;
   const Profile = window.VocProfile;
+  function access() {
+    if (CLOUD_ENABLED) return window.VocAccess ? window.VocAccess.permissions(currentUser) : {edit:Boolean(currentUser?.isAdmin),settings:Boolean(currentUser?.isAdmin),moderate:Boolean(currentUser?.isAdmin)};
+    return {edit:isAdminUnlocked,settings:isAdminUnlocked,moderate:isAdminUnlocked,manageRoles:false};
+  }
+  function canChangeSettings() { return isEditing && access().settings; }
+  function openStaffManager() {
+    if(!CLOUD_ENABLED||!window.VocStaffManager||!cloudClient)return;
+    window.VocStaffManager({client:()=>cloudClient,user:()=>currentUser,openModal:openUtilityModal})();
+  }
+
 
   const CHANNEL_NS = "voc_holonet_v4_republic_2026_12";
   const ADMIN_SALT = "voc_var_holonet_2026::";
@@ -156,13 +166,13 @@
   }
 
   function stripHtml(html) {
-    const tmp = document.createElement("div");
+    const tmp = document.createElement("template");
     tmp.innerHTML = String(html || "");
-    return (tmp.textContent || tmp.innerText || "").trim();
+    return (tmp.content.textContent || "").trim();
   }
 
   function sanitizeRichParagraph(html) {
-    const wrap = document.createElement("div");
+    const wrap = document.createElement("template");
     wrap.innerHTML = String(html || "");
     const allowedClasses = new Set(["hl-prefix", "hl-gold", "hl-green", "hl-red"]);
 
@@ -187,7 +197,7 @@
     }
 
     let out = "";
-    wrap.childNodes.forEach((n) => {
+    wrap.content.childNodes.forEach((n) => {
       out += cleanNode(n);
     });
     return out.trim();
@@ -462,7 +472,7 @@
 
   function isCurrentUserBanned() {
     if (!state || !state.bannedUsers) return false;
-    if (isAdminUnlocked) return false;
+    if (CLOUD_ENABLED ? access().settings : isAdminUnlocked) return false;
     if (state.bannedUsers[visitorId]) return true;
     if (currentUser && currentUser.key && state.bannedUsers["acc:" + currentUser.key.toLowerCase()]) {
       return true;
@@ -1207,10 +1217,14 @@
             const identityChanged = currentUser?.key !== user?.key;
             if (identityChanged) { pendingPollVotes = {}; fillProfileEditor(null); }
             if(user) cachePublicProfile(user);
+            const previousAccess = access();
             currentUser = user;
             if (cloudLive) cloudLive.identity(user);
-            isAdminUnlocked = Boolean(user && user.isAdmin);
+            isAdminUnlocked = window.VocAccess ? window.VocAccess.permissions(user).edit : Boolean(user?.isAdmin);
             if (!isAdminUnlocked) isEditing = false;
+            if(identityChanged || previousAccess.role !== access().role) {
+              ['utilityModal','accessSettingsModal','historyModal'].forEach(closeModal);
+            }
             renderAll();
             renderPublicProfileCard();
             if(identityChanged && !document.getElementById('userAuthModal').hidden) syncUserAuthModalView();
@@ -1870,8 +1884,9 @@
 
     const restoreBtn = document.getElementById("restoreSelectedRevBtn");
     if (restoreBtn) {
+      restoreBtn.hidden=!access().settings;
       restoreBtn.addEventListener("click", () => {
-        if (!selRev.stateSnap) return;
+        if (!selRev.stateSnap || !access().settings) return;
         pushUndoBeforeMutation();
         state = normalizeState(selRev.stateSnap);
         currentArticleId = state.activeArticleId || state.postOrder[0] || "post-1";
@@ -1914,6 +1929,17 @@
     const bcEl = document.getElementById("bannedCount");
     if (bcEl) bcEl.textContent = String(bannedKeysCount);
 
+    const permissions=access();
+    const staffPanel=document.getElementById('staffPanel');
+    if(staffPanel)staffPanel.hidden=!CLOUD_ENABLED||!(permissions.manageRoles||permissions.moderate);
+    const profileAccess=document.getElementById('profileAccessLabel');if(profileAccess)profileAccess.textContent=CLOUD_ENABLED&&currentUser?'Роль доступа: '+(permissions.label||'Участник')+' · меняется руководителем редакции':'';
+    const roleLabel=document.getElementById('myAccessLabel');
+    if(roleLabel)roleLabel.textContent=permissions.label||'';
+    ['btnResetDefault'].forEach(id=>{const el=document.getElementById(id);if(el)el.hidden=!permissions.settings;});
+    const bansButton=document.getElementById('btnBanManager');if(bansButton)bansButton.hidden=!permissions.moderate;
+    const topicButton=document.getElementById('newDiscussionTopicBtn');if(topicButton&&CLOUD_ENABLED)topicButton.hidden=!permissions.settings;
+    const restore=document.getElementById('restoreSelectedRevBtn');if(restore)restore.hidden=!permissions.settings;
+    if(CLOUD_ENABLED)['btnAccessSettings','btnVisitorAnalytics'].forEach(id=>{const el=document.getElementById(id);if(el)el.hidden=true;});
     updateUndoRedoButtons();
     renderHeaderBranding(preserveActiveFocus);
     renderUserAccountBadge();
@@ -1949,7 +1975,7 @@
 
   function setEditableText(el, val, preserveFocus) {
     if (!el) return;
-    el.contentEditable = isEditing ? "true" : "false";
+    el.contentEditable = (isEditing && (!el.hasAttribute("data-edit") || access().settings)) ? "true" : "false";
     if (preserveFocus && document.activeElement === el) return;
     el.textContent = val || "";
   }
@@ -1973,11 +1999,11 @@
   function renderDiscord() {
     const card = document.getElementById('discordCard');
     const config = discordConfig(state.discord);
-    const signature = JSON.stringify([config,isEditing]);
+    const signature = JSON.stringify([config,canChangeSettings()]);
     if (card.dataset.signature === signature) return;
     card.dataset.signature = signature;
-    card.hidden = !config.serverId && !config.inviteUrl && !isEditing;
-    card.innerHTML = `<div class="voc-subcard-header"><h2 class="voc-section-heading">СООБЩЕСТВО · DISCORD</h2>${isEditing ? '<button type="button" id="discordSettingsBtn" class="ed-btn">⚙</button>' : ''}</div>
+    card.hidden = !config.serverId && !config.inviteUrl && !canChangeSettings();
+    card.innerHTML = `<div class="voc-subcard-header"><h2 class="voc-section-heading">СООБЩЕСТВО · DISCORD</h2>${canChangeSettings() ? '<button type="button" id="discordSettingsBtn" class="ed-btn">⚙</button>' : ''}</div>
       ${config.inviteUrl ? `<a href="${escapeHtml(config.inviteUrl)}" class="ed-btn discord-join" target="_blank" rel="noopener noreferrer">Присоединиться к серверу ↗</a>` : '<p class="portal-muted">Ссылка на сервер пока не добавлена.</p>'}
       ${config.serverId ? '<button type="button" id="discordWidgetBtn" class="ed-btn">Показать участников Discord</button><p class="portal-muted">Виджет загружается с Discord только по нажатию. Если недоступен, используйте приглашение.</p><div id="discordWidgetSlot"></div>' : ''}`;
     card.querySelector('#discordSettingsBtn')?.addEventListener('click', openDiscordSettings);
@@ -1994,7 +2020,7 @@
   }
 
   function openDiscordSettings() {
-    if (!isEditing) return;
+    if (!canChangeSettings()) return;
     const config = discordConfig(state.discord);
     openUtilityModal('ПОДКЛЮЧЕНИЕ DISCORD', `<label class="modal-label" for="discordInvite">ПРИГЛАШЕНИЕ НА СЕРВЕР</label><input class="voc-input" id="discordInvite" placeholder="https://discord.gg/…" value="${escapeHtml(config.inviteUrl)}" />
       <label class="modal-label" for="discordServerId">ID СЕРВЕРА ДЛЯ ВИДЖЕТА</label><input class="voc-input" id="discordServerId" inputmode="numeric" placeholder="17–20 цифр" value="${escapeHtml(config.serverId)}" />
@@ -2163,6 +2189,7 @@
     document.getElementById('memberProfileAvatar').innerHTML=avatarMarkup(user,true);
     document.getElementById('memberProfileName').textContent=user.username;
     document.getElementById('memberProfileRole').textContent=user.role;
+    document.getElementById('memberProfileAccess').textContent=window.VocAccess?.labels[user.accessRole]||'';
     document.getElementById('memberProfileBio').textContent=user.bio || 'Участник пока не добавил описание.';
     document.getElementById('memberProfileLocation').textContent=user.location ? 'Местоположение: '+user.location : '';
     document.getElementById('memberProfileEditBtn').hidden=key!==currentUser?.key;
@@ -2174,6 +2201,7 @@
     document.getElementById('memberProfileName').textContent='Профиль участника';
     document.getElementById('memberProfileAvatar').innerHTML='';
     document.getElementById('memberProfileRole').textContent='';
+    document.getElementById('memberProfileAccess').textContent='';
     document.getElementById('memberProfileBio').textContent='Загрузка…';
     document.getElementById('memberProfileLocation').textContent='';
     document.getElementById('memberProfileStatus').textContent='';
@@ -2261,7 +2289,7 @@
       </div>`;
     }
     navEl.innerHTML = (state.navItems || []).filter(item => !byId.get(item.id)?.parentId).map(itemMarkup).join('') +
-      (isEditing ? '<button type="button" id="manageSectionsBtn" class="ed-btn section-manage-button">⚙ Разделы и подразделы</button>' : '');
+      (canChangeSettings() ? '<button type="button" id="manageSectionsBtn" class="ed-btn section-manage-button">⚙ Разделы и подразделы</button>' : '');
     document.getElementById('manageSectionsBtn')?.addEventListener('click', () => openSectionManager());
     navEl.querySelectorAll('[data-nav-id]').forEach(button => button.addEventListener('click', () => {
       const id=button.dataset.navId;
@@ -2294,7 +2322,7 @@
   }
 
   function openSectionManager(editId, presetParent) {
-    if (!isEditing) return;
+    if (!canChangeSettings()) return;
     const list = Portal.sections(state);
     const selected = list.find(item => item.id === editId);
     const excluded = selected ? Portal.descendants(state, selected.id) : new Set();
@@ -2338,7 +2366,7 @@
   }
 
   function openRemoveSectionModal(id) {
-    if (!isEditing) return;
+    if (!canChangeSettings()) return;
     const removed = Portal.descendants(state,id);
     const remaining = Portal.sections(state).filter(item => !removed.has(item.id));
     if (!remaining.length) { showToast("Нельзя удалить все разделы. Создайте другой раздел для переноса публикаций."); return; }
@@ -2387,7 +2415,7 @@
         .map(
           (pHtml, idx) => `
           <div class="voc-paragraph-wrap" style="position:relative;">
-            <p class="voc-paragraph" data-para-idx="${idx}" contenteditable="${isEditing ? "true" : "false"}">${pHtml}</p>
+            <p class="voc-paragraph" data-para-idx="${idx}" contenteditable="${isEditing ? "true" : "false"}">${sanitizeRichParagraph(pHtml)}</p>
             ${isEditing && art.paragraphs.length > 1 ? `<button type="button" class="para-delete-btn" data-del-para="${idx}" title="Удалить абзац">✕</button>` : ""}
           </div>
         `
@@ -2526,8 +2554,15 @@
     });
   }
 
+  function safeWebResource(raw) {
+    const value=String(raw||'').trim();
+    if(!value)return '';
+    try {const parsed=new URL(value,document.baseURI);return ['https:','http:'].includes(parsed.protocol)&&!parsed.username&&!parsed.password?value:'';}catch(_){return '';}
+  }
+
   function parseVideoEmbed(rawUrl) {
-    const url = String(rawUrl || "").trim();
+    const value=String(rawUrl||'').trim();
+    const url=/^data:video\/(mp4|webm|ogg);base64,[A-Za-z0-9+/]+=*$/i.test(value)?value:safeWebResource(value);
     if (!url) return null;
 
     if (/^data:video\//i.test(url) || /\.(mp4|webm|ogg)(\?.*)?$/i.test(url) || url.startsWith("assets/uploads/")) {
@@ -2713,8 +2748,8 @@
     const extEl = document.getElementById("docViewerExternalLink");
     const frameEl = document.getElementById("docViewerFrame");
     if (titleEl) titleEl.textContent = "📄 " + (title || "ПРОСМОТР ДОКУМЕНТА ГОЛОНЕТА");
-    if (extEl) extEl.href = openUrl || embedUrl || "#";
-    if (frameEl) frameEl.src = embedUrl || "about:blank";
+    if (extEl) extEl.href = safeWebResource(openUrl || embedUrl) || "#";
+    if (frameEl) frameEl.src = safeWebResource(embedUrl) || "about:blank";
     openModal("docViewerModal");
   }
 
@@ -2738,8 +2773,8 @@
           icon: "📄",
           kindLabel: "ДОКУМЕНТ",
           defaultTitle: "Прикреплённый документ",
-          embedUrl: doc.url,
-          openUrl: doc.url
+          embedUrl: safeWebResource(doc.url) || "about:blank",
+          openUrl: safeWebResource(doc.url) || "#"
         };
         const title = doc.title || parsed.defaultTitle;
         const tallCls = doc.tall ? "is-tall" : "";
@@ -2776,7 +2811,7 @@
         const idx = Number(btn.getAttribute("data-doc-full"));
         const doc = art.docs[idx];
         if (!doc) return;
-        const parsed = parseGoogleDocLink(doc.url) || { embedUrl: doc.url, openUrl: doc.url, defaultTitle: "Документ" };
+        const parsed = parseGoogleDocLink(doc.url) || { embedUrl: safeWebResource(doc.url) || "about:blank", openUrl: safeWebResource(doc.url) || "#", defaultTitle: "Документ" };
         openFullscreenDocViewer(parsed.embedUrl, parsed.openUrl, doc.title || parsed.defaultTitle);
       });
     });
@@ -3758,7 +3793,7 @@
       (m) => !isSenderBanned(m.senderId, m.accountKey)
     );
     const myAccountKey = currentUser && currentUser.key ? String(currentUser.key).toLowerCase() : isAdminUnlocked ? "__editor__" : "";
-    const canMod = Boolean(isEditing || isAdminUnlocked);
+    const canMod = Boolean(access().moderate);
 
     renderChatContainer(box, visible, myAccountKey, canMod);
     renderChatContainer(fullBox, visible, myAccountKey, canMod);
@@ -3809,7 +3844,7 @@
     if (countEl) countEl.textContent = String(items.length);
 
     const myAccountKey = currentUser && currentUser.key ? String(currentUser.key).toLowerCase() : isAdminUnlocked ? "__editor__" : "";
-    const canMod = Boolean(isEditing || isAdminUnlocked);
+    const canMod = Boolean(access().moderate);
     const listSig = JSON.stringify({
       topic: currentTopicId,
       me: myAccountKey,
@@ -3883,6 +3918,12 @@
   }
 
   function banAuthorRecord(senderId, accountKey, authorName) {
+    if(CLOUD_ENABLED) {
+      if(!access().moderate||!cloudClient)return;
+      const target=accountKey||senderId;
+      cloudClient.moderateMember(target,true).then(()=>showToast('Блокировка подтверждена облаком')).catch(error=>showToast(error.message));
+      return;
+    }
     pushUndoBeforeMutation();
     state.bannedUsers = state.bannedUsers || {};
     const now = Date.now();
@@ -4971,6 +5012,7 @@
   }
 
   function openBanManagerModal() {
+    if(CLOUD_ENABLED){openStaffManager();return;}
     const renderContent = () => {
       const entries = Object.entries(state.bannedUsers || {});
       openUtilityModal(
@@ -5126,6 +5168,8 @@
       }
     });
 
+    document.getElementById("staffManageBtn")?.addEventListener("click",openStaffManager);
+
     // Профиль и регистрация пользователей
     document.getElementById("userAccountBtn").addEventListener("click", () => openUserAuthModal("register"));
     document.getElementById("chatProfileBtn").addEventListener("click", () => openUserAuthModal("register"));
@@ -5229,7 +5273,7 @@
         return;
       }
       if (CLOUD_ENABLED) {
-        showToast(currentUser ? "Редактирование доступно администратору облачного проекта" : "Войдите в облачный аккаунт администратора");
+        showToast(currentUser ? "Для публикации нужна роль редактора" : "Войдите в аккаунт редактора");
         if (!currentUser) openUserAuthModal("login");
         return;
       }
@@ -5397,6 +5441,7 @@
     });
 
     document.getElementById("btnResetDefault").addEventListener("click", () => {
+      if(!access().settings)return;
       openUtilityModal(
         "ВОССТАНОВИТЬ ЭТАЛОННЫЕ 8 ПУБЛИКАЦИЙ?",
         `
@@ -5477,6 +5522,7 @@
       });
       el.addEventListener("input", () => {
         if (!isEditing) return;
+        if(!access().settings)return;
         const field = el.getAttribute("data-edit");
         if (undoCaptureBase) {
           pushUndoSnapshotDirect(undoCaptureBase);

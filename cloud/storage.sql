@@ -4,7 +4,8 @@
 begin;
 create or replace function public.voc_is_admin()
 returns boolean language sql stable security definer set search_path = '' as $$
-  select exists(select 1 from public.voc_profiles where id=auth.uid() and is_admin)
+  select exists(select 1 from public.voc_profiles p where id=auth.uid() and
+    coalesce(to_jsonb(p)->>'access_role',case when p.is_admin then 'owner' else 'member' end) in ('owner','deputy','editor'))
 $$;
 revoke all on function public.voc_is_admin() from public, anon;
 grant execute on function public.voc_is_admin() to authenticated;

@@ -2522,3 +2522,15 @@ body.is-editing [contenteditable="true"]:focus {
 .discord-activity-status { margin:0; padding:10px 16px; background:#112d4c; color:#cee4ff; border-bottom:1px solid #426795; font-size:13px; }
 .discord-activity .voc-page { max-width:100%; padding:10px; }
 .discord-link-code { display:block; max-width:100%; overflow-wrap:anywhere; user-select:all; font:15px monospace; color:#bcd9ff; margin:8px 0; }
+
+/* Staff controls remain accessible to moderators outside the article editor. */
+.staff-panel {max-width:1440px;margin:10px auto; padding:10px 18px;display:flex;align-items:center;justify-content:space-between;gap:12px;background:#102139;border:1px solid #315477;border-radius:8px;color:#b9d5f6;font-size:12px;}
+.staff-panel[hidden] {display:none;}
+.staff-search,.staff-pagination {display:flex;align-items:center;gap:8px;flex-wrap:wrap;}
+.staff-search input {flex:1;min-width:140px;}
+.staff-list {display:grid;gap:10px;max-height:50vh;overflow:auto;margin:12px 0;}
+.staff-row {display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:12px;border:1px solid #315477;border-radius:8px;}
+.staff-row>div {flex:1;min-width:170px;overflow-wrap:anywhere;}
+.staff-row small {display:block;margin-top:4px;color:#94afcf;}
+.staff-row select {max-width:235px;}
+.staff-pagination {justify-content:space-between;}
