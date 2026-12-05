@@ -15,7 +15,7 @@
       if (!types[file?.type]) throw new Error('Поддерживаются только MP4, WebM и Ogg.');
       if (!(file.size > 0) || file.size > limit) throw new Error('Размер видео должен быть от 1 байта до '+Math.floor(limit/1024/1024)+' МБ.');
       const user=auth.user();
-      if (!user?.isAdmin) throw new Error('Загрузка видео доступна редактору.');
+      if (!(user?.accessRole ? ['owner','deputy','editor'].includes(user.accessRole) : user?.isAdmin)) throw new Error('Загрузка видео доступна редактору.');
       const token=await auth.token();
       if (!token) throw new Error('Сначала войдите в аккаунт редактора.');
       const base=new URL(config.url);

@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="ru" data-build="20261204-discord-app-7">
+<html lang="ru" data-build="20261204-access-roles-8">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Exo+2:ital,wght@0,400;0,500;0,600;0,700;0,800;1,400;1,500&family=Inter:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Orbitron:wght@700;800;900&family=Share+Tech+Mono&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=20261204-discord-app-7" />
+  <link rel="stylesheet" href="styles.css?v=20261204-access-roles-8" />
 </head>
 <body>
   <p id="discordActivityStatus" class="discord-activity-status" role="status" hidden></p>
@@ -50,11 +50,14 @@
 
 
   <aside id="siteUpdateNotice" class="site-update-notice" role="alert" hidden><span id="siteUpdateText"></span><button type="button" id="siteUpdateBtn" class="ed-btn ed-btn-primary">Обновить сайт</button></aside>
+  <aside id="staffPanel" class="staff-panel" hidden aria-label="Управление редакцией">
+    <span id="myAccessLabel"></span><button type="button" id="staffManageBtn" class="ed-btn">Редакция и участники</button>
+  </aside>
   <!-- ПАНЕЛЬ АДМИНА / LIVE-РЕДАКТОРА -->
   <div id="editorToolbar" class="editor-toolbar" hidden>
     <div class="editor-toolbar-inner">
       <div class="editor-status-group">
-        <span class="editor-live-badge">● АДМИН / LIVE</span>
+        <span class="editor-live-badge">● РЕДАКЦИЯ / LIVE</span>
         <span id="editorSyncStatus" class="editor-sync-note">Изменения сохраняются на устройстве; ожидаем подключение</span>
       </div>
       <div class="editor-actions-group">
@@ -395,6 +398,7 @@
               </div>
               <label class="modal-label" for="profileUsername">ПОЗЫВНОЙ / НИКНЕЙМ</label>
               <input type="text" id="profileUsername" class="voc-input" minlength="2" maxlength="24" required autocomplete="nickname" />
+              <p id="profileAccessLabel" class="portal-muted"></p>
               <label class="modal-label" for="profileRole">СТАТУС / ПРИНАДЛЕЖНОСТЬ</label>
               <input type="text" id="profileRole" class="voc-input" maxlength="80" required placeholder="Например: Голонет, Сенат, ВАР" />
               <label class="modal-label" for="profileBio">О СЕБЕ</label>
@@ -424,7 +428,7 @@
     <div class="voc-modal voc-modal-compact" role="dialog" aria-modal="true" aria-labelledby="memberProfileHeading">
       <div class="voc-modal-header"><h3 id="memberProfileHeading" class="voc-modal-title">ПРОФИЛЬ УЧАСТНИКА</h3><button type="button" class="voc-modal-close" data-close-modal="memberProfileModal" aria-label="Закрыть профиль">✕</button></div>
       <div class="voc-modal-body member-profile-card">
-        <div id="memberProfileAvatar"></div><h2 id="memberProfileName"></h2><p id="memberProfileRole" class="portal-muted"></p>
+        <div id="memberProfileAvatar"></div><h2 id="memberProfileName"></h2><p id="memberProfileRole" class="portal-muted"></p><p id="memberProfileAccess" class="portal-muted"></p>
         <p id="memberProfileBio" class="member-profile-bio"></p><p id="memberProfileLocation" class="portal-muted"></p>
         <p id="memberProfileStatus" class="profile-save-status" role="status"></p>
         <button type="button" id="memberProfileEditBtn" class="ed-btn ed-btn-primary" hidden>Редактировать мой профиль</button>
@@ -643,18 +647,20 @@
     <button type="button" id="cloudDiscardPending" class="ed-btn">Сбросить очередь и загрузить облако</button>
   </details>
   <p id="siteBuildLabel" class="site-build-label"></p>
-  <script src="vendor/build-guard.js?v=20261204-discord-app-7"></script>
-  <script src="vendor/media-storage.js?v=20261204-discord-app-7"></script>
-  <script src="vendor/mqtt.min.js?v=20261204-discord-app-7"></script>
-  <script src="sync-config.js?v=20261204-discord-app-7"></script>
-  <script src="vendor/sync-wire.js?v=20261204-discord-app-7"></script>
-  <script src="vendor/supabase-realtime.js?v=20261204-discord-app-7"></script>
-  <script src="vendor/cloud-live.js?v=20261204-discord-app-7"></script>
-  <script src="vendor/cloud-sync.js?v=20261204-discord-app-7"></script>
-  <script src="vendor/profile-model.js?v=20261204-discord-app-7"></script>
-  <script src="vendor/portal-model.js?v=20261204-discord-app-7"></script>
-  <script src="discord-config.js?v=20261204-discord-app-7"></script>
-  <script src="vendor/discord-activity.js?v=20261204-discord-app-7"></script>
-  <script src="app.js?v=20261204-discord-app-7"></script>
+  <script src="vendor/build-guard.js?v=20261204-access-roles-8"></script>
+  <script src="vendor/media-storage.js?v=20261204-access-roles-8"></script>
+  <script src="vendor/mqtt.min.js?v=20261204-access-roles-8"></script>
+  <script src="sync-config.js?v=20261204-access-roles-8"></script>
+  <script src="vendor/sync-wire.js?v=20261204-access-roles-8"></script>
+  <script src="vendor/supabase-realtime.js?v=20261204-access-roles-8"></script>
+  <script src="vendor/cloud-live.js?v=20261204-access-roles-8"></script>
+  <script src="vendor/cloud-sync.js?v=20261204-access-roles-8"></script>
+  <script src="vendor/access-model.js?v=20261204-access-roles-8"></script>
+  <script src="vendor/staff-manager.js?v=20261204-access-roles-8"></script>
+  <script src="vendor/profile-model.js?v=20261204-access-roles-8"></script>
+  <script src="vendor/portal-model.js?v=20261204-access-roles-8"></script>
+  <script src="discord-config.js?v=20261204-access-roles-8"></script>
+  <script src="vendor/discord-activity.js?v=20261204-access-roles-8"></script>
+  <script src="app.js?v=20261204-access-roles-8"></script>
 </body>
 </html>

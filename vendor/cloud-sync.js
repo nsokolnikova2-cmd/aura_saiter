@@ -21,7 +21,12 @@
   function write(key, value) { env.storage.setItem(prefix + key, JSON.stringify(value)); }
   let session = read('_session', null), user = null, queue = [], working = false, initialized = false;
   let stateRevision = 0, revision = -1, conflict = false, deferredState = false, generation = 0, rerun = false;
-  let pendingProfileEmail = null;
+  let pendingProfileEmail = null, accessRevision = null, accessUnavailable = false;
+  // Match the SQL editorial allowlist; preserve server-owned settings when an old
+  // snapshot gains UI normalization defaults (sections/nav etc.). SQL still
+  // validates direct requests independently of this convenience projection.
+  const editorialFields=['articles','postOrder','activeArticleId','broadcastRequestId','broadcastSeq','sidebarItems','otherHeadlines','alsoInNews','poll','tickerItems','updatedAt'];
+  let canonicalState=null;
   const allowed = new Set(['state_commit','state_live','chat_msg','chat_delete','disc_msg','disc_delete','vote','votes_reset']);
   const status = (text, ok) => hooks.status && hooks.status(text, Boolean(ok));
   function persist() { if (user) write('_outbox_' + user.key, queue); }
@@ -59,11 +64,15 @@
           INVALID_AVATAR:'Фото не принято. Выберите JPG, PNG или WebP заново.'
         };
         const profileCode = Object.keys(profileMessages).find(code => String(rawMessage).includes(code));
+        const missingRoles = /voc_access_me|voc_staff_members|voc_set_access|voc_moderate/.test(String(rawMessage)) && (response.status === 404 || data.code === 'PGRST202');
         const missingDiscord = /voc_discord_code|voc_discord_unlink/.test(String(rawMessage)) && (response.status === 404 || data.code === 'PGRST202');
         const missingProfiles = /voc_profile_update|voc_public_profiles/.test(String(rawMessage)) && (response.status === 404 || data.code === 'PGRST202');
-        const friendly = missingDiscord ? 'Discord-бот ещё не настроен. Владельцу нужно выполнить cloud/discord-app.sql и развернуть обработчик команд.' : missingProfiles ? 'Профили ещё не включены в облаке. Владельцу нужно выполнить cloud/profiles.sql в SQL Editor.' : String(rawMessage).includes('voc_username_unique') ? 'Позывной уже занят. Укажите другой позывной и повторите отправку формы.' : profileCode ? profileMessages[profileCode] : rawMessage;
+        const roleMessages={ROLE_MANAGER_REQUIRED:'Нет права управлять ролями.',OWNER_PROTECTED:'Аккаунт владельца и собственную роль менять нельзя.',OWNER_REQUIRED:'Только владелец назначает и снимает помощников.',ROLE_CONFLICT:'Роль уже изменена другим руководителем. Обновите список.',SETTINGS_FORBIDDEN:'Редактор может менять публикации, но не настройки сайта.',EDITOR_REQUIRED:'Для публикации нужна роль редактора.',MODERATOR_REQUIRED:'Нет права модерировать участников.',PROTECTED_MEMBER:'Этого участника нельзя заблокировать с вашими правами.',BANNED:'Действие запрещено: аккаунт заблокирован.'};
+        const roleCode=Object.keys(roleMessages).find(key=>String(rawMessage).includes(key));
+        const friendly = missingRoles ? 'Роли ещё не настроены в облаке. Владельцу нужно выполнить cloud/roles.sql.' : roleCode ? roleMessages[roleCode] : missingDiscord ? 'Discord-бот ещё не настроен. Владельцу нужно выполнить cloud/discord-app.sql и развернуть обработчик команд.' : missingProfiles ? 'Профили ещё не включены в облаке. Владельцу нужно выполнить cloud/profiles.sql в SQL Editor.' : String(rawMessage).includes('voc_username_unique') ? 'Позывной уже занят. Укажите другой позывной и повторите отправку формы.' : profileCode ? profileMessages[profileCode] : rawMessage;
         const error = new Error(messages[data.code || data.error_code] || friendly);
         error.status = response.status;
+        error.accessDenied = Boolean(roleCode) || String(rawMessage)==='FORBIDDEN';
         error.needsNickname = String(rawMessage).includes('voc_username_unique');
         throw error;
       }
@@ -90,9 +99,26 @@
     if (authenticated && !access) throw new Error('Войдите в облачный аккаунт');
     return request('/rest/v1/rpc/' + name, params, access);
   }
+  async function refreshAccess(force=false) {
+    if(!user || (accessUnavailable&&!force))return;
+    const owner=user.key, activeGeneration=generation;
+    try {
+      const access=await rpc('voc_access_me',{},true);
+      if(generation!==activeGeneration||user?.key!==owner)return;
+      if(!['owner','deputy','editor','moderator','member'].includes(access?.accessRole))throw Error('Облако не подтвердило права доступа');
+      accessUnavailable=false;accessRevision=access.accessRevision;
+      const changed=user.accessRole!==access.accessRole||user.isAdmin!==access.isAdmin;
+      user={...user,...access};if(changed)hooks.user(user);
+    }catch(error){
+      if(error.status===404){accessUnavailable=true;return;}
+      throw error;
+    }
+  }
   async function profile(username, role) {
     user = await rpc('voc_me', { p_username: username || session.user?.user_metadata?.username || ('Участник-' + String(session.user?.id || '').slice(0,8)), p_role: role || session.user?.user_metadata?.role || 'Гражданин' }, true);
     queue = read('_outbox_' + user.key, []);
+    accessUnavailable=false;accessRevision=null;
+    revision=-1;
     hooks.user(user);
     return user;
   }
@@ -107,7 +133,9 @@
   async function pull() {
     const snapshot = await rpc('voc_snapshot', {p_since: deferredState ? -1 : revision}, false);
     if (snapshot && snapshot.unchanged) return;
+    if(user&&snapshot&&(snapshot.accessRevision!==undefined&&snapshot.accessRevision!==accessRevision))await refreshAccess(snapshot.accessRevision!==undefined);
     if (!snapshot || typeof snapshot.stateRevision !== 'number') throw new Error('Выполните cloud/schema.sql в SQL Editor');
+    if(snapshot.state&&typeof snapshot.state==='object')canonicalState=snapshot.state;
     deliver(snapshot);
   }
   async function sync() {
@@ -138,6 +166,8 @@
       if (hooks.settled) hooks.settled();
       status(conflict ? 'Конфликт публикации: копия сохранена на устройстве. Скачайте её перед сбросом очереди.' : 'Облачная база подключена · ' + (queue.length ? 'в очереди: ' + queue.length : 'сохранение подтверждено'), !conflict);
     } catch (err) {
+      // A revoked role must become visible even if an old outbox entry is rejected.
+      try { if(user&&err.accessDenied)await pull(); } catch (_) {}
       if (err.needsNickname) pendingProfileEmail = session?.user?.email;
       rerun = false; // retry failures on the scheduled fallback, not a tight microtask loop
       if (err.message.includes('STATE_CONFLICT')) conflict = true;
@@ -159,6 +189,24 @@
       if (!Array.isArray(result)) throw new Error('Профили ещё не настроены в облаке');
       return result;
     },
+    refreshAccess,
+    staffMembers: (search='',offset=0) => rpc('voc_staff_members',{p_search:search,p_offset:offset},true),
+    async setAccessRole(target,role,expected) {
+      const owner=user?.key, activeGeneration=generation;
+      const result=await rpc('voc_set_access',{p_target:target,p_role:role,p_expected:expected},true);
+      if(generation!==activeGeneration||user?.key!==owner)throw Error('Аккаунт изменился во время операции');
+      if(result?.ok!==true)throw Error('Облако не подтвердило смену роли');
+      if(hooks.committed)hooks.committed();
+      await sync();return result;
+    },
+    async moderateMember(target,banned) {
+      const owner=user?.key, activeGeneration=generation;
+      const result=await rpc('voc_moderate',{p_target:target,p_banned:banned},true);
+      if(generation!==activeGeneration||user?.key!==owner)throw Error('Аккаунт изменился во время операции');
+      if(result?.ok!==true)throw Error('Облако не подтвердило модерацию');
+      if(hooks.committed)hooks.committed();
+      await sync();return result;
+    },
     discordLinkCode: () => rpc('voc_discord_code', {}, true),
     discordUnlink: () => rpc('voc_discord_unlink', {}, true),
     async saveProfile({username,bio,location,avatarData,role}) {
@@ -167,7 +215,7 @@
       const result = await rpc('voc_profile_update', {p_username:username,p_bio:bio,p_location:location,p_avatar_data:avatarData,...(role===undefined?{}:{p_role:role})}, true);
       if (generation !== activeGeneration || user?.key !== owner) throw new Error('Аккаунт изменился во время сохранения. Откройте свой профиль заново.');
       if (result?.key !== owner) throw new Error('Облако не подтвердило сохранение вашего профиля');
-      user = result;
+      user = {...user,...result};
       hooks.user(user);
       if (hooks.committed) hooks.committed();
       await sync();
@@ -205,6 +253,9 @@
       if (!user) { status('Войдите в облачный аккаунт. Изменение не отправлено.', false); return; }
       if (!initialized && packet.type.startsWith('state_')) { status('Дождитесь загрузки облачной базы перед редактированием', false); return; }
       const copy = JSON.parse(JSON.stringify(packet));
+      if(user.accessRole==='editor'&&copy.type.startsWith('state_')&&copy.state&&canonicalState){
+        copy.state={...canonicalState,...Object.fromEntries(editorialFields.filter(key=>Object.hasOwn(copy.state,key)).map(key=>[key,copy.state[key]]))};
+      }
       // Draft live events are coalesced, but never replace a committed publication.
       if (copy.type === 'state_live') queue = queue.filter((item, index) => (working && index === 0) || item.packet.type !== 'state_live');
       queue.push({ packet: copy, base: stateRevision }); persist();
