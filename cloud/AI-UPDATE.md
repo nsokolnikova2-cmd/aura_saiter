@@ -1,4 +1,9 @@
-# Полный план, автоматические обложки и оформление — обновление 16
+> **Новый режим Star Wars (18):** для уже установленного SQL16/17 используйте
+> `AI-STARWARS.md`: короткое целевое SQL-обновление и новый полный index.ts.
+> Ниже сохранена универсальная установка функций. Один новый Edge без целевого SQL
+> не включает поддержку несвободных источников в базе.
+
+# Полный план и оформление — серверная база и обновления
 
 Здесь два **полных готовых блока**. Ничего дописывать, искать ключи или собирать по частям не нужно.
 Обновление предназначено для вашей уже работающей ИИ-редакции. Cloudflare Worker и секреты не трогаем.
@@ -41,6 +46,7 @@ begin
  end if;
 end $guard$;
 alter table voc_private.ai_config add column if not exists batch_until date;
+alter table voc_private.ai_config add column if not exists image_source text not null default 'commons';
 alter table voc_private.ai_items add column if not exists failures int not null default 0;
 alter table voc_private.ai_items add column if not exists problems jsonb not null default '[]';
 alter table voc_private.ai_items add column if not exists verified_news text;
@@ -52,7 +58,7 @@ alter table voc_private.ai_items add column if not exists image_error text not n
 create or replace function voc_private.ai_image_needed(i voc_private.ai_items) returns boolean
 language sql stable security definer set search_path='' as $$
  select i.kind='rp' and i.status in ('draft','approved') and i.body is not null and i.image_attempts<4
-  and not exists(select 1 from voc_private.ai_media m where m.approved and m.id::text=i.body->>'imageId')
+  and not exists(select 1 from voc_private.ai_media m where m.approved and m.id::text=i.body->>'imageId' and ((select image_source from voc_private.ai_config where id=1)<>'starwars' or m.source ~ '^https://starwars\.fandom\.com/wiki/File(:|%3[Aa])'))
 $$;
 
 create or replace function voc_private.ai_body_valid(b jsonb) returns boolean language plpgsql immutable set search_path='' as $$
@@ -73,11 +79,18 @@ create or replace function voc_private.ai_store_image(p jsonb) returns uuid lang
 declare image_id uuid;
 begin
  if p is null or jsonb_typeof(p)<>'object' or octet_length(p::text)>8000 then return null;end if;
- if coalesce(p->>'url','') !~* '^https://upload\.wikimedia\.org/[^[:space:]?#]+\.(jpg|jpeg|png|webp)$'
- or coalesce(p->>'source','') !~ '^https://commons\.wikimedia\.org/wiki/File(:|%3[Aa])[^[:space:]]+$'
- or coalesce(p->>'license','') !~ '^(CC0|Public domain|CC BY(-SA)? (2\.0|2\.5|3\.0|4\.0))$'
- or length(coalesce(p->>'credit','')) not between 1 and 1000
+ if length(coalesce(p->>'credit','')) not between 1 and 1000
  or length(coalesce(p->>'title','')) not between 1 and 200 then return null;end if;
+ if not (
+  (coalesce(p->>'url','') ~* '^https://upload\.wikimedia\.org/[^[:space:]?#]+\.(jpg|jpeg|png|webp)$'
+   and coalesce(p->>'source','') ~ '^https://commons\.wikimedia\.org/wiki/File(:|%3[Aa])[^[:space:]]+$'
+   and coalesce(p->>'license','') ~ '^(CC0|Public domain|CC BY(-SA)? (2\.0|2\.5|3\.0|4\.0))$')
+  or
+  (coalesce(p->>'url','') ~* '^https://static\.wikia\.nocookie\.net/starwars/images/[a-f0-9]/[a-f0-9]{2}/[^/[:space:]?#]+\.(jpg|jpeg|png|webp)/revision/latest/scale-to-width-down/(320|480|640|960|1280)$'
+   and coalesce(p->>'source','') ~ '^https://starwars\.fandom\.com/wiki/File(:|%3[Aa])[^[:space:]]+$'
+   and coalesce(p->>'license','')='Несвободное изображение; разрешение не подтверждено'
+   and exists(select 1 from voc_private.ai_config where id=1 and image_source='starwars'))
+ ) then return null;end if;
  select id into image_id from voc_private.ai_media where url=p->>'url' and approved order by created_at limit 1;
  if image_id is null then
   insert into voc_private.ai_media(url,source,title,credit,license,tags,approved)
@@ -100,12 +113,14 @@ begin
  if s is null or jsonb_typeof(s->'articles') is distinct from 'object' then raise exception 'AI_SITE_NOT_INITIALIZED'; end if;
  pid:='ai-'||i.id::text;stamp:=floor(extract(epoch from clock_timestamp())*1000);
  -- Only explicitly approved media. No model-provided arbitrary image URL.
- select * into media from voc_private.ai_media where approved and (id::text=i.body->>'imageId' or exists(
+ select * into media from voc_private.ai_media where approved and (i.kind<>'rp' or c.image_source<>'starwars' or source ~ '^https://starwars\.fandom\.com/wiki/File(:|%3[Aa])') and (id::text=i.body->>'imageId' or exists(
   select 1 from regexp_split_to_table(lower(tags),'[,;]') t where char_length(trim(t))>=3 and
   strpos(lower(coalesce(i.body->>'planet','')||' '||coalesce(i.body->>'tags','')||' '||(i.body->>'title')),trim(t))>0
  )) order by case when id::text=i.body->>'imageId' then 0 else 1 end,created_at desc,id limit 1;
  select coalesce(jsonb_agg(to_jsonb(voc_private.ai_escape(value#>>'{}'))),'[]') into paras from jsonb_array_elements(i.body->'paragraphs');
- if media.id is not null then paras:=paras||jsonb_build_array(voc_private.ai_escape('Иллюстрация: '||media.title||'. '||media.credit||'. Лицензия: '||media.license||'. Источник: '||media.source));end if;
+ if media.id is not null then paras:=paras||jsonb_build_array(
+  'Иллюстрация: <a href="'||voc_private.ai_escape(media.source)||'" target="_blank" rel="noopener noreferrer">Источник изображения</a> · '||voc_private.ai_escape(media.credit||' · '||media.license)
+ );end if;
  select x->>'id' into section_id from jsonb_array_elements(coalesce(s->'navItems','[]')) x
   where x->>'id' not in ('main','archive') order by case when x->>'id'='holonet' then 0 else 1 end limit 1;
  article:=jsonb_build_object('id',pid,'title',i.body->>'title','lead',i.body->>'lead','paragraphs',paras,
@@ -413,6 +428,64 @@ function selectTopic(job) {
   return { ...ranked[0], mode: "bank" };
 }
 
+// supabase/functions/ai-editor/starwars-images.mjs
+var STARWARS_RIGHTS = "Несвободное изображение; разрешение не подтверждено";
+function starWarsImageUrl(value, width = 1280) {
+  try {
+    const u = new URL(value);
+    if (u.protocol !== "https:" || u.hostname !== "static.wikia.nocookie.net" || u.username || u.password || u.port) return "";
+    const match = u.pathname.match(/^(\/starwars\/images\/[a-f0-9]\/[a-f0-9]{2}\/[^/]+\.(?:jpe?g|png|webp))\/revision\/latest(?:\/scale-to-width-down\/\d{2,4})?$/i);
+    if (!match || /%(?:00|0a|0d|2f|5c)/i.test(match[1])) return "";
+    return u.origin + match[1] + "/revision/latest/scale-to-width-down/" + Math.max(320, Math.min(1280, width));
+  } catch (_) {
+    return "";
+  }
+}
+function isStarWarsMedia(media) {
+  try {
+    const u = new URL(media?.source);
+    return u.protocol === "https:" && u.hostname === "starwars.fandom.com" && !u.port && !u.username && !u.password && /^\/wiki\/File(?::|%3a)[^/]+$/i.test(u.pathname) && Boolean(starWarsImageUrl(media?.url));
+  } catch (_) {
+    return false;
+  }
+}
+var PLANETS = { "корусант": "Coruscant", "чандрила": "Chandrila", "маластар": "Malastare", "маластаре": "Malastare", "татуин": "Tatooine", "набу": "Naboo", "альдераан": "Alderaan", "кореллия": "Corellia", "беспин": "Bespin", "кашиик": "Kashyyyk", "рилот": "Ryloth", "те́д": "Theed", "тед": "Theed", "хот": "Hoth", "дагоба": "Dagobah", "мон-кала": "Mon Cala", "мандалор": "Mandalore", "дантуин": "Dantooine", "илум": "Ilum", "суллуст": "Sullust", "тэлос": "Telos IV", "телос": "Telos IV" };
+var THEMES = { "speeder-racing": "podrace", "local-sport": "stadium", "music-festivals": "Galaxies Opera House", "holocinema": "Galaxies Opera House", "food-markets": "market", "urban-gardens": "garden", "astronomy": "observatory", "civil-medicine": "medical droid", "everyday-droids": "astromech", "city-transport": "air taxi", "infrastructure": "city", "spaceport-life": "spaceport", "museums-history": "museum", "education": "academy", "recycling": "scrapyard", "planet-weather": "landscape", "hydroponics": "farm", "holonet-culture": "HoloNet", "volunteers": "city", "craft-technology": "workshop" };
+function starWarsQueries(body = {}) {
+  const place = String(body.planet || "").toLowerCase().trim();
+  const planet = PLANETS[place] || Object.entries(PLANETS).find(([ru]) => place.includes(ru))?.[1] || (/^[a-z][a-z '\-]{1,60}$/i.test(place) ? place : "Coruscant");
+  let theme = THEMES[body.topicId];
+  if (!theme) {
+    const text = String(body.title || "").toLowerCase();
+    theme = /сад|растени|оранжере/.test(text) ? "garden" : /гонк|турнир|спорт/.test(text) ? "podrace" : /дроид/.test(text) ? "astromech" : /музык|театр|фестив/.test(text) ? "Galaxies Opera House" : "city";
+  }
+  return [.../* @__PURE__ */ new Set([planet + " " + theme, planet, theme])];
+}
+var EXCLUDE = /cosplay|cosplayer|comic.?con|celebration|premiere|red.?carpet|behind.?the.?scenes|filming|lego|legoland|hasbro|action.?figure|disneyland|disney.?world|disney.?park|fan.?convention/i;
+async function searchStarWars(network, query, { timeout = 5e3, width = 1280 } = {}, read) {
+  const url = new URL("https://starwars.fandom.com/api.php");
+  url.search = new URLSearchParams({ action: "query", format: "json", generator: "search", gsrnamespace: "6", gsrsearch: query + " -cosplay -LEGO -Hasbro -premiere -Celebration", gsrlimit: "16", prop: "imageinfo", iiprop: "url|size|mime|extmetadata", iiextmetadatafilter: "Artist|Credit", iiurlwidth: String(width) }).toString();
+  const response = await network(url.href, { signal: AbortSignal.timeout(timeout), redirect: "error", headers: { "User-Agent": "VoiceOfCoruscant/1.0 editorial image search", "Accept": "application/json" } });
+  if (!response.ok) {
+    try {
+      await response.body?.cancel();
+    } catch (_) {
+    }
+    throw Error(response.status === 429 ? "AI_IMAGE_RATE_LIMIT" : "AI_SEARCH_FAILED");
+  }
+  const data = JSON.parse(await read(response, 5e5));
+  if (data.error) throw Error(["ratelimited", "maxlag"].includes(data.error.code) ? "AI_IMAGE_RATE_LIMIT" : "AI_SEARCH_FAILED");
+  const clean = (v) => String(v || "").replace(/<[^>]*>/g, " ").replace(/&[^;]+;/g, " ").replace(/\s+/g, " ").trim();
+  return Object.values(data.query?.pages || {}).sort((a, b) => (a.index || 0) - (b.index || 0)).flatMap((page) => {
+    const info = page.imageinfo?.[0], title = clean(page.title);
+    if (!/^File:.+/i.test(title) || EXCLUDE.test(title) || !/^image\/(jpeg|png|webp)$/.test(info?.mime || "")) return [];
+    const image = starWarsImageUrl(info.thumburl || info.url, width) || starWarsImageUrl(info.url, width);
+    if (!image) return [];
+    const artist = clean(info.extmetadata?.Artist?.value || info.extmetadata?.Credit?.value).slice(0, 900);
+    return [{ width: info.width || 0, height: info.height || 0, mime: info.mime, attributed: true, title: title.slice(0, 200), url: image, thumbnail: image, source: "https://starwars.fandom.com/wiki/" + encodeURIComponent(page.title.replaceAll(" ", "_")), credit: artist || "Автор и правообладатель: см. страницу источника", license: STARWARS_RIGHTS, tags: "starwars " + query }];
+  });
+}
+
 // supabase/functions/ai-editor/handler.mjs
 var uuid = (value) => typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(value);
 var plain = (value) => String(value || "").replace(/<[^>]*>/g, " ").replace(/&[^;]+;/g, " ").replace(/\s+/g, " ").trim();
@@ -471,6 +544,7 @@ function createHandler(config, { network = fetch } = {}) {
   const supabase = new URL(config.supabaseUrl).origin;
   if (!/^https:\/\//.test(supabase)) throw Error("HTTPS_REQUIRED");
   const cloudflare = config.provider === "cloudflare";
+  const starwars = config.imageSource === "starwars";
   let workerUrl = "";
   try {
     const u = new URL(config.workerUrl);
@@ -582,25 +656,29 @@ function createHandler(config, { network = fetch } = {}) {
     }
   }
   async function illustrate(body, media) {
+    if (starwars) {
+      media = media.filter(isStarWarsMedia);
+      if (!media.some((m) => m.id === body.imageId)) delete body.imageId;
+    }
     if (body.imageId && media.some((m) => m.id === body.imageId && m.approved)) return { imageError: "" };
-    const query = imageQuery(body), words = query.toLowerCase().split(" ");
+    const query = starwars ? starWarsQueries(body)[0] : imageQuery(body), words = query.toLowerCase().split(" ");
     const cached = media.find((m) => m.approved && words.filter((w) => w.length > 3 && String(m.tags || "").toLowerCase().includes(w)).length >= 2);
     if (cached) {
       body.imageId = cached.id;
       return { imageError: "" };
     }
-    const queries = [.../* @__PURE__ */ new Set([query, query.split(" ").slice(0, 2).join(" "), imageFallback(query)])];
+    const queries = starwars ? starWarsQueries(body) : [.../* @__PURE__ */ new Set([query, query.split(" ").slice(0, 2).join(" "), imageFallback(query)])];
     let imageError = "no_match";
     for (const term of queries) {
       try {
         const found = await search(term, 5e3, 1280);
-        const images = found.filter((m) => m.width >= 640 && m.height >= 360 && m.width / m.height >= 1.05 && m.width / m.height <= 3 && /^image\/(jpeg|png|webp)$/.test(m.mime || "") && /\.(jpe?g|png|webp)$/i.test(m.thumbnail || m.url) && m.attributed);
+        const images = found.filter((m) => m.width >= 640 && m.height >= 360 && m.width / m.height >= 1.05 && m.width / m.height <= 3 && /^image\/(jpeg|png|webp)$/.test(m.mime || "") && (starwars ? isStarWarsMedia(m) : /\.(jpe?g|png|webp)$/i.test(m.thumbnail || m.url)) && m.attributed);
         const unused = images.filter((m) => !media.some((old) => old.url === (m.thumbnail || m.url)));
         const pool = unused.length ? unused : images;
         let hash = 0;
         for (const c of String(body.title)) hash = hash * 31 + c.charCodeAt(0) >>> 0;
         const image = pool[hash % pool.length];
-        if (image) return { image: { title: image.title, url: image.thumbnail || image.url, source: image.source, credit: image.credit, license: image.license, tags: query }, imageError: "" };
+        if (image) return { image: { title: image.title, url: image.thumbnail || image.url, source: image.source, credit: image.credit, license: image.license, tags: (starwars ? "starwars " : "") + query }, imageError: "" };
       } catch (error) {
         imageError = error.message === "AI_IMAGE_RATE_LIMIT" ? "rate_limit" : error.name === "TimeoutError" ? "timeout" : "search_unavailable";
         if (imageError === "rate_limit") break;
@@ -609,6 +687,7 @@ function createHandler(config, { network = fetch } = {}) {
     return { imageError };
   }
   async function search(query, timeout = 15e3, width = 480) {
+    if (starwars) return searchStarWars(network, query, { timeout, width }, boundedText);
     const url = new URL("https://commons.wikimedia.org/w/api.php");
     url.search = new URLSearchParams({ action: "query", format: "json", generator: "search", gsrnamespace: "6", gsrsearch: query + " filetype:bitmap", gsrlimit: "16", prop: "imageinfo", iiprop: "url|extmetadata|size|mime", iiextmetadatafilter: "Artist|LicenseShortName", iiurlwidth: String(width) }).toString();
     const response = await network(url.href, { signal: AbortSignal.timeout(timeout), headers: { "User-Agent": "VoiceOfCoruscant/1.0 (editorial image search; https://nsokolnikova2-cmd.github.io/aura_saiter/)", "Api-User-Agent": "VoiceOfCoruscant/1.0 editorial-image-search", "Accept": "application/json" } });
@@ -654,7 +733,7 @@ function createHandler(config, { network = fetch } = {}) {
         return json({ accepted: true }, 202);
       }
       const user = await actor(request);
-      if (input.action === "status") return json({ configured: configured(), provider: cloudflare ? "Cloudflare Workers AI" : "Gemini", images: "commons-url-v3", topics: TOPICS.map(({ id, label, seed }) => ({ id, label, seed })), freeTierConfirmed: config.freeTierConfirmed === "true" });
+      if (input.action === "status") return json({ configured: configured(), provider: cloudflare ? "Cloudflare Workers AI" : "Gemini", images: starwars ? "starwars-wookieepedia-v1" : "commons-url-v3", topics: TOPICS.map(({ id, label, seed }) => ({ id, label, seed })), freeTierConfirmed: config.freeTierConfirmed === "true" });
       if (input.action === "search") {
         if (typeof input.query !== "string" || input.query.trim().length < 2 || input.query.length > 100) throw Error("AI_INVALID_REQUEST");
         return json({ images: await search(input.query.trim()) });
@@ -674,6 +753,7 @@ var handler = createHandler({
   anonKey: Deno.env.get("SUPABASE_ANON_KEY"),
   serviceKey: Deno.env.get("SUPABASE_SERVICE_ROLE_KEY"),
   provider: "cloudflare",
+  imageSource: "starwars",
   workerUrl: Deno.env.get("CLOUDFLARE_AI_URL"),
   workerSecret: Deno.env.get("CLOUDFLARE_AI_SECRET"),
   freeTierConfirmed: Deno.env.get("CLOUDFLARE_FREE_TIER_CONFIRMED"),

@@ -7,7 +7,7 @@
 (function () {
   "use strict";
 
-  const APP_BUILD = "20261204-photo-retry-16";
+  const APP_BUILD = "20261204-starwars-images-18";
   window.VocBuildGuard?.loaded(APP_BUILD);
   if (window.VocBuildGuard && window.VocBuildGuard.build !== APP_BUILD) return;
   const Portal = window.VocPortal;
@@ -186,6 +186,17 @@
       node.childNodes.forEach((ch) => {
         inner += cleanNode(ch);
       });
+      if (tag === "a") {
+        try {
+          const source = new URL(node.getAttribute("href"));
+          if (source.protocol === "https:" && !source.username && !source.password && !source.port &&
+              ["starwars.fandom.com", "commons.wikimedia.org"].includes(source.hostname) &&
+              /^\/wiki\/File(?::|%3a).+/i.test(source.pathname)) {
+            return `<a href="${escapeHtml(source.href)}" target="_blank" rel="noopener noreferrer">${inner}</a>`;
+          }
+        } catch (_) {}
+        return inner;
+      }
       if (tag === "br") return "<br>";
       if (tag === "b" || tag === "strong") return `<strong>${inner}</strong>`;
       if (tag === "i" || tag === "em") return `<em>${inner}</em>`;

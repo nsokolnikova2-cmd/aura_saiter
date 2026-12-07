@@ -2559,5 +2559,8 @@ body.is-editing [contenteditable="true"]:focus {
 .editorial-reading .voc-paragraph{font-size:clamp(15px,1.6vw,17px);line-height:1.9;overflow-wrap:anywhere}
 .editorial-reading .voc-paragraph-wrap{margin-bottom:24px}
 body:not(.is-editing) .editorial-reading .voc-paragraph-wrap:first-child:not(.editorial-credit) .voc-paragraph::first-letter{float:left;font-size:3.3em;font-weight:700;line-height:.95;padding:6px 9px 0 0;color:#d8b879}
-.editorial-reading .editorial-credit{padding-top:16px;border-top:1px solid #31445c;margin-top:28px}
-.editorial-reading .editorial-credit .voc-paragraph{font-family:Inter,Segoe UI,sans-serif;font-size:11px;color:#8fa8c5;line-height:1.75}
+.editorial-reading .editorial-credit{padding-top:10px;margin-top:24px;border-top:0}
+.editorial-reading .editorial-credit .voc-paragraph{font-family:Inter,Segoe UI,sans-serif;font-size:11px;color:#93a3b8;line-height:1.6;overflow-wrap:anywhere}
+
+.editorial-reading .editorial-credit a{color:inherit;text-decoration:underline;text-underline-offset:2px}
+.editorial-reading .editorial-credit a:hover,.editorial-reading .editorial-credit a:focus-visible{color:#d8e6f7}

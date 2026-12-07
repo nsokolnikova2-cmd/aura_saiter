@@ -649,3 +649,88 @@ test('Commons current API response: tracked original and thumb domain save a rea
   const media=list.media.find(m=>m.id===row.body.imageId);assert.equal(media.url,'https://upload.wikimedia.org/wikipedia/commons/thumb/2/2a/Botanical_Garden%2C_Moscow.jpg/1280px-Botanical_Garden%2C_Moscow.jpg');assert.equal(media.credit,'AlixSaz');assert.equal(media.license,'CC BY-SA 4.0');
  }finally{await db.close();}
 });
+
+const swImage={title:'File:Insider34-Coruscant.png',url:'https://static.wikia.nocookie.net/starwars/images/1/1b/Insider34-Coruscant.png/revision/latest/scale-to-width-down/1280',source:'https://starwars.fandom.com/wiki/File%3AInsider34-Coruscant.png',credit:'Автор и правообладатель: см. страницу источника',license:'Несвободное изображение; разрешение не подтверждено',tags:'starwars Coruscant city'};
+const swPages=()=>({batchcomplete:'',query:{pages:{920799:{pageid:920799,ns:6,title:'File:Insider34-Coruscant.png',index:3,imageinfo:[{width:942,height:620,size:1127003,mime:'image/png',url:'https://static.wikia.nocookie.net/starwars/images/1/1b/Insider34-Coruscant.png/revision/latest?cb=20260418222447',thumburl:'https://static.wikia.nocookie.net/starwars/images/1/1b/Insider34-Coruscant.png/revision/latest?cb=20260418222447',extmetadata:{ObjectName:{value:'Insider34-Coruscant'},LicenseShortName:{value:'CC BY-SA 4.0'}}}]}}}});
+
+test('Star Wars: fixed wiki/CDN paths, planet/topic queries, no invented CC license or author, no real-world fallback',async()=>{
+ const {starWarsImageUrl,starWarsQueries,searchStarWars,isStarWarsMedia,STARWARS_RIGHTS}=await import('../supabase/functions/ai-editor/starwars-images.mjs');
+ const {boundedText}=await handlerModule();
+ assert.equal(starWarsImageUrl(swImage.url+'?cb=1'),swImage.url);assert.equal(isStarWarsMedia(swImage),true);
+ for(const url of [swImage.url.replace('/starwars/','/otherwiki/'),swImage.url.replace('static.wikia.nocookie.net','static.wikia.nocookie.net.evil.test'),swImage.url.replace('https://','https://user:pass@'),swImage.url.replace('.png/','.svg/'),swImage.url.replace('https://','http://'),swImage.url.replace('/1/1b/','/1/1b/%2f')])assert.equal(starWarsImageUrl(url),'',url);
+ assert.equal(isStarWarsMedia({...swImage,source:'https://evil.test/wiki/File:a.png'}),false);
+ assert.deepEqual(starWarsQueries({planet:'Корусант',topicId:'urban-gardens'}),['Coruscant garden','Coruscant','garden']);
+ assert.equal(starWarsQueries({planet:'Маластар',topicId:'speeder-racing'})[0],'Malastare podrace');
+ assert.ok(!starWarsQueries({planet:'Неизвестная планета'}).some(q=>q.includes('botanical')||q.includes('Wikimedia')));
+ const results=await searchStarWars(async(url,options)=>{assert.equal(new URL(url).origin,'https://starwars.fandom.com');assert.equal(options.redirect,'error');return Response.json(swPages());},'Coruscant',{},boundedText);
+ assert.equal(results.length,1);assert.equal(results[0].license,STARWARS_RIGHTS,'wiki text license is NOT image license');assert.equal(results[0].credit,swImage.credit);assert.equal(results[0].url,swImage.url);
+ const pages=swPages();pages.query.pages[920799].title='File:Coruscant cosplay.png';
+ assert.deepEqual(await searchStarWars(async()=>Response.json(pages),'Coruscant',{},boundedText),[]);
+});
+
+test('Star Wars SQL migration: preserve text/date/approval/budget/archive, remove Earth cover references once, reject unsafe or mislabeled imports',async()=>{
+ const db=await setup();try{
+  await configure(db);await call(db,2,'seed');const job=await worker(db,'claim');await worker(db,'complete',complete(job,{newsContext:job.newsContext,image:commonsImage}));
+  await db.query("update voc_private.ai_items set status='approved',image_attempts=4 where id=$1",[job.item.id]);
+  const before=(await call(db,0,'list')).items.find(i=>i.id===job.item.id);const archiveBefore=(await db.query('select state from public.voc_room where id=1')).rows[0].state;
+  const used=(await call(db,0,'list')).config.used;
+  assert.equal((await db.query('select voc_private.ai_store_image($1::jsonb) as id',[JSON.stringify(swImage)])).rows[0].id,null,'nonfree import must be opted into by SQL configuration');
+  const migration=fs.readFileSync('cloud/ai-starwars-upgrade.sql','utf8');await db.exec(migration);
+  const after=(await call(db,0,'list')).items.find(i=>i.id===job.item.id);assert.equal(after.status,before.status);assert.equal(after.target_date,before.target_date);assert.equal(after.verified_news,before.verified_news);assert.deepEqual(after.body,Object.fromEntries(Object.entries(before.body).filter(([k])=>k!=='imageId')));assert.equal(after.image_attempts,0);
+  await db.exec(migration);assert.equal((await call(db,0,'list')).items.find(i=>i.id===job.item.id).revision,after.revision,'idempotent activation must not restart counters or invalidate live edits');
+  assert.deepEqual((await db.query('select state from public.voc_room where id=1')).rows[0].state,archiveBefore);assert.equal((await call(db,0,'list')).config.used,used);assert.equal((await call(db,0,'list')).media.length,1,'old library is preserved');
+  assert.ok((await db.query('select voc_private.ai_store_image($1::jsonb) as id',[JSON.stringify(swImage)])).rows[0].id);
+  for(const image of [{...swImage,url:swImage.url.replace('/starwars/','/otherwiki/')},{...swImage,url:swImage.url.replace('static.wikia.nocookie.net','evil.test')},{...swImage,source:'https://evil.test/wiki/File:a.png'},{...swImage,license:'CC BY-SA 4.0'},{...swImage,license:null},{...swImage,credit:''}])assert.equal((await db.query('select voc_private.ai_store_image($1::jsonb) as id',[JSON.stringify(image)])).rows[0].id,null);
+  await db.exec('set role authenticated');await assert.rejects(db.query('select voc_private.ai_store_image($1::jsonb)',[JSON.stringify(swImage)]),/permission denied/);await db.exec('reset role');
+ }finally{await db.close();}
+});
+
+test('Star Wars Edge + SQL: image-only backfill never falls back to Earth, costs zero text budget, source link is last publication paragraph',async()=>{
+ const db=await setup();try{
+  await configure(db);await call(db,2,'seed');const textJob=await worker(db,'claim');await worker(db,'complete',complete(textJob,{newsContext:textJob.newsContext}));
+  await db.exec(fs.readFileSync('cloud/ai-starwars-upgrade.sql','utf8'));await db.exec('update voc_private.ai_config set used=20');
+  const {createHandler}=await handlerModule();const hosts=[];
+  const network=async(url,opts={})=>{
+   hosts.push(new URL(url).hostname);const data=opts.body?JSON.parse(opts.body):{};
+   if(String(url).endsWith('/auth/v1/user'))return Response.json({id:ids[2]});
+   if(String(url).endsWith('/voc_access_me'))return Response.json({accessRole:'editor'});
+   if(String(url).endsWith('/voc_ai_worker'))try{return Response.json(await worker(db,data.p_action,data.p_data));}catch(e){return Response.json({message:e.message},{status:400});}
+   if(new URL(url).hostname==='starwars.fandom.com')return Response.json(swPages());
+   throw Error('Unexpected host: '+new URL(url).hostname);
+  };
+  const handler=createHandler({...settings,imageSource:'starwars'},{network});
+  const result=await handler(post({action:'generate'}));assert.equal(result.status,200);assert.equal((await result.json()).imageFound,true);
+  const list=await call(db,0,'list');const draft=list.items.find(i=>i.id===textJob.item.id);assert.deepEqual(draft.body.paragraphs,body.paragraphs);assert.equal(list.config.used,20);assert.ok(draft.body.imageId);assert.ok(!hosts.some(h=>/wikimedia|googleapis|workers/.test(h)));
+  const media=list.media.find(m=>m.id===draft.body.imageId);assert.equal(media.license,swImage.license);
+  await db.exec('update voc_private.ai_config set auto_publish=true');
+  const postId=(await db.query('select voc_private.ai_publish_due() as id')).rows[0].id;assert.ok(postId);
+  const published=(await db.query('select state from public.voc_room where id=1')).rows[0].state.articles[postId];assert.equal(published.bannerImage,swImage.url);assert.equal(published.paragraphs.length,body.paragraphs.length+1);
+  const credit=published.paragraphs.at(-1);assert.ok(credit.startsWith('Иллюстрация:'));assert.ok(credit.includes('href="'+swImage.source+'"'));assert.ok(credit.includes('разрешение не подтверждено'));assert.ok(!credit.includes('Лицензия: CC'));
+  // No eligible Star Wars result: do not attach an already-approved Earth image.
+  const mock=transport();let saved;
+  const noImages=async(url,opts={})=>{const data=opts.body?JSON.parse(opts.body):{};if(new URL(url).hostname==='starwars.fandom.com')return Response.json({batchcomplete:''});if(new URL(url).hostname==='commons.wikimedia.org')throw Error('Earth fallback is forbidden');if(data.p_action==='complete_image')saved=data.p_data;const r=await mock.network(url,opts);if(data.p_action==='claim'){const j=await r.json();j.imageOnly=true;j.item.body={...body,imageId:ids[0]};j.media=[{...commonsImage,id:ids[0],approved:true}];return Response.json(j);}return r;};
+  assert.equal((await createHandler({...settings,imageSource:'starwars'},{network:noImages})(postRequest())).status,200);
+  function postRequest(){return new Request('https://project.supabase.co/functions/v1/ai-editor',{method:'POST',headers:{Authorization:'Bearer user-token-valid','Content-Type':'application/json'},body:JSON.stringify({action:'generate'})});}
+  assert.equal(saved.imageId,undefined);assert.equal(saved.image,undefined);assert.equal(saved.imageError,'no_match');
+ }finally{await db.close();}
+});
+
+test('Source credit: quiet readable endnote style, source-only safe links survive the actual paragraph sanitizer',()=>{
+ const app=fs.readFileSync('app.js','utf8');const start=app.indexOf('function sanitizeRichParagraph('),end=app.indexOf('  const mskFullFormatter',start);
+ const dom=new JSDOM('');try{
+  const escape=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
+  const sanitize=new Function('document','Node','escapeHtml','URL','return '+app.slice(start,end).trim())(dom.window.document,dom.window.Node,escape,URL);
+  const credit=sanitize('Иллюстрация: <a href="'+swImage.source+'" onclick="alert(1)">Источник изображения</a> · Автор');
+  const el=dom.window.document.createElement('div');el.innerHTML=credit;const link=el.querySelector('a');assert.ok(link);assert.equal(link.href,swImage.source);assert.equal(link.getAttribute('onclick'),null);assert.equal(link.rel,'noopener noreferrer');
+  for(const href of ['javascript:alert(1)','https://evil.test/wiki/File:a.png','https://starwars.fandom.com.evil.test/wiki/File:a.png','https://user:pass@starwars.fandom.com/wiki/File:a.png'])assert.ok(!sanitize('<a href="'+href+'">Source</a>').includes('<a'));
+  const css=fs.readFileSync('styles.css','utf8');assert.match(css,/editorial-credit \.voc-paragraph\{[^}]*font-size:11px/);assert.match(css,/editorial-credit a:focus-visible/);assert.ok(!/editorial-credit[^}]*\{[^}]*(?:display:none|visibility:hidden|opacity:0\b)/.test(css));
+ }finally{dom.window.close();}
+});
+
+test('Star Wars deployment: one-file Edge includes source adapter; short migration and full installation blocks are synchronized',()=>{
+ const guide=fs.readFileSync('cloud/AI-STARWARS.md','utf8');
+ assert.ok(guide.includes('```sql\n'+fs.readFileSync('cloud/ai-starwars-upgrade.sql','utf8').trimEnd()+'\n```'));
+ assert.ok(guide.includes('```typescript\n'+fs.readFileSync('cloud/ai-editor.ts','utf8').trimEnd()+'\n```'));
+ const bundle=fs.readFileSync('cloud/ai-editor.ts','utf8');assert.match(bundle,/imageSource: "starwars"/);assert.match(bundle,/starwars-wookieepedia-v1/);assert.match(bundle,/Несвободное изображение; разрешение не подтверждено/);
+ const html=fs.readFileSync('ai.html','utf8');assert.ok(html.includes('без земных фото на замену'));assert.ok(html.includes('разрешение на перепубликацию не подтверждено'));
+});
