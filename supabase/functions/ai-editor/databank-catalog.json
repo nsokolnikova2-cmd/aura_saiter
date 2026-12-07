@@ -1,0 +1,119 @@
+[
+  {
+    "slug": "coruscant",
+    "title": "Корусант",
+    "place": "Coruscant",
+    "placeRu": "корусант",
+    "image": "https://lumiere-a.akamaihd.net/v1/images/coruscant-main_d2fad5f2.jpeg?region=245%2C0%2C1430%2C804",
+    "source": "https://www.starwars.com/databank/coruscant",
+    "terms": "city skyline infrastructure architecture город панорама инфраструктура"
+  },
+  {
+    "slug": "naboo",
+    "title": "Набу",
+    "place": "Naboo",
+    "placeRu": "набу",
+    "image": "https://lumiere-a.akamaihd.net/v1/images/databank_naboo_01_169_6cd7e1e0.jpeg?region=0%2C0%2C1560%2C878",
+    "source": "https://www.starwars.com/databank/naboo",
+    "terms": "garden landscape nature city сад природа пейзаж"
+  },
+  {
+    "slug": "tatooine",
+    "title": "Татуин",
+    "place": "Tatooine",
+    "placeRu": "татуин",
+    "image": "https://lumiere-a.akamaihd.net/v1/images/tatooine-main_9542b896.jpeg?region=165%2C0%2C949%2C534",
+    "source": "https://www.starwars.com/databank/tatooine",
+    "terms": "desert landscape astronomy weather пустыня небо погода"
+  },
+  {
+    "slug": "chandrila",
+    "title": "Чандрила",
+    "place": "Chandrila",
+    "placeRu": "чандрила",
+    "image": "https://lumiere-a.akamaihd.net/v1/images/chandrilla-main_be2b5f47.jpeg?region=165%2C0%2C950%2C534",
+    "source": "https://www.starwars.com/databank/chandrila",
+    "terms": "landscape city nature пейзаж город природа"
+  },
+  {
+    "slug": "corellia",
+    "title": "Кореллия",
+    "place": "Corellia",
+    "placeRu": "кореллия",
+    "image": "https://lumiere-a.akamaihd.net/v1/images/corellia-main_621fbca8.jpeg?region=158%2C0%2C964%2C542",
+    "source": "https://www.starwars.com/databank/corellia",
+    "terms": "shipyard infrastructure workshop port верфь инфраструктура мастерская порт"
+  },
+  {
+    "slug": "cloud-city",
+    "title": "Облачный город — Беспин",
+    "place": "Bespin",
+    "placeRu": "беспин",
+    "image": "https://lumiere-a.akamaihd.net/v1/images/databank_cloudcity_01_169_e589ba2c.jpeg?region=0%2C0%2C1560%2C878",
+    "source": "https://www.starwars.com/databank/cloud-city",
+    "terms": "cloud city infrastructure mining облачный город инфраструктура добыча"
+  },
+  {
+    "slug": "coruscant-air-taxi",
+    "title": "Воздушное такси Корусанта",
+    "place": "Coruscant",
+    "placeRu": "корусант",
+    "image": "https://lumiere-a.akamaihd.net/v1/images/databank_coruscantairtaxi_01_169_a36dcf1f.jpeg?region=68%2C38%2C1405%2C791",
+    "source": "https://www.starwars.com/databank/coruscant-air-taxi",
+    "terms": "air taxi city transport speeder такси транспорт спидер"
+  },
+  {
+    "slug": "galaxies-opera-house",
+    "title": "Оперный театр Галактики — Корусант",
+    "place": "Coruscant",
+    "placeRu": "корусант",
+    "image": "https://lumiere-a.akamaihd.net/v1/images/galaxies-opera-house_2b83b84b.jpeg?region=188%2C0%2C1184%2C666",
+    "source": "https://www.starwars.com/databank/galaxies-opera-house",
+    "terms": "Galaxies Opera House music theatre concert culture фестиваль опера театр музыка культура"
+  },
+  {
+    "slug": "mos-espa-grand-arena",
+    "title": "Большая арена Мос-Эспа — Татуин",
+    "place": "Tatooine",
+    "placeRu": "татуин",
+    "image": "https://lumiere-a.akamaihd.net/v1/images/databank_monespagrandarena_01_169_ed7e9c8e.jpeg?region=0%2C0%2C1560%2C878",
+    "source": "https://www.starwars.com/databank/mos-espa-grand-arena",
+    "terms": "podrace stadium racing sport арена гонки стадион спорт"
+  },
+  {
+    "slug": "astromech-droid",
+    "title": "Астромеханические дроиды",
+    "place": "",
+    "placeRu": "",
+    "image": "https://lumiere-a.akamaihd.net/v1/images/databank_astromechdroid_01_169_9d9b98b1.jpeg?region=155%2C238%2C1139%2C640",
+    "source": "https://www.starwars.com/databank/astromech-droid",
+    "terms": "astromech droid workshop repair technology дроид астромех ремонт мастерская технологии"
+  },
+  {
+    "slug": "the-lars-homestead",
+    "title": "Ферма Ларсов — Татуин",
+    "place": "Tatooine",
+    "placeRu": "татуин",
+    "image": "https://lumiere-a.akamaihd.net/v1/images/the-lars-homestead-main_97f14169.jpeg?region=164%2C0%2C953%2C536",
+    "source": "https://www.starwars.com/databank/the-lars-homestead",
+    "terms": "farm moisture agriculture ферма влага сельское хозяйство"
+  },
+  {
+    "slug": "mos-eisley-spaceport",
+    "title": "Космопорт Мос-Эйсли — Татуин",
+    "place": "Tatooine",
+    "placeRu": "татуин",
+    "image": "https://lumiere-a.akamaihd.net/v1/images/mos-eisley-main_19893c0f.jpeg?region=164%2C0%2C953%2C536",
+    "source": "https://www.starwars.com/databank/mos-eisley-spaceport",
+    "terms": "spaceport city transport trade космопорт город транспорт торговля"
+  },
+  {
+    "slug": "kashyyyk",
+    "title": "Кашиик",
+    "place": "Kashyyyk",
+    "placeRu": "кашиик",
+    "image": "https://lumiere-a.akamaihd.net/v1/images/kashyyyk-main_37a2e497.jpeg?region=237%2C0%2C1445%2C813",
+    "source": "https://www.starwars.com/databank/kashyyyk",
+    "terms": "forest landscape nature лес природа пейзаж"
+  }
+]

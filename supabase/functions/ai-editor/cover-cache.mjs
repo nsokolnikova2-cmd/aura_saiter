@@ -1,12 +1,13 @@
 // Fixed-source, bounded raster mirror. No client URLs, open proxy or paid service.
 import {isStarWarsMedia,isStarWarsSource,starWarsImageUrl} from './starwars-images.mjs';
+import {isDatabankMedia,isDatabankSource,databankImageUrl} from './databank-images.mjs';
 export const COVER_BUCKET='voc-ai-covers';
 export const COVER_MAX_BYTES=2*1024*1024;
 export function mirroredCoverUrl(value,supabase){
  try{const u=new URL(value),base=new URL(supabase);return u.origin===base.origin&&!u.username&&!u.password&&!u.search&&!u.hash&&new RegExp('^/storage/v1/object/public/'+COVER_BUCKET+'/[a-f0-9]{64}\\.(jpg|png|webp)$').test(u.pathname)?u.href:'';}catch(_){return '';}
 }
 export function isMirroredStarWarsMedia(media,supabase){
- return Boolean(mirroredCoverUrl(media?.url,supabase))&&isStarWarsSource(media?.source);
+ return Boolean(mirroredCoverUrl(media?.url,supabase))&&(isStarWarsSource(media?.source)||isDatabankSource(media?.source));
 }
 export async function boundedImage(response,max=COVER_MAX_BYTES){
  const contentType=(response.headers.get('content-type')||'').split(';')[0].trim().toLowerCase();
@@ -25,8 +26,8 @@ export function createCoverMirror({supabase,serviceKey,network,cacheRpc}){
  const base=new URL(supabase).origin;
  return async function mirror(image){
   if(isMirroredStarWarsMedia(image,base))return image;
-  if(!isStarWarsMedia(image))throw Error('AI_IMAGE_DOWNLOAD_FAILED');
-  const upstream=starWarsImageUrl(image.url,1280),extensions={'image/jpeg':'jpg','image/png':'png','image/webp':'webp'};
+  if(!isStarWarsMedia(image)&&!isDatabankMedia(image))throw Error('AI_IMAGE_DOWNLOAD_FAILED');
+  const upstream=isDatabankMedia(image)?databankImageUrl(image.url):starWarsImageUrl(image.url,1280),extensions={'image/jpeg':'jpg','image/png':'png','image/webp':'webp'};
   const extension=extensions[image.mime]||(/\.png\/revision\//i.test(upstream)?'png':/\.webp\/revision\//i.test(upstream)?'webp':'jpg');
   const digest=new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(upstream)));
   const path=Array.from(digest,b=>b.toString(16).padStart(2,'0')).join('')+'.'+extension;

@@ -11,6 +11,7 @@ end $guard$;
 alter table voc_private.ai_config add column if not exists batch_until date;
 alter table voc_private.ai_config add column if not exists image_source text not null default 'commons';
 alter table voc_private.ai_config add column if not exists image_delivery text not null default 'direct';
+alter table voc_private.ai_config add column if not exists image_provider text not null default 'wookieepedia';
 alter table voc_private.ai_items add column if not exists failures int not null default 0;
 alter table voc_private.ai_items add column if not exists problems jsonb not null default '[]';
 alter table voc_private.ai_items add column if not exists verified_news text;
@@ -59,10 +60,32 @@ revoke all on function public.voc_ai_cover_cache(text,jsonb) from public,anon,au
 grant execute on function public.voc_ai_cover_cache(text,jsonb) to service_role;
 
 
+create or replace function voc_private.ai_starwars_source_ok(p_source text) returns boolean
+language sql stable security definer set search_path='' as $$
+ select coalesce((select case image_provider
+  when 'databank' then p_source=any(array[
+   'https://www.starwars.com/databank/coruscant',
+   'https://www.starwars.com/databank/naboo',
+   'https://www.starwars.com/databank/tatooine',
+   'https://www.starwars.com/databank/chandrila',
+   'https://www.starwars.com/databank/corellia',
+   'https://www.starwars.com/databank/cloud-city',
+   'https://www.starwars.com/databank/coruscant-air-taxi',
+   'https://www.starwars.com/databank/galaxies-opera-house',
+   'https://www.starwars.com/databank/mos-espa-grand-arena',
+   'https://www.starwars.com/databank/astromech-droid',
+   'https://www.starwars.com/databank/the-lars-homestead',
+   'https://www.starwars.com/databank/mos-eisley-spaceport',
+   'https://www.starwars.com/databank/kashyyyk'
+  ])
+  when 'wookieepedia' then p_source ~ '^https://starwars\.fandom\.com/wiki/File(:|%3[Aa])'
+  else false end from voc_private.ai_config where id=1),false)
+$$;
+
 create or replace function voc_private.ai_image_needed(i voc_private.ai_items) returns boolean
 language sql stable security definer set search_path='' as $$
  select i.kind='rp' and i.status in ('draft','approved') and i.body is not null and i.image_attempts<4
-  and not exists(select 1 from voc_private.ai_media m where m.approved and m.id::text=i.body->>'imageId' and ((select image_source from voc_private.ai_config where id=1)<>'starwars' or m.source ~ '^https://starwars\.fandom\.com/wiki/File(:|%3[Aa])') and ((select image_delivery from voc_private.ai_config where id=1)<>'storage' or exists(select 1 from voc_private.ai_cover_cache cache,voc_private.ai_config cfg where cache.ready and cfg.id=1 and m.url=regexp_replace(cfg.endpoint,'/functions/v1/ai-editor$','')||'/storage/v1/object/public/voc-ai-covers/'||cache.path)))
+  and not exists(select 1 from voc_private.ai_media m where m.approved and m.id::text=i.body->>'imageId' and ((select image_source from voc_private.ai_config where id=1)<>'starwars' or voc_private.ai_starwars_source_ok(m.source)) and ((select image_delivery from voc_private.ai_config where id=1)<>'storage' or exists(select 1 from voc_private.ai_cover_cache cache,voc_private.ai_config cfg where cache.ready and cfg.id=1 and m.url=regexp_replace(cfg.endpoint,'/functions/v1/ai-editor$','')||'/storage/v1/object/public/voc-ai-covers/'||cache.path)))
 $$;
 
 create or replace function voc_private.ai_body_valid(b jsonb) returns boolean language plpgsql immutable set search_path='' as $$
@@ -93,9 +116,9 @@ begin
   (coalesce(p->>'url','') ~* '^https://static\.wikia\.nocookie\.net/starwars/images/[a-f0-9]/[a-f0-9]{2}/[^/[:space:]?#]+\.(jpg|jpeg|png|webp)/revision/latest/scale-to-width-down/(320|480|640|960|1280)$'
    and coalesce(p->>'source','') ~ '^https://starwars\.fandom\.com/wiki/File(:|%3[Aa])[^[:space:]]+$'
    and coalesce(p->>'license','')='Несвободное изображение; разрешение не подтверждено'
-   and exists(select 1 from voc_private.ai_config where id=1 and image_source='starwars' and image_delivery<>'storage'))
+   and exists(select 1 from voc_private.ai_config where id=1 and image_source='starwars' and image_provider='wookieepedia' and image_delivery<>'storage'))
   or
-  (coalesce(p->>'source','') ~ '^https://starwars\.fandom\.com/wiki/File(:|%3[Aa])[^[:space:]]+$'
+  (voc_private.ai_starwars_source_ok(p->>'source')
    and coalesce(p->>'license','')='Несвободное изображение; разрешение не подтверждено'
    and exists(select 1 from voc_private.ai_config c,voc_private.ai_cover_cache cache
     where c.id=1 and c.image_source='starwars' and cache.ready
@@ -123,10 +146,10 @@ begin
  if s is null or jsonb_typeof(s->'articles') is distinct from 'object' then raise exception 'AI_SITE_NOT_INITIALIZED'; end if;
  pid:='ai-'||i.id::text;stamp:=floor(extract(epoch from clock_timestamp())*1000);
  -- Only explicitly approved media. No model-provided arbitrary image URL.
- select * into media from voc_private.ai_media where approved and (i.kind<>'rp' or c.image_delivery<>'storage' or exists(select 1 from voc_private.ai_cover_cache cache where cache.ready and url=regexp_replace(c.endpoint,'/functions/v1/ai-editor$','')||'/storage/v1/object/public/voc-ai-covers/'||cache.path)) and (i.kind<>'rp' or c.image_source<>'starwars' or source ~ '^https://starwars\.fandom\.com/wiki/File(:|%3[Aa])') and (id::text=i.body->>'imageId' or exists(
+ select * into media from voc_private.ai_media where approved and (i.kind<>'rp' or c.image_delivery<>'storage' or exists(select 1 from voc_private.ai_cover_cache cache where cache.ready and url=regexp_replace(c.endpoint,'/functions/v1/ai-editor$','')||'/storage/v1/object/public/voc-ai-covers/'||cache.path)) and (i.kind<>'rp' or c.image_source<>'starwars' or voc_private.ai_starwars_source_ok(source)) and (id::text=i.body->>'imageId' or ((i.kind<>'rp' or c.image_provider<>'databank') and exists(
   select 1 from regexp_split_to_table(lower(tags),'[,;]') t where char_length(trim(t))>=3 and
   strpos(lower(coalesce(i.body->>'planet','')||' '||coalesce(i.body->>'tags','')||' '||(i.body->>'title')),trim(t))>0
- )) order by case when id::text=i.body->>'imageId' then 0 else 1 end,created_at desc,id limit 1;
+ ))) order by case when id::text=i.body->>'imageId' then 0 else 1 end,created_at desc,id limit 1;
  select coalesce(jsonb_agg(to_jsonb(voc_private.ai_escape(value#>>'{}'))),'[]') into paras from jsonb_array_elements(i.body->'paragraphs');
  if media.id is not null then paras:=paras||jsonb_build_array(
   'Иллюстрация: <a href="'||voc_private.ai_escape(media.source)||'" target="_blank" rel="noopener noreferrer">Источник изображения</a> · '||voc_private.ai_escape(media.credit||' · '||media.license)

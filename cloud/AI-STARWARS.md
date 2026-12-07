@@ -1,3 +1,8 @@
+> **Обновление 22:** рабочий Edge теперь использует официальный Databank.
+> После установки Storage требуется целевой SQL из `AI-DATABANK.md`, затем новый
+> полный index.ts. Старые инструкции ниже сохраняются для совместимости; не запускайте
+> старые миграции повторно при уже установленном Storage.
+
 > **Доставка изображений (19):** если браузер не открывает static.wikia.nocookie.net,
 > требуется `AI-COVER-STORAGE.md`: целевой SQL и новый полный Edge. В новом index.ts
 > включён mirrorCovers; соответствующий SQL нужно выполнить до его установки.
@@ -35,6 +40,7 @@ begin
 end $guard$;
 alter table voc_private.ai_config add column if not exists image_source text not null default 'commons';
 alter table voc_private.ai_config add column if not exists image_delivery text not null default 'direct';
+alter table voc_private.ai_config add column if not exists image_provider text not null default 'wookieepedia';
 
 -- Service-only manifest. Reservation cap covers completed and failed/unknown uploads;
 -- never evict objects referenced by published articles. No browser write access.
@@ -76,10 +82,32 @@ revoke all on function public.voc_ai_cover_cache(text,jsonb) from public,anon,au
 grant execute on function public.voc_ai_cover_cache(text,jsonb) to service_role;
 
 
+create or replace function voc_private.ai_starwars_source_ok(p_source text) returns boolean
+language sql stable security definer set search_path='' as $$
+ select coalesce((select case image_provider
+  when 'databank' then p_source=any(array[
+   'https://www.starwars.com/databank/coruscant',
+   'https://www.starwars.com/databank/naboo',
+   'https://www.starwars.com/databank/tatooine',
+   'https://www.starwars.com/databank/chandrila',
+   'https://www.starwars.com/databank/corellia',
+   'https://www.starwars.com/databank/cloud-city',
+   'https://www.starwars.com/databank/coruscant-air-taxi',
+   'https://www.starwars.com/databank/galaxies-opera-house',
+   'https://www.starwars.com/databank/mos-espa-grand-arena',
+   'https://www.starwars.com/databank/astromech-droid',
+   'https://www.starwars.com/databank/the-lars-homestead',
+   'https://www.starwars.com/databank/mos-eisley-spaceport',
+   'https://www.starwars.com/databank/kashyyyk'
+  ])
+  when 'wookieepedia' then p_source ~ '^https://starwars\.fandom\.com/wiki/File(:|%3[Aa])'
+  else false end from voc_private.ai_config where id=1),false)
+$$;
+
 create or replace function voc_private.ai_image_needed(i voc_private.ai_items) returns boolean
 language sql stable security definer set search_path='' as $$
  select i.kind='rp' and i.status in ('draft','approved') and i.body is not null and i.image_attempts<4
-  and not exists(select 1 from voc_private.ai_media m where m.approved and m.id::text=i.body->>'imageId' and ((select image_source from voc_private.ai_config where id=1)<>'starwars' or m.source ~ '^https://starwars\.fandom\.com/wiki/File(:|%3[Aa])') and ((select image_delivery from voc_private.ai_config where id=1)<>'storage' or exists(select 1 from voc_private.ai_cover_cache cache,voc_private.ai_config cfg where cache.ready and cfg.id=1 and m.url=regexp_replace(cfg.endpoint,'/functions/v1/ai-editor$','')||'/storage/v1/object/public/voc-ai-covers/'||cache.path)))
+  and not exists(select 1 from voc_private.ai_media m where m.approved and m.id::text=i.body->>'imageId' and ((select image_source from voc_private.ai_config where id=1)<>'starwars' or voc_private.ai_starwars_source_ok(m.source)) and ((select image_delivery from voc_private.ai_config where id=1)<>'storage' or exists(select 1 from voc_private.ai_cover_cache cache,voc_private.ai_config cfg where cache.ready and cfg.id=1 and m.url=regexp_replace(cfg.endpoint,'/functions/v1/ai-editor$','')||'/storage/v1/object/public/voc-ai-covers/'||cache.path)))
 $$;
 
 create or replace function voc_private.ai_store_image(p jsonb) returns uuid language plpgsql security definer set search_path='' as $$
@@ -96,9 +124,9 @@ begin
   (coalesce(p->>'url','') ~* '^https://static\.wikia\.nocookie\.net/starwars/images/[a-f0-9]/[a-f0-9]{2}/[^/[:space:]?#]+\.(jpg|jpeg|png|webp)/revision/latest/scale-to-width-down/(320|480|640|960|1280)$'
    and coalesce(p->>'source','') ~ '^https://starwars\.fandom\.com/wiki/File(:|%3[Aa])[^[:space:]]+$'
    and coalesce(p->>'license','')='Несвободное изображение; разрешение не подтверждено'
-   and exists(select 1 from voc_private.ai_config where id=1 and image_source='starwars' and image_delivery<>'storage'))
+   and exists(select 1 from voc_private.ai_config where id=1 and image_source='starwars' and image_provider='wookieepedia' and image_delivery<>'storage'))
   or
-  (coalesce(p->>'source','') ~ '^https://starwars\.fandom\.com/wiki/File(:|%3[Aa])[^[:space:]]+$'
+  (voc_private.ai_starwars_source_ok(p->>'source')
    and coalesce(p->>'license','')='Несвободное изображение; разрешение не подтверждено'
    and exists(select 1 from voc_private.ai_config c,voc_private.ai_cover_cache cache
     where c.id=1 and c.image_source='starwars' and cache.ready
@@ -126,10 +154,10 @@ begin
  if s is null or jsonb_typeof(s->'articles') is distinct from 'object' then raise exception 'AI_SITE_NOT_INITIALIZED'; end if;
  pid:='ai-'||i.id::text;stamp:=floor(extract(epoch from clock_timestamp())*1000);
  -- Only explicitly approved media. No model-provided arbitrary image URL.
- select * into media from voc_private.ai_media where approved and (i.kind<>'rp' or c.image_delivery<>'storage' or exists(select 1 from voc_private.ai_cover_cache cache where cache.ready and url=regexp_replace(c.endpoint,'/functions/v1/ai-editor$','')||'/storage/v1/object/public/voc-ai-covers/'||cache.path)) and (i.kind<>'rp' or c.image_source<>'starwars' or source ~ '^https://starwars\.fandom\.com/wiki/File(:|%3[Aa])') and (id::text=i.body->>'imageId' or exists(
+ select * into media from voc_private.ai_media where approved and (i.kind<>'rp' or c.image_delivery<>'storage' or exists(select 1 from voc_private.ai_cover_cache cache where cache.ready and url=regexp_replace(c.endpoint,'/functions/v1/ai-editor$','')||'/storage/v1/object/public/voc-ai-covers/'||cache.path)) and (i.kind<>'rp' or c.image_source<>'starwars' or voc_private.ai_starwars_source_ok(source)) and (id::text=i.body->>'imageId' or ((i.kind<>'rp' or c.image_provider<>'databank') and exists(
   select 1 from regexp_split_to_table(lower(tags),'[,;]') t where char_length(trim(t))>=3 and
   strpos(lower(coalesce(i.body->>'planet','')||' '||coalesce(i.body->>'tags','')||' '||(i.body->>'title')),trim(t))>0
- )) order by case when id::text=i.body->>'imageId' then 0 else 1 end,created_at desc,id limit 1;
+ ))) order by case when id::text=i.body->>'imageId' then 0 else 1 end,created_at desc,id limit 1;
  select coalesce(jsonb_agg(to_jsonb(voc_private.ai_escape(value#>>'{}'))),'[]') into paras from jsonb_array_elements(i.body->'paragraphs');
  if media.id is not null then paras:=paras||jsonb_build_array(
   'Иллюстрация: <a href="'||voc_private.ai_escape(media.source)||'" target="_blank" rel="noopener noreferrer">Источник изображения</a> · '||voc_private.ai_escape(media.credit||' · '||media.license)
@@ -211,9 +239,9 @@ function selectTopic(job) {
     if (topicById(id)) used.set(id, (used.get(id) || 0) + 1);
   }
   const offset = ((day + Number(job.item?.failures || 0)) % TOPICS.length + TOPICS.length) % TOPICS.length;
-  const ranked = Array.from({ length: TOPICS.length }, (_, n) => TOPICS[(n + offset) % TOPICS.length]);
-  ranked.sort((a, b) => (used.get(a.id) || 0) - (used.get(b.id) || 0));
-  return { ...ranked[0], mode: "bank" };
+  const ranked2 = Array.from({ length: TOPICS.length }, (_, n) => TOPICS[(n + offset) % TOPICS.length]);
+  ranked2.sort((a, b) => (used.get(a.id) || 0) - (used.get(b.id) || 0));
+  return { ...ranked2[0], mode: "bank" };
 }
 
 // supabase/functions/ai-editor/starwars-images.mjs
@@ -237,8 +265,8 @@ function isStarWarsSource(value) {
     return false;
   }
 }
-function isStarWarsMedia(media) {
-  return isStarWarsSource(media?.source) && Boolean(starWarsImageUrl(media?.url));
+function isStarWarsMedia(media2) {
+  return isStarWarsSource(media2?.source) && Boolean(starWarsImageUrl(media2?.url));
 }
 var PLANETS = { "корусант": "Coruscant", "чандрила": "Chandrila", "маластар": "Malastare", "маластаре": "Malastare", "татуин": "Tatooine", "набу": "Naboo", "альдераан": "Alderaan", "кореллия": "Corellia", "беспин": "Bespin", "кашиик": "Kashyyyk", "рилот": "Ryloth", "те́д": "Theed", "тед": "Theed", "хот": "Hoth", "дагоба": "Dagobah", "мон-кала": "Mon Cala", "мандалор": "Mandalore", "дантуин": "Dantooine", "илум": "Ilum", "суллуст": "Sullust", "тэлос": "Telos IV", "телос": "Telos IV" };
 var THEMES = { "speeder-racing": "podrace", "local-sport": "stadium", "music-festivals": "Galaxies Opera House", "holocinema": "Galaxies Opera House", "food-markets": "market", "urban-gardens": "garden", "astronomy": "observatory", "civil-medicine": "medical droid", "everyday-droids": "astromech", "city-transport": "air taxi", "infrastructure": "city", "spaceport-life": "spaceport", "museums-history": "museum", "education": "academy", "recycling": "scrapyard", "planet-weather": "landscape", "hydroponics": "farm", "holonet-culture": "HoloNet", "volunteers": "city", "craft-technology": "workshop" };
@@ -277,6 +305,177 @@ async function searchStarWars(network, query, { timeout = 5e3, width = 1280 } = 
   });
 }
 
+// supabase/functions/ai-editor/databank-catalog.json
+var databank_catalog_default = [
+  {
+    slug: "coruscant",
+    title: "Корусант",
+    place: "Coruscant",
+    placeRu: "корусант",
+    image: "https://lumiere-a.akamaihd.net/v1/images/coruscant-main_d2fad5f2.jpeg?region=245%2C0%2C1430%2C804",
+    source: "https://www.starwars.com/databank/coruscant",
+    terms: "city skyline infrastructure architecture город панорама инфраструктура"
+  },
+  {
+    slug: "naboo",
+    title: "Набу",
+    place: "Naboo",
+    placeRu: "набу",
+    image: "https://lumiere-a.akamaihd.net/v1/images/databank_naboo_01_169_6cd7e1e0.jpeg?region=0%2C0%2C1560%2C878",
+    source: "https://www.starwars.com/databank/naboo",
+    terms: "garden landscape nature city сад природа пейзаж"
+  },
+  {
+    slug: "tatooine",
+    title: "Татуин",
+    place: "Tatooine",
+    placeRu: "татуин",
+    image: "https://lumiere-a.akamaihd.net/v1/images/tatooine-main_9542b896.jpeg?region=165%2C0%2C949%2C534",
+    source: "https://www.starwars.com/databank/tatooine",
+    terms: "desert landscape astronomy weather пустыня небо погода"
+  },
+  {
+    slug: "chandrila",
+    title: "Чандрила",
+    place: "Chandrila",
+    placeRu: "чандрила",
+    image: "https://lumiere-a.akamaihd.net/v1/images/chandrilla-main_be2b5f47.jpeg?region=165%2C0%2C950%2C534",
+    source: "https://www.starwars.com/databank/chandrila",
+    terms: "landscape city nature пейзаж город природа"
+  },
+  {
+    slug: "corellia",
+    title: "Кореллия",
+    place: "Corellia",
+    placeRu: "кореллия",
+    image: "https://lumiere-a.akamaihd.net/v1/images/corellia-main_621fbca8.jpeg?region=158%2C0%2C964%2C542",
+    source: "https://www.starwars.com/databank/corellia",
+    terms: "shipyard infrastructure workshop port верфь инфраструктура мастерская порт"
+  },
+  {
+    slug: "cloud-city",
+    title: "Облачный город — Беспин",
+    place: "Bespin",
+    placeRu: "беспин",
+    image: "https://lumiere-a.akamaihd.net/v1/images/databank_cloudcity_01_169_e589ba2c.jpeg?region=0%2C0%2C1560%2C878",
+    source: "https://www.starwars.com/databank/cloud-city",
+    terms: "cloud city infrastructure mining облачный город инфраструктура добыча"
+  },
+  {
+    slug: "coruscant-air-taxi",
+    title: "Воздушное такси Корусанта",
+    place: "Coruscant",
+    placeRu: "корусант",
+    image: "https://lumiere-a.akamaihd.net/v1/images/databank_coruscantairtaxi_01_169_a36dcf1f.jpeg?region=68%2C38%2C1405%2C791",
+    source: "https://www.starwars.com/databank/coruscant-air-taxi",
+    terms: "air taxi city transport speeder такси транспорт спидер"
+  },
+  {
+    slug: "galaxies-opera-house",
+    title: "Оперный театр Галактики — Корусант",
+    place: "Coruscant",
+    placeRu: "корусант",
+    image: "https://lumiere-a.akamaihd.net/v1/images/galaxies-opera-house_2b83b84b.jpeg?region=188%2C0%2C1184%2C666",
+    source: "https://www.starwars.com/databank/galaxies-opera-house",
+    terms: "Galaxies Opera House music theatre concert culture фестиваль опера театр музыка культура"
+  },
+  {
+    slug: "mos-espa-grand-arena",
+    title: "Большая арена Мос-Эспа — Татуин",
+    place: "Tatooine",
+    placeRu: "татуин",
+    image: "https://lumiere-a.akamaihd.net/v1/images/databank_monespagrandarena_01_169_ed7e9c8e.jpeg?region=0%2C0%2C1560%2C878",
+    source: "https://www.starwars.com/databank/mos-espa-grand-arena",
+    terms: "podrace stadium racing sport арена гонки стадион спорт"
+  },
+  {
+    slug: "astromech-droid",
+    title: "Астромеханические дроиды",
+    place: "",
+    placeRu: "",
+    image: "https://lumiere-a.akamaihd.net/v1/images/databank_astromechdroid_01_169_9d9b98b1.jpeg?region=155%2C238%2C1139%2C640",
+    source: "https://www.starwars.com/databank/astromech-droid",
+    terms: "astromech droid workshop repair technology дроид астромех ремонт мастерская технологии"
+  },
+  {
+    slug: "the-lars-homestead",
+    title: "Ферма Ларсов — Татуин",
+    place: "Tatooine",
+    placeRu: "татуин",
+    image: "https://lumiere-a.akamaihd.net/v1/images/the-lars-homestead-main_97f14169.jpeg?region=164%2C0%2C953%2C536",
+    source: "https://www.starwars.com/databank/the-lars-homestead",
+    terms: "farm moisture agriculture ферма влага сельское хозяйство"
+  },
+  {
+    slug: "mos-eisley-spaceport",
+    title: "Космопорт Мос-Эйсли — Татуин",
+    place: "Tatooine",
+    placeRu: "татуин",
+    image: "https://lumiere-a.akamaihd.net/v1/images/mos-eisley-main_19893c0f.jpeg?region=164%2C0%2C953%2C536",
+    source: "https://www.starwars.com/databank/mos-eisley-spaceport",
+    terms: "spaceport city transport trade космопорт город транспорт торговля"
+  },
+  {
+    slug: "kashyyyk",
+    title: "Кашиик",
+    place: "Kashyyyk",
+    placeRu: "кашиик",
+    image: "https://lumiere-a.akamaihd.net/v1/images/kashyyyk-main_37a2e497.jpeg?region=237%2C0%2C1445%2C813",
+    source: "https://www.starwars.com/databank/kashyyyk",
+    terms: "forest landscape nature лес природа пейзаж"
+  }
+];
+
+// supabase/functions/ai-editor/databank-images.mjs
+var DATABANK_CATALOG = Object.freeze(databank_catalog_default.map((row) => Object.freeze({ ...row })));
+var normalize = (v) => String(v || "").toLowerCase().replace(/ё/g, "е").replace(/[^a-zа-я0-9]+/g, " ").trim();
+var contains = (text, phrase) => (" " + text + " ").includes(" " + normalize(phrase) + " ");
+function placeMatches(text) {
+  return [...new Set(databank_catalog_default.filter((r) => r.place && (contains(text, r.place) || contains(text, r.placeRu))).map((r) => r.place))];
+}
+function isDatabankSource(value) {
+  return databank_catalog_default.some((row) => row.source === value);
+}
+function databankImageUrl(value) {
+  try {
+    const u = new URL(value);
+    if (u.username || u.password || u.hash) return "";
+    const width = u.searchParams.get("width");
+    if (width !== null && width !== "1280") return "";
+    if (u.searchParams.getAll("width").length > 1) return "";
+    u.searchParams.delete("width");
+    const row = databank_catalog_default.find((row2) => row2.image === u.href);
+    return row ? row.image + "&width=1280" : "";
+  } catch (_) {
+    return "";
+  }
+}
+function isDatabankMedia(media2) {
+  const row = databank_catalog_default.find((row2) => row2.source === media2?.source);
+  return Boolean(row && databankImageUrl(media2?.url) === row.image + "&width=1280");
+}
+function media(row) {
+  const crop = new URL(row.image).searchParams.get("region").split(",").map(Number);
+  return { title: row.title, url: row.image + "&width=1280", thumbnail: row.image + "&width=1280", source: row.source, width: crop[2], height: crop[3], mime: "image/jpeg", attributed: true, credit: "StarWars.com · автор и правообладатель: см. источник", license: STARWARS_RIGHTS, tags: [row.place, row.placeRu, row.terms].join(" ") };
+}
+function ranked(rows, query) {
+  const words = normalize(query).split(" ").filter((w) => w.length > 2);
+  return rows.map((row, index) => ({ row, index, score: words.filter((w) => normalize(row.title + " " + row.terms + " " + row.slug).includes(w)).length })).sort((a, b) => b.score - a.score || a.index - b.index).map(({ row }) => media(row));
+}
+function searchDatabank(query) {
+  const text = normalize(query), places = placeMatches(text);
+  if (places.length) return ranked(databank_catalog_default.filter((row) => places.includes(row.place)), query);
+  if (["star wars", "звездные войны", "databank"].includes(text)) return databank_catalog_default.map(media);
+  const words = text.split(" ").filter((w) => w.length > 2);
+  return ranked(databank_catalog_default.filter((row) => words.some((w) => normalize(row.title + " " + row.terms + " " + row.slug).includes(w))), query);
+}
+function databankForArticle(body) {
+  if (body.topicId === "everyday-droids") return databank_catalog_default.filter((row) => !row.place && row.slug === "astromech-droid").map(media);
+  const places = placeMatches(normalize(body.planet));
+  if (places.length) return ranked(databank_catalog_default.filter((row) => places.includes(row.place)), [body.title, body.topicId, body.tags].join(" ")).slice(0, 1);
+  return [];
+}
+
 // supabase/functions/ai-editor/cover-cache.mjs
 var COVER_BUCKET = "voc-ai-covers";
 var COVER_MAX_BYTES = 2 * 1024 * 1024;
@@ -288,8 +487,8 @@ function mirroredCoverUrl(value, supabase) {
     return "";
   }
 }
-function isMirroredStarWarsMedia(media, supabase) {
-  return Boolean(mirroredCoverUrl(media?.url, supabase)) && isStarWarsSource(media?.source);
+function isMirroredStarWarsMedia(media2, supabase) {
+  return Boolean(mirroredCoverUrl(media2?.url, supabase)) && (isStarWarsSource(media2?.source) || isDatabankSource(media2?.source));
 }
 async function boundedImage(response, max = COVER_MAX_BYTES) {
   const contentType = (response.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
@@ -334,8 +533,8 @@ function createCoverMirror({ supabase, serviceKey, network, cacheRpc }) {
   const base = new URL(supabase).origin;
   return async function mirror(image) {
     if (isMirroredStarWarsMedia(image, base)) return image;
-    if (!isStarWarsMedia(image)) throw Error("AI_IMAGE_DOWNLOAD_FAILED");
-    const upstream = starWarsImageUrl(image.url, 1280), extensions = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp" };
+    if (!isStarWarsMedia(image) && !isDatabankMedia(image)) throw Error("AI_IMAGE_DOWNLOAD_FAILED");
+    const upstream = isDatabankMedia(image) ? databankImageUrl(image.url) : starWarsImageUrl(image.url, 1280), extensions = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp" };
     const extension = extensions[image.mime] || (/\.png\/revision\//i.test(upstream) ? "png" : /\.webp\/revision\//i.test(upstream) ? "webp" : "jpg");
     const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(upstream)));
     const path = Array.from(digest, (b) => b.toString(16).padStart(2, "0")).join("") + "." + extension;
@@ -438,7 +637,7 @@ function createHandler(config, { network = fetch } = {}) {
   const supabase = new URL(config.supabaseUrl).origin;
   if (!/^https:\/\//.test(supabase)) throw Error("HTTPS_REQUIRED");
   const cloudflare = config.provider === "cloudflare";
-  const starwars = config.imageSource === "starwars";
+  const starwars = config.imageSource === "starwars", official = starwars && config.imageProvider === "databank";
   let workerUrl = "";
   try {
     const u = new URL(config.workerUrl);
@@ -456,7 +655,7 @@ function createHandler(config, { network = fetch } = {}) {
     return value;
   }
   const mirror = config.mirrorCovers ? createCoverMirror({ supabase, serviceKey: config.serviceKey, network, cacheRpc: (action, data) => rpc(action, data, "voc_ai_cover_cache") }) : null;
-  const eligible = (media) => mirror ? isMirroredStarWarsMedia(media, supabase) : isStarWarsMedia(media);
+  const eligible = (media2) => (mirror ? isMirroredStarWarsMedia(media2, supabase) : isStarWarsMedia(media2)) && (!official || isDatabankSource(media2?.source));
   async function actor(request) {
     const token = request.headers.get("authorization") || "";
     if (!/^Bearer \S{10,8192}$/.test(token)) throw Error("EDITOR_REQUIRED");
@@ -551,25 +750,26 @@ function createHandler(config, { network = fetch } = {}) {
       throw error;
     }
   }
-  async function illustrate(body, media) {
+  async function illustrate(body, media2) {
     if (starwars) {
-      media = media.filter(eligible);
-      if (!media.some((m) => m.id === body.imageId)) delete body.imageId;
+      const sources = official ? new Set(databankForArticle(body).map((m) => m.source)) : null;
+      media2 = media2.filter((m) => eligible(m) && (!sources || sources.has(m.source)));
+      if (!media2.some((m) => m.id === body.imageId)) delete body.imageId;
     }
-    if (body.imageId && media.some((m) => m.id === body.imageId && m.approved)) return { imageError: "" };
+    if (body.imageId && media2.some((m) => m.id === body.imageId && m.approved)) return { imageError: "" };
     const query = starwars ? starWarsQueries(body)[0] : imageQuery(body), words = query.toLowerCase().split(" ");
-    const cached = media.find((m) => m.approved && words.filter((w) => w.length > 3 && String(m.tags || "").toLowerCase().includes(w)).length >= 2);
+    const cached = media2.find((m) => m.approved && words.filter((w) => w.length > 3 && String(m.tags || "").toLowerCase().includes(w)).length >= 2);
     if (cached) {
       body.imageId = cached.id;
       return { imageError: "" };
     }
-    const queries = starwars ? starWarsQueries(body) : [.../* @__PURE__ */ new Set([query, query.split(" ").slice(0, 2).join(" "), imageFallback(query)])];
+    const queries = official ? [query] : starwars ? starWarsQueries(body) : [.../* @__PURE__ */ new Set([query, query.split(" ").slice(0, 2).join(" "), imageFallback(query)])];
     let imageError = "no_match";
     for (const term of queries) {
       try {
-        const found = await search(term, 5e3, 1280);
-        const images = found.filter((m) => m.width >= 640 && m.height >= 360 && m.width / m.height >= 1.05 && m.width / m.height <= 3 && /^image\/(jpeg|png|webp)$/.test(m.mime || "") && (starwars ? isStarWarsMedia(m) : /\.(jpe?g|png|webp)$/i.test(m.thumbnail || m.url)) && m.attributed);
-        const unused = images.filter((m) => !media.some((old) => old.url === (m.thumbnail || m.url)));
+        const found = official ? databankForArticle(body) : await search(term, 5e3, 1280);
+        const images = found.filter((m) => m.width >= 640 && m.height >= 360 && m.width / m.height >= 1.05 && m.width / m.height <= 3 && /^image\/(jpeg|png|webp)$/.test(m.mime || "") && (starwars ? official ? isDatabankMedia(m) : isStarWarsMedia(m) : /\.(jpe?g|png|webp)$/i.test(m.thumbnail || m.url)) && m.attributed);
+        const unused = images.filter((m) => !media2.some((old) => old.url === (m.thumbnail || m.url) || official && old.source === m.source));
         const pool = unused.length ? unused : images;
         let hash = 0;
         for (const c of String(body.title)) hash = hash * 31 + c.charCodeAt(0) >>> 0;
@@ -593,6 +793,7 @@ function createHandler(config, { network = fetch } = {}) {
     return { imageError };
   }
   async function search(query, timeout = 15e3, width = 480) {
+    if (official) return searchDatabank(query);
     if (starwars) return searchStarWars(network, query, { timeout, width }, boundedText);
     const url = new URL("https://commons.wikimedia.org/w/api.php");
     url.search = new URLSearchParams({ action: "query", format: "json", generator: "search", gsrnamespace: "6", gsrsearch: query + " filetype:bitmap", gsrlimit: "16", prop: "imageinfo", iiprop: "url|extmetadata|size|mime", iiextmetadatafilter: "Artist|LicenseShortName", iiurlwidth: String(width) }).toString();
@@ -639,7 +840,7 @@ function createHandler(config, { network = fetch } = {}) {
         return json({ accepted: true }, 202);
       }
       const user = await actor(request);
-      if (input.action === "status") return json({ configured: configured(), provider: cloudflare ? "Cloudflare Workers AI" : "Gemini", images: starwars ? mirror ? "starwars-storage-v2" : "starwars-wookieepedia-v1" : "commons-url-v3", topics: TOPICS.map(({ id, label, seed }) => ({ id, label, seed })), freeTierConfirmed: config.freeTierConfirmed === "true" });
+      if (input.action === "status") return json({ configured: configured(), provider: cloudflare ? "Cloudflare Workers AI" : "Gemini", images: starwars ? official ? "starwars-databank-storage-v3" : mirror ? "starwars-storage-v2" : "starwars-wookieepedia-v1" : "commons-url-v3", topics: TOPICS.map(({ id, label, seed }) => ({ id, label, seed })), freeTierConfirmed: config.freeTierConfirmed === "true" });
       if (input.action === "search") {
         if (typeof input.query !== "string" || input.query.trim().length < 2 || input.query.length > 100) throw Error("AI_INVALID_REQUEST");
         let images = await search(input.query.trim());
@@ -675,6 +876,7 @@ var handler = createHandler({
   serviceKey: Deno.env.get("SUPABASE_SERVICE_ROLE_KEY"),
   provider: "cloudflare",
   imageSource: "starwars",
+  imageProvider: "databank",
   mirrorCovers: true,
   workerUrl: Deno.env.get("CLOUDFLARE_AI_URL"),
   workerSecret: Deno.env.get("CLOUDFLARE_AI_SECRET"),

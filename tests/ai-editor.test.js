@@ -802,3 +802,59 @@ test('Cover storage deployment: full guide, bundle, private manifest and quota-b
  const sql=fs.readFileSync('cloud/ai-cover-storage.sql','utf8');assert.match(sql,/67108864/);assert.match(sql,/2097152/);assert.match(sql,/n>=256/);assert.ok(!/create policy.*(?:insert|update|delete)/i.test(sql));
  assert.ok(fs.readFileSync('cloud/ai-editor.sql','utf8').includes(fs.readFileSync('cloud/ai-cover-cache.sql','utf8')));
 });
+
+test('Databank SQL + Edge: provider switch is idempotent, image-only attachment costs zero, publication has local cover and official final credit',async()=>{
+ const db=await setup();try{
+  await configure(db);await call(db,2,'seed');const job=await worker(db,'claim');await worker(db,'complete',complete(job,{newsContext:job.newsContext}));
+  await db.exec(fs.readFileSync('cloud/ai-starwars-upgrade.sql','utf8'));
+  await db.exec("create schema storage;create table storage.buckets(id text primary key,name text,public boolean,file_size_limit bigint,allowed_mime_types text[]);update voc_private.ai_config set endpoint='https://project.supabase.co/functions/v1/ai-editor',used=20");
+  await db.exec(fs.readFileSync('cloud/ai-cover-storage.sql','utf8'));
+  await db.query("update voc_private.ai_items set status='approved',image_attempts=4,image_error='download_failed' where id=$1",[job.item.id]);
+  const before=(await call(db,0,'list')).items.find(i=>i.id===job.item.id),archive=(await db.query('select state from public.voc_room where id=1')).rows[0].state;
+  const migration=fs.readFileSync('cloud/ai-databank-upgrade.sql','utf8');await db.exec(migration);const activated=(await call(db,0,'list')).items.find(i=>i.id===job.item.id);assert.deepEqual(activated.body,before.body);assert.equal(activated.status,'approved');assert.equal(activated.target_date,before.target_date);assert.equal(activated.verified_news,before.verified_news);assert.equal(activated.image_attempts,0);assert.equal(activated.image_error,'');
+  await db.exec(migration);assert.equal((await call(db,0,'list')).items.find(i=>i.id===job.item.id).revision,activated.revision);assert.deepEqual((await db.query('select state from public.voc_room where id=1')).rows[0].state,archive);
+  assert.equal((await db.query('select voc_private.ai_store_image($1::jsonb) as id',[JSON.stringify(swImage)])).rows[0].id,null);
+  const {createHandler}=await handlerModule();let downloads=0,uploads=0;
+  const network=async(url,opts={})=>{
+   const host=new URL(url).hostname;
+   assert.ok(!/wikia|fandom|googleapis|workers\.dev/.test(host));
+   if(host==='lumiere-a.akamaihd.net'){downloads++;assert.equal(opts.headers.Authorization,undefined);assert.match(url,/chandrilla-main/);return new Response(Uint8Array.from([255,216,255,0]),{headers:{'content-type':'image/jpeg'}});}
+   if(String(url).includes('/storage/v1/object/')){uploads++;assert.equal(opts.headers.Authorization,'Bearer SECRET-SERVICE');return Response.json({ok:true});}
+   const data=opts.body?JSON.parse(opts.body):{};
+   if(String(url).endsWith('/auth/v1/user'))return Response.json({id:ids[2]});
+   if(String(url).endsWith('/voc_access_me'))return Response.json({accessRole:'editor'});
+   if(String(url).endsWith('/voc_ai_worker'))return Response.json(await worker(db,data.p_action,data.p_data));
+   if(String(url).endsWith('/voc_ai_cover_cache'))return Response.json(await coverCacheWorker(db,data.p_action,data.p_data));
+   throw Error('Unexpected host');
+  };
+  const response=await createHandler({...settings,imageSource:'starwars',imageProvider:'databank',mirrorCovers:true},{network})(post({action:'generate'}));assert.equal(response.status,200);assert.equal((await response.json()).imageFound,true);assert.equal(downloads,1);assert.equal(uploads,1);
+  const list=await call(db,0,'list'),row=list.items.find(i=>i.id===job.item.id),media=list.media.find(m=>m.id===row.body.imageId);assert.equal(list.config.used,20);assert.equal(row.status,'approved');assert.deepEqual(row.body.paragraphs,body.paragraphs);assert.equal(media.source,'https://www.starwars.com/databank/chandrila');assert.match(media.url,/^https:\/\/project\.supabase\.co\/storage\/v1\/object\/public\/voc-ai-covers\/[a-f0-9]{64}\.jpg$/);
+  for(const bad of [{...media,source:swImage.source},{...media,source:'https://www.starwars.com/databank/nonexistent'},{...media,source:media.source+'?redirect=https://evil.test'},{...media,license:'CC BY-SA 4.0'},{...media,url:media.url.replace('project.supabase.co','evil.test')},{...media,url:'https://lumiere-a.akamaihd.net/v1/images/chandrilla-main_be2b5f47.jpeg'}])assert.equal((await db.query('select voc_private.ai_store_image($1::jsonb) as id',[JSON.stringify(bad)])).rows[0].id,null);
+  await db.exec('update voc_private.ai_config set auto_publish=true');const id=(await db.query('select voc_private.ai_publish_due() as id')).rows[0].id;assert.ok(id);
+  const published=(await db.query('select state from public.voc_room where id=1')).rows[0].state.articles[id];assert.equal(published.bannerImage,media.url);assert.ok(published.paragraphs.at(-1).includes('href="'+media.source+'"'));assert.ok(published.paragraphs.at(-1).includes('разрешение не подтверждено'));
+ }finally{await db.close();}
+});
+
+test('Databank publication does not attach another planet via a matching generic tag when no eligible cover exists',async()=>{
+ const db=await setup();try{
+  await configure(db);await call(db,2,'seed');const job=await worker(db,'claim');await worker(db,'complete',complete(job,{newsContext:job.newsContext}));
+  await db.exec("update voc_private.ai_config set image_source='starwars',image_delivery='storage',image_provider='databank',endpoint='https://project.supabase.co/functions/v1/ai-editor',auto_publish=true");
+  const path='a'.repeat(64)+'.jpg';await db.query('insert into voc_private.ai_cover_cache(path,bytes,ready) values($1,4,true)',[path]);
+  const url='https://project.supabase.co/storage/v1/object/public/voc-ai-covers/'+path;await db.query("insert into voc_private.ai_media(url,source,title,credit,license,tags,approved) values($1,'https://www.starwars.com/databank/mos-espa-grand-arena','Арена Татуина','См. источник','Несвободное изображение; разрешение не подтверждено','спорт',true)",[url]);
+  const id=(await db.query('select voc_private.ai_publish_due() as id')).rows[0].id;assert.ok(id);const published=(await db.query('select state from public.voc_room where id=1')).rows[0].state.articles[id];assert.equal(published.bannerImage,'');assert.equal(published.paragraphs.length,body.paragraphs.length);
+ }finally{await db.close();}
+});
+
+test('Official Databank source is retained by paragraph sanitizer; external and credential-bearing links are not',()=>{
+ const app=fs.readFileSync('app.js','utf8'),start=app.indexOf('function sanitizeRichParagraph('),end=app.indexOf('  const mskFullFormatter',start);const dom=new JSDOM('');
+ try{const escape=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');const sanitize=new Function('document','Node','escapeHtml','URL','return '+app.slice(start,end).trim())(dom.window.document,dom.window.Node,escape,URL);
+  assert.match(sanitize('Иллюстрация: <a href="https://www.starwars.com/databank/coruscant" onclick="bad()">Источник изображения</a>'),/href="https:\/\/www.starwars.com\/databank\/coruscant"/);
+  for(const url of ['https://www.starwars.com.evil.test/databank/coruscant','https://user:pass@www.starwars.com/databank/coruscant','https://www.starwars.com/news/promo','https://www.starwars.com/databank/coruscant?next=https://evil.test'])assert.ok(!sanitize('<a href="'+url+'">Источник</a>').includes('<a'));
+ }finally{dom.window.close();}
+});
+
+test('Databank deployment guide contains exact complete SQL/Edge and bundled curated catalogue, not a module assembly task',()=>{
+ const guide=fs.readFileSync('cloud/AI-DATABANK.md','utf8');for(const [language,path] of [['sql','cloud/ai-databank-upgrade.sql'],['typescript','cloud/ai-editor.ts']])assert.ok(guide.includes('```'+language+'\n'+fs.readFileSync(path,'utf8').trimEnd()+'\n```'));
+ const bundle=fs.readFileSync('cloud/ai-editor.ts','utf8');assert.match(bundle,/imageProvider: "databank"/);assert.match(bundle,/starwars-databank-storage-v3/);assert.match(bundle,/coruscant-main_d2fad5f2/);assert.ok(!/^import /m.test(bundle));
+ const sql=fs.readFileSync('cloud/ai-databank-upgrade.sql','utf8');for(const row of JSON.parse(fs.readFileSync('supabase/functions/ai-editor/databank-catalog.json','utf8')))assert.ok(sql.includes(row.source));assert.ok(!sql.includes('cron.schedule'));assert.ok(!sql.includes('used='));
+});
