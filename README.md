@@ -51,6 +51,6 @@ Supabase по [cloud/SETUP.md](cloud/SETUP.md) либо `relayUrl` по [SYNC.md
 ## ИИ-редакция (пробная интеграция)
 
 `ai.html`: помощник редакторов, общий RP-план на 14 дней, одобренная медиатека
-и поиск Wikimedia Commons. Серверные шаблоны Gemini, SQL и Cron подготовлены;
+и поиск Wikimedia Commons. Серверные шаблоны Cloudflare Workers AI, SQL и Cron подготовлены;
 ключ и облачная установка не включены автоматически. Порядок подключения,
 ограничения бесплатного API и регионов: [cloud/AI.md](cloud/AI.md).
