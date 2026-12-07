@@ -201,3 +201,14 @@ test('role transport: editorial projection preserves canonical settings despite 
   api.send({type:'state_commit',msgId:'content',state:normalized});await new Promise(setImmediate);await api.sync();
   assert.equal(sent[0].state.articles.post.title,'New');assert.equal(sent[0].state.siteTitle,'Site');assert.ok(!('navItems' in sent[0].state));assert.equal(api.pendingCount,0);
 });
+
+test('RBAC SQL: editor can sync a dated ticker through existing allowed field, readers cannot; article content stays intact',async()=>{
+ const db=await setup();try{
+  await apply(db,0,{type:'state_commit',state});
+  const next={...state,tickerItems:{mode:'daily',day:'2026-12-04',items:['Новость редактора на день']}};
+  await apply(db,2,{type:'state_commit',state:next});
+  const room=(await db.query('select state from public.voc_room where id=1')).rows[0].state;
+  assert.deepEqual(room.tickerItems,next.tickerItems);assert.deepEqual(room.articles,state.articles);
+  await assert.rejects(apply(db,4,{type:'state_commit',state:{...next,tickerItems:{mode:'daily',day:'2026-12-05',items:['Нельзя']}}}),/EDITOR_REQUIRED/);
+ }finally{await db.close();}
+});

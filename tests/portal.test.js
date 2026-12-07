@@ -721,3 +721,41 @@ test('Ticker DOM: global lead and today remain on archive articles/sections; liv
   assert.deepEqual(headlines(),['Главная старая','Ещё новее','Ранняя сегодня']);assert.equal(p.errors.length,0);
  }finally{p.close();}
 });
+
+test('Daily ticker model: expires exactly at Moscow midnight without writes, legacy snapshots cannot resurrect it',()=>{
+ const now=Date.parse('2026-12-04T20:59:59Z'),midnight=Date.parse('2026-12-04T21:00:00Z');
+ const state={articles:{lead:{title:'Главная',createdAt:now,issueTicker:['Старый текст']}},postOrder:['lead'],tickerItems:{mode:'daily',day:'2026-12-04',items:[' Придуманная новость ',123,'']}};
+ const before=JSON.stringify(state);
+ assert.equal(Portal.tickerDay(now),'2026-12-04');assert.equal(Portal.tickerDay(midnight),'2026-12-05');
+ assert.deepEqual(Portal.tickerLines(state,now),['Придуманная новость']);
+ assert.deepEqual(Portal.tickerLines(state,midnight),['Главная']);assert.equal(JSON.stringify(state),before);
+ state.tickerItems.items=[];assert.deepEqual(Portal.tickerLines(state,now),['Главная']);
+ state.tickerItems={mode:'daily',day:'2026-12-03',items:['Вчерашняя строка']};assert.deepEqual(Portal.tickerLines(state,now),['Главная']);
+ state.articles={};assert.deepEqual(Portal.tickerLines(state,now),[]);
+});
+
+test('Daily ticker DOM: editor saves shared day-scoped override without changing articles; reload, unrelated commit, reset, role guard',async()=>{
+ const p=await page(false,clone(initial),{user:{key:'user-1',username:'Редактор',accessRole:'editor'}});let saved;
+ const headlines=doc=>[...doc.querySelectorAll('#tickerTrack > div:first-child .voc-ticker-segment')].map(el=>el.firstChild.textContent);
+ try{
+  p.doc.getElementById('editorToggleBtn').click();p.doc.getElementById('tickerQuickEditBtn').click();
+  assert.match(p.doc.getElementById('utilityModal').textContent,/00:00 МСК/);
+  const before=p.doc.querySelectorAll('#tickerTrack .voc-ticker-segment').length;assert.ok(before>0);
+  p.doc.getElementById('tickerLinesInput').value='Своя главная\nПридуманная <img src=x onerror=alert(1)> новость';
+  p.doc.getElementById('saveTickerBtn').click();
+  saved=p.packets.filter(x=>x.type==='state_commit').at(-1).state;
+  assert.equal(saved.tickerItems.mode,'daily');assert.equal(saved.tickerItems.day,Portal.tickerDay());
+  assert.deepEqual(headlines(p.doc),saved.tickerItems.items);assert.equal(p.doc.querySelector('#tickerTrack img'),null);
+  for(const id of Object.keys(initial.articles)){assert.equal(saved.articles[id].title,initial.articles[id].title);assert.deepEqual(saved.articles[id].issueTicker,initial.articles[id].issueTicker);}
+  p.doc.querySelector('.portal-featured').click();
+  const select=p.doc.getElementById('articlePrioritySelect');select.value='important';select.dispatchEvent(new p.w.Event('change'));
+  const again=p.packets.filter(x=>x.type==='state_commit').at(-1).state;assert.deepEqual(again.tickerItems,saved.tickerItems,'unrelated commits must not copy back the legacy issue ticker');
+  const reader=await page(false,saved);try{assert.deepEqual(headlines(reader.doc),saved.tickerItems.items);reader.doc.getElementById('tickerQuickEditBtn').click();assert.equal(reader.doc.getElementById('tickerLinesInput'),null);}finally{reader.close();}
+  p.doc.getElementById('editorToggleBtn').click();
+  const expired=clone(saved);expired.tickerItems.day='2000-01-01';p.hooks.snapshot({state:expired,votes:{},chat:[],discussions:[]});await tick();
+  assert.deepEqual(headlines(p.doc),Portal.tickerPosts(expired).map(id=>expired.articles[id].title));
+  p.doc.getElementById('editorToggleBtn').click();p.doc.getElementById('tickerQuickEditBtn').click();p.doc.getElementById('resetTickerBtn').click();
+  assert.deepEqual(p.packets.filter(x=>x.type==='state_commit').at(-1).state.tickerItems.items,[]);
+  assert.equal(p.errors.length,0,p.errors.join('\n'));
+ }finally{p.close();}
+});

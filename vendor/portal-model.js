@@ -93,15 +93,31 @@
   // Same lead as the homepage, then only today's publications (site timezone).
   // The reader's selected article/section and saved issue tickers do not affect it.
   const tickerDayFormatter=new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Moscow',year:'numeric',month:'2-digit',day:'2-digit'});
+  function tickerDay(now=Date.now()) {
+    const parts=Object.fromEntries(tickerDayFormatter.formatToParts(new Date(now)).map(p=>[p.type,p.value]));
+    return parts.year+'-'+parts.month+'-'+parts.day;
+  }
   function tickerPosts(state,now=Date.now()) {
     const lead=feed(state)[0];
     if(!lead)return [];
-    const today=tickerDayFormatter.format(new Date(now));
+    const today=tickerDay(now);
     return [lead,...latest(state).filter(id=>{
       if(id===lead)return false;
       const date=new Date(Number(state.articles[id].createdAt));
-      return Number.isFinite(date.getTime())&&tickerDayFormatter.format(date)===today;
+      return Number.isFinite(date.getTime())&&tickerDay(date.getTime())===today;
     })];
+  }
+  function tickerLines(state,now=Date.now()) {
+    const custom=state.tickerItems;
+    if(custom?.mode==='daily'&&custom.day===tickerDay(now)&&Array.isArray(custom.items)) {
+      const items=custom.items.filter(s=>typeof s==='string'&&s.trim()).map(s=>s.trim());
+      if(items.length)return items;
+    }
+    const posts=tickerPosts(state,now);
+    if(posts.length)return posts.map(id=>state.articles[id].title||'Без заголовка');
+    // Legacy messages are only a fallback when there are no publications.
+    // Expired daily overrides must never reappear through an article's issueTicker.
+    return Array.isArray(custom)?custom.filter(s=>typeof s==='string'&&s.trim()):[];
   }
   function isLegacyAiNotice(article,text) {
     return article?.aiGenerated===true && String(text).trim()==='Вымышленная RP-новость. Подготовлено с помощью ИИ; это не сообщение о реальном событии.';
@@ -125,5 +141,5 @@
     const leftPct=total?Math.round(left/total*100):0;
     return {left,right,total,leftPct,rightPct:total?100-leftPct:0,mine:votes?.[voter]||null};
   }
-  return {sections,descendants,saveSection,removeSection,sectionOf,latest,feed,priorities,priority,displayArticle,isLegacyAiNotice,tickerPosts,poll,results};
+  return {sections,descendants,saveSection,removeSection,sectionOf,latest,feed,priorities,priority,displayArticle,isLegacyAiNotice,tickerDay,tickerPosts,tickerLines,poll,results};
 });

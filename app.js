@@ -7,7 +7,7 @@
 (function () {
   "use strict";
 
-  const APP_BUILD = "20261204-ticker-today-27";
+  const APP_BUILD = "20261204-ticker-daily-28";
   window.VocBuildGuard?.loaded(APP_BUILD);
   if (window.VocBuildGuard && window.VocBuildGuard.build !== APP_BUILD) return;
   const Portal = window.VocPortal;
@@ -1622,7 +1622,7 @@
       if (leadArt.issueOther) state.otherHeadlines = deepClone(leadArt.issueOther);
       if (leadArt.issueAlso) state.alsoInNews = deepClone(leadArt.issueAlso);
       if (leadArt.issuePoll) state.poll = deepClone(leadArt.issuePoll);
-      if (leadArt.issueTicker) state.tickerItems = deepClone(leadArt.issueTicker);
+      if (leadArt.issueTicker && state.tickerItems?.mode !== "daily") state.tickerItems = deepClone(leadArt.issueTicker);
     }
 
     writeLsJson(LS_KEYS.STATE, state);
@@ -3227,11 +3227,7 @@
   }
 
   function getActiveTickerList() {
-    const art = getCurrentArticle();
-    if (art && Array.isArray(art.issueTicker) && art.issueTicker.length) {
-      return art.issueTicker;
-    }
-    return state.tickerItems || [];
+    return Portal.tickerLines(state);
   }
 
   function renderSidebar(preserveFocus) {
@@ -3458,8 +3454,7 @@
     const track = document.getElementById("tickerTrack");
     if (!track) return;
     tickerRenderedDay = formatMskDateOnly(Date.now());
-    const news = Portal.tickerPosts(state);
-    const items = news.length ? news.map(id => state.articles[id].title || "Без заголовка") : getActiveTickerList();
+    const items = getActiveTickerList();
     const rowHtml = (items.length ? items : ["Канал Пресс-службы Республики работает в штатном режиме"])
       .map((txt) => `<span class="voc-ticker-segment">${escapeHtml(txt)}<span class="voc-ticker-sep">•</span></span>`)
       .join("");
@@ -4956,40 +4951,45 @@
 
   // 7. Настройка бегущей строки, опроса и блокировок
   function openTickerModal() {
-    if (Portal.tickerPosts(state).length) {
-      showToast("Строка собирается автоматически: главная новость, затем сегодняшние по времени МСК. Заголовки меняются в самих публикациях.");
-      return;
-    }
+    if (!access().edit || isCurrentUserBanned()) return;
     const list = getActiveTickerList();
+    const editingDay = Portal.tickerDay();
     openUtilityModal(
       "РЕДАКТИРОВАНИЕ БЕГУЩЕЙ СТРОКИ ЭКСТРЕННЫХ НОВОСТЕЙ",
       `
       <div>
+        <p class="portal-muted">Свой список заменяет автоматическую строку только до 00:00 МСК. Затем вернутся главная новость и сегодняшние публикации. Сами статьи не изменяются и не удаляются.</p>
         <div class="modal-label">КАЖДАЯ НОВОСТЬ — С НОВОЙ СТРОКИ</div>
         <textarea id="tickerLinesInput" class="voc-textarea" rows="6">${escapeHtml(list.join("\n"))}</textarea>
       </div>
       <div style="display:flex;justify-content:flex-end;gap:8px;">
         <button type="button" class="ed-btn" data-close-modal="utilityModal">Отмена</button>
-        <button type="button" id="saveTickerBtn" class="ed-btn ed-btn-primary">Сохранить строку</button>
+        <button type="button" id="resetTickerBtn" class="ed-btn">Вернуть автоматическую</button>
+        <button type="button" id="saveTickerBtn" class="ed-btn ed-btn-primary">Сохранить до полуночи МСК</button>
       </div>
       `,
       (body) => {
         body.querySelectorAll("[data-close-modal]").forEach((b) =>
           b.addEventListener("click", () => closeModal("utilityModal"))
         );
+        const saveLines = (lines) => {
+          if (!access().edit || isCurrentUserBanned()) { showToast("Для изменения строки нужна роль редактора"); return; }
+          pushUndoBeforeMutation();
+          // Reuse the existing SQL/cloud editorial field, without changing article snapshots.
+          state.tickerItems = {mode:"daily",day:Portal.tickerDay(),items:lines};
+          commitStateImmediate(lines.length ? "Бегущая строка изменена до полуночи МСК" : "Возвращена автоматическая бегущая строка");
+          renderTicker();
+          closeModal("utilityModal");
+        };
+        body.querySelector("#resetTickerBtn").addEventListener("click", () => saveLines([]));
         body.querySelector("#saveTickerBtn").addEventListener("click", () => {
+          if (editingDay !== Portal.tickerDay()) { showToast("Наступил новый день по МСК. Скопируйте текст и откройте редактор строки заново."); return; }
           const lines = body
             .querySelector("#tickerLinesInput")
             .value.split("\n")
             .map((s) => s.trim())
             .filter(Boolean);
-          pushUndoBeforeMutation();
-          const art = getCurrentArticle();
-          if (art) art.issueTicker = lines;
-          state.tickerItems = lines;
-          commitStateImmediate("Обновлена бегущая строка экстренных новостей");
-          renderTicker();
-          closeModal("utilityModal");
+          saveLines(lines);
         });
       }
     );
