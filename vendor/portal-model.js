@@ -90,6 +90,19 @@
     // Stable within each priority: newest first, then saved manual order.
     return latest(state,sectionId).sort((a,b)=>priorities.indexOf(priority(state.articles[a]))-priorities.indexOf(priority(state.articles[b])));
   }
+  // Same lead as the homepage, then only today's publications (site timezone).
+  // The reader's selected article/section and saved issue tickers do not affect it.
+  const tickerDayFormatter=new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Moscow',year:'numeric',month:'2-digit',day:'2-digit'});
+  function tickerPosts(state,now=Date.now()) {
+    const lead=feed(state)[0];
+    if(!lead)return [];
+    const today=tickerDayFormatter.format(new Date(now));
+    return [lead,...latest(state).filter(id=>{
+      if(id===lead)return false;
+      const date=new Date(Number(state.articles[id].createdAt));
+      return Number.isFinite(date.getTime())&&tickerDayFormatter.format(date)===today;
+    })];
+  }
   function isLegacyAiNotice(article,text) {
     return article?.aiGenerated===true && String(text).trim()==='Вымышленная RP-новость. Подготовлено с помощью ИИ; это не сообщение о реальном событии.';
   }
@@ -112,5 +125,5 @@
     const leftPct=total?Math.round(left/total*100):0;
     return {left,right,total,leftPct,rightPct:total?100-leftPct:0,mine:votes?.[voter]||null};
   }
-  return {sections,descendants,saveSection,removeSection,sectionOf,latest,feed,priorities,priority,displayArticle,isLegacyAiNotice,poll,results};
+  return {sections,descendants,saveSection,removeSection,sectionOf,latest,feed,priorities,priority,displayArticle,isLegacyAiNotice,tickerPosts,poll,results};
 });
