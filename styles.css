@@ -2534,3 +2534,6 @@ body.is-editing [contenteditable="true"]:focus {
 .staff-row small {display:block;margin-top:4px;color:#94afcf;}
 .staff-row select {max-width:235px;}
 .staff-pagination {justify-content:space-between;}
+
+.ai-entry {margin:12px 18px;display:inline-flex;}
+.ai-entry[hidden] {display:none;}

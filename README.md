@@ -47,3 +47,10 @@ Supabase по [cloud/SETUP.md](cloud/SETUP.md) либо `relayUrl` по [SYNC.md
 - **Vercel**: откройте `https://vercel.com/new` → выберите репозиторий `aura_saiter` (**Import**) → укажите желаемое имя проекта (например, `voice-of-coruscant`) → нажмите **Deploy**.
 - **Netlify**: откройте `https://app.netlify.com` → **Add new project → Import an existing project → GitHub** → выберите `aura_saiter` → задайте имя проекта → **Deploy**.
 
+
+## ИИ-редакция (пробная интеграция)
+
+`ai.html`: помощник редакторов, общий RP-план на 14 дней, одобренная медиатека
+и поиск Wikimedia Commons. Серверные шаблоны Gemini, SQL и Cron подготовлены;
+ключ и облачная установка не включены автоматически. Порядок подключения,
+ограничения бесплатного API и регионов: [cloud/AI.md](cloud/AI.md).
