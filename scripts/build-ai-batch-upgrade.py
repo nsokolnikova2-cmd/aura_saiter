@@ -9,7 +9,7 @@ source = Path('cloud/ai-editor.sql').read_text()
 
 def definition(name):
     start = source.index('create or replace function ' + name + '(')
-    end = source.index('end $$;', start) + len('end $$;')
+    end = source.index('$$;', source.index('as $$', start) + len('as $$')) + len('$$;')
     return source[start:end]
 
 
@@ -28,8 +28,12 @@ alter table voc_private.ai_items add column if not exists failures int not null 
 alter table voc_private.ai_items add column if not exists problems jsonb not null default '[]';
 alter table voc_private.ai_items add column if not exists verified_news text;
 alter table voc_private.ai_items add column if not exists image_attempted boolean not null default false;
+alter table voc_private.ai_items add column if not exists image_attempts int not null default 0;
+alter table voc_private.ai_items add column if not exists image_retry_at timestamptz;
+alter table voc_private.ai_items add column if not exists image_error text not null default '';
 """
 for name in [
+    'voc_private.ai_image_needed',
     'voc_private.ai_body_valid',
     'voc_private.ai_store_image',
     'voc_private.ai_publish',
@@ -42,7 +46,7 @@ for name in [
     out += '\n' + definition(name) + '\n'
 
 out += """
-revoke all on function voc_private.ai_body_valid(jsonb),voc_private.ai_store_image(jsonb),voc_private.ai_publish(uuid),voc_private.ai_scheduler_ready(),voc_private.ai_publish_due(),voc_private.ai_dispatch() from public,anon,authenticated;
+revoke all on function voc_private.ai_image_needed(voc_private.ai_items),voc_private.ai_body_valid(jsonb),voc_private.ai_store_image(jsonb),voc_private.ai_publish(uuid),voc_private.ai_scheduler_ready(),voc_private.ai_publish_due(),voc_private.ai_dispatch() from public,anon,authenticated;
 revoke all on function public.voc_ai(text,jsonb),public.voc_ai_worker(text,jsonb) from public,anon,authenticated;
 grant execute on function public.voc_ai(text,jsonb) to authenticated;
 grant execute on function public.voc_ai_worker(text,jsonb) to service_role;

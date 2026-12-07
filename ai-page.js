@@ -1,14 +1,14 @@
 /* Dedicated editorial page. No provider key is accepted or stored in the browser. */
 (function(){
  'use strict';
- const build='20261204-editorial-illustrated-15';window.VocBuildGuard?.loaded(build);
+ const build='20261204-photo-retry-16';window.VocBuildGuard?.loaded(build);
  if(window.VocBuildGuard&&window.VocBuildGuard.build!==build)return;
  const $=id=>document.getElementById(id),config=window.VOC_SYNC_CONFIG?.supabase;
  let user=null,client,model={items:[],media:[]},selected=null,providerReady=false,busy=false,identity=0,loading=0;
  const permissions=()=>window.VocAccess.permissions(user),canEdit=()=>permissions().edit;
  const message=(text,error=false)=>{$('aiStatus').textContent=text;$('aiStatus').classList.toggle('error',error);};
  const labels={draft:'Черновик',approved:'Одобрено',paused:'Снято',published:'Опубликовано',stale:'Нужна переработка'};
- const translations={AI_INVALID_ACTION:'Облачная часть ещё не поддерживает эту кнопку. Установите обновление из инструкции AI-UPDATE.',AI_INVALID_SETTINGS:'Проверьте настройки: внутренний бюджет — целое число от 2 до 50.',AI_SCHEDULER_REQUIRED:'Сначала установите обновление облачного планировщика.',AI_DAILY_LIMIT:'Дневной бюджет исчерпан. Облачная очередь продолжится после сброса квоты.',AI_COOLDOWN:'После ошибки действует пауза. Повторите через 30 секунд.',AI_NOT_CONFIGURED:'ИИ ещё не подключён.',AI_PROVIDER_LIMIT:'Исчерпана квота ИИ. Платного резерва нет.',AI_PROVIDER_ACCESS:'Провайдер отказал в доступе: проверьте серверные настройки.',AI_PROVIDER_FAILED:'ИИ временно недоступен.',AI_CONTINUITY_FAILED:'Найдены противоречия хронологии. Новость не опубликована.',EDITOR_REQUIRED:'Нужна роль редактора.',BANNED:'Аккаунт заблокирован.',AI_REVISION_CONFLICT:'Материал изменён другим редактором. Ваш текст оставлен в форме. Обновите список перед повторной правкой.',AI_DRAFT_NOT_READY:'Материал ещё не готов или снят с публикации.',AI_RP_REQUIRES_DATE_AND_CHECK:'RP-выпуск публикуется в свой день после проверки хронологии.',AI_ALREADY_PUBLISHED:'Материал уже опубликован. Правьте его в обычном редакторе сайта.',SETTINGS_FORBIDDEN:'Эти настройки доступны владельцу и помощникам.',AI_CONTEXT_CHANGED:'Контекст изменился. Результат не записан — обновите список.',AI_INVALID_ARTICLE:'Проверьте заголовок, лид и текст: от 1 до 12 абзацев, каждый до 2500 символов.'};
+ const translations={AI_INVALID_ACTION:'Облачная часть ещё не поддерживает эту кнопку. Установите обновление из инструкции AI-UPDATE.',AI_IMAGE_RATE_LIMIT:'Поиск иллюстраций временно ограничен. Повторите позже.',AI_INVALID_SETTINGS:'Проверьте настройки: внутренний бюджет — целое число от 2 до 50.',AI_SCHEDULER_REQUIRED:'Сначала установите обновление облачного планировщика.',AI_DAILY_LIMIT:'Дневной бюджет исчерпан. Облачная очередь продолжится после сброса квоты.',AI_COOLDOWN:'После ошибки действует пауза. Повторите через 30 секунд.',AI_NOT_CONFIGURED:'ИИ ещё не подключён.',AI_PROVIDER_LIMIT:'Исчерпана квота ИИ. Платного резерва нет.',AI_PROVIDER_ACCESS:'Провайдер отказал в доступе: проверьте серверные настройки.',AI_PROVIDER_FAILED:'ИИ временно недоступен.',AI_CONTINUITY_FAILED:'Найдены противоречия хронологии. Новость не опубликована.',EDITOR_REQUIRED:'Нужна роль редактора.',BANNED:'Аккаунт заблокирован.',AI_REVISION_CONFLICT:'Материал изменён другим редактором. Ваш текст оставлен в форме. Обновите список перед повторной правкой.',AI_DRAFT_NOT_READY:'Материал ещё не готов или снят с публикации.',AI_RP_REQUIRES_DATE_AND_CHECK:'RP-выпуск публикуется в свой день после проверки хронологии.',AI_ALREADY_PUBLISHED:'Материал уже опубликован. Правьте его в обычном редакторе сайта.',SETTINGS_FORBIDDEN:'Эти настройки доступны владельцу и помощникам.',AI_CONTEXT_CHANGED:'Контекст изменился. Результат не записан — обновите список.',AI_INVALID_ARTICLE:'Проверьте заголовок, лид и текст: от 1 до 12 абзацев, каждый до 2500 символов.'};
  async function request(path,body,timeout=110000){
   const token=await client.accessToken();if(!token)throw Error('Сначала войдите в аккаунт на основном сайте.');
   const response=await fetch(config.url.replace(/\/$/,'')+path,{method:'POST',headers:{apikey:config.publishableKey,Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(timeout)});
@@ -42,7 +42,13 @@
   const cover=model.media.find(m=>m.id===item.body?.imageId&&m.approved);
   if(cover&&/^https:\/\//.test(cover.url||'')){const img=element('img');img.src=cover.url;img.alt=cover.title;img.className='ai-day-cover';img.loading='lazy';img.referrerPolicy='no-referrer';img.addEventListener('error',()=>img.hidden=true,{once:true});card.append(img);}
   card.append(badge,element('strong',item.body?.title||'Сюжет ещё не подготовлен'));
-  if(item.body){card.append(element('p',item.body.lead,'ai-day-lead'));if(!cover)card.append(element('small',item.image_attempted?'Свободная иллюстрация не найдена':'Иллюстрация ожидает подбора'));}
+  if(item.body){card.append(element('p',item.body.lead,'ai-day-lead'));if(!cover){
+   const attempts=item.image_attempts??(item.image_attempted?1:0),reasons={no_match:'Подходящая свободная иллюстрация не найдена',rate_limit:'Источник временно ограничил поиск',timeout:'Источник не ответил вовремя',search_unavailable:'Поиск иллюстраций временно недоступен',context_changed:'Материал изменился во время подбора'};
+   let status=item.image_attempted?(reasons[item.image_error]||'Свободная иллюстрация не найдена'):'Иллюстрация ожидает подбора';
+   if(item.image_attempted&&item.status!=='published')status+=' · попытка '+attempts+' / 4'+(attempts>=4?' · автоповторы завершены':item.image_retry_at?' · повтор не раньше '+new Date(item.image_retry_at).toLocaleTimeString('ru-RU'):'');
+   card.append(element('small',status));
+   if(item.kind==='rp'&&['draft','approved'].includes(item.status)&&item.target_date>=model.today&&item.image_attempted)card.append(button('Повторить подбор фото',()=>action(()=>rpc('image_retry',{id:item.id,revision:item.revision}),'Подбор фото поставлен в облачную очередь. Текст и дата не изменены.')));
+  }}
   if(item.body?.topicLabel)card.append(element('span',item.body.topicLabel,'ai-topic-label'));
   if(item.failures)card.append(element('small','Неудачных попыток: '+item.failures+' / 3'));
   (item.problems||[]).forEach(problem=>card.append(element('small',problem)));
