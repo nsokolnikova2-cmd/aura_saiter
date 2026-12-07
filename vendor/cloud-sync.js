@@ -145,6 +145,20 @@
     if(snapshot.state&&typeof snapshot.state==='object')canonicalState=snapshot.state;
     deliver(snapshot);
   }
+  function promoteTopicDependency(entry) {
+    // Older clients queued the first comment BEFORE publishing its new topic.
+    // Promote only the first pending committed snapshot, never reverse snapshots
+    // or discard a comment. The server still checks role and expected revision.
+    if(queue[0]!==entry||entry.packet.type!=='disc_msg')return false;
+    const topicId=entry.packet.comment?.topicId;
+    if(!topicId)return false;
+    const index=queue.findIndex(item=>['state_commit','state_live'].includes(item.packet.type));
+    if(index<1)return false;
+    const dependency=queue[index];
+    if(dependency.packet.type!=='state_commit'||!Array.isArray(dependency.packet.state?.discussionTopics)||
+       !dependency.packet.state.discussionTopics.some(topic=>topic.id===topicId))return false;
+    queue.splice(index,1);queue.unshift(dependency);persist();return true;
+  }
   async function sync() {
     if (working) { rerun = true; return; }
     working = true;
@@ -156,7 +170,13 @@
         while (queue.length) {
           const entry = queue[0];
           const activeGeneration = generation;
-          const result = await rpc('voc_apply', { p_event: entry.packet, p_expected: entry.base }, true);
+          let result;
+          try {result = await rpc('voc_apply', { p_event: entry.packet, p_expected: entry.base }, true);}
+          catch(error){
+            if(generation!==activeGeneration)return;
+            if(error.message.includes('TOPIC_NOT_FOUND')&&promoteTopicDependency(entry))continue;
+            throw error;
+          }
           if (generation !== activeGeneration) return;
           if (!result.ok || result.msgId !== entry.packet.msgId) throw new Error('Нет подтверждения сохранения');
           queue = queue.filter((item) => item.packet.msgId !== entry.packet.msgId);
@@ -178,7 +198,7 @@
       if (err.needsNickname) pendingProfileEmail = session?.user?.email;
       rerun = false; // retry failures on the scheduled fallback, not a tight microtask loop
       if (err.message.includes('STATE_CONFLICT')) conflict = true;
-      status(conflict ? 'Конфликт публикации. Скачайте локальную копию; серверную версию не перезаписываем.' : 'Облако: ' + err.message + (queue.length ? ' · изменения остаются в очереди' : ''), false);
+      status(conflict ? 'Конфликт публикации. Скачайте локальную копию; серверную версию не перезаписываем.' : 'Облако: ' + (err.message.includes('TOPIC_NOT_FOUND')?'Тема обсуждения ещё не сохранена или уже удалена (TOPIC_NOT_FOUND). Сообщение сохранено на устройстве':err.message) + (queue.length ? ' · изменения остаются в очереди' : ''), false);
     } finally {
       working = false;
       if (rerun) { rerun = false; Promise.resolve().then(sync); }

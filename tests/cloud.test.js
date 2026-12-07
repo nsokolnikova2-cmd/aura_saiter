@@ -354,3 +354,55 @@ test('Discord SQL: private secrets, atomic new-post outbox, no edit duplicates, 
     assert.ok(!JSON.stringify(snap).includes('fake-test-token'));
   } finally {await db.close();}
 });
+
+test('Cloud: installed SQL accepts recovered persisted comment-before-topic outbox exactly once, preserving snapshots and other messages',async()=>{
+ const db=await database();try{
+  await as(db,admin,"select public.voc_me('Dofri Sanders','Сенат')");await db.query("update public.voc_profiles set is_admin=true where id=$1",[admin]);await db.exec(fs.readFileSync(path.join(root,'cloud/roles.sql'),'utf8'));await db.query("update public.voc_profiles set access_role='owner',is_admin=true where id=$1",[admin]);
+  await db.query('update public.voc_room set state=$1::jsonb where id=1',[JSON.stringify(initial)]);
+  const topic={id:'topic-recovered',title:'Сохранённая тема',author:'Редакция',createdAt:Date.now()},state={...structuredClone(initial),discussionTopics:[topic,...initial.discussionTopics]};
+  const entries=[
+   {packet:{type:'disc_msg',msgId:'first-comment',comment:{id:'comment-recovered',topicId:topic.id,text:'Не терять сообщение'}},base:0},
+   {packet:{type:'chat_msg',msgId:'other-chat',message:{id:'chat-recovered',text:'Чат тоже должен дойти'}},base:0},
+   {packet:{type:'state_commit',msgId:'create-topic',state},base:0},
+   {packet:{type:'state_commit',msgId:'later-edit',state:{...state,siteTitle:'Поздняя правка'}},base:0}
+  ];
+  const storage=new Map([['voc_cloud_project.supabase.co_outbox_'+admin,JSON.stringify(entries)]]),applied=[],statuses=[];
+  const api=createCloud({url:'https://project.supabase.co',publishableKey:'sb_publishable_test'},{snapshot(){},user(){},status(text){statuses.push(text);}},{storage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v)},now:()=>0,fetch:async(url,options)=>{
+   const body=JSON.parse(options.body||'{}');let result;
+   if(url.includes('/auth/v1/token'))result={access_token:'jwt',expires_at:9999999999,user:{id:admin}};
+   else try{
+    if(url.endsWith('voc_me'))result=(await as(db,admin,'select public.voc_me() r'))[0].r;
+    else if(url.endsWith('voc_access_me'))result=(await as(db,admin,'select public.voc_access_me() r'))[0].r;
+    else if(url.endsWith('voc_snapshot'))result=(await as(db,null,'select public.voc_snapshot($1) r',[body.p_since]))[0].r;
+    else if(url.endsWith('voc_apply')){applied.push(body.p_event.msgId);result=(await as(db,admin,'select public.voc_apply($1::jsonb,$2) r',[JSON.stringify(body.p_event),body.p_expected]))[0].r;}
+    else throw Error('Unexpected endpoint '+url);
+   }catch(error){return {ok:false,status:400,json:async()=>({message:error.message})};}
+   return {ok:true,status:200,json:async()=>result};
+  }});
+  await api.auth({email:'test@example.test',password:'example'});await api.sync();
+  assert.equal(api.pendingCount,0);assert.deepEqual(applied,['first-comment','create-topic','first-comment','other-chat','later-edit']);
+  const room=(await db.query('select state,discussions,chat,state_revision from public.voc_room')).rows[0];assert.equal(room.state.siteTitle,'Поздняя правка');assert.equal(room.state_revision,2);assert.equal(room.discussions.length,1);assert.equal(room.discussions[0].text,'Не терять сообщение');assert.equal(room.chat.length,1);assert.deepEqual(JSON.parse(storage.get('voc_cloud_project.supabase.co_outbox_'+admin)),[]);
+ }finally{await db.close();}
+});
+
+test('Cloud: missing topic without a safe dependency preserves queue; unrelated or live snapshots are not promoted; revision conflicts never force overwrite',async()=>{
+ for(const mode of ['missing','unrelated','live','conflict']){
+  const topic={id:'topic-new'},draft={...structuredClone(initial),discussionTopics:[topic]},packets=[{packet:{type:'disc_msg',msgId:'comment',comment:{id:'c',topicId:topic.id,text:'Сохранить'}},base:0}];
+  if(mode==='unrelated')packets.push({packet:{type:'state_commit',msgId:'unrelated',state:initial},base:0});
+  if(mode==='live')packets.push({packet:{type:'state_live',msgId:'live',state:draft},base:0});
+  if(mode==='conflict')packets.push({packet:{type:'state_commit',msgId:'create',state:draft},base:0});
+  const storage=new Map([['voc_cloud_project.supabase.co_outbox_'+admin,JSON.stringify(packets)]]),calls=[],statuses=[];
+  const api=createCloud({url:'https://project.supabase.co',publishableKey:'sb_publishable_test'},{snapshot(){},user(){},status(text){statuses.push(text);}},{storage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v)},now:()=>0,fetch:async(url,options)=>{
+   const body=JSON.parse(options.body||'{}');let result;
+   if(url.includes('/auth/v1/token'))result={access_token:'jwt',expires_at:9999999999,user:{id:admin}};
+   else if(url.endsWith('voc_me'))result={key:admin,username:'Владелец',accessRole:'owner'};
+   else if(url.endsWith('voc_snapshot'))result={cloudRevision:1,stateRevision:1,state:initial};
+   else if(url.endsWith('voc_apply')){calls.push(body);return {ok:false,status:400,json:async()=>({message:body.p_event.type==='disc_msg'?'TOPIC_NOT_FOUND':'STATE_CONFLICT'})};}
+   else throw Error('Unexpected endpoint '+url);
+   return {ok:true,status:200,json:async()=>result};
+  }});
+  await api.auth({email:'test@example.test',password:'example'});await api.sync();assert.equal(api.pendingCount,packets.length,mode);
+  const kept=JSON.parse(api.exportPending());assert.ok(kept.some(e=>e.packet.comment?.text==='Сохранить'));assert.ok(kept.every(e=>e.base===0),'never rewrite expected revision');
+  if(mode==='conflict'){assert.equal(calls.length,2);assert.equal(calls[1].p_event.msgId,'create');assert.match(statuses.at(-1),/Конфликт/);}else{assert.ok(calls.every(c=>c.p_event.type==='disc_msg'));assert.match(statuses.at(-1),/Сообщение сохранено на устройстве/);}
+ }
+});

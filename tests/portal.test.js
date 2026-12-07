@@ -772,3 +772,12 @@ test('DOM: named author has working public profile/publication links; editorial 
   p.hooks.snapshot({state:{...state,articles:{...state.articles,'post-1':{...state.articles['post-1'],bylineMode:'editorial'}}},votes:{},chat:[],discussions:[]});assert.equal(p.doc.getElementById('articleAuthorByline').querySelector('button'),null);assert.ok(!p.doc.getElementById('articleAuthorByline').textContent.includes('Автор <img>'));
  }finally{p.close();}
 });
+
+test('DOM: new discussion commits topic before its first comment and rechecks creation permission',async()=>{
+ const p=await page(true);try{
+  p.doc.getElementById('newDiscussionTopicBtn').click();p.doc.getElementById('newTopicTitleInp').value='Новая тема';p.doc.getElementById('newTopicFirstMsg').value='Первое сообщение';p.doc.getElementById('createTopicConfirmBtn').click();
+  const comment=p.packets.findIndex(x=>x.type==='disc_msg');assert.ok(comment>=0);
+  const topicId=p.packets[comment].comment.topicId;const commit=p.packets.findIndex(x=>x.type==='state_commit'&&x.state.discussionTopics.some(t=>t.id===topicId));assert.ok(commit>=0&&commit<comment,'topic must precede its first comment');assert.equal(p.packets[comment].comment.text,'Первое сообщение');
+ }finally{p.close();}
+ const member=await page(false);try{member.doc.getElementById('newDiscussionTopicBtn').click();assert.equal(member.doc.getElementById('newTopicTitleInp'),null);assert.equal(member.packets.filter(x=>x.type==='state_commit').length,0);}finally{member.close();}
+});
