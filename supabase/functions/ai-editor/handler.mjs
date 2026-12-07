@@ -1,5 +1,6 @@
 import {TOPICS,topicById,selectTopic} from './topics.mjs';
 import {starWarsQueries,searchStarWars,isStarWarsMedia} from './starwars-images.mjs';
+import {searchDatabank,databankForArticle,isDatabankMedia,isDatabankSource} from './databank-images.mjs';
 import {createCoverMirror,isMirroredStarWarsMedia} from './cover-cache.mjs';
 // Fixed-host server adapter. No keys, service credentials or raw provider errors in responses.
 const uuid=value=>typeof value==='string'&&/^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(value);
@@ -43,7 +44,7 @@ export function createHandler(config,{network=fetch}={}){
  const supabase=new URL(config.supabaseUrl).origin;
  if(!/^https:\/\//.test(supabase))throw Error('HTTPS_REQUIRED');
  const cloudflare=config.provider==='cloudflare';
- const starwars=config.imageSource==='starwars';
+ const starwars=config.imageSource==='starwars',official=starwars&&config.imageProvider==='databank';
  let workerUrl='';
  try{const u=new URL(config.workerUrl);if(u.protocol==='https:'&&/^[a-z0-9-]+\.[a-z0-9-]+\.workers\.dev$/.test(u.hostname)&&!u.port&&!u.username&&!u.password&&u.pathname==='/'&&!u.search&&!u.hash)workerUrl=u.origin+'/generate';}catch(_){}
  const configured=()=>cloudflare?Boolean(workerUrl&&config.workerSecret?.length>=32&&config.freeTierConfirmed==='true'):Boolean(config.apiKey&&/^[a-z0-9][a-z0-9._-]{1,90}$/i.test(config.model||'')&&config.freeTierConfirmed==='true');
@@ -53,7 +54,7 @@ export function createHandler(config,{network=fetch}={}){
   if(!response.ok){const code=Object.keys(errors).find(key=>String(value.message).includes(key));throw Error(code||'AI_PROVIDER_FAILED');}return value;
  }
  const mirror=config.mirrorCovers?createCoverMirror({supabase,serviceKey:config.serviceKey,network,cacheRpc:(action,data)=>rpc(action,data,'voc_ai_cover_cache')}):null;
- const eligible=media=>mirror?isMirroredStarWarsMedia(media,supabase):isStarWarsMedia(media);
+ const eligible=media=>(mirror?isMirroredStarWarsMedia(media,supabase):isStarWarsMedia(media))&&(!official||isDatabankSource(media?.source));
  async function actor(request){
   const token=request.headers.get('authorization')||'';
   if(!/^Bearer \S{10,8192}$/.test(token))throw Error('EDITOR_REQUIRED');
@@ -116,20 +117,20 @@ export function createHandler(config,{network=fetch}={}){
   }
  }
  async function illustrate(body,media){
-  if(starwars){media=media.filter(eligible);if(!media.some(m=>m.id===body.imageId))delete body.imageId;}
+  if(starwars){const sources=official?new Set(databankForArticle(body).map(m=>m.source)):null;media=media.filter(m=>eligible(m)&&(!sources||sources.has(m.source)));if(!media.some(m=>m.id===body.imageId))delete body.imageId;}
   if(body.imageId&&media.some(m=>m.id===body.imageId&&m.approved))return {imageError:''};
   const query=starwars?starWarsQueries(body)[0]:imageQuery(body),words=query.toLowerCase().split(' ');
   const cached=media.find(m=>m.approved&&words.filter(w=>w.length>3&&String(m.tags||'').toLowerCase().includes(w)).length>=2);
   if(cached){body.imageId=cached.id;return {imageError:''};}
   // Exact multiword searches often return no usable landscape. Broaden only within
   // the same subject; never attach a random unrelated picture as a fallback.
-  const queries=starwars?starWarsQueries(body):[...new Set([query,query.split(' ').slice(0,2).join(' '),imageFallback(query)])];
+  const queries=official?[query]:starwars?starWarsQueries(body):[...new Set([query,query.split(' ').slice(0,2).join(' '),imageFallback(query)])];
   let imageError='no_match';
   for(const term of queries){
    try{
-    const found=await search(term,5000,1280);
-    const images=found.filter(m=>m.width>=640&&m.height>=360&&m.width/m.height>=1.05&&m.width/m.height<=3&&/^image\/(jpeg|png|webp)$/.test(m.mime||'')&&(starwars?isStarWarsMedia(m):/\.(jpe?g|png|webp)$/i.test(m.thumbnail||m.url))&&m.attributed);
-    const unused=images.filter(m=>!media.some(old=>old.url===(m.thumbnail||m.url)));
+    const found=official?databankForArticle(body):await search(term,5000,1280);
+    const images=found.filter(m=>m.width>=640&&m.height>=360&&m.width/m.height>=1.05&&m.width/m.height<=3&&/^image\/(jpeg|png|webp)$/.test(m.mime||'')&&(starwars?(official?isDatabankMedia(m):isStarWarsMedia(m)):/\.(jpe?g|png|webp)$/i.test(m.thumbnail||m.url))&&m.attributed);
+    const unused=images.filter(m=>!media.some(old=>old.url===(m.thumbnail||m.url)||(official&&old.source===m.source)));
     const pool=unused.length?unused:images;
     // Stable per article, but do not use the first identical picture for every day.
     let hash=0;for(const c of String(body.title))hash=(hash*31+c.charCodeAt(0))>>>0;
@@ -148,6 +149,7 @@ export function createHandler(config,{network=fetch}={}){
   return {imageError}; // A missing cover never discards a checked article.
  }
  async function search(query,timeout=15000,width=480){
+  if(official)return searchDatabank(query);
   if(starwars)return searchStarWars(network,query,{timeout,width},boundedText);
   const url=new URL('https://commons.wikimedia.org/w/api.php');
   url.search=new URLSearchParams({action:'query',format:'json',generator:'search',gsrnamespace:'6',gsrsearch:query+' filetype:bitmap',gsrlimit:'16',prop:'imageinfo',iiprop:'url|extmetadata|size|mime',iiextmetadatafilter:'Artist|LicenseShortName',iiurlwidth:String(width)}).toString();
@@ -180,7 +182,7 @@ export function createHandler(config,{network=fetch}={}){
     context.waitUntil(runJob(null).catch(()=>{}));return json({accepted:true},202);
    }
    const user=await actor(request);
-   if(input.action==='status')return json({configured:configured(),provider:cloudflare?'Cloudflare Workers AI':'Gemini',images:starwars?(mirror?'starwars-storage-v2':'starwars-wookieepedia-v1'):'commons-url-v3',topics:TOPICS.map(({id,label,seed})=>({id,label,seed})),freeTierConfirmed:config.freeTierConfirmed==='true'});
+   if(input.action==='status')return json({configured:configured(),provider:cloudflare?'Cloudflare Workers AI':'Gemini',images:starwars?(official?'starwars-databank-storage-v3':mirror?'starwars-storage-v2':'starwars-wookieepedia-v1'):'commons-url-v3',topics:TOPICS.map(({id,label,seed})=>({id,label,seed})),freeTierConfirmed:config.freeTierConfirmed==='true'});
    if(input.action==='search'){
     if(typeof input.query!=='string'||input.query.trim().length<2||input.query.length>100)throw Error('AI_INVALID_REQUEST');
     let images=await search(input.query.trim());

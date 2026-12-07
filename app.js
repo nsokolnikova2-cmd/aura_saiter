@@ -7,7 +7,7 @@
 (function () {
   "use strict";
 
-  const APP_BUILD = "20261204-cover-check-21";
+  const APP_BUILD = "20261204-databank-covers-22";
   window.VocBuildGuard?.loaded(APP_BUILD);
   if (window.VocBuildGuard && window.VocBuildGuard.build !== APP_BUILD) return;
   const Portal = window.VocPortal;
@@ -190,8 +190,10 @@
         try {
           const source = new URL(node.getAttribute("href"));
           if (source.protocol === "https:" && !source.username && !source.password && !source.port &&
-              ["starwars.fandom.com", "commons.wikimedia.org"].includes(source.hostname) &&
-              /^\/wiki\/File(?::|%3a).+/i.test(source.pathname)) {
+              ((["starwars.fandom.com", "commons.wikimedia.org"].includes(source.hostname) &&
+                /^\/wiki\/File(?::|%3a).+/i.test(source.pathname)) ||
+               (source.hostname === "www.starwars.com" && !source.search && !source.hash &&
+                /^\/databank\/[a-z0-9]+(?:-[a-z0-9]+)*$/.test(source.pathname)))) {
             return `<a href="${escapeHtml(source.href)}" target="_blank" rel="noopener noreferrer">${inner}</a>`;
           }
         } catch (_) {}

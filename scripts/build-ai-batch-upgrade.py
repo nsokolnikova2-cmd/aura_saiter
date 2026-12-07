@@ -26,6 +26,7 @@ end $guard$;
 alter table voc_private.ai_config add column if not exists batch_until date;
 alter table voc_private.ai_config add column if not exists image_source text not null default 'commons';
 alter table voc_private.ai_config add column if not exists image_delivery text not null default 'direct';
+alter table voc_private.ai_config add column if not exists image_provider text not null default 'wookieepedia';
 alter table voc_private.ai_items add column if not exists failures int not null default 0;
 alter table voc_private.ai_items add column if not exists problems jsonb not null default '[]';
 alter table voc_private.ai_items add column if not exists verified_news text;
@@ -36,6 +37,7 @@ alter table voc_private.ai_items add column if not exists image_error text not n
 """
 out += '\n' + Path('cloud/ai-cover-cache.sql').read_text() + '\n'
 for name in [
+    'voc_private.ai_starwars_source_ok',
     'voc_private.ai_image_needed',
     'voc_private.ai_body_valid',
     'voc_private.ai_store_image',
@@ -71,9 +73,10 @@ begin
 end $guard$;
 alter table voc_private.ai_config add column if not exists image_source text not null default 'commons';
 alter table voc_private.ai_config add column if not exists image_delivery text not null default 'direct';
+alter table voc_private.ai_config add column if not exists image_provider text not null default 'wookieepedia';
 """
 photo += '\n' + Path('cloud/ai-cover-cache.sql').read_text() + '\n'
-for name in ['voc_private.ai_image_needed', 'voc_private.ai_store_image', 'voc_private.ai_publish']:
+for name in ['voc_private.ai_starwars_source_ok', 'voc_private.ai_image_needed', 'voc_private.ai_store_image', 'voc_private.ai_publish']:
     photo += '\n' + definition(name) + '\n'
 photo += """
 -- Activate once: drop only Earth-cover references on unpublished, ready future RP
@@ -105,9 +108,10 @@ begin
  end if;
 end $guard$;
 alter table voc_private.ai_config add column if not exists image_delivery text not null default 'direct';
+alter table voc_private.ai_config add column if not exists image_provider text not null default 'wookieepedia';
 """
 storage += '\n' + Path('cloud/ai-cover-cache.sql').read_text() + '\n'
-for name in ['voc_private.ai_image_needed', 'voc_private.ai_store_image', 'voc_private.ai_publish', 'public.voc_ai_worker']:
+for name in ['voc_private.ai_starwars_source_ok', 'voc_private.ai_image_needed', 'voc_private.ai_store_image', 'voc_private.ai_publish', 'public.voc_ai_worker']:
     storage += '\n' + definition(name) + '\n'
 storage += """
 -- STORAGE-BUCKET-BEGIN
@@ -135,3 +139,41 @@ commit;
 select image_source,image_delivery from voc_private.ai_config where id=1;
 """
 Path('cloud/ai-cover-storage.sql').write_text(storage)
+
+
+# Minimal provider switch after storage migration: no worker/cron/config resets.
+databank = """-- Official Databank provider; requires installed cover-storage upgrade.
+begin;
+do $guard$
+begin
+ perform 1 from public.voc_room where id=1 for update;
+ if exists(select 1 from voc_private.ai_config where lease_until>now()) then
+  raise exception 'AI_BUSY: wait 3 minutes, then run this code again.';
+ end if;
+ if not exists(select 1 from voc_private.ai_config where id=1 and image_source='starwars' and image_delivery='storage') then
+  raise exception 'Install cover-storage SQL before this provider switch.';
+ end if;
+end $guard$;
+alter table voc_private.ai_config add column if not exists image_provider text not null default 'wookieepedia';
+"""
+for name in ['voc_private.ai_starwars_source_ok', 'voc_private.ai_image_needed', 'voc_private.ai_store_image', 'voc_private.ai_publish']:
+    databank += '\n' + definition(name) + '\n'
+databank += """
+do $activate$
+begin
+ if exists(select 1 from voc_private.ai_config where id=1 and image_provider<>'databank') then
+  update voc_private.ai_config set image_provider='databank' where id=1;
+  update voc_private.ai_items i set body=body-'imageId',image_attempted=false,image_attempts=0,image_retry_at=null,image_error='',revision=revision+1
+   where i.kind='rp' and i.status in ('draft','approved') and i.body is not null
+    and i.target_date >= (select (now() at time zone timezone)::date from voc_private.ai_config where id=1)
+    and not exists(select 1 from voc_private.ai_media m,voc_private.ai_cover_cache cache,voc_private.ai_config c
+     where m.id::text=i.body->>'imageId' and m.approved and cache.ready and c.id=1
+      and voc_private.ai_starwars_source_ok(m.source)
+      and m.url=regexp_replace(c.endpoint,'/functions/v1/ai-editor$','')||'/storage/v1/object/public/voc-ai-covers/'||cache.path);
+ end if;
+end $activate$;
+revoke all on function voc_private.ai_starwars_source_ok(text),voc_private.ai_image_needed(voc_private.ai_items),voc_private.ai_store_image(jsonb),voc_private.ai_publish(uuid) from public,anon,authenticated;
+commit;
+select image_source,image_delivery,image_provider from voc_private.ai_config where id=1;
+"""
+Path('cloud/ai-databank-upgrade.sql').write_text(databank)
