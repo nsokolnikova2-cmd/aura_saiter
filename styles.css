@@ -2564,3 +2564,14 @@ body:not(.is-editing) .editorial-reading .voc-paragraph-wrap:first-child:not(.ed
 
 .editorial-reading .editorial-credit a{color:inherit;text-decoration:underline;text-underline-offset:2px}
 .editorial-reading .editorial-credit a:hover,.editorial-reading .editorial-credit a:focus-visible{color:#d8e6f7}
+
+/* Reader submissions entry stays next to account controls in the top-right header. */
+.suggest-post-link{text-decoration:none;white-space:nowrap}
+@media (min-width:761px){
+  .voc-header{padding-top:50px}
+  .voc-header-right{max-width:calc(100% - 36px);justify-content:flex-end;gap:6px}
+}
+@media (min-width:761px) and (max-width:1100px){
+  .voc-header{padding-top:84px}
+  .voc-header-right{flex-wrap:wrap}
+}
