@@ -734,3 +734,71 @@ test('Star Wars deployment: one-file Edge includes source adapter; short migrati
  const bundle=fs.readFileSync('cloud/ai-editor.ts','utf8');assert.match(bundle,/imageSource: "starwars"/);assert.match(bundle,/starwars-wookieepedia-v1/);assert.match(bundle,/Несвободное изображение; разрешение не подтверждено/);
  const html=fs.readFileSync('ai.html','utf8');assert.ok(html.includes('без земных фото на замену'));assert.ok(html.includes('разрешение на перепубликацию не подтверждено'));
 });
+
+async function coverCacheWorker(db,action,data){await db.exec('set role service_role');try{return (await db.query('select public.voc_ai_cover_cache($1,$2::jsonb) as r',[action,JSON.stringify(data)])).rows[0].r;}finally{await db.exec('reset role');}}
+
+test('Star Wars storage migration + Edge: replace only pending direct covers, mirror before attachment, preserve text quota/date/approval and final source credit',async()=>{
+ const db=await setup();try{
+  await configure(db);await call(db,2,'seed');const textJob=await worker(db,'claim');await worker(db,'complete',complete(textJob,{newsContext:textJob.newsContext}));
+  await db.exec(fs.readFileSync('cloud/ai-starwars-upgrade.sql','utf8'));
+  const direct=(await db.query('select voc_private.ai_store_image($1::jsonb) as id',[JSON.stringify(swImage)])).rows[0].id;assert.ok(direct);
+  await db.query("update voc_private.ai_items set body=jsonb_set(body,'{imageId}',to_jsonb($1::text)),image_attempts=4,status='approved' where id=$2",[direct,textJob.item.id]);
+  await db.exec("update voc_private.ai_config set used=20,endpoint='https://project.supabase.co/functions/v1/ai-editor';create schema storage;create table storage.buckets(id text primary key,name text,public boolean,file_size_limit bigint,allowed_mime_types text[])");
+  const migration=fs.readFileSync('cloud/ai-cover-storage.sql','utf8');await db.exec(migration);
+  let row=(await call(db,0,'list')).items.find(i=>i.id===textJob.item.id);const revision=row.revision;assert.equal(row.body.imageId,undefined);assert.equal(row.image_attempts,0);assert.equal(row.status,'approved');
+  await db.exec(migration);assert.equal((await call(db,0,'list')).items.find(i=>i.id===row.id).revision,revision);
+  assert.equal((await db.query("select public from storage.buckets where id='voc-ai-covers'")).rows[0].public,true);
+  assert.equal((await db.query('select voc_private.ai_store_image($1::jsonb) as id',[JSON.stringify(swImage)])).rows[0].id,null,'direct CDN attachments are no longer accepted in storage mode');
+  const {createHandler}=await handlerModule();let upstreamCalls=0,uploads=0,modelCalls=0;
+  const network=async(url,options={})=>{
+   const host=new URL(url).hostname;
+   if(host==='static.wikia.nocookie.net'){upstreamCalls++;assert.equal(options.headers.Authorization,undefined);return new Response(Uint8Array.from([137,80,78,71,13,10,26,10,0,0,0,0]),{headers:{'Content-Type':'image/png'}});}
+   if(String(url).includes('/storage/v1/object/')){uploads++;assert.equal(options.headers.Authorization,'Bearer SECRET-SERVICE');return Response.json({ok:true});}
+   if(host==='starwars.fandom.com')return Response.json(swPages());
+   const data=options.body?JSON.parse(options.body):{};
+   if(String(url).endsWith('/auth/v1/user'))return Response.json({id:ids[2]});
+   if(String(url).endsWith('/voc_access_me'))return Response.json({accessRole:'editor'});
+   if(String(url).endsWith('/voc_ai_worker'))try{return Response.json(await worker(db,data.p_action,data.p_data));}catch(e){return Response.json({message:e.message},{status:400});}
+   if(String(url).endsWith('/voc_ai_cover_cache'))try{return Response.json(await coverCacheWorker(db,data.p_action,data.p_data));}catch(e){return Response.json({message:e.message},{status:400});}
+   modelCalls++;throw Error('Unexpected request');
+  };
+  const handler=createHandler({...settings,imageSource:'starwars',mirrorCovers:true},{network});
+  const result=await handler(post({action:'generate'}));assert.equal(result.status,200);assert.equal((await result.json()).imageFound,true);assert.equal(uploads,1);assert.equal(upstreamCalls,1);assert.equal(modelCalls,0);
+  const list=await call(db,0,'list');row=list.items.find(i=>i.id===textJob.item.id);const media=list.media.find(m=>m.id===row.body.imageId);assert.match(media.url,/^https:\/\/project\.supabase\.co\/storage\/v1\/object\/public\/voc-ai-covers\/[a-f0-9]{64}\.png$/);assert.equal(media.source,swImage.source);assert.equal(media.license,swImage.license);assert.equal(row.status,'approved');assert.deepEqual(row.body.paragraphs,body.paragraphs);assert.equal(list.config.used,20);
+  for(const image of [{...media,url:media.url.replace('project.supabase.co','evil.test')},{...media,url:media.url.replace(/[a-f0-9]{64}\.png$/,'b'.repeat(64)+'.png')},{...media,license:'CC BY-SA 4.0'}])assert.equal((await db.query('select voc_private.ai_store_image($1::jsonb) as id',[JSON.stringify(image)])).rows[0].id,null);
+  await db.exec('update voc_private.ai_config set auto_publish=true');const id=(await db.query('select voc_private.ai_publish_due() as id')).rows[0].id;assert.ok(id);
+  const published=(await db.query('select state from public.voc_room where id=1')).rows[0].state.articles[id];assert.equal(published.bannerImage,media.url);assert.ok(published.paragraphs.at(-1).includes(swImage.source));assert.ok(published.paragraphs.at(-1).includes('разрешение не подтверждено'));
+ }finally{await db.close();}
+});
+
+test('Star Wars manual previews: upstream failure has a diagnostic and no browser hotlink; no result is silently approved',async()=>{
+ const {createHandler}=await handlerModule();const mock=transport();let requests=0;
+ const network=async(url,options={})=>{
+  const host=new URL(url).hostname;if(host==='starwars.fandom.com')return Response.json(swPages());
+  if(host==='static.wikia.nocookie.net'){requests++;throw Error('timeout');}
+  const data=options.body?JSON.parse(options.body):{};
+  if(String(url).endsWith('/voc_ai_cover_cache'))return Response.json({ready:false});
+  assert.notEqual(data.p_action,'complete');assert.notEqual(data.p_action,'media');return mock.network(url,options);
+ };
+ const response=await createHandler({...settings,imageSource:'starwars',mirrorCovers:true},{network})(post({action:'search',query:'Coruscant'}));assert.equal(response.status,200);
+ const {images}=await response.json();assert.equal(images.length,1);assert.equal(images[0].url,'');assert.equal(images[0].thumbnail,'');assert.equal(images[0].mirrorError,'download_failed');assert.equal(images[0].source,swImage.source);assert.equal(requests,1);
+});
+
+test('Cover storage diagnostics survive completion at zero text cost, not mislabeled as no_match',async()=>{
+ const db=await setup();try{
+  await configure(db);await call(db,2,'seed');let job=await worker(db,'claim');await worker(db,'complete',complete(job,{newsContext:job.newsContext}));const id=job.item.id;
+  for(const error of ['download_failed','storage_failed','storage_full','cache_busy']){
+   await db.query('update voc_private.ai_items set image_retry_at=null,image_attempts=0 where id=$1',[id]);job=await worker(db,'claim');assert.equal(job.imageOnly,true);
+   await worker(db,'complete_image',{...complete(job),newsContext:job.newsContext,imageError:error});
+   const list=await call(db,0,'list');assert.equal(list.items.find(i=>i.id===id).image_error,error);assert.equal(list.config.used,2);
+  }
+ }finally{await db.close();}
+});
+
+test('Cover storage deployment: full guide, bundle, private manifest and quota-bounded bucket setup stay synchronized',()=>{
+ const guide=fs.readFileSync('cloud/AI-COVER-STORAGE.md','utf8');
+ for(const [language,path] of [['sql','cloud/ai-cover-storage.sql'],['typescript','cloud/ai-editor.ts']])assert.ok(guide.includes('```'+language+'\n'+fs.readFileSync(path,'utf8').trimEnd()+'\n```'));
+ const bundle=fs.readFileSync('cloud/ai-editor.ts','utf8');assert.match(bundle,/mirrorCovers: true/);
+ const sql=fs.readFileSync('cloud/ai-cover-storage.sql','utf8');assert.match(sql,/67108864/);assert.match(sql,/2097152/);assert.match(sql,/n>=256/);assert.ok(!/create policy.*(?:insert|update|delete)/i.test(sql));
+ assert.ok(fs.readFileSync('cloud/ai-editor.sql','utf8').includes(fs.readFileSync('cloud/ai-cover-cache.sql','utf8')));
+});

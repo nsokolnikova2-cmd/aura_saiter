@@ -1,5 +1,6 @@
 import {TOPICS,topicById,selectTopic} from './topics.mjs';
 import {starWarsQueries,searchStarWars,isStarWarsMedia} from './starwars-images.mjs';
+import {createCoverMirror,isMirroredStarWarsMedia} from './cover-cache.mjs';
 // Fixed-host server adapter. No keys, service credentials or raw provider errors in responses.
 const uuid=value=>typeof value==='string'&&/^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(value);
 const plain=value=>String(value||'').replace(/<[^>]*>/g,' ').replace(/&[^;]+;/g,' ').replace(/\s+/g,' ').trim();
@@ -36,7 +37,8 @@ export function imageFallback(query){
  const groups=[[/garden|greenhouse|hydroponic/,'botanical garden'],[/racing|stadium/,'sports stadium'],[/concert|theatre/,'theatre stage'],[/medical|laboratory/,'science laboratory'],[/observatory|space|nebula/,'nebula'],[/robot|engineering|workshop|waste/,'technology workshop'],[/aircraft|spacecraft|hangar/,'aircraft hangar'],[/market|food/,'food market'],[/museum|archaeology/,'museum exhibition'],[/railway|transport/,'railway station'],[/city|bridge|architecture/,'city skyline'],[/art|installation/,'light installation'],[/education/,'science classroom'],[/aurora/,'aurora sky']];
  return groups.find(([re])=>re.test(query))?.[1]||query;
 }
-const errors={AI_NOT_CONFIGURED:'ИИ ещё не подключён: нужны серверные настройки и подтверждённый бесплатный доступ.',AI_DAILY_LIMIT:'Дневной лимит редакции исчерпан. Повторите завтра.',AI_COOLDOWN:'После ошибки действует пауза. Повторите через 30 секунд.',AI_PROVIDER_LIMIT:'Провайдер ИИ отклонил запрос из-за квоты. Платный резерв не используется.',AI_PROVIDER_ACCESS:'Провайдер отказал в доступе. Проверьте серверный ключ и настройки.',AI_PROVIDER_FAILED:'ИИ временно недоступен. Черновик не потерян.',AI_CONTINUITY_FAILED:'Проверка хронологии не пройдена. Материал не опубликован; требуется замена или уточнение канона.',AI_CONTEXT_CHANGED:'Архив, план или черновик изменился во время генерации. Результат не сохранён; обновите список.',AI_LEASE_EXPIRED:'Задание устарело. Обновите список.',EDITOR_REQUIRED:'Нужна роль редактора.',BANNED:'Доступ ограничен.',AI_DRAFT_NOT_READY:'Черновик снят, опубликован или недоступен.',AI_INVALID_ARTICLE:'ИИ вернул некорректную статью. Публикация отменена.',AI_INVALID_REQUEST:'Некорректный запрос.',AI_SEARCH_FAILED:'Поиск иллюстраций недоступен. Можно использовать одобренную медиатеку.'};
+const errors={AI_IMAGE_STORAGE_FULL:'Лимит хранилища обложек достигнут. Платное расширение не включается.',AI_IMAGE_STORAGE_FAILED:'Не удалось сохранить обложку в хранилище.',AI_IMAGE_DOWNLOAD_FAILED:'Сервер не смог скачать изображение источника.',AI_IMAGE_CACHE_BUSY:'Обложка уже загружается. Повторите позже.',AI_NOT_CONFIGURED:'ИИ ещё не подключён: нужны серверные настройки и подтверждённый бесплатный доступ.',AI_DAILY_LIMIT:'Дневной лимит редакции исчерпан. Повторите завтра.',AI_COOLDOWN:'После ошибки действует пауза. Повторите через 30 секунд.',AI_PROVIDER_LIMIT:'Провайдер ИИ отклонил запрос из-за квоты. Платный резерв не используется.',AI_PROVIDER_ACCESS:'Провайдер отказал в доступе. Проверьте серверный ключ и настройки.',AI_PROVIDER_FAILED:'ИИ временно недоступен. Черновик не потерян.',AI_CONTINUITY_FAILED:'Проверка хронологии не пройдена. Материал не опубликован; требуется замена или уточнение канона.',AI_CONTEXT_CHANGED:'Архив, план или черновик изменился во время генерации. Результат не сохранён; обновите список.',AI_LEASE_EXPIRED:'Задание устарело. Обновите список.',EDITOR_REQUIRED:'Нужна роль редактора.',BANNED:'Доступ ограничен.',AI_DRAFT_NOT_READY:'Черновик снят, опубликован или недоступен.',AI_INVALID_ARTICLE:'ИИ вернул некорректную статью. Публикация отменена.',AI_INVALID_REQUEST:'Некорректный запрос.',AI_SEARCH_FAILED:'Поиск иллюстраций недоступен. Можно использовать одобренную медиатеку.'};
+function mirrorError(error){return ({AI_IMAGE_STORAGE_FULL:'storage_full',AI_IMAGE_STORAGE_FAILED:'storage_failed',AI_IMAGE_DOWNLOAD_FAILED:'download_failed',AI_IMAGE_CACHE_BUSY:'cache_busy'})[error?.message]||'storage_failed';}
 export function createHandler(config,{network=fetch}={}){
  const supabase=new URL(config.supabaseUrl).origin;
  if(!/^https:\/\//.test(supabase))throw Error('HTTPS_REQUIRED');
@@ -45,11 +47,13 @@ export function createHandler(config,{network=fetch}={}){
  let workerUrl='';
  try{const u=new URL(config.workerUrl);if(u.protocol==='https:'&&/^[a-z0-9-]+\.[a-z0-9-]+\.workers\.dev$/.test(u.hostname)&&!u.port&&!u.username&&!u.password&&u.pathname==='/'&&!u.search&&!u.hash)workerUrl=u.origin+'/generate';}catch(_){}
  const configured=()=>cloudflare?Boolean(workerUrl&&config.workerSecret?.length>=32&&config.freeTierConfirmed==='true'):Boolean(config.apiKey&&/^[a-z0-9][a-z0-9._-]{1,90}$/i.test(config.model||'')&&config.freeTierConfirmed==='true');
- async function rpc(action,data){
-  const response=await network(supabase+'/rest/v1/rpc/voc_ai_worker',{method:'POST',headers:{apikey:config.serviceKey,Authorization:'Bearer '+config.serviceKey,'Content-Type':'application/json'},body:JSON.stringify({p_action:action,p_data:data}),signal:AbortSignal.timeout(15000)});
+ async function rpc(action,data,method='voc_ai_worker'){
+  const response=await network(supabase+'/rest/v1/rpc/'+method,{method:'POST',headers:{apikey:config.serviceKey,Authorization:'Bearer '+config.serviceKey,'Content-Type':'application/json'},body:JSON.stringify({p_action:action,p_data:data}),signal:AbortSignal.timeout(15000)});
   const value=JSON.parse(await boundedText(response,500000));
   if(!response.ok){const code=Object.keys(errors).find(key=>String(value.message).includes(key));throw Error(code||'AI_PROVIDER_FAILED');}return value;
  }
+ const mirror=config.mirrorCovers?createCoverMirror({supabase,serviceKey:config.serviceKey,network,cacheRpc:(action,data)=>rpc(action,data,'voc_ai_cover_cache')}):null;
+ const eligible=media=>mirror?isMirroredStarWarsMedia(media,supabase):isStarWarsMedia(media);
  async function actor(request){
   const token=request.headers.get('authorization')||'';
   if(!/^Bearer \S{10,8192}$/.test(token))throw Error('EDITOR_REQUIRED');
@@ -112,7 +116,7 @@ export function createHandler(config,{network=fetch}={}){
   }
  }
  async function illustrate(body,media){
-  if(starwars){media=media.filter(isStarWarsMedia);if(!media.some(m=>m.id===body.imageId))delete body.imageId;}
+  if(starwars){media=media.filter(eligible);if(!media.some(m=>m.id===body.imageId))delete body.imageId;}
   if(body.imageId&&media.some(m=>m.id===body.imageId&&m.approved))return {imageError:''};
   const query=starwars?starWarsQueries(body)[0]:imageQuery(body),words=query.toLowerCase().split(' ');
   const cached=media.find(m=>m.approved&&words.filter(w=>w.length>3&&String(m.tags||'').toLowerCase().includes(w)).length>=2);
@@ -130,7 +134,11 @@ export function createHandler(config,{network=fetch}={}){
     // Stable per article, but do not use the first identical picture for every day.
     let hash=0;for(const c of String(body.title))hash=(hash*31+c.charCodeAt(0))>>>0;
     const image=pool[hash%pool.length];
-    if(image)return {image:{title:image.title,url:image.thumbnail||image.url,source:image.source,credit:image.credit,license:image.license,tags:(starwars?'starwars ':'')+query},imageError:''};
+    if(image){
+     let stored=image;
+     if(mirror){try{stored=await mirror(image);}catch(error){return {imageError:mirrorError(error)};}}
+     return {image:{title:stored.title,url:stored.thumbnail||stored.url,source:stored.source,credit:stored.credit,license:stored.license,tags:(starwars?'starwars ':'')+query},imageError:''};
+    }
    }catch(error){
     imageError=error.message==='AI_IMAGE_RATE_LIMIT'?'rate_limit':error.name==='TimeoutError'?'timeout':'search_unavailable';
     // Repeating a throttled request immediately makes the provider block worse.
@@ -172,10 +180,16 @@ export function createHandler(config,{network=fetch}={}){
     context.waitUntil(runJob(null).catch(()=>{}));return json({accepted:true},202);
    }
    const user=await actor(request);
-   if(input.action==='status')return json({configured:configured(),provider:cloudflare?'Cloudflare Workers AI':'Gemini',images:starwars?'starwars-wookieepedia-v1':'commons-url-v3',topics:TOPICS.map(({id,label,seed})=>({id,label,seed})),freeTierConfirmed:config.freeTierConfirmed==='true'});
+   if(input.action==='status')return json({configured:configured(),provider:cloudflare?'Cloudflare Workers AI':'Gemini',images:starwars?(mirror?'starwars-storage-v2':'starwars-wookieepedia-v1'):'commons-url-v3',topics:TOPICS.map(({id,label,seed})=>({id,label,seed})),freeTierConfirmed:config.freeTierConfirmed==='true'});
    if(input.action==='search'){
     if(typeof input.query!=='string'||input.query.trim().length<2||input.query.length>100)throw Error('AI_INVALID_REQUEST');
-    return json({images:await search(input.query.trim())});
+    let images=await search(input.query.trim());
+    if(mirror){
+     const results=[];images=images.slice(0,4);
+     for(let i=0;i<images.length;i+=2){results.push(...await Promise.all(images.slice(i,i+2).map(async image=>{try{return await mirror(image);}catch(error){return {...image,url:'',thumbnail:'',mirrorError:mirrorError(error)};}})));}
+     images=results;
+    }
+    return json({images});
    }
    if(input.action!=='generate'||(input.id!==undefined&&!uuid(input.id))||(input.notes!==undefined&&(typeof input.notes!=='string'||input.notes.length>8000)))throw Error('AI_INVALID_REQUEST');
    return json(await runJob(user,input));

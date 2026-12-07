@@ -10,9 +10,10 @@ export function starWarsImageUrl(value,width=1280){
   return u.origin+match[1]+'/revision/latest/scale-to-width-down/'+Math.max(320,Math.min(1280,width));
  }catch(_){return '';}
 }
-export function isStarWarsMedia(media){
- try{const u=new URL(media?.source);return u.protocol==='https:'&&u.hostname==='starwars.fandom.com'&&!u.port&&!u.username&&!u.password&&/^\/wiki\/File(?::|%3a)[^/]+$/i.test(u.pathname)&&Boolean(starWarsImageUrl(media?.url));}catch(_){return false;}
+export function isStarWarsSource(value){
+ try{const u=new URL(value);return u.protocol==='https:'&&u.hostname==='starwars.fandom.com'&&!u.port&&!u.username&&!u.password&&/^\/wiki\/File(?::|%3a)[^/]+$/i.test(u.pathname);}catch(_){return false;}
 }
+export function isStarWarsMedia(media){return isStarWarsSource(media?.source)&&Boolean(starWarsImageUrl(media?.url));}
 const PLANETS={'корусант':'Coruscant','чандрила':'Chandrila','маластар':'Malastare','маластаре':'Malastare','татуин':'Tatooine','набу':'Naboo','альдераан':'Alderaan','кореллия':'Corellia','беспин':'Bespin','кашиик':'Kashyyyk','рилот':'Ryloth','те́д':'Theed','тед':'Theed','хот':'Hoth','дагоба':'Dagobah','мон-кала':'Mon Cala','мандалор':'Mandalore','дантуин':'Dantooine','илум':'Ilum','суллуст':'Sullust','тэлос':'Telos IV','телос':'Telos IV'};
 const THEMES={'speeder-racing':'podrace','local-sport':'stadium','music-festivals':'Galaxies Opera House','holocinema':'Galaxies Opera House','food-markets':'market','urban-gardens':'garden','astronomy':'observatory','civil-medicine':'medical droid','everyday-droids':'astromech','city-transport':'air taxi','infrastructure':'city','spaceport-life':'spaceport','museums-history':'museum','education':'academy','recycling':'scrapyard','planet-weather':'landscape','hydroponics':'farm','holonet-culture':'HoloNet','volunteers':'city','craft-technology':'workshop'};
 export function starWarsQueries(body={}){
@@ -22,7 +23,7 @@ export function starWarsQueries(body={}){
  if(!theme){const text=String(body.title||'').toLowerCase();theme=/сад|растени|оранжере/.test(text)?'garden':/гонк|турнир|спорт/.test(text)?'podrace':/дроид/.test(text)?'astromech':/музык|театр|фестив/.test(text)?'Galaxies Opera House':'city';}
  return [...new Set([planet+' '+theme,planet,theme])];
 }
-const EXCLUDE=/cosplay|cosplayer|comic.?con|celebration|premiere|red.?carpet|behind.?the.?scenes|filming|lego|legoland|hasbro|action.?figure|disneyland|disney.?world|disney.?park|fan.?convention/i;
+const EXCLUDE=/cosplay|cosplayer|comic.?con|celebration|premiere|red.?carpet|behind.?the.?scenes|filming|lego|legoland|hasbro|action.?figure|disneyland|disney.?world|disney.?park|fan.?convention|this.?week.?in.?star.?wars|star.?wars.?show|show.?host|presenter/i;
 export async function searchStarWars(network,query,{timeout=5000,width=1280}={},read){
  const url=new URL('https://starwars.fandom.com/api.php');
  url.search=new URLSearchParams({action:'query',format:'json',generator:'search',gsrnamespace:'6',gsrsearch:query+' -cosplay -LEGO -Hasbro -premiere -Celebration',gsrlimit:'16',prop:'imageinfo',iiprop:'url|size|mime|extmetadata',iiextmetadatafilter:'Artist|Credit',iiurlwidth:String(width)}).toString();

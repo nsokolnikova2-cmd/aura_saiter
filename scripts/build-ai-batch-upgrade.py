@@ -25,6 +25,7 @@ begin
 end $guard$;
 alter table voc_private.ai_config add column if not exists batch_until date;
 alter table voc_private.ai_config add column if not exists image_source text not null default 'commons';
+alter table voc_private.ai_config add column if not exists image_delivery text not null default 'direct';
 alter table voc_private.ai_items add column if not exists failures int not null default 0;
 alter table voc_private.ai_items add column if not exists problems jsonb not null default '[]';
 alter table voc_private.ai_items add column if not exists verified_news text;
@@ -33,6 +34,7 @@ alter table voc_private.ai_items add column if not exists image_attempts int not
 alter table voc_private.ai_items add column if not exists image_retry_at timestamptz;
 alter table voc_private.ai_items add column if not exists image_error text not null default '';
 """
+out += '\n' + Path('cloud/ai-cover-cache.sql').read_text() + '\n'
 for name in [
     'voc_private.ai_image_needed',
     'voc_private.ai_body_valid',
@@ -68,7 +70,9 @@ begin
  end if;
 end $guard$;
 alter table voc_private.ai_config add column if not exists image_source text not null default 'commons';
+alter table voc_private.ai_config add column if not exists image_delivery text not null default 'direct';
 """
+photo += '\n' + Path('cloud/ai-cover-cache.sql').read_text() + '\n'
 for name in ['voc_private.ai_image_needed', 'voc_private.ai_store_image', 'voc_private.ai_publish']:
     photo += '\n' + definition(name) + '\n'
 photo += """
@@ -89,3 +93,45 @@ commit;
 select image_source as image_mode from voc_private.ai_config where id=1;
 """
 Path('cloud/ai-starwars-upgrade.sql').write_text(photo)
+
+
+storage = """-- Delivery fix for installed Star Wars mode. Does not recreate cron or text.
+begin;
+do $guard$
+begin
+ perform 1 from public.voc_room where id=1 for update;
+ if exists(select 1 from voc_private.ai_config where lease_until>now()) then
+  raise exception 'AI_BUSY: wait 3 minutes, then run this code again.';
+ end if;
+end $guard$;
+alter table voc_private.ai_config add column if not exists image_delivery text not null default 'direct';
+"""
+storage += '\n' + Path('cloud/ai-cover-cache.sql').read_text() + '\n'
+for name in ['voc_private.ai_image_needed', 'voc_private.ai_store_image', 'voc_private.ai_publish', 'public.voc_ai_worker']:
+    storage += '\n' + definition(name) + '\n'
+storage += """
+-- STORAGE-BUCKET-BEGIN
+-- Public reads, service uploads only. No new browser write policy.
+insert into storage.buckets(id,name,public,file_size_limit,allowed_mime_types)
+values('voc-ai-covers','voc-ai-covers',true,2097152,array['image/jpeg','image/png','image/webp'])
+on conflict(id) do update set public=true,file_size_limit=excluded.file_size_limit,allowed_mime_types=excluded.allowed_mime_types;
+-- STORAGE-BUCKET-END
+do $activate$
+begin
+ if exists(select 1 from voc_private.ai_config where id=1 and image_delivery<>'storage') then
+  update voc_private.ai_items i set body=body-'imageId',image_attempted=false,image_attempts=0,image_retry_at=null,image_error='',revision=revision+1
+   where i.kind='rp' and i.status in ('draft','approved')
+    and i.target_date >= (select (now() at time zone timezone)::date from voc_private.ai_config where id=1)
+    and not exists(select 1 from voc_private.ai_media m,voc_private.ai_cover_cache cache,voc_private.ai_config c
+     where m.id::text=i.body->>'imageId' and m.approved and cache.ready and c.id=1
+      and m.url=regexp_replace(c.endpoint,'/functions/v1/ai-editor$','')||'/storage/v1/object/public/voc-ai-covers/'||cache.path);
+  update voc_private.ai_config set image_delivery='storage' where id=1;
+ end if;
+end $activate$;
+revoke all on function voc_private.ai_image_needed(voc_private.ai_items),voc_private.ai_store_image(jsonb),voc_private.ai_publish(uuid) from public,anon,authenticated;
+revoke all on function public.voc_ai_worker(text,jsonb) from public,anon,authenticated;
+grant execute on function public.voc_ai_worker(text,jsonb) to service_role;
+commit;
+select image_source,image_delivery from voc_private.ai_config where id=1;
+"""
+Path('cloud/ai-cover-storage.sql').write_text(storage)
