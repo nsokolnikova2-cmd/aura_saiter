@@ -1,3 +1,7 @@
 # Discord uses Ed25519 signatures, not Supabase user JWTs, for this ONE endpoint.
 [functions.discord-interactions]
 verify_jwt = false
+
+# Handler checks Supabase user JWTs itself; cron uses a private DB-generated token.
+[functions.ai-editor]
+verify_jwt = false

@@ -1,0 +1,213 @@
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const {PGlite}=require('@electric-sql/pglite');
+const {JSDOM}=require('jsdom');
+const ids=Array.from({length:5},(_,i)=>`${i+1}1111111-1111-4111-8111-111111111111`);
+const roles=['owner','deputy','editor','moderator','member'];
+const body={title:'Матч на Чандриле',lead:'Команда столицы одержала победу в товарищеской встрече.',paragraphs:['На Чандриле завершился местный турнир.'],planet:'Чандрила',tags:'спорт, Чандрила'};
+async function setup(){
+ const db=new PGlite();
+ await db.exec(`create role anon;create role authenticated;create role service_role;create schema auth;create table auth.users(id uuid primary key);create function auth.uid() returns uuid language sql as $$select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid$$;`);
+ await db.exec(fs.readFileSync('cloud/schema.sql','utf8'));
+ for(let i=0;i<ids.length;i++)await db.query('insert into auth.users values($1)',[ids[i]]);
+ for(let i=0;i<ids.length;i++)await db.query('insert into public.voc_profiles(id,username,is_admin) values($1,$2,$3)',[ids[i],i===0?'Dofri Sanders':'Test '+i,i===0]);
+ await db.exec(fs.readFileSync('cloud/roles.sql','utf8'));
+ for(let i=1;i<roles.length;i++)await db.query('update public.voc_profiles set access_role=$1,is_admin=$2 where id=$3',[roles[i],i===1,ids[i]]);
+ await db.exec(fs.readFileSync('cloud/ai-editor.sql','utf8').split('-- SCHEDULER-BEGIN')[0]);
+ await db.query('update public.voc_room set state=$1::jsonb where id=1',[JSON.stringify(require('../state.json'))]);
+ return db;
+}
+async function call(db,index,action,data={}){
+ await db.query("select set_config('request.jwt.claim.sub',$1,false)",[index===null?'':ids[index]]);await db.exec('set role '+(index===null?'anon':'authenticated'));
+ try{return (await db.query('select public.voc_ai($1,$2::jsonb) as r',[action,JSON.stringify(data)])).rows[0].r;}finally{await db.exec('reset role');}
+}
+async function worker(db,action,data={}){await db.exec('set role service_role');try{return (await db.query('select public.voc_ai_worker($1,$2::jsonb) as r',[action,JSON.stringify(data)])).rows[0].r;}finally{await db.exec('reset role');}}
+const complete=(job,extra={})=>({id:job.item.id,lease:job.lease,revision:job.item.revision,contextRevision:job.contextRevision,roomRevision:job.roomRevision,checked:true,body,...extra});
+async function configure(db,extra={}){return call(db,0,'settings',{timezone:'Europe/Moscow',publishHour:0,canon:'Республика. Чандрила — планета. События RP вымышлены.',enabled:true,autoPublish:false,...extra});}
+
+test('AI SQL: editorial access, private data, owner settings, quota/lease and assistant ownership',async()=>{
+ const db=await setup();try{
+  for(const actor of [null,3,4])await assert.rejects(call(db,actor,'list'),/permission denied|EDITOR_REQUIRED/);
+  for(const table of ['ai_config','ai_items','ai_media']){await db.exec('set role authenticated');await assert.rejects(db.query('select * from voc_private.'+table),/permission denied/);await db.exec('reset role');}
+  await assert.rejects(call(db,2,'settings',{}),/SETTINGS_FORBIDDEN/);
+  await assert.rejects(call(db,2,'media',{}),/SETTINGS_FORBIDDEN/);
+  const mine=await call(db,2,'new'),others=await call(db,0,'new');
+  assert.equal((await call(db,2,'list')).items.some(i=>i.id===others.id),false);
+  await assert.rejects(call(db,2,'save',{id:others.id,revision:others.revision,body}),/AI_DRAFT_NOT_FOUND/);
+  const state=await call(db,0,'list');assert.equal(state.config.enabled,false);assert.ok(!JSON.stringify(state).includes('scheduler_token'));assert.ok(!JSON.stringify(state).includes('lease'));
+  const job=await worker(db,'claim',{actor:ids[2],id:mine.id,notes:'Точные факты редактора'});
+  assert.equal(job.notes,'Точные факты редактора');assert.ok(job.archive.length);
+  assert.equal((await worker(db,'claim',{actor:ids[2],id:mine.id})).reason,'busy');
+  await worker(db,'complete',complete(job,{actor:ids[2]}));
+  const saved=(await call(db,2,'list')).items.find(i=>i.id===mine.id);assert.equal(saved.body.title,body.title);
+  await assert.rejects(call(db,2,'save',{id:saved.id,revision:1,body}),/AI_REVISION_CONFLICT/);
+  const published=await call(db,2,'publish',{id:saved.id,revision:saved.revision});assert.ok(published.result.startsWith('ai-'));
+  await assert.rejects(call(db,2,'publish',{id:saved.id,revision:saved.revision}),/AI_REVISION_CONFLICT/);
+  await db.exec('update voc_private.ai_config set used=20');
+  await assert.rejects(worker(db,'claim',{actor:ids[0],id:others.id}),/AI_DAILY_LIMIT/);
+  await db.exec('set role authenticated');await assert.rejects(db.query("select public.voc_ai_worker('claim','{}')"),/permission denied/);await db.exec('reset role');
+ }finally{await db.close();}
+});
+
+test('AI SQL: rolling 14 dates, unapproved daily publication, paused exclusion, stale contexts and downstream invalidation',async()=>{
+ const db=await setup();try{
+  await configure(db,{autoPublish:true});await call(db,2,'seed');await call(db,2,'seed');
+  let list=await call(db,0,'list');assert.equal(list.items.length,14);assert.equal(list.items[0].target_date,list.today);
+  const today=list.items[0],tomorrow=list.items[1];
+  await assert.rejects(call(db,2,'publish',{id:today.id,revision:today.revision}),/AI_RP_REQUIRES_DATE_AND_CHECK/);
+  const job=await worker(db,'claim',{});assert.equal(job.item.id,today.id);
+  const result=await worker(db,'complete',complete(job));assert.ok(result.postId,'draft without approval publishes on its day');
+  list=await call(db,0,'list');assert.equal(list.items[0].status,'published');
+  const article=(await db.query('select state from public.voc_room where id=1')).rows[0].state.articles[result.postId];
+  assert.match(article.paragraphs[0],/Вымышленная RP/);assert.equal(article.aiTargetDate,list.today);
+  assert.equal((await db.query('select voc_private.ai_publish_due() as p')).rows[0].p,null,'no duplicate publication');
+  const second=await worker(db,'claim',{});assert.equal(second.item.id,tomorrow.id);
+  await worker(db,'complete',complete(second));
+  list=await call(db,0,'list');const next=list.items[1];assert.equal(next.status,'draft');assert.equal(next.post_id,null,'future date not published');
+  await call(db,2,'pause',{id:next.id,revision:next.revision});
+  const third=await worker(db,'claim',{});assert.notEqual(third.item.id,next.id);
+  await db.exec('update public.voc_room set state_revision=state_revision+1');
+  await assert.rejects(worker(db,'complete',complete(third)),/AI_CONTEXT_CHANGED/);
+  await worker(db,'fail',{lease:third.lease,error:'AI_CONTEXT_CHANGED'});
+  await db.exec('update voc_private.ai_config set cooldown_until=null');
+  const fourth=await worker(db,'claim',{});await worker(db,'complete',complete(fourth));
+  list=await call(db,0,'list');const prepared=list.items.find(i=>i.id===fourth.item.id);
+  const later=list.items.find(i=>i.target_date>prepared.target_date);const future=await worker(db,'claim',{actor:ids[2],id:later.id});await worker(db,'complete',complete(future));
+  await call(db,2,'save',{id:prepared.id,revision:prepared.revision,body:{...body,title:'Результат матча изменён'}});
+  list=await call(db,0,'list');assert.equal(list.items.find(i=>i.id===later.id).status,'stale');assert.equal(list.items.find(i=>i.id===next.id).status,'paused');
+ }finally{await db.close();}
+});
+
+test('AI SQL: human edit/revocation during generation wins; safe publication escapes text and uses approved media only',async()=>{
+ const db=await setup();try{
+  const item=await call(db,2,'new');const job=await worker(db,'claim',{actor:ids[2],id:item.id});
+  await call(db,2,'save',{id:item.id,revision:item.revision,body});
+  await assert.rejects(worker(db,'complete',complete(job,{actor:ids[2]})),/AI_CONTEXT_CHANGED/);
+  await worker(db,'fail',{lease:job.lease,error:'AI_CONTEXT_CHANGED'});await db.exec('update voc_private.ai_config set cooldown_until=null');
+  const next=await worker(db,'claim',{actor:ids[2],id:item.id});
+  await db.query("update public.voc_profiles set access_role='member' where id=$1",[ids[2]]);
+  await assert.rejects(worker(db,'complete',complete(next,{actor:ids[2]})),/EDITOR_REQUIRED/);
+  await worker(db,'fail',{lease:next.lease,error:'EDITOR_REQUIRED'});await db.exec('update voc_private.ai_config set cooldown_until=null');
+  await call(db,0,'media',{url:'https://images.example/approved.jpg',source:'https://source.example/work',title:'Стадион',credit:'Автор',license:'CC BY-SA 4.0',tags:'спорт'});
+  const owned=await call(db,0,'new');const unsafe={...body,paragraphs:['<img src=x onerror=alert(1)>']};await call(db,0,'save',{id:owned.id,revision:owned.revision,body:unsafe});
+  const saved=(await call(db,0,'list')).items.find(i=>i.id===owned.id);const result=await call(db,0,'publish',{id:saved.id,revision:saved.revision});
+  const a=(await db.query('select state from public.voc_room where id=1')).rows[0].state.articles[result.result];
+  assert.ok(a.paragraphs[0].startsWith('&lt;img'));assert.equal(a.bannerImage,'https://images.example/approved.jpg');assert.match(a.paragraphs.at(-1),/CC BY-SA/);
+  await db.exec(fs.readFileSync('cloud/ai-editor.sql','utf8').split('-- SCHEDULER-BEGIN')[0]);assert.ok((await call(db,0,'list')).items.length>=2);
+ }finally{await db.close();}
+});
+
+async function handlerModule(){return import('../supabase/functions/ai-editor/handler.mjs');}
+const settings={supabaseUrl:'https://project.supabase.co',anonKey:'anon',serviceKey:'SECRET-SERVICE',apiKey:'SECRET-GEMINI',model:'test-free-model',freeTierConfirmed:'true',siteUrl:'https://site.test'};
+function post(value,token='user-token-valid'){return new Request('https://project.supabase.co/functions/v1/ai-editor',{method:'POST',headers:{authorization:'Bearer '+token,origin:'https://site.test','Content-Type':'application/json'},body:JSON.stringify(value)});}
+function transport({check=true,status=200}={}){
+ const calls=[];const job={item:{id:ids[2],kind:'assistant',revision:1,status:'draft'},lease:ids[0],canon:'Республика',notes:'Матч прошёл на Чандриле',archive:[],plan:[],contextRevision:1,roomRevision:1};
+ const network=async(url,opts={})=>{
+  const path=String(url),data=opts.body?JSON.parse(opts.body):{};calls.push({url:path,opts,data});
+  if(path.endsWith('/auth/v1/user'))return Response.json({id:ids[2]});
+  if(path.endsWith('/voc_access_me'))return Response.json({accessRole:'editor'});
+  if(path.endsWith('/voc_ai_worker'))return Response.json(data.p_action==='claim'?job:{ok:true});
+  if(path.startsWith('https://generativelanguage.googleapis.com/')){
+   if(status!==200)return Response.json({error:'do not leak SECRET-GEMINI'},{status});
+   const review=data.systemInstruction.parts[0].text.includes('проверяющий');
+   return Response.json({candidates:[{finishReason:'STOP',content:{parts:[{text:JSON.stringify(review?{consistent:check,problems:check?[]:['Неверный результат матча']}:body)}]}}]});
+  }throw Error('Unexpected network host '+path);
+ };return {network,calls};
+}
+test('AI Edge: validates editor token, two independent calls, fixed hosts, redacted failures, no keys in browser/result',async()=>{
+ const {createHandler}=await handlerModule();const mock=transport();const handler=createHandler(settings,mock);
+ const response=await handler(post({action:'generate',id:ids[2]}));assert.equal(response.status,200);
+ assert.equal(mock.calls.filter(c=>c.url.startsWith('https://generativelanguage')).length,2);
+ const generation=mock.calls.find(c=>c.url.startsWith('https://generativelanguage'));assert.equal(generation.opts.headers['x-goog-api-key'],'SECRET-GEMINI');assert.ok(!generation.url.includes('SECRET'));
+ assert.ok(!generation.data.contents[0].parts[0].text.includes('lease'));assert.ok(!generation.data.contents[0].parts[0].text.includes('owner_id'));
+ assert.ok(!JSON.stringify(await response.json()).includes('SECRET'));
+ const bad=transport({check:false});const failure=await createHandler(settings,bad)(post({action:'generate',id:ids[2]}));assert.equal((await failure.json()).code,'AI_CONTINUITY_FAILED');assert.ok(!bad.calls.some(c=>c.data.p_action==='complete'));assert.ok(bad.calls.some(c=>c.data.p_action==='fail'));
+ const quota=transport({status:429});const limited=await createHandler(settings,quota)(post({action:'generate',id:ids[2]}));const text=await limited.text();assert.match(text,/AI_PROVIDER_LIMIT/);assert.ok(!text.includes('SECRET'));assert.equal(quota.calls.filter(c=>c.url.startsWith('https://generativelanguage')).length,1,'no retry/paid fallback');
+ const unauthorized=await handler(post({action:'status'},'short'));assert.equal(unauthorized.status,403);
+ const unconfigured=await createHandler({...settings,apiKey:''},transport())(post({action:'status'}));assert.equal((await unconfigured.json()).configured,false);
+ const blocked=await createHandler({...settings,freeTierConfirmed:'false'},transport())(post({action:'generate',id:ids[2]}));assert.equal(blocked.status,503);
+ const wrongOrigin=await handler(new Request('https://project.supabase.co/functions/v1/ai-editor',{method:'POST',headers:{origin:'https://evil.test'},body:'{}'}));assert.equal(wrongOrigin.status,403);
+});
+
+test('AI Edge: cron needs private token; Commons search preserves attribution and excludes unsupported licenses',async()=>{
+ const {createHandler}=await handlerModule();let auth=false,background=[];
+ const mock=transport();const network=async(url,opts={})=>{
+  const data=opts.body?JSON.parse(opts.body):{};
+  if(data.p_action==='tick_auth')return Response.json({ok:auth});
+  if(data.p_action==='claim'&&!data.p_data.actor)return Response.json({idle:true});
+  if(String(url).startsWith('https://commons.wikimedia.org/'))return Response.json({query:{pages:{one:{title:'File:Stadium.jpg',imageinfo:[{url:'https://upload.wikimedia.org/stadium.jpg',extmetadata:{LicenseShortName:{value:'CC BY-SA 4.0'},Artist:{value:'<b>Photographer</b>'}}}]},two:{title:'File:Copyright.jpg',imageinfo:[{url:'https://upload.wikimedia.org/copyright.jpg',extmetadata:{LicenseShortName:{value:'All rights reserved'}}}]}}}});
+  return mock.network(url,opts);
+ };
+ const handler=createHandler(settings,{network});assert.equal((await handler(post({action:'tick',token:'no'}))).status,401);auth=true;
+ assert.equal((await handler(post({action:'tick',token:'a'.repeat(72)}),{waitUntil:task=>background.push(task)})).status,202);await Promise.all(background);
+ const response=await handler(post({action:'search',query:'stadium'}));const result=await response.json();assert.equal(result.images.length,1);assert.equal(result.images[0].credit,'Photographer');assert.match(result.images[0].source,/commons.wikimedia/);
+ assert.ok(!mock.calls.some(c=>c.url.startsWith('https://generativelanguage'))&&background.length===1);
+});
+
+test('AI page DOM: role gate, safe draft rendering, no false provider-ready state, 14 day plan and permissions',async()=>{
+ const dom=new JSDOM(fs.readFileSync('ai.html','utf8'),{url:'https://site.test/ai.html',runScripts:'outside-only'}),w=dom.window;let hooks;
+ w.VocAccess=require('../vendor/access-model');w.VOC_SYNC_CONFIG={supabase:{url:'https://project.supabase.co',publishableKey:'public'}};
+ const item={id:ids[2],kind:'rp',target_date:'2026-12-04',status:'draft',revision:1,body:{...body,title:'<img src=x onerror=alert(1)>'}};
+ w.fetch=async(url)=>Response.json(String(url).includes('/functions/')?{configured:false}:{items:[item],today:'2026-12-04',media:[],config:{enabled:false,autoPublish:false,used:0,dailyLimit:20}});
+ w.VocCloudSync=(_config,h)=>(hooks=h,{accessToken:async()=> 'user-token-valid',start:async()=>{h.user({key:ids[2],username:'Editor',accessRole:'editor'});},sync:async()=>{}});
+ w.HTMLElement.prototype.scrollIntoView=function(){};w.AbortSignal=AbortSignal;w.confirm=()=>true;
+ try{
+  w.eval(fs.readFileSync('ai-page.js','utf8'));await new Promise(setImmediate);await new Promise(setImmediate);
+  const d=w.document;assert.equal(d.getElementById('aiWorkspace').hidden,false);assert.equal(d.getElementById('aiSettingsTab').hidden,true);assert.equal(d.querySelector('#aiCalendar img'),null);assert.match(d.getElementById('aiProvider').textContent,/не подключён/);
+  d.querySelector('#aiCalendar button').click();assert.equal(d.getElementById('aiTitle').value,item.body.title);assert.equal(d.getElementById('aiPublish').hidden,true);
+  hooks.user({key:ids[2],username:'Editor',accessRole:'member'});assert.equal(d.getElementById('aiWorkspace').hidden,true);assert.equal(d.getElementById('aiDraftEditor').hidden,true);
+ }finally{w.close();}
+});
+
+test('AI SQL: a prepared, current, unapproved item can publish without provider quota; changed archive blocks it',async()=>{
+ const db=await setup();try{
+  await configure(db);await call(db,0,'seed');
+  const job=await worker(db,'claim',{actor:ids[2]});await worker(db,'complete',complete(job,{actor:ids[2]}));
+  await configure(db,{autoPublish:true});await db.exec('update voc_private.ai_config set used=20');
+  await db.exec('update public.voc_room set state_revision=state_revision+1');
+  assert.equal((await db.query('select voc_private.ai_publish_due() as id')).rows[0].id,null,'changed archive requires review');
+  await db.exec('update public.voc_room set state_revision=state_revision-1');
+  const published=(await db.query('select voc_private.ai_publish_due() as id')).rows[0].id;assert.ok(published.startsWith('ai-'));
+  assert.equal((await db.query('select voc_private.ai_publish_due() as id')).rows[0].id,null);
+  assert.equal((await db.query('select count(*) as n from voc_private.ai_items where status=\'published\'')).rows[0].n,1);
+ }finally{await db.close();}
+});
+
+test('AI integration: actual SQL + Edge + mocked Google generate, review, save and publish exactly once',async()=>{
+ const db=await setup();try{
+  const {createHandler}=await handlerModule();let modelCalls=0;
+  const network=async(url,options={})=>{
+   const data=options.body?JSON.parse(options.body):{};
+   if(String(url).endsWith('/auth/v1/user'))return Response.json({id:ids[2]});
+   if(String(url).endsWith('/voc_access_me'))return Response.json({accessRole:'editor'});
+   if(String(url).endsWith('/voc_ai_worker'))try{return Response.json(await worker(db,data.p_action,data.p_data));}catch(error){return Response.json({message:error.message},{status:400});}
+   if(String(url).startsWith('https://generativelanguage.googleapis.com/')){modelCalls++;const review=data.systemInstruction.parts[0].text.includes('проверяющий');return Response.json({candidates:[{finishReason:'STOP',content:{parts:[{text:JSON.stringify(review?{consistent:true,problems:[]}:body)}]}}]});}
+   throw Error('Unexpected host');
+  };
+  const handler=createHandler(settings,{network});
+  const draft=await call(db,2,'new');const response=await handler(post({action:'generate',id:draft.id,notes:'Только переданные факты'}));assert.equal(response.status,200);assert.equal(modelCalls,2);
+  const mine=(await call(db,2,'list')).items.find(i=>i.id===draft.id);assert.equal(mine.body.title,body.title);assert.equal(mine.notes,'Только переданные факты');assert.equal(mine.status,'draft');
+  await call(db,2,'publish',{id:mine.id,revision:mine.revision});
+  await configure(db,{autoPublish:true});
+  const rp=await handler(post({action:'generate'}));assert.equal(rp.status,200);assert.ok((await rp.json()).postId);
+  const rpItems=(await call(db,2,'list')).items.filter(i=>i.kind==='rp');assert.equal(rpItems.length,14);assert.equal(rpItems.filter(i=>i.status==='published').length,1);
+ }finally{await db.close();}
+});
+
+test('AI deployment artifacts: standalone bundle, cache consistency, private scheduler and no browser provider credentials',()=>{
+ const build=JSON.parse(fs.readFileSync('build.json')).build;
+ const html=fs.readFileSync('ai.html','utf8');assert.ok(html.includes('data-build="'+build+'"'));assert.ok(fs.readFileSync('ai-page.js','utf8').includes("const build='"+build+"'"));
+ for(const asset of html.matchAll(/(?:src|href)="((?:vendor\/[^\"]+\.js|ai-page\.js|sync-config\.js|styles\.css|ai\.css))([^\"]*)"/g))assert.equal(asset[2],'?v='+build);
+ const bundle=require('esbuild').buildSync({entryPoints:['supabase/functions/ai-editor/index.ts'],bundle:true,format:'esm',platform:'neutral',target:'es2022',charset:'utf8',banner:{js:'// GENERATED. Paste into ai-editor/index.ts. Keys belong ONLY in Edge Secrets.'},write:false}).outputFiles[0].text;
+ assert.equal(fs.readFileSync('cloud/ai-editor.ts','utf8'),bundle);
+ const sql=fs.readFileSync('cloud/ai-editor.sql','utf8');assert.match(sql,/revoke all on net\.http_request_queue/);assert.match(sql,/cron\.schedule\('voc-ai-editor','\*\/10/);assert.match(sql,/perform voc_private\.ai_publish_due\(\)/);
+ const browser=html+fs.readFileSync('ai-page.js','utf8')+fs.readFileSync('sync-config.js','utf8');assert.ok(!browser.includes('generativelanguage.googleapis.com'));assert.ok(!browser.includes('GEMINI_API_KEY'));assert.ok(!browser.includes('SUPABASE_SERVICE_ROLE_KEY'));
+});
+
+test('AI page DOM: anonymous restoration shows login rather than an endless loading state',async()=>{
+ const dom=new JSDOM(fs.readFileSync('ai.html','utf8'),{url:'https://site.test/ai.html',runScripts:'outside-only'}),w=dom.window;
+ w.VocAccess=require('../vendor/access-model');w.VOC_SYNC_CONFIG={supabase:{url:'https://project.supabase.co',publishableKey:'public'}};
+ w.VocCloudSync=()=>({start:async()=>{},sync:async()=>{}});
+ try{w.eval(fs.readFileSync('ai-page.js','utf8'));await new Promise(setImmediate);assert.equal(w.document.getElementById('aiLocked').hidden,false);assert.match(w.document.getElementById('aiStatus').textContent,/Войдите/);}finally{w.close();}
+});

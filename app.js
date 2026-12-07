@@ -7,7 +7,7 @@
 (function () {
   "use strict";
 
-  const APP_BUILD = "20261204-access-roles-8";
+  const APP_BUILD = "20261204-ai-editor-9";
   window.VocBuildGuard?.loaded(APP_BUILD);
   if (window.VocBuildGuard && window.VocBuildGuard.build !== APP_BUILD) return;
   const Portal = window.VocPortal;
@@ -1930,6 +1930,7 @@
     if (bcEl) bcEl.textContent = String(bannedKeysCount);
 
     const permissions=access();
+    const aiLink=document.getElementById('aiEditorLink');if(aiLink)aiLink.hidden=!CLOUD_ENABLED||!permissions.edit;
     const staffPanel=document.getElementById('staffPanel');
     if(staffPanel)staffPanel.hidden=!CLOUD_ENABLED||!(permissions.manageRoles||permissions.moderate);
     const profileAccess=document.getElementById('profileAccessLabel');if(profileAccess)profileAccess.textContent=CLOUD_ENABLED&&currentUser?'Роль доступа: '+(permissions.label||'Участник')+' · меняется руководителем редакции':'';

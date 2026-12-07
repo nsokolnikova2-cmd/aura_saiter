@@ -1,0 +1,110 @@
+/* Dedicated editorial page. No provider key is accepted or stored in the browser. */
+(function(){
+ 'use strict';
+ const build='20261204-ai-editor-9';window.VocBuildGuard?.loaded(build);
+ if(window.VocBuildGuard&&window.VocBuildGuard.build!==build)return;
+ const $=id=>document.getElementById(id),config=window.VOC_SYNC_CONFIG?.supabase;
+ let user=null,client,model={items:[],media:[]},selected=null,providerReady=false,busy=false,identity=0,loading=0;
+ const permissions=()=>window.VocAccess.permissions(user),canEdit=()=>permissions().edit;
+ const message=(text,error=false)=>{$('aiStatus').textContent=text;$('aiStatus').classList.toggle('error',error);};
+ const labels={draft:'Черновик',approved:'Одобрено',paused:'Снято',published:'Опубликовано',stale:'Нужна переработка'};
+ const translations={AI_NOT_CONFIGURED:'Gemini ещё не подключён.',AI_PROVIDER_LIMIT:'Исчерпана квота Gemini. Платного резерва нет.',AI_PROVIDER_ACCESS:'Google отказал в доступе: проверьте регион, ключ и модель.',AI_PROVIDER_FAILED:'Gemini временно недоступен.',AI_CONTINUITY_FAILED:'Найдены противоречия хронологии. Новость не опубликована.',EDITOR_REQUIRED:'Нужна роль редактора.',BANNED:'Аккаунт заблокирован.',AI_REVISION_CONFLICT:'Материал изменён другим редактором. Ваш текст оставлен в форме. Обновите список перед повторной правкой.',AI_DRAFT_NOT_READY:'Материал ещё не готов или снят с публикации.',AI_RP_REQUIRES_DATE_AND_CHECK:'RP-выпуск публикуется в свой день после проверки хронологии.',AI_ALREADY_PUBLISHED:'Материал уже опубликован. Правьте его в обычном редакторе сайта.',SETTINGS_FORBIDDEN:'Эти настройки доступны владельцу и помощникам.',AI_CONTEXT_CHANGED:'Контекст изменился. Результат не записан — обновите список.',AI_INVALID_ARTICLE:'Проверьте заголовок, лид и текст: от 1 до 12 абзацев, каждый до 2500 символов.'};
+ async function request(path,body,timeout=110000){
+  const token=await client.accessToken();if(!token)throw Error('Сначала войдите в аккаунт на основном сайте.');
+  const response=await fetch(config.url.replace(/\/$/,'')+path,{method:'POST',headers:{apikey:config.publishableKey,Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(timeout)});
+  let value;try{value=await response.json();}catch(_){throw Error('Облако не вернуло ответ. Проверьте подключение функции ai-editor.');}
+  if(!response.ok){
+   const raw=String(value.error||value.message||'Ошибка облака');
+   if(response.status===404||value.code==='PGRST202')throw Error('ИИ-редакция ещё не установлена в облаке. Инструкция: cloud/AI.md.');
+   const code=Object.keys(translations).find(c=>raw.includes(c));throw Error(code?translations[code]:value.error?raw:'Облачная операция отклонена. Проверьте подключение и права.');
+  }return value;
+ }
+ const rpc=(action,data={})=>request('/rest/v1/rpc/voc_ai',{p_action:action,p_data:data},25000);
+ const edge=body=>request('/functions/v1/ai-editor',body);
+ function element(tag,text,cls){const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e;}
+ function button(text,fn,cls='ed-btn'){const b=element('button',text,cls);b.type='button';b.addEventListener('click',fn);return b;}
+ function lock(value){busy=value;document.querySelectorAll('#aiWorkspace button,#aiWorkspace input,#aiWorkspace textarea,#aiWorkspace select').forEach(e=>e.disabled=value);}
+ async function action(task,success){
+  if(busy||!canEdit())return;const generation=identity;lock(true);message('Работаем… Не закрывайте страницу при ручной генерации.');
+  try{const result=await task();if(generation!==identity||!canEdit())return;await load();if(generation===identity)message(typeof success==='function'?success(result):success||'Подтверждено облаком.');}
+  catch(error){if(generation===identity)message(error.name==='TimeoutError'?'Ожидание закончилось. Задание могло сохраниться на сервере — обновите список, прежде чем повторять.':error.message,true);}
+  finally{if(generation===identity)lock(false);}
+ }
+ async function load(){
+  if(!canEdit())return;const generation=identity,request=++loading;
+  const result=await rpc('list');if(generation!==identity||request!==loading||!canEdit())return;
+  model=result;render();
+ }
+ function card(item){
+  const card=element('article',undefined,'ai-day'),badge=element('span',labels[item.status]||item.status,'ai-badge '+item.status);
+  if(item.target_date){const date=element('time',new Intl.DateTimeFormat('ru-RU',{day:'numeric',month:'long',timeZone:'UTC'}).format(new Date(item.target_date+'T12:00:00Z')));date.dateTime=item.target_date;card.append(date);}
+  card.append(badge,element('strong',item.body?.title||'Сюжет ещё не подготовлен'));
+  if(item.status==='published'&&item.post_id){const link=element('a','Читать выпуск','ed-btn');link.href='index.html?post='+encodeURIComponent(item.post_id);card.append(link);}
+  else card.append(button('Открыть материал',()=>openDraft(item)));
+  return card;
+ }
+ function empty(container,text){if(!container.childElementCount)container.append(element('p',text,'ai-empty'));}
+ function render(){
+  const cfg=model.config||{};
+  $('aiIdentity').textContent=(user?.username||'')+' · '+permissions().label;
+  $('aiBudget').textContent='Резерв запросов сегодня: '+(cfg.used||0)+' / '+(cfg.dailyLimit||20);
+  $('aiSchedule').textContent=cfg.enabled?(!cfg.schedulerReady?'Планировщик не установлен':cfg.autoPublish?'Автовыпуск с '+cfg.publishHour+':00 · '+cfg.timezone:'Подготовка включена · автовыпуск выключен'):'Фоновая подготовка выключена';
+  $('aiSettingsTab').hidden=!permissions().settings;$('aiMediaForm').hidden=!permissions().settings;
+  const assistant=$('aiAssistantList'),calendar=$('aiCalendar'),past=$('aiPast');[assistant,calendar,past].forEach(e=>e.replaceChildren());
+  model.items.forEach(item=>{if(item.kind==='assistant')assistant.append(card(item));else if(item.target_date>=model.today)calendar.append(card(item));else past.append(card(item));});
+  empty(assistant,'Начните с нового материала: передайте факты, затем уточняйте текст вместе с ИИ.');empty(calendar,'Нажмите «Создать даты», затем «Сгенерировать следующий».');empty(past,'Предыдущих выпусков пока нет.');
+  const media=$('aiMedia');media.replaceChildren();(model.media||[]).forEach(item=>media.append(mediaCard(item,false)));empty(media,'Одобренных иллюстраций пока нет. Можно публиковать без картинки.');
+  if(permissions().settings){const form=$('aiSettingsForm');['canon','timezone','publishHour'].forEach(key=>form.elements[key].value=cfg[key]??'');form.elements.enabled.checked=Boolean(cfg.enabled);form.elements.autoPublish.checked=Boolean(cfg.autoPublish);}
+  if(selected){const item=model.items.find(i=>i.id===selected.id);if(item&&item.status!=='published')openDraft(item,false);else closeDraft();}
+  if(busy)lock(true);
+ }
+ function closeDraft(){selected=null;$('aiDraftEditor').hidden=true;}
+ function openDraft(item,scroll=true){
+  selected=item;$('aiDraftEditor').hidden=false;const body=item.body||{};
+  $('aiDraftHeading').textContent=item.kind==='rp'?'RP-выпуск · '+item.target_date:'Материал редактора';
+  $('aiDraftMeta').textContent=(labels[item.status]||item.status)+' · версия '+item.revision;
+  $('aiNotes').value=item.notes||'';$('aiTitle').value=body.title||'';$('aiLead').value=body.lead||'';$('aiParagraphs').value=(body.paragraphs||[]).join('\n\n');$('aiPlanet').value=body.planet||'';$('aiTags').value=Array.isArray(body.tags)?body.tags.join(', '):body.tags||'';
+  const images=$('aiDraftImage');images.replaceChildren();const auto=element('option','Подобрать по тегам / без картинки');auto.value='';images.append(auto);
+  (model.media||[]).filter(m=>m.approved).forEach(m=>{const option=element('option',m.title+' · '+m.license);option.value=m.id;images.append(option);});images.value=body.imageId||'';
+  $('aiPublish').hidden=item.kind!=='assistant';$('aiReplace').hidden=item.kind!=='rp';$('aiApprove').hidden=item.kind!=='rp';
+  $('aiPause').hidden=item.kind!=='rp';
+  if(scroll)$('aiDraftEditor').scrollIntoView({behavior:'smooth',block:'start'});
+ }
+ function selectedAction(type,extra={}){if(!selected)throw Error('Выберите материал.');return rpc(type,{id:selected.id,revision:selected.revision,...extra});}
+ function mediaCard(item,search){
+  const card=element('article',undefined,'ai-media-card');
+  if(/^https:\/\//.test(item.thumbnail||item.url||'')){const image=document.createElement('img');image.src=item.thumbnail||item.url;image.alt=item.title||'Иллюстрация';image.loading='lazy';image.referrerPolicy='no-referrer';card.append(image);}
+  card.append(element('strong',item.title),element('small',item.credit+' · '+item.license));
+  if(/^https:\/\//.test(item.source||'')){const link=element('a','Источник и условия использования');link.href=item.source;link.target='_blank';link.rel='noopener noreferrer';card.append(link);}
+  if(permissions().settings){if(search)card.append(button('Проверить и добавить',()=>{const form=$('aiMediaForm');['title','url','source','credit','license','tags'].forEach(k=>form.elements[k].value=item[k]||'');form.elements.rights.checked=false;form.scrollIntoView({behavior:'smooth'});}));else card.append(button('Убрать из медиатеки',()=>{if(confirm('Убрать иллюстрацию из будущего подбора? Уже опубликованные статьи не изменятся.'))void action(()=>rpc('remove_media',{id:item.id}),'Иллюстрация убрана.');}));}
+  return card;
+ }
+ document.querySelectorAll('[data-tab]').forEach(tab=>tab.addEventListener('click',()=>{if(busy)return;document.querySelectorAll('.ai-tab').forEach(e=>e.hidden=e.id!=='aiTab-'+tab.dataset.tab);document.querySelectorAll('[data-tab]').forEach(e=>e.classList.toggle('active',e===tab));closeDraft();}));
+ $('aiCloseDraft').onclick=closeDraft;
+ $('aiNew').onclick=()=>void action(async()=>{const item=await rpc('new');selected=item;},'Новый черновик создан. Опишите задачу ниже.');
+ $('aiSeed').onclick=()=>void action(()=>rpc('seed'),'Даты созданы. Существующие материалы не заменены.');
+ $('aiStep').onclick=()=>void action(()=>edge({action:'generate'}),result=>result.idle?'Нет свободных задач или другая генерация ещё идёт.':result.postId?'RP-выпуск проверен и опубликован на основном сайте.':'Материал подготовлен и проверен.');
+ $('aiGenerate').onclick=()=>{if(!selected)return;if(!providerReady){message('Сначала подключите Gemini по инструкции cloud/AI.md.',true);return;}if(selected.body&&!confirm('ИИ заменит текущий текст черновика. Несохранённые изменения формы не используются. Продолжить?'))return;const item=selected,notes=$('aiNotes').value;void action(async()=>{if(item.kind==='rp'){await rpc('replace',{id:item.id,revision:item.revision,notes});await load();}return edge({action:'generate',id:item.id,notes});},result=>result.idle?'Другая генерация ещё идёт. Нового ответа пока нет.':result.postId?'RP-выпуск проверен и опубликован на основном сайте.':'Ответ Gemini сохранён в черновике.');};
+ $('aiDraftForm').onsubmit=event=>{event.preventDefault();void action(()=>selectedAction('save',{notes:$('aiNotes').value,body:{title:$('aiTitle').value.trim(),lead:$('aiLead').value.trim(),paragraphs:$('aiParagraphs').value.split(/\n\s*\n/).map(p=>p.trim()).filter(Boolean),planet:$('aiPlanet').value,tags:$('aiTags').value,imageId:$('aiDraftImage').value}}),'Текст сохранён. RP-новость пройдёт отдельную проверку перед автовыпуском.');};
+ $('aiApprove').onclick=()=>void action(()=>selectedAction('approve'),'Отметка редакции сохранена.');
+ $('aiPause').onclick=()=>{if(confirm('Отменить автоматический выпуск этого материала?'))void action(()=>selectedAction('pause'),'Выпуск снят. Он не будет опубликован автоматически.');};
+ $('aiReplace').onclick=()=>{if(confirm('Отправить этот и зависящие будущие материалы на переработку? Старый текст останется виден до успешной замены.'))void action(()=>selectedAction('replace',{notes:$('aiNotes').value}),'Замена поставлена в план. Можно запустить Gemini вручную или дождаться фонового задания.');};
+ $('aiPublish').onclick=()=>{if(confirm('Опубликовать сохранённый материал на основном сайте?'))void action(()=>selectedAction('publish'),'Материал опубликован на сайте.');};
+ $('aiImageSearch').onsubmit=event=>{event.preventDefault();void action(async()=>{const result=await edge({action:'search',query:$('aiImageQuery').value.trim()});$('aiImageResults').replaceChildren();result.images.forEach(image=>$('aiImageResults').append(mediaCard(image,true)));$('aiImageStatus').textContent=result.images.length?'Проверьте содержание, автора и лицензию на странице источника.':'Подходящих изображений с поддерживаемой свободной лицензией не найдено.';},'Поиск завершён. Картинки не добавлены в медиатеку автоматически.');};
+ $('aiMediaForm').onsubmit=event=>{event.preventDefault();const data=Object.fromEntries(new FormData(event.target));delete data.rights;void action(()=>rpc('media',data),'Иллюстрация одобрена и добавлена.');};
+ $('aiSettingsForm').onsubmit=event=>{event.preventDefault();const form=event.target,data={canon:form.elements.canon.value,timezone:form.elements.timezone.value,publishHour:Number(form.elements.publishHour.value),enabled:form.elements.enabled.checked,autoPublish:form.elements.autoPublish.checked};if(data.enabled&&!model.config?.schedulerReady){message('Облачный планировщик не установлен. Выполните блок SCHEDULER в cloud/ai-editor.sql; ручная генерация доступна отдельно.',true);return;}if(data.enabled&&!providerReady){message('Gemini пока не подключён или статус не подтверждён. Сначала выполните инструкцию cloud/AI.md.',true);return;}if(data.autoPublish&&!confirm('RP-материалы будут выходить автоматически в свой день, даже без вашей отметки «Устраивает». Снятые материалы не выходят. Включить?'))return;void action(()=>rpc('settings',data),'Правила сохранены. Изменение канона или часового пояса отправляет будущие RP-материалы на перепроверку.');};
+ const refresh=button('Обновить список',()=>void action(load,'Список обновлён. Несохранённые правки формы заменены серверной версией.'));
+ 
+ // Visible refresh is explicit: background polling must not erase a typed draft.
+ const refreshRow=element('div',undefined,'ai-actions');refreshRow.append(refresh);$('aiWorkspace').prepend(refreshRow);
+ if(!config?.url||!config?.publishableKey||!window.VocCloudSync){message('Облачная конфигурация сайта не найдена.',true);$('aiLocked').hidden=false;return;}
+ client=window.VocCloudSync(config,{status(text,ok){if(!ok&&text.includes('Облако:'))message(text,true);},snapshot(){},user(value){
+  identity++;lock(false);user=value;selected=null;providerReady=false;const allowed=canEdit();$('aiLocked').hidden=allowed;$('aiWorkspace').hidden=!allowed;
+  $('aiDraftEditor').hidden=true;if(!allowed){$('aiIdentity').textContent=value?.username||'Вход на основном сайте';message('Для доступа нужна роль редактора, помощника или владельца.');return;}
+  const generation=identity;void load().then(()=>{if(generation===identity)message(model.config?.lastError?'Последняя фоновая ошибка: '+(translations[model.config.lastError]||model.config.lastError):'Редакция загружена. Неопубликованные материалы видит только редакция.');}).catch(error=>message(error.message,true));
+  void edge({action:'status'}).then(status=>{if(generation!==identity)return;providerReady=status.configured===true;$('aiProvider').textContent=providerReady?'Gemini · сервер настроен (доступ к модели ещё требует проверки)':'Gemini · не подключён';}).catch(error=>{if(generation===identity){$('aiProvider').textContent='Gemini · не подключён';message(error.message,true);}});
+ }});
+ void client.start().then(()=>{if(!user){$('aiLocked').hidden=false;$('aiIdentity').textContent='Вход на основном сайте';message('Войдите на основном сайте в аккаунт редактора.');}});
+ setInterval(()=>{if(!document.hidden&&!busy)void client.sync();},15000);
+ window.addEventListener('focus',()=>{if(!busy)void client.sync();});
+})();
