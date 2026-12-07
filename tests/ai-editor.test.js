@@ -136,7 +136,7 @@ test('AI Edge: cron needs private token; Commons search preserves attribution an
   const data=opts.body?JSON.parse(opts.body):{};
   if(data.p_action==='tick_auth')return Response.json({ok:auth});
   if(data.p_action==='claim'&&!data.p_data.actor)return Response.json({idle:true});
-  if(String(url).startsWith('https://commons.wikimedia.org/'))return Response.json({query:{pages:{one:{title:'File:Stadium.jpg',imageinfo:[{url:'https://upload.wikimedia.org/stadium.jpg',extmetadata:{LicenseShortName:{value:'CC BY-SA 4.0'},Artist:{value:'<b>Photographer</b>'}}}]},two:{title:'File:Copyright.jpg',imageinfo:[{url:'https://upload.wikimedia.org/copyright.jpg',extmetadata:{LicenseShortName:{value:'All rights reserved'}}}]}}}});
+  if(String(url).startsWith('https://commons.wikimedia.org/'))return Response.json({query:{pages:{one:{title:'File:Stadium.jpg',imageinfo:[{url:'https://upload.wikimedia.org/wikipedia/commons/a/ab/Stadium.jpg',extmetadata:{LicenseShortName:{value:'CC BY-SA 4.0'},Artist:{value:'<b>Photographer</b>'}}}]},two:{title:'File:Copyright.jpg',imageinfo:[{url:'https://upload.wikimedia.org/wikipedia/commons/b/bc/Copyright.jpg',extmetadata:{LicenseShortName:{value:'All rights reserved'}}}]}}}});
   return mock.network(url,opts);
  };
  const handler=createHandler(settings,{network});assert.equal((await handler(post({action:'tick',token:'no'}))).status,401);auth=true;
@@ -621,4 +621,31 @@ test('AI photo page: actionable error and retry button queue only photo RPC, nev
 test('AI photo deployment guide contains exact full SQL and Edge artifacts, not stale hand-edited snippets',()=>{
  const guide=fs.readFileSync('cloud/AI-UPDATE.md','utf8');
  for(const [language,path] of [['sql','cloud/ai-batch-upgrade.sql'],['typescript','cloud/ai-editor.ts']])assert.ok(guide.includes('```'+language+'\n'+fs.readFileSync(path,'utf8').trimEnd()+'\n```'));
+});
+
+test('Commons URL normalization: current tracking queries and thumbnail CDN do not fail raster checks; untrusted URLs stay blocked',async()=>{
+ const {commonsRasterUrl}=await handlerModule();
+ const path='/wikipedia/commons/thumb/2/2a/Botanical_Garden%2C_Moscow.jpg/1280px-Botanical_Garden%2C_Moscow.jpg';
+ assert.equal(commonsRasterUrl('https://thumb.wikimedia.org'+path+'?utm_source=commons.wikimedia.org&utm_content=thumbnail#preview'),'https://upload.wikimedia.org'+path);
+ assert.equal(commonsRasterUrl(commonsImage.url+'?utm_source=commons.wikimedia.org&utm_content=original'),commonsImage.url);
+ for(const url of ['https://upload.wikimedia.org.evil.test'+path,'https://evil.test'+path,'http://upload.wikimedia.org'+path,'https://user:pass@upload.wikimedia.org'+path,'https://upload.wikimedia.org:8443'+path,'https://upload.wikimedia.org/wikipedia/commons/a/ab/Bad.svg?name=good.jpg','https://upload.wikimedia.org/wikipedia/commons/a/ab/Bad.jpg%0a','https://upload.wikimedia.org/other/path.jpg','not a URL'])assert.equal(commonsRasterUrl(url),'',url);
+});
+
+test('Commons current API response: tracked original and thumb domain save a real backfill with attribution at zero text cost',async()=>{
+ const db=await setup();try{
+  await configure(db);await call(db,2,'seed');let job=await worker(db,'claim');await worker(db,'complete',complete(job,{newsContext:job.newsContext}));
+  const id=job.item.id;await db.query('update voc_private.ai_items set image_retry_at=null where id=$1',[id]);await db.exec('update voc_private.ai_config set used=20');
+  const {createHandler}=await handlerModule();let llmCalls=0;
+  const network=async(url,opts={})=>{
+   const data=opts.body?JSON.parse(opts.body):{};
+   if(String(url).endsWith('/auth/v1/user'))return Response.json({id:ids[2]});
+   if(String(url).endsWith('/voc_access_me'))return Response.json({accessRole:'editor'});
+   if(String(url).endsWith('/voc_ai_worker'))try{return Response.json(await worker(db,data.p_action,data.p_data));}catch(e){return Response.json({message:e.message},{status:400});}
+   if(String(url).startsWith('https://commons.wikimedia.org/'))return Response.json({batchcomplete:'',query:{pages:{46833107:{pageid:46833107,ns:6,title:'File:Botanical Garden, Moscow.jpg',imageinfo:[{size:4719780,width:3200,height:2133,mime:'image/jpeg',url:'https://upload.wikimedia.org/wikipedia/commons/2/2a/Botanical_Garden%2C_Moscow.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original',thumburl:'https://thumb.wikimedia.org/wikipedia/commons/thumb/2/2a/Botanical_Garden%2C_Moscow.jpg/1280px-Botanical_Garden%2C_Moscow.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail',thumbwidth:1280,thumbheight:853,extmetadata:{Artist:{value:'AlixSaz'},LicenseShortName:{value:'CC BY-SA 4.0'}}}]}}}});
+   llmCalls++;throw Error('Must not call language model');
+  };
+  const res=await createHandler(settings,{network})(post({action:'generate'}));assert.equal(res.status,200);assert.equal((await res.json()).imageFound,true);assert.equal(llmCalls,0);
+  const list=await call(db,0,'list');const row=list.items.find(i=>i.id===id);assert.deepEqual(row.body.paragraphs,body.paragraphs);assert.ok(row.body.imageId);assert.equal(row.image_error,'');assert.equal(list.config.used,20);
+  const media=list.media.find(m=>m.id===row.body.imageId);assert.equal(media.url,'https://upload.wikimedia.org/wikipedia/commons/thumb/2/2a/Botanical_Garden%2C_Moscow.jpg/1280px-Botanical_Garden%2C_Moscow.jpg');assert.equal(media.credit,'AlixSaz');assert.equal(media.license,'CC BY-SA 4.0');
+ }finally{await db.close();}
 });
