@@ -992,3 +992,131 @@ test('Editor topic publication: no wrong-planet tag fallback and no unmirrored/s
   const page=(await db.query('select state from public.voc_room where id=1')).rows[0].state.articles[posted.result];assert.equal(page.bannerImage,'');assert.equal(page.paragraphs.length,body.paragraphs.length);
  }finally{await db.close();}
 });
+
+async function manual(db,index,action,data={}){
+ await db.exec('set role service_role');
+ try{return (await db.query('select public.voc_ai_manual_worker($1,$2::jsonb) r',[action,JSON.stringify({actor:ids[index],...data})])).rows[0].r;}finally{await db.exec('reset role');}
+}
+const manualRequest='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+async function manualFixture(){
+ const db=await setup();const item=await call(db,2,'new');return {db,item,start:()=>manual(db,2,'start',{id:item.id,requestId:manualRequest,notes:'Матч на Чандриле'})};
+}
+test('Background SQL: service-only, idempotent start, private snapshots, exclusive steps and exactly one checked save',async()=>{
+ const {db,item,start}=await manualFixture();try{
+  await db.exec('set role authenticated');await assert.rejects(db.query("select public.voc_ai_manual_worker('version','{}')"),/permission denied/);await db.exec('reset role');
+  const first=await start(),again=await start();assert.equal(first.jobId,again.jobId);assert.equal(first.state,'queued');assert.ok(!JSON.stringify(first).includes('lease'));assert.ok(!('context' in first));
+  await assert.rejects(manual(db,3,'status',{jobId:first.jobId}),/EDITOR_REQUIRED/);
+  await assert.rejects(manual(db,1,'status',{jobId:first.jobId}),/AI_DRAFT_NOT_READY/);
+  await assert.rejects(manual(db,2,'start',{id:item.id,requestId:ids[0]}),/AI_JOB_BUSY/);
+  await assert.rejects(manual(db,2,'start',{id:item.id,requestId:manualRequest,notes:'Другая тема'}),/AI_INVALID_REQUEST/);
+  const write=await manual(db,2,'take',{jobId:first.jobId});assert.equal(write.taken,true);assert.equal(write.phase,'write');
+  const duplicate=await manual(db,2,'take',{jobId:first.jobId});assert.ok(!duplicate.taken);assert.ok(!duplicate.context);
+  await assert.rejects(manual(db,2,'finish',{jobId:first.jobId,stepToken:write.step_token}),/AI_INVALID_ACTION/);
+  await manual(db,2,'advance',{jobId:first.jobId,stepToken:write.step_token,candidate:body});
+  assert.equal((await call(db,2,'list')).items.find(i=>i.id===item.id).body,null,'unreviewed candidate is not a draft');
+  const check=await manual(db,2,'take',{jobId:first.jobId});assert.deepEqual(check.candidate,body);assert.equal(check.phase,'check');
+  await assert.rejects(manual(db,2,'advance',{jobId:first.jobId,stepToken:write.step_token}),/AI_CONTEXT_CHANGED/);
+  await manual(db,2,'advance',{jobId:first.jobId,stepToken:check.step_token});
+  const cover=await manual(db,2,'take',{jobId:first.jobId});assert.equal(cover.phase,'cover');
+  const done=await manual(db,2,'finish',{jobId:first.jobId,stepToken:cover.step_token,imageError:'no_match'});assert.equal(done.state,'done');assert.equal(done.result.ok,true);assert.equal(done.result.postId,null);
+  assert.equal((await start()).state,'done','lost start response reuses terminal result');
+  await assert.rejects(manual(db,2,'finish',{jobId:first.jobId,stepToken:cover.step_token}),/AI_CONTEXT_CHANGED/);
+  const list=await call(db,2,'list');assert.equal(list.config.used,2);assert.equal(list.items.find(i=>i.id===item.id).body.title,body.title);
+  const stored=(await db.query('select context,candidate from voc_private.ai_manual_jobs')).rows[0];assert.ok(!stored.context.archive);assert.equal(stored.candidate,null,'completed snapshot is compacted');
+ }finally{await db.close();}
+});
+test('Background SQL: interruption, chronology failure, lease replacement and access revocation fail closed',async()=>{
+ const {db,item,start}=await manualFixture();try{
+  const first=await start(),write=await manual(db,2,'take',{jobId:first.jobId});
+  await db.query("update voc_private.ai_manual_jobs set step_until=now()-interval '1 second' where id=$1",[first.jobId]);
+  const expired=await manual(db,2,'status',{jobId:first.jobId});assert.equal(expired.state,'failed');assert.equal(expired.error,'AI_JOB_INTERRUPTED');
+  assert.equal((await call(db,2,'list')).config.used,0);
+  await db.exec('update voc_private.ai_config set cooldown_until=null');
+  const next=await manual(db,2,'start',{id:item.id,requestId:ids[0]});const w=await manual(db,2,'take',{jobId:next.jobId});
+  await manual(db,2,'advance',{jobId:next.jobId,stepToken:w.step_token,candidate:body});
+  const check=await manual(db,2,'take',{jobId:next.jobId});
+  const failed=await manual(db,2,'fail',{jobId:next.jobId,stepToken:check.step_token,error:'AI_CONTINUITY_FAILED',problems:['Противоречие канону']});assert.equal(failed.state,'failed');
+  let list=await call(db,2,'list');assert.equal(list.config.used,0);assert.equal(list.items.find(i=>i.id===item.id).status,'stale');
+  await db.exec('update voc_private.ai_config set cooldown_until=null');
+  const third=await manual(db,2,'start',{id:item.id,requestId:ids[1]});
+  await db.query("update public.voc_profiles set access_role='member' where id=$1",[ids[2]]);
+  await assert.rejects(manual(db,2,'take',{jobId:third.jobId}),/EDITOR_REQUIRED/);
+  await db.query("update public.voc_profiles set access_role='editor' where id=$1",[ids[2]]);
+  await db.query('update voc_private.ai_config set lease=$1',[ids[4]]);
+  const replaced=await manual(db,2,'status',{jobId:third.jobId});assert.equal(replaced.error,'AI_CONTEXT_CHANGED');
+  list=await call(db,2,'list');assert.equal(list.items.find(i=>i.id===item.id).body,null);
+ }finally{await db.close();}
+});
+test('Background Edge: separate invocations persist write/check/cover; model is not tied to browser request; no duplicate call',async()=>{
+ const {db,item}=await manualFixture();let modelCalls=0;const tasks=[],signals=[];
+ const {createHandler}=await handlerModule();let release;
+ const gate=new Promise(resolve=>{release=resolve;});
+ const network=async(url,opts={})=>{
+  const path=String(url),data=opts.body?JSON.parse(opts.body):{};
+  if(path.endsWith('/auth/v1/user'))return Response.json({id:ids[2]});
+  if(path.endsWith('/voc_access_me'))return Response.json({accessRole:'editor'});
+  if(path.endsWith('/voc_ai_manual_worker')){
+   try{await db.exec('set role service_role');return Response.json((await db.query('select public.voc_ai_manual_worker($1,$2::jsonb) r',[data.p_action,JSON.stringify(data.p_data)])).rows[0].r);}catch(error){return Response.json({message:error.message},{status:400});}finally{await db.exec('reset role');}
+  }
+  if(path==='https://aura-ai.account.workers.dev/generate'){
+   modelCalls++;signals.push(opts.signal);if(modelCalls===1)await gate;
+   const review=data.system.includes('проверяющий');return Response.json({text:JSON.stringify(review?{consistent:true,problems:[]}:body)});
+  }
+  // Missing public image results are allowed, never a second LLM request.
+  if(path.startsWith('https://commons.wikimedia.org/'))return Response.json({query:{pages:{}}});
+  throw Error('Unexpected network '+path);
+ };
+ const invoke=async input=>createHandler({...settings,provider:'cloudflare',workerUrl:'https://aura-ai.account.workers.dev',workerSecret:'s'.repeat(40)},{network})(post(input),{waitUntil:task=>tasks.push(task)});
+ try{
+  const response=await invoke({action:'generate_start',id:item.id,requestId:manualRequest});assert.equal(response.status,202);const first=await response.json();assert.equal(first.state,'queued');assert.ok(!JSON.stringify(first).includes('SECRET'));assert.ok(!first.context);
+  release();await tasks.shift();assert.equal(modelCalls,1);
+  let next=await (await invoke({action:'generate_poll',jobId:first.jobId})).json();assert.equal(next.phase,'check');await tasks.shift();assert.equal(modelCalls,2);
+  next=await (await invoke({action:'generate_poll',jobId:first.jobId})).json();assert.equal(next.phase,'cover');await tasks.shift();
+  next=await (await invoke({action:'generate_poll',jobId:first.jobId})).json();assert.equal(next.state,'done');assert.equal(tasks.length,0);assert.equal(modelCalls,2);
+  assert.equal((await call(db,2,'list')).config.used,2);assert.equal(signals.length,2);assert.ok(signals.every(signal=>!signal.aborted));
+ }finally{release();await Promise.all(tasks);await db.close();}
+});
+test('Background deployment: canonical/targeted SQL and guides match, no cron, Worker, secret or quota changes',()=>{
+ const sql=fs.readFileSync('cloud/ai-background.sql','utf8');const canonical=fs.readFileSync('cloud/ai-editor.sql','utf8');
+ assert.ok(canonical.includes(sql.replace('begin;\n','').split('commit;')[0]));
+ const guide=fs.readFileSync('cloud/AI-BACKGROUND.md','utf8');assert.ok(guide.includes(sql.trim()));assert.ok(guide.includes(fs.readFileSync('cloud/ai-editor.ts','utf8').trim()));
+ assert.ok(!/cron\.(schedule|unschedule)|update voc_private.ai_items|daily_limit\s*=|scheduler_token\s*=/i.test(sql));
+ assert.match(fs.readFileSync('supabase/functions/ai-editor/handler.mjs','utf8'),/writeBody\(job,job.request\|\|\{\},110000\)/);
+});
+
+test('Background SQL: resume is private, survives an expired idle lease, but never rechecks after changed canon/archive',async()=>{
+ const {db,item,start}=await manualFixture();try{
+  const first=await start();await db.query("update voc_private.ai_config set lease_until=now()-interval '1 second'");
+  const resumed=await manual(db,2,'resume');assert.equal(resumed.jobId,first.jobId);assert.equal(resumed.state,'queued');
+  assert.equal((await manual(db,1,'resume')).idle,true);
+  const w=await manual(db,2,'take',{jobId:first.jobId});assert.equal(w.taken,true);
+  await manual(db,2,'advance',{jobId:first.jobId,stepToken:w.step_token,candidate:body});
+  await db.exec('update voc_private.ai_config set context_revision=context_revision+1');
+  const changed=await manual(db,2,'take',{jobId:first.jobId});assert.equal(changed.state,'failed');assert.equal(changed.error,'AI_CONTEXT_CHANGED');assert.ok(!changed.taken);
+  assert.equal((await call(db,2,'list')).items.find(i=>i.id===item.id).body,null);
+ }finally{await db.close();}
+});
+test('Background Edge: provider timeout is explicit and saved, missing migration is actionable, no model retry or paid fallback',async()=>{
+ const {createHandler}=await handlerModule();const steps=[],calls=[];
+ const job={id:ids[0],item_id:ids[2],phase:'write',step_token:ids[1],taken:true,context:{item:{id:ids[2],kind:'assistant'},canon:'canon',notes:'Факты',archive:[],plan:[]}};
+ const network=async(url,opts={})=>{
+  const path=String(url),data=opts.body?JSON.parse(opts.body):{};calls.push({path,data});
+  if(path.endsWith('/auth/v1/user'))return Response.json({id:ids[2]});
+  if(path.endsWith('/voc_access_me'))return Response.json({accessRole:'editor'});
+  if(path.endsWith('/voc_ai_manual_worker')){
+   if(data.p_action==='start')return Response.json({jobId:ids[0],state:'queued',phase:'write'});
+   if(data.p_action==='take')return Response.json(job);
+   if(data.p_action==='fail')return Response.json({state:'failed'});
+   return Response.json({code:'PGRST202',message:'missing function'},{status:404});
+  }
+  if(path.startsWith('https://generativelanguage.googleapis.com/'))throw new DOMException('Provider delay','TimeoutError');
+  throw Error('Unexpected network '+path);
+ };
+ const handler=createHandler(settings,{network});
+ const response=await handler(post({action:'generate_start',id:ids[2],requestId:manualRequest}),{waitUntil:task=>steps.push(task)});assert.equal(response.status,202);await Promise.all(steps);
+ assert.equal(calls.filter(c=>c.path.startsWith('https://generativelanguage')).length,1);
+ assert.equal(calls.find(c=>c.data.p_action==='fail').data.p_data.error,'AI_PROVIDER_TIMEOUT');
+ const missing=await handler(post({action:'generate_poll',jobId:ids[0]}),{waitUntil:()=>{}});assert.equal((await missing.json()).code,'AI_BACKGROUND_REQUIRED');
+ const status=await (await handler(post({action:'status'}))).json();assert.equal(status.backgroundJobs,false);
+ const noRuntime=await handler(post({action:'generate_start',id:ids[2],requestId:manualRequest}));assert.equal((await noRuntime.json()).code,'AI_BACKGROUND_REQUIRED');
+});

@@ -1,21 +1,29 @@
 const {test}=require('node:test');const assert=require('node:assert/strict');const fs=require('node:fs');const {JSDOM}=require('jsdom');
 const id='31111111-1111-4111-8111-111111111111';
 const flush=async()=>{for(let i=0;i<8;i++)await new Promise(setImmediate);};
-async function fixture({ready=true,fail='',idle=false,confirm=true}={}){
- const dom=new JSDOM(fs.readFileSync('ai.html','utf8'),{url:'https://site.test/ai.html',runScripts:'outside-only'}),w=dom.window;let hooks,item=null,creates=0,generates=0,publishes=0,failMode=fail,confirmResult=confirm;const calls=[];
+async function fixture({ready=true,background=true,staged=false,fail='',idle=false,confirm=true}={}){
+ const dom=new JSDOM(fs.readFileSync('ai.html','utf8'),{url:'https://site.test/ai.html',runScripts:'outside-only'}),w=dom.window;let hooks,item=null,creates=0,generates=0,publishes=0,failMode=fail,confirmResult=confirm;const calls=[];let job=null,polls=0;w.setTimeout=(fn)=>setImmediate(fn);
  w.VocAccess=require('../vendor/access-model');w.VOC_SYNC_CONFIG={supabase:{url:'https://project.supabase.co',publishableKey:'public'}};w.AbortSignal=AbortSignal;w.HTMLElement.prototype.scrollIntoView=function(){};w.confirm=()=>confirmResult;
  w.VocCloudSync=(_cfg,h)=>(hooks=h,{accessToken:async()=> 'user-token-valid',start:async()=>h.user({key:id,username:'Editor',accessRole:'editor'}),sync:async()=>{}});
  w.fetch=async(url,opts)=>{
   const data=JSON.parse(opts.body);calls.push({url:String(url),data});
-  if(data.action==='status')return Response.json({configured:true,editorialTopics:ready});
+  if(data.action==='status')return Response.json({configured:true,editorialTopics:ready,backgroundJobs:background});
   if(String(url).endsWith('/voc_ai_topic')){creates++;item={id,owner_id:id,kind:'assistant',generation_mode:'topic',revision:1,status:'draft',notes:'Тема редактора: '+data.p_data.topic+'\n\nПожелания редактора: '+data.p_data.brief,body:null};return Response.json(item);}
-  if(data.action==='generate'){
+  if(data.action==='generate_start'){
    generates++;assert.equal(data.id,id);assert.equal(data.notes,item.notes);
-   if(failMode==='continuity'){item={...item,status:'stale',revision:item.revision+1};return Response.json({code:'AI_CONTINUITY_FAILED',error:'AI_CONTINUITY_FAILED'},{status:400});}
-   if(failMode==='generate')return Response.json({code:'AI_PROVIDER_LIMIT',error:'AI_PROVIDER_LIMIT'},{status:429});
+   if(failMode==='continuity'){item={...item,status:'stale',revision:item.revision+1};return Response.json({jobId:id,itemId:id,state:'failed',error:'AI_CONTINUITY_FAILED'});}
+   if(failMode==='generate')return Response.json({jobId:id,itemId:id,state:'failed',error:'AI_PROVIDER_LIMIT'});
    if(idle)return Response.json({idle:true,reason:'busy'});
    if(failMode==='revoke')hooks.user({key:id,username:'Editor',accessRole:'member'});
-   item={...item,revision:item.revision+1,body:{title:'Ночной фестиваль',lead:'Жители собрались на музыкальный вечер.',paragraphs:['Во дворе прошёл концерт.'],planet:'Корусант',tags:'музыка'}};return Response.json({ok:true,postId:null});
+   item={...item,revision:item.revision+1,body:{title:'Ночной фестиваль',lead:'Жители собрались на музыкальный вечер.',paragraphs:['Во дворе прошёл концерт.'],planet:'Корусант',tags:'музыка'}};job={jobId:id,itemId:id,state:staged?'queued':'done',phase:'write',result:{ok:true,postId:null}};return Response.json(job);
+  }
+  if(data.action==='generate_resume')return Response.json(job||{idle:true});
+  if(data.action==='generate_poll'){
+   assert.equal(data.jobId,id);polls++;
+   if(failMode==='revoke_poll'){hooks.user({key:id,username:'Editor',accessRole:'member'});return Response.json({...job,state:'done'});}
+   if(failMode==='timeout')return Response.json({...job,state:'failed',error:'AI_PROVIDER_TIMEOUT'});
+   job={...job,state:polls>=3?'done':'queued',phase:polls===1?'check':'cover'};
+   return Response.json(job);
   }
   if(data.p_action==='publish'){
    assert.equal(data.p_data.revision,item.revision);publishes++;
@@ -70,4 +78,29 @@ test('Editor topic form: continuity failure retries same saved task; lost publis
 
 test('Editor topic form: access revocation during generation prevents the follow-up publication',async()=>{
  const f=await fixture({fail:'revoke'});try{f.fill();f.submit(true);await flush();assert.deepEqual(f.counts(),{creates:1,generates:1,publishes:0});assert.equal(f.d.getElementById('aiWorkspace').hidden,true);assert.equal(f.d.getElementById('aiTopic').value,'');}finally{f.close();}
+});
+
+test('Background form: queued stages are polled, publication waits for done, no extra generation on polls',async()=>{
+ const f=await fixture({staged:true});try{
+  f.fill();f.submit(true);
+  for(let i=0;i<10;i++)await flush();
+  assert.deepEqual(f.counts(),{creates:1,generates:1,publishes:1});
+  assert.equal(f.calls.filter(c=>c.data.action==='generate_poll').length,3);
+  assert.ok(f.calls.findIndex(c=>c.data.p_action==='publish')>f.calls.map(c=>c.data.action).lastIndexOf('generate_poll'));
+ }finally{f.close();}
+});
+test('Background form: old backend is blocked before creating a topic, timeout preserves task, revoke while polling never publishes',async()=>{
+ const old=await fixture({background:false});try{old.fill();old.submit(true);await flush();assert.deepEqual(old.counts(),{creates:0,generates:0,publishes:0});assert.match(old.d.getElementById('aiStatus').textContent,/фоновой генерации/);}finally{old.close();}
+ const f=await fixture({staged:true,fail:'timeout'});try{
+  f.fill();f.submit(true);for(let i=0;i<6;i++)await flush();assert.deepEqual(f.counts(),{creates:1,generates:1,publishes:0});assert.match(f.d.getElementById('aiStatus').textContent,/Модель не успела/);assert.ok(f.d.getElementById('aiTopic').value);
+  f.fail('');f.submit();for(let i=0;i<10;i++)await flush();assert.equal(f.counts().creates,1);assert.equal(f.counts().generates,2);
+ }finally{f.close();}
+ const revoke=await fixture({staged:true,fail:'revoke_poll'});try{revoke.fill();revoke.submit(true);for(let i=0;i<8;i++)await flush();assert.equal(revoke.counts().publishes,0);assert.equal(revoke.d.getElementById('aiWorkspace').hidden,true);}finally{revoke.close();}
+});
+test('Background resume: explicit resume never carries over the publish intent',async()=>{
+ const f=await fixture({staged:true,fail:'timeout'});try{
+  f.fill();f.submit(true);for(let i=0;i<6;i++)await flush();f.fail('');
+  f.d.getElementById('aiResume').click();for(let i=0;i<12;i++)await flush();
+  assert.equal(f.counts().generates,1);assert.equal(f.counts().publishes,0);assert.match(f.d.getElementById('aiStatus').textContent,/не запускает публикацию/);
+ }finally{f.close();}
 });
