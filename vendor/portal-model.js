@@ -81,7 +81,7 @@
     {id:'urgent',label:'ГОРЯЧАЯ НОВОСТЬ',heading:'ГОРЯЧИЕ НОВОСТИ'},
     {id:'important',label:'В ЦЕНТРЕ ВНИМАНИЯ',heading:'В ЦЕНТРЕ ВНИМАНИЯ'},
     {id:'normal',label:'НОВОСТИ',heading:'ЛЕНТА СОБЫТИЙ'},
-    {id:'bulletin',label:'СВОДКА РЕДАКЦИИ',heading:'СВОДКИ РЕДАКЦИИ'}
+    {id:'bulletin',label:'СВОДКА РЕДАКЦИИ',heading:'СВОДКА РЕДАКЦИЙ'}
   ];
   function priority(article) {
     return priorities.find(p=>p.id===article?.newsPriority) || priorities[article?.aiGenerated ? 3 : 2];
