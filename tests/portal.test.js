@@ -759,3 +759,16 @@ test('Daily ticker DOM: editor saves shared day-scoped override without changing
   assert.equal(p.errors.length,0,p.errors.join('\n'));
  }finally{p.close();}
 });
+
+test('DOM: named author has working public profile/publication links; editorial attribution never exposes account or lists opt-out articles',async()=>{
+ const key='11111111-1111-4111-8111-111111111111',state=clone(initial);
+ state.articles['post-1']={...state.articles['post-1'],bylineMode:'named',suggestionAuthorId:key,author:'Автор <img>'};
+ state.articles['post-2']={...state.articles['post-2'],bylineMode:'editorial',suggestionAuthorId:key,author:'Скрытое имя'};
+ const profile={key,username:'Автор',bio:'Профиль корреспондента',role:'Гражданин',accessRole:'member',updatedAt:1,avatarData:'',location:''};
+ const p=await page(false,state,{profiles:{[key]:profile}});try{
+  p.doc.querySelector('[data-portal-post="post-1"]').click();const byline=p.doc.getElementById('articleAuthorByline');assert.equal(byline.hidden,false);assert.equal(byline.querySelector('img'),null);assert.equal(byline.querySelector('button').dataset.openProfile,key);
+  byline.querySelector('button').click();await tick();assert.equal(p.doc.getElementById('memberProfileModal').hidden,false);assert.equal(p.doc.getElementById('memberProfileName').textContent,'Автор');
+  const links=p.doc.querySelectorAll('#memberProfilePublications a');assert.equal(links.length,1);assert.ok(links[0].href.endsWith('index.html?post=post-1'));links[0].click();assert.equal(p.doc.getElementById('memberProfileModal').hidden,true);
+  p.hooks.snapshot({state:{...state,articles:{...state.articles,'post-1':{...state.articles['post-1'],bylineMode:'editorial'}}},votes:{},chat:[],discussions:[]});assert.equal(p.doc.getElementById('articleAuthorByline').querySelector('button'),null);assert.ok(!p.doc.getElementById('articleAuthorByline').textContent.includes('Автор <img>'));
+ }finally{p.close();}
+});

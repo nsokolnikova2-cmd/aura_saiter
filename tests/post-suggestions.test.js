@@ -6,7 +6,7 @@ async function setup(){
  await db.exec(fs.readFileSync('cloud/schema.sql','utf8'));
  for(let i=0;i<ids.length;i++){await db.query('insert into auth.users values($1)',[ids[i]]);await db.query('insert into public.voc_profiles(id,username,is_admin) values($1,$2,$3)',[ids[i],i===0?'Dofri Sanders':'Участник '+i,i===0]);}
  await db.exec(fs.readFileSync('cloud/roles.sql','utf8'));for(let i=1;i<ids.length;i++)await db.query('update public.voc_profiles set access_role=$1,is_admin=$2 where id=$3',[roles[i],i===1,ids[i]]);
- await db.query('update public.voc_room set state=$1::jsonb where id=1',[JSON.stringify(require('../state.json'))]);await db.exec(fs.readFileSync('cloud/post-suggestions.sql','utf8'));return db;
+ await db.query('update public.voc_room set state=$1::jsonb where id=1',[JSON.stringify(require('../state.json'))]);await db.exec(fs.readFileSync('cloud/post-suggestions.sql','utf8'));await db.exec(fs.readFileSync('cloud/editorial-workflow.sql','utf8'));return db;
 }
 async function call(db,index,action,data={}){
  await db.query("select set_config('request.jwt.claim.sub',$1,false)",[index===null?'':ids[index]]);await db.exec('set role '+(index===null?'anon':'authenticated'));
@@ -38,7 +38,7 @@ test('Suggestions SQL: moderator checks but cannot publish, editor atomic publis
   await db.query("update public.voc_room set state=jsonb_set(state,'{siteTitle}', '\"Сохранённая настройка\"'::jsonb)");
   const result=await call(db,2,'publish',{id:first.id,revision:ready.revision,payload:{...payload,title:'Проверенный заголовок'}});assert.equal(result.status,'published');assert.equal(result.post_id,'suggested-'+first.id);
   const repeat=await call(db,1,'publish',{id:first.id,revision:ready.revision,payload});assert.equal(repeat.post_id,result.post_id);
-  const state=(await db.query('select state from public.voc_room')).rows[0].state,article=state.articles[result.post_id];assert.equal(state.siteTitle,'Сохранённая настройка');assert.equal(article.title,'Проверенный заголовок');assert.match(article.paragraphs[0],/&lt;img/);assert.ok(!article.paragraphs[0].includes('<img'));assert.equal(article.suggestionAuthorId,ids[4]);assert.equal(state.postOrder.filter(id=>id===result.post_id).length,1);
+  const state=(await db.query('select state from public.voc_room')).rows[0].state,article=state.articles[result.post_id];assert.equal(state.siteTitle,'Сохранённая настройка');assert.equal(article.title,'Проверенный заголовок');assert.match(article.paragraphs[0],/&lt;img/);assert.ok(!article.paragraphs[0].includes('<img'));assert.equal(article.suggestionAuthorId,undefined);assert.equal(article.author,'Редакция Голоса Корусанта');assert.equal(state.postOrder.filter(id=>id===result.post_id).length,1);
   assert.equal((await call(db,4,'get',{id:first.id})).post_id,result.post_id);
   assert.equal((await db.query("select count(*)::int n from voc_private.post_suggestion_audit where action='publish'")).rows[0].n,1);
  }finally{await db.close();}
@@ -60,15 +60,20 @@ async function page(role='member',options={}){
  w.VOC_SYNC_CONFIG={supabase:{url:'https://project.supabase.co',publishableKey:'public'}};w.VocAccess=require('../vendor/access-model');w.VocPortal=require('../vendor/portal-model');w.HTMLElement.prototype.scrollIntoView=function(){};w.confirm=()=>options.confirm!==false;
  w.VocCloudSync=(_config,h)=>(hooks=h,{async start(){h.snapshot({state:require('../state.json')});h.user(currentUser);},async sync(){},async suggestions(action,data){
   calls.push({action,data});if(fail==='missing')throw Error('Предложения постов ещё не подключены. Владельцу нужно установить SQL post-suggestions.sql.');
+  if(action==='version')return {version:2};
   if(action==='list')return {items:items.filter(i=>!data.status||i.status===data.status)};
   if(action==='get')return items.find(i=>i.id===data.id);
+  if(action==='draft_save'){
+   const old=items.find(i=>i.id===data.id);const item={...old,id:data.id,payload:{},draft:data.draft,byline_mode:data.byline_mode,status:'draft',author_id:ids[4],author_name:'Автор',revision:(old?.revision||0)+1,created_at:new Date().toISOString()};items=items.filter(i=>i.id!==data.id);items.push(item);return item;
+  }
+  if(action==='draft_delete'){items=items.filter(i=>i.id!==data.id);return {ok:true};}
   if(action==='submit'){
    if(fail==='revoke'){hooks.user(null);return {id:data.id,status:'pending'};}
    if(fail==='network'){if(!items.some(i=>i.id===data.id))items.push({id:data.id,payload:data.payload,status:'pending',author_name:'Автор',revision:1,created_at:new Date().toISOString()});throw Error('Потеряно подтверждение');}
    const item=items.find(i=>i.id===data.id)||{id:data.id,payload:data.payload,status:'pending',author_name:'Автор',revision:1,created_at:new Date().toISOString()};if(!items.includes(item))items.push(item);return item;
   }
   if(fail==='conflict')throw Error('Предложение уже изменилось. Обновите список; введённый текст оставлен в форме.');
-  const i=items.find(i=>i.id===data.id),next={...i,payload:data.payload||i.payload,revision:i.revision+1,status:action==='publish'?'published':action==='reject'?'rejected':action==='ready'?'ready':i.status,comment:data.comment||'',post_id:action==='publish'?'suggested-'+i.id:null};items=items.map(item=>item.id===next.id?next:item);return next;
+  const i=items.find(i=>i.id===data.id),next={...i,payload:data.payload||i.payload,revision:i.revision+1,status:action==='publish'?'published':action==='reject'?'rejected':action==='ready'?'ready':action==='return'?'returned':action==='resubmit'?'pending':i.status,comment:data.comment||'',post_id:action==='publish'?'suggested-'+i.id:null};items=items.map(item=>item.id===next.id?next:item);return next;
  }});
  w.eval(fs.readFileSync('suggest-page.js','utf8'));await flush();
  return {w,d:w.document,calls,items:()=>items,hooks:()=>hooks,fail:v=>{fail=v;},close:()=>w.close(),fill(){w.document.getElementById('suggestTitle').value=payload.title;w.document.getElementById('suggestBody').value=payload.paragraphs.join('\n\n');w.document.getElementById('suggestSection').value='society';},submit(){w.document.getElementById('suggestForm').dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));}};
@@ -106,12 +111,12 @@ test('Suggestions SQL: pending/daily caps survive cooldowns and cannot be bypass
   const created=[];
   for(let i=0;i<3;i++){
    const item=await call(db,4,'submit',{id:ids[i],payload});created.push(item);
-   await db.exec("update voc_private.post_suggestions set created_at=now()-interval '31 seconds'");
+   await db.exec("update voc_private.post_suggestions set created_at=now()-interval '31 seconds',submitted_at=now()-interval '31 seconds',last_submitted_at=now()-interval '31 seconds'");
   }
   await assert.rejects(call(db,4,'submit',{id:ids[3],payload}),/SUGGESTION_LIMIT/);
   for(const item of created)await call(db,3,'reject',{id:item.id,revision:item.revision,comment:'Проверено'});
   for(let i=3;i<5;i++){
-   const item=await call(db,4,'submit',{id:ids[i],payload});await call(db,3,'reject',{id:item.id,revision:item.revision,comment:'Проверено'});await db.exec("update voc_private.post_suggestions set created_at=now()-interval '31 seconds'");
+   const item=await call(db,4,'submit',{id:ids[i],payload});await call(db,3,'reject',{id:item.id,revision:item.revision,comment:'Проверено'});await db.exec("update voc_private.post_suggestions set created_at=now()-interval '31 seconds',submitted_at=now()-interval '31 seconds',last_submitted_at=now()-interval '31 seconds'");
   }
   await assert.rejects(call(db,4,'submit',{id:ids[5],payload}),/SUGGESTION_LIMIT/);
  }finally{await db.close();}
@@ -124,21 +129,106 @@ test('Suggestions transport: authenticated RPC, missing-install message, no publ
   if(url.includes('/auth/v1/token'))result={access_token:'session-token',expires_at:9999999999,user:{id:ids[4]}};
   else if(url.endsWith('voc_me'))result={key:ids[4],username:'Автор',accessRole:'member'};
   else if(url.endsWith('voc_snapshot'))result={cloudRevision:1,stateRevision:1,state:require('../state.json')};
-  else if(url.endsWith('voc_post_suggestions')){
+  else if(url.endsWith('voc_post_suggestions')||url.endsWith('voc_editorial')){
    assert.equal(options.headers.Authorization,'Bearer session-token');
-   if(missing)return {ok:false,status:404,json:async()=>({code:'PGRST202',message:'Could not find function public.voc_post_suggestions'})};
+   if(missing)return {ok:false,status:404,json:async()=>({code:'PGRST202',message:'Could not find function public.'+(url.endsWith('voc_editorial')?'voc_editorial':'voc_post_suggestions')})};
    if(hold)await new Promise(resolve=>{release=resolve;});result={id:requestId,status:'pending'};
   }else if(url.includes('/auth/v1/logout'))return {ok:true,status:204};else throw Error('Unexpected endpoint '+url);
   return {ok:true,json:async()=>result};
  }});
  await api.auth({email:'reader@example.test',password:'example'});
  await api.suggestions('submit',{id:requestId,payload});assert.ok(!calls.some(c=>c.url.endsWith('voc_apply')));
- missing=true;await assert.rejects(api.suggestions('list'),/post-suggestions.sql/);missing=false;
- hold=true;const pending=api.suggestions('submit',{id:requestId,payload});await flush();await api.logout();release();await assert.rejects(pending,/Аккаунт изменился/);
+ await api.editorial('notifications',{preview:true});assert.ok(calls.some(c=>c.url.endsWith('voc_editorial')));
+ missing=true;await assert.rejects(api.suggestions('list'),/post-suggestions.sql/);await assert.rejects(api.editorial('dashboard'),/editorial-workflow.sql/);missing=false;
+ hold=true;const pending=api.editorial('notifications');await flush();await api.logout();release();await assert.rejects(pending,/Аккаунт изменился/);
 });
 
 test('Suggestions page assets follow one build and setup is additive with no AI, cron or role changes',()=>{
  const build=JSON.parse(fs.readFileSync('build.json')).build,html=fs.readFileSync('suggest.html','utf8');assert.ok(html.includes('data-build="'+build+'"'));assert.ok(fs.readFileSync('suggest-page.js','utf8').includes("const build='"+build+"'"));
  for(const m of html.matchAll(/(?:src|href)="([^"?]+\.(?:css|js))\?v=([^"]+)"/g))assert.equal(m[2],build);
  const sql=fs.readFileSync('cloud/post-suggestions.sql','utf8');assert.ok(!/update public.voc_profiles|alter table public.voc_room|cron\.|ai_items|scheduler_token/i.test(sql.replace(/^--.*$/gm,'')));assert.match(sql,/grant execute on function public.voc_post_suggestions\(text,jsonb\) to authenticated/);
+});
+
+async function editorial(db,index,action,data={}){
+ await db.query("select set_config('request.jwt.claim.sub',$1,false)",[index===null?'':ids[index]]);await db.exec('set role '+(index===null?'anon':'authenticated'));
+ try{return (await db.query('select public.voc_editorial($1,$2::jsonb) r',[action,JSON.stringify(data)])).rows[0].r;}finally{await db.exec('reset role');}
+}
+test('Workflow SQL: cloud drafts are strictly personal, autosave is versioned/idempotent and draft submission notifies exactly once',async()=>{
+ const db=await setup();try{
+  const d={title:'Неоконченный текст',body:'Первый абзац',lead:'',sectionId:'society'};
+  const first=await call(db,4,'draft_save',{id:requestId,draft:d});assert.equal(first.status,'draft');
+  assert.equal((await editorial(db,4,'notifications')).unread,0);assert.equal((await call(db,3,'list',{scope:'all'})).items.length,0);await assert.rejects(call(db,0,'get',{id:requestId}),/SUGGESTION_NOT_FOUND/);
+  const again=await call(db,4,'draft_save',{id:requestId,revision:1,draft:d});assert.equal(again.revision,1);
+  const next=await call(db,4,'draft_save',{id:requestId,revision:1,draft:{...d,body:'Второй абзац'}});assert.equal(next.revision,2);
+  await assert.rejects(call(db,4,'draft_save',{id:requestId,revision:1,draft:d}),/SUGGESTION_CONFLICT/);
+  await assert.rejects(call(db,4,'submit',{id:requestId,revision:1,payload}),/SUGGESTION_CONFLICT/);
+  const sent=await call(db,4,'submit',{id:requestId,revision:2,payload});assert.equal(sent.status,'pending');assert.equal(sent.draft,null);
+  await call(db,4,'submit',{id:requestId,payload});
+  const notices=await editorial(db,4,'notifications',{preview:true});assert.equal(notices.unread,1);assert.equal(notices.items[0].kind,'submitted');assert.equal((await editorial(db,3,'notifications')).unread,1);
+  assert.equal((await editorial(db,5,'notifications')).unread,0);
+  await editorial(db,5,'notification_read',{id:notices.items[0].id});assert.equal((await editorial(db,4,'notifications')).unread,1);
+  await editorial(db,4,'notification_read',{id:notices.items[0].id});assert.equal((await editorial(db,4,'notifications')).unread,0);
+  const before=(await db.query('select state from public.voc_room')).rows[0].state;assert.ok(!JSON.stringify(before).includes('Неоконченный текст'));
+  await db.exec(fs.readFileSync('cloud/editorial-workflow.sql','utf8'));assert.equal((await call(db,4,'get',{id:requestId})).status,'pending');
+ }finally{await db.close();}
+});
+test('Workflow SQL: return/resubmit uses one proposal, required notes and version guards; revoked staff cannot read notifications',async()=>{
+ const db=await setup();try{
+  const item=await call(db,4,'submit',{id:requestId,payload});await assert.rejects(call(db,3,'return',{id:item.id,revision:1}),/SUGGESTION_REASON_REQUIRED/);
+  const returned=await call(db,3,'return',{id:item.id,revision:1,comment:'Уточните эпоху'});assert.equal(returned.status,'returned');
+  await assert.rejects(call(db,2,'publish',{id:item.id,revision:returned.revision,payload}),/SUGGESTION_FINAL/);
+  await db.exec("update voc_private.post_suggestions set last_submitted_at=now()-interval '31 seconds'");
+  const sent=await call(db,4,'resubmit',{id:item.id,revision:returned.revision,requestId:ids[0],payload});assert.equal(sent.id,item.id);assert.equal(sent.status,'pending');
+  const retry=await call(db,4,'resubmit',{id:item.id,revision:returned.revision,requestId:ids[0],payload});assert.equal(retry.revision,sent.revision);
+  assert.equal((await call(db,4,'list')).items.length,1);assert.equal((await editorial(db,4,'notifications')).unread,3);assert.equal((await editorial(db,4,'notifications',{preview:true})).items.find(n=>n.kind==='returned').comment,'Уточните эпоху');
+  await db.query("update public.voc_profiles set access_role='member' where id=$1",[ids[3]]);const hidden=await editorial(db,3,'notifications',{preview:true});assert.equal(hidden.unread,0);assert.equal(hidden.items.length,0);
+ }finally{await db.close();}
+});
+test('Workflow SQL: attribution is author-controlled; newsroom/private AI and announcements obey RBAC without overwriting posts',async()=>{
+ const db=await setup();try{
+  await assert.rejects(editorial(db,4,'dashboard'),/EDITORIAL_REQUIRED/);await assert.rejects(editorial(db,3,'announcement_save',{}),/EDITOR_REQUIRED/);
+  const first=await call(db,4,'submit',{id:requestId,payload,byline_mode:'editorial'});
+  const pub=await call(db,2,'publish',{id:first.id,revision:1,payload,byline_mode:'named'});const state=(await db.query('select state from public.voc_room')).rows[0].state;assert.equal(state.articles[pub.post_id].bylineMode,'editorial');assert.ok(!('suggestionAuthorId' in state.articles[pub.post_id]));
+  const named=await call(db,5,'submit',{id:ids[0],payload,byline_mode:'named'});await call(db,2,'publish',{id:named.id,revision:1,payload,byline_mode:'editorial'});
+  const article=(await db.query('select state from public.voc_room')).rows[0].state.articles['suggested-'+named.id];assert.equal(article.suggestionAuthorId,ids[5]);assert.equal(article.bylineMode,'named');
+  const before=(await db.query('select state from public.voc_room')).rows[0].state.articles;
+  const a=await editorial(db,2,'announcement_save',{requestId:ids[1],revision:0,title:'Набор в редакцию',text:'Ждём корреспондентов',expiresAt:Date.now()+3600000});assert.equal(a.revision,1);
+  assert.equal((await editorial(db,2,'announcement_save',{requestId:ids[1],revision:0})).revision,1,'lost response replay');
+  await assert.rejects(editorial(db,1,'announcement_clear',{requestId:ids[2],revision:0}),/ANNOUNCEMENT_CONFLICT/);
+  await editorial(db,1,'announcement_clear',{requestId:ids[2],revision:1});assert.deepEqual((await db.query('select state from public.voc_room')).rows[0].state.articles,before);
+  assert.equal((await editorial(db,3,'dashboard')).aiAvailable,false);
+  await db.exec("create table voc_private.ai_config(enabled boolean,auto_publish boolean,last_error text,used int,daily_limit int,id int,secret text);insert into voc_private.ai_config values(true,true,'AI_PROVIDER_TIMEOUT',2,20,1,'NEVER_EXPOSE');create table voc_private.ai_items(id uuid,kind text,status text,target_date date,body jsonb,notes text,updated_at timestamptz,owner_id uuid);");
+  await db.query("insert into voc_private.ai_items values($1,'assistant','draft',null,'{\"title\":\"Чужой личный черновик\"}','notes',now(),$2)",[ids[0],ids[1]]);
+  assert.equal((await editorial(db,2,'dashboard')).ai.length,0);assert.equal((await editorial(db,0,'dashboard')).ai.length,1);assert.equal((await editorial(db,3,'dashboard')).ai.length,0);assert.ok(!JSON.stringify(await editorial(db,0,'dashboard')).includes('NEVER_EXPOSE'));
+ }finally{await db.close();}
+});
+
+test('Workflow UI: draft save/reopen/delete uses private RPC; default editorial and named choice are explicit',async()=>{
+ const f=await page('member');try{
+  assert.equal(f.d.getElementById('suggestByline').value,'editorial');f.fill();f.d.getElementById('suggestByline').value='named';f.d.getElementById('suggestSaveDraft').click();await flush();
+  const saved=f.calls.find(c=>c.action==='draft_save');assert.equal(saved.data.byline_mode,'named');assert.equal(f.items()[0].status,'draft');assert.ok(!f.calls.some(c=>c.action==='submit'));assert.match(f.d.getElementById('suggestDraftStatus').textContent,/сохранён в аккаунте/);
+  f.d.getElementById('suggestNewDraft').click();await flush();assert.equal(f.d.getElementById('suggestBody').value,'');
+  f.d.querySelector('.suggest-item').click();await flush();assert.equal(f.d.getElementById('suggestBody').value,payload.paragraphs[0]);assert.equal(f.d.getElementById('suggestByline').value,'named');assert.equal(f.d.getElementById('suggestDetail').hidden,true);
+  f.d.getElementById('suggestDeleteDraft').click();await flush();assert.equal(f.items().length,0);assert.equal(f.d.getElementById('suggestBody').value,'');
+ }finally{f.close();}
+});
+test('Workflow UI: returned author can edit and resubmit same proposal and signature; reviewers cannot override byline',async()=>{
+ const item={id:requestId,payload,status:'returned',author_id:ids[4],author_name:'Автор',byline_mode:'editorial',revision:2,comment:'Уточните дату',created_at:new Date().toISOString()};
+ const f=await page('member',{items:[item]});try{
+  f.d.querySelector('.suggest-item').click();await flush();assert.equal(f.d.getElementById('reviewTitle').readOnly,false);assert.equal(f.d.getElementById('reviewByline').disabled,false);assert.equal(f.d.getElementById('reviewComment').readOnly,true);assert.equal(f.d.getElementById('reviewPublish').hidden,true);
+  f.d.getElementById('reviewTitle').value='Уточнённая новость';f.d.getElementById('reviewByline').value='named';f.d.getElementById('reviewResubmit').click();await flush();
+  const sent=f.calls.find(c=>c.action==='resubmit');assert.equal(sent.data.id,item.id);assert.equal(sent.data.revision,2);assert.equal(sent.data.byline_mode,'named');assert.ok(sent.data.requestId);assert.equal(f.items().length,1);assert.ok(!f.calls.some(c=>c.action==='submit'));
+ }finally{f.close();}
+ const reviewer=await page('editor',{items:[{...item,status:'pending'}]});try{reviewer.d.querySelector('.suggest-item').click();await flush();assert.equal(reviewer.d.getElementById('reviewByline').disabled,true);assert.equal(reviewer.d.getElementById('reviewReturn').hidden,false);}finally{reviewer.close();}
+});
+
+test('Workflow upgrade preserves installed real AI queue/config/leases and reads its existing schema without secrets',async()=>{
+ const db=await setup();try{
+  await db.exec('create role service_role');await db.exec(fs.readFileSync('cloud/ai-editor.sql','utf8').split('-- SCHEDULER-BEGIN')[0]);
+  await db.query("insert into voc_private.ai_items(kind,target_date,body,notes) values('rp',(now() at time zone 'Europe/Moscow')::date,'{\"title\":\"Существующий выпуск\"}','Без изменений')");
+  const beforeAI=(await db.query('select * from voc_private.ai_items order by id')).rows,beforeConfig=(await db.query('select * from voc_private.ai_config')).rows;
+  await db.exec(fs.readFileSync('cloud/editorial-workflow.sql','utf8'));
+  assert.deepEqual((await db.query('select * from voc_private.ai_items order by id')).rows,beforeAI);assert.deepEqual((await db.query('select * from voc_private.ai_config')).rows,beforeConfig);
+  const dash=await editorial(db,2,'dashboard');assert.equal(dash.ai[0].title,'Существующий выпуск');assert.equal(dash.aiConfig.dailyLimit,20);assert.ok(!JSON.stringify(dash).includes('scheduler_token'));assert.equal((await editorial(db,3,'dashboard')).ai.length,0);
+ }finally{await db.close();}
 });
