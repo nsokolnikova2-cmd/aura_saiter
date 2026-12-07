@@ -78,6 +78,7 @@
         const roleCode=Object.keys(roleMessages).find(key=>String(rawMessage).includes(key));
         const friendly = missingRoles ? 'Роли ещё не настроены в облаке. Владельцу нужно выполнить cloud/roles.sql.' : roleCode ? roleMessages[roleCode] : missingDiscord ? 'Discord-бот ещё не настроен. Владельцу нужно выполнить cloud/discord-app.sql и развернуть обработчик команд.' : missingProfiles ? 'Профили ещё не включены в облаке. Владельцу нужно выполнить cloud/profiles.sql в SQL Editor.' : String(rawMessage).includes('voc_username_unique') ? 'Позывной уже занят. Укажите другой позывной и повторите отправку формы.' : profileCode ? profileMessages[profileCode] : rawMessage;
         const error = new Error(messages[data.code || data.error_code] || friendly);
+        error.eventCode=['EDITOR_REQUIRED','SETTINGS_FORBIDDEN','FORBIDDEN'].find(code=>String(rawMessage)===code);
         error.status = response.status;
         error.accessDenied = Boolean(roleCode) || String(rawMessage)==='FORBIDDEN';
         error.needsNickname = String(rawMessage).includes('voc_username_unique');
@@ -137,27 +138,61 @@
     if (!deferredState) stateRevision = snapshot.stateRevision;
     initialized = true;
   }
-  async function pull() {
-    const snapshot = await rpc('voc_snapshot', {p_since: deferredState ? -1 : revision}, false);
+  async function pull(force=false) {
+    const snapshot = await rpc('voc_snapshot', {p_since: force||deferredState ? -1 : revision}, false);
     if (snapshot && snapshot.unchanged) return;
     if(user&&snapshot&&(snapshot.accessRevision!==undefined&&snapshot.accessRevision!==accessRevision))await refreshAccess(snapshot.accessRevision!==undefined);
     if (!snapshot || typeof snapshot.stateRevision !== 'number') throw new Error('Выполните cloud/schema.sql в SQL Editor');
     if(snapshot.state&&typeof snapshot.state==='object')canonicalState=snapshot.state;
+    if(force)revision=-1;
     deliver(snapshot);
   }
   function promoteTopicDependency(entry) {
     // Older clients queued the first comment BEFORE publishing its new topic.
     // Promote only the first pending committed snapshot, never reverse snapshots
     // or discard a comment. The server still checks role and expected revision.
-    if(queue[0]!==entry||entry.packet.type!=='disc_msg')return false;
+    if(!queue.includes(entry)||entry.packet.type!=='disc_msg')return false;
     const topicId=entry.packet.comment?.topicId;
     if(!topicId)return false;
     const index=queue.findIndex(item=>['state_commit','state_live'].includes(item.packet.type));
-    if(index<1)return false;
+    if(index<=queue.indexOf(entry))return false;
     const dependency=queue[index];
     if(dependency.packet.type!=='state_commit'||!Array.isArray(dependency.packet.state?.discussionTopics)||
        !dependency.packet.state.discussionTopics.some(topic=>topic.id===topicId))return false;
-    queue.splice(index,1);queue.unshift(dependency);persist();return true;
+    queue.splice(index,1);queue.splice(queue.indexOf(entry),0,dependency);persist();return true;
+  }
+  async function ensureDefaultDiscussion() {
+    // A local UI fallback is not a server topic. Repair only an empty topic list,
+    // using the exact current server snapshot and its CAS revision, never a local draft.
+    if(!['owner','deputy'].includes(user?.accessRole)||!canonicalState||
+      !canonicalState.articles||typeof canonicalState.articles!=='object'||
+      (Array.isArray(canonicalState.discussionTopics)&&canonicalState.discussionTopics.length))return;
+    const owner=user.key,context=generation;
+    const fresh=await rpc('voc_snapshot',{p_since:-1},false);
+    if(context!==generation||owner!==user?.key)return;
+    if(!fresh?.state?.articles||(Array.isArray(fresh.state.discussionTopics)&&fresh.state.discussionTopics.length)){await pull();return;}
+    const packet={type:'state_commit',msgId:'repair-default-topic-'+fresh.stateRevision,state:{...fresh.state,discussionTopics:[{id:'topic-main',title:'Общее обсуждение новостей',author:'Редакция',isEditor:true,createdAt:env.now()}]}};
+    try{
+      const result=await rpc('voc_apply',{p_event:packet,p_expected:fresh.stateRevision},true);
+      if(context!==generation)return;
+      if(result?.ok!==true||result.msgId!==packet.msgId)throw Error('Нет подтверждения восстановления общей темы');
+      // Rebase only snapshots based on the exact revision we just extended; the
+      // only added content is our own default topic. Older/conflicting drafts stay intact.
+      for(const entry of queue){
+        if(entry.packet.type.startsWith('state_')&&entry.base===fresh.stateRevision){
+          const topics=entry.packet.state?.discussionTopics;
+          if(entry.packet.state&&!topics?.some(topic=>topic.id==='topic-main'))entry.packet.state.discussionTopics=[...(Array.isArray(topics)?topics:[]),packet.state.discussionTopics[0]];
+          entry.base=result.stateRevision;
+        }
+      }
+      persist();
+      if(hooks.committed)hooks.committed();
+      await pull();
+    }catch(error){
+      if(context!==generation)return;
+      if(error.message.includes('STATE_CONFLICT')){await pull();return;}
+      throw error;
+    }
   }
   async function sync() {
     if (working) { rerun = true; return; }
@@ -166,15 +201,28 @@
     try {
       if (session && !user) await profile();
       if (!initialized) await pull();
-      if (user && !conflict) {
+      let repairIssue=null;
+      if(user)try{await ensureDefaultDiscussion();}catch(error){repairIssue='Общая тема пока не восстановлена: '+error.message;}
+      const failed=new Set();let lastIssue=null;
+      if (user) {
         while (queue.length) {
-          const entry = queue[0];
+          // Publication conflicts and rejected comments must not freeze unrelated
+          // chat, deletion, votes or messages to other existing topics.
+          const entry=queue.find(item=>!failed.has(item.packet.msgId)&&(!conflict||!item.packet.type.startsWith('state_')));
+          if(!entry)break;
           const activeGeneration = generation;
           let result;
           try {result = await rpc('voc_apply', { p_event: entry.packet, p_expected: entry.base }, true);}
           catch(error){
             if(generation!==activeGeneration)return;
             if(error.message.includes('TOPIC_NOT_FOUND')&&promoteTopicDependency(entry))continue;
+            const code=['TOPIC_NOT_FOUND','INVALID_MESSAGE','MESSAGE_EXISTS','FORBIDDEN','SETTINGS_FORBIDDEN','EDITOR_REQUIRED','STATE_CONFLICT'].find(code=>error.message.includes(code)||error.eventCode===code);
+            if(code){
+              entry.error=code;failed.add(entry.packet.msgId);lastIssue=code;persist();
+              if(code==='STATE_CONFLICT')conflict=true;
+              if(hooks.rejected)hooks.rejected(entry.packet,code);
+              continue;
+            }
             throw error;
           }
           if (generation !== activeGeneration) return;
@@ -187,11 +235,13 @@
           }
           persist();
           if (hooks.committed) hooks.committed();
+          if (hooks.applied) hooks.applied(entry.packet);
         }
       }
-      await pull();
+      await pull(Boolean(lastIssue));
       if (hooks.settled) hooks.settled();
-      status(conflict ? 'Конфликт публикации: копия сохранена на устройстве. Скачайте её перед сбросом очереди.' : 'Облачная база подключена · ' + (queue.length ? 'в очереди: ' + queue.length : 'сохранение подтверждено'), !conflict);
+      const issueText=lastIssue==='TOPIC_NOT_FOUND'?'Тема не найдена. Сообщение сохранено на устройстве — выберите тему в разделе помощи ниже.':lastIssue==='INVALID_MESSAGE'?'Сообщение не принято: допустимо от 1 до 800 символов. Копия сохранена.':lastIssue==='EDITOR_REQUIRED'?'Для этого изменения нужна роль редактора. Локальная копия сохранена.':lastIssue?'Часть действий не принята облаком. Копии сохранены в разделе помощи.':'';
+      status(conflict ? 'Конфликт публикации: копия сохранена на устройстве. Чат и обсуждения синхронизируются отдельно.' : issueText||repairIssue||('Облачная база подключена · ' + (queue.length ? 'в очереди: ' + queue.length : 'сохранение подтверждено')), !conflict&&!lastIssue&&!repairIssue);
     } catch (err) {
       // A revoked role must become visible even if an old outbox entry is rejected.
       try { if(user&&err.accessDenied)await pull(); } catch (_) {}
@@ -309,6 +359,16 @@
       status('Облако: отправка…', false);
       void sync();
     },
+    recoverDiscussion(msgId,topicId) {
+      if(!user)throw Error('Сначала войдите в аккаунт.');
+      if(working)throw Error('Подождите завершения синхронизации и повторите.');
+      const entry=queue.find(item=>item.packet.msgId===msgId&&item.packet.type==='disc_msg'&&item.error==='TOPIC_NOT_FOUND');
+      if(!entry||!canonicalState?.discussionTopics?.some(topic=>topic.id===topicId))throw Error('Выберите существующую облачную тему.');
+      entry.originalTopicId=entry.originalTopicId||entry.packet.comment.topicId;
+      entry.packet.comment.topicId=topicId;delete entry.error;persist();return sync();
+    },
+    get pendingIssues() {return queue.filter(entry=>entry.error).map(entry=>JSON.parse(JSON.stringify(entry)));},
+    get discussionTopics() {return JSON.parse(JSON.stringify(canonicalState?.discussionTopics||[]));},
     exportPending() { return JSON.stringify(queue, null, 2); },
     discardPending() { if (working) return Promise.resolve(); generation++; queue = []; persist(); conflict = false; revision = -1; initialized = false; return sync(); },
     get pendingCount() { return queue.length; },

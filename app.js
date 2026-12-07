@@ -7,7 +7,7 @@
 (function () {
   "use strict";
 
-  const APP_BUILD = "20261204-discussion-order-31";
+  const APP_BUILD = "20261204-community-sync-32";
   window.VocBuildGuard?.loaded(APP_BUILD);
   if (window.VocBuildGuard && window.VocBuildGuard.build !== APP_BUILD) return;
   const Portal = window.VocPortal;
@@ -471,6 +471,7 @@
     });
     s.bannedUsers = s.bannedUsers || {};
     if (!Array.isArray(s.discussionTopics) || !s.discussionTopics.length) {
+      if(CLOUD_ENABLED){s.discussionTopics=[];return s;}
       s.discussionTopics = [
         {
           id: "topic-main",
@@ -1203,6 +1204,27 @@
     commitStateImmediate("Убраны демонстрационные стартовые голоса опросов");
   }
 
+  function renderCloudPending(){
+    const box=document.getElementById('cloudPendingList');if(!box)return;
+    const entries=currentUser?(cloudClient?.pendingIssues||[]):[];
+    const signature=JSON.stringify(entries)+'|'+JSON.stringify(cloudClient?.discussionTopics||[]);
+    if(box.dataset.signature===signature)return;box.dataset.signature=signature;box.replaceChildren();
+    entries.forEach(entry=>{
+      const card=document.createElement('div');card.className='cloud-pending-item';
+      const title=document.createElement('strong');title.textContent=entry.error==='TOPIC_NOT_FOUND'?'Комментарий к отсутствующей теме':entry.packet.type.startsWith('state_')?'Несохранённая правка сайта':'Неподтверждённое действие: '+entry.packet.type;
+      const text=document.createElement('p');text.textContent=entry.packet.comment?.text||entry.packet.message?.text||entry.error;card.append(title,text);
+      if(entry.packet.type==='disc_msg'&&entry.error==='TOPIC_NOT_FOUND'){
+        const select=document.createElement('select');select.setAttribute('aria-label','Куда отправить сохранённый комментарий');
+        (cloudClient.discussionTopics||[]).forEach(topic=>{const option=document.createElement('option');option.value=topic.id;option.textContent=topic.title;select.append(option);});
+        const button=document.createElement('button');button.type='button';button.className='ed-btn';button.textContent='Отправить в выбранную тему';button.disabled=!select.options.length;
+        button.onclick=()=>{if(!confirm('Отправить сохранённый комментарий в выбранную тему?'))return;button.disabled=true;try{Promise.resolve(cloudClient.recoverDiscussion(entry.packet.msgId,select.value)).catch(error=>showToast(error.message)).finally(()=>{button.disabled=false;renderCloudPending();});}catch(error){showToast(error.message);button.disabled=false;}};
+        card.append(select,button);
+      }
+      box.append(card);
+    });
+    if(entries.length)document.getElementById('cloudHelpLink').open=true;
+  }
+
   function connectNetworking() {
     if (CLOUD_ENABLED) {
       currentUser = null;
@@ -1212,6 +1234,7 @@
       const status = (text, ok) => {
         const label = document.getElementById("syncStatusLabel");
         if (label) label.textContent = text;
+        renderCloudPending();
         const dot = document.getElementById("syncDot");
         if (dot) { dot.classList.toggle("is-synced", ok); dot.title = text; }
         const editor = document.getElementById("editorSyncStatus");
@@ -1222,7 +1245,10 @@
           status,
           committed() { if (cloudLive) cloudLive.committed(); },
           authChanged() { if (cloudLive) cloudLive.authChanged(); },
+          applied(packet){if(packet.type==='chat_delete'||packet.type==='disc_delete')showToast('Удаление подтверждено облаком');},
+          rejected(packet,code){if(packet.type==='chat_delete'||packet.type==='disc_delete')showToast(code==='FORBIDDEN'?'Нет права удалять чужое сообщение.':'Удаление пока не подтверждено. Проверьте раздел облачной синхронизации.');},
           settled() {
+            renderCloudPending();
             const queued = new Set((cloudClient?.pendingVotes || []).map(packet => packet.msgId));
             Object.entries(pendingPollVotes).forEach(([id, packet]) => { if (!queued.has(packet.msgId)) delete pendingPollVotes[id]; });
             renderPoll(true);
@@ -1241,7 +1267,7 @@
               ['utilityModal','accessSettingsModal','historyModal'].forEach(closeModal);
             }
             renderAll();
-            renderPublicProfileCard();
+            renderPublicProfileCard();renderCloudPending();
             if(identityChanged && !document.getElementById('userAuthModal').hidden) syncUserAuthModalView();
           },
           snapshot(packet) {
@@ -3879,6 +3905,9 @@
         .join("");
     }
 
+    const topicNotice=document.getElementById('discussionTopicNotice');
+    if(topicNotice){topicNotice.hidden=Boolean(topics.length);topicNotice.textContent='В облаке пока нет тем. Владельцу или помощнику нужно открыть сайт для восстановления общей темы либо создать новую.';}
+    const submit=form?.querySelector('button[type="submit"]');if(submit)submit.disabled=!topics.length;
     const banned = isCurrentUserBanned();
     const logged = Boolean((currentUser && currentUser.username) || isAdminUnlocked);
 
@@ -5716,6 +5745,8 @@
               showToast("Введите название темы");
               return;
             }
+            const firstMessage=body.querySelector("#newTopicFirstMsg").value.trim();
+            if(firstMessage.length>800){showToast("Первое сообщение — не более 800 символов. Текст оставлен в форме.");return;}
             const tId = uid("topic");
             state.discussionTopics = state.discussionTopics || [];
             state.discussionTopics.unshift({
@@ -5764,6 +5795,8 @@
       const text = inp.value.trim();
       if (!text) return;
 
+      if(text.length>800){showToast("Комментарий — не более 800 символов. Текст оставлен в форме.");return;}
+      if(!state.discussionTopics?.some(t=>t.id===currentTopicId)){showToast("Сначала создайте или выберите тему обсуждения.");return;}
       const cm = {
         id: uid("disc"),
         topicId: currentTopicId,
