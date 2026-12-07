@@ -66,7 +66,18 @@ language sql stable security definer set search_path='' as $$
    'https://www.starwars.com/databank/astromech-droid',
    'https://www.starwars.com/databank/the-lars-homestead',
    'https://www.starwars.com/databank/mos-eisley-spaceport',
-   'https://www.starwars.com/databank/kashyyyk'
+   'https://www.starwars.com/databank/kashyyyk',
+   'https://www.starwars.com/databank/coruscant-senate-building',
+   'https://www.starwars.com/databank/jedi-temple',
+   'https://www.starwars.com/databank/mos-espa',
+   'https://www.starwars.com/databank/medical-droid',
+   'https://www.starwars.com/databank/lars-moisture-farm',
+   'https://www.starwars.com/databank/alderaan',
+   'https://www.starwars.com/databank/hoth',
+   'https://www.starwars.com/databank/ryloth',
+   'https://www.starwars.com/databank/lothal',
+   'https://www.starwars.com/databank/dagobah',
+   'https://www.starwars.com/databank/malastare'
   ])
   when 'wookieepedia' then p_source ~ '^https://starwars\.fandom\.com/wiki/File(:|%3[Aa])'
   else false end from voc_private.ai_config where id=1),false)

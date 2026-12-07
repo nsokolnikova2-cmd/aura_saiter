@@ -1,6 +1,7 @@
 // Fixed-source, bounded raster mirror. No client URLs, open proxy or paid service.
 import {isStarWarsMedia,isStarWarsSource,starWarsImageUrl} from './starwars-images.mjs';
 import {isDatabankMedia,isDatabankSource,databankImageUrl} from './databank-images.mjs';
+import {coverObjectPath} from './cover-key.mjs';
 export const COVER_BUCKET='voc-ai-covers';
 export const COVER_MAX_BYTES=2*1024*1024;
 export function mirroredCoverUrl(value,supabase){
@@ -29,8 +30,7 @@ export function createCoverMirror({supabase,serviceKey,network,cacheRpc}){
   if(!isStarWarsMedia(image)&&!isDatabankMedia(image))throw Error('AI_IMAGE_DOWNLOAD_FAILED');
   const upstream=isDatabankMedia(image)?databankImageUrl(image.url):starWarsImageUrl(image.url,1280),extensions={'image/jpeg':'jpg','image/png':'png','image/webp':'webp'};
   const extension=extensions[image.mime]||(/\.png\/revision\//i.test(upstream)?'png':/\.webp\/revision\//i.test(upstream)?'webp':'jpg');
-  const digest=new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(upstream)));
-  const path=Array.from(digest,b=>b.toString(16).padStart(2,'0')).join('')+'.'+extension;
+  const path=await coverObjectPath(upstream,extension);
   const publicUrl=base+'/storage/v1/object/public/'+COVER_BUCKET+'/'+path;
   const cached=await cacheRpc('get',{path});if(cached.ready)return {...image,url:publicUrl,thumbnail:publicUrl,upstreamUrl:upstream};
   // Service credentials are NEVER sent to the upstream host. Do not follow redirects.

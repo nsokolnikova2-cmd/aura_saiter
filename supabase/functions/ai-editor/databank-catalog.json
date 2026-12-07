@@ -115,5 +115,149 @@
     "image": "https://lumiere-a.akamaihd.net/v1/images/kashyyyk-main_37a2e497.jpeg?region=237%2C0%2C1445%2C813",
     "source": "https://www.starwars.com/databank/kashyyyk",
     "terms": "forest landscape nature лес природа пейзаж"
+  },
+  {
+    "slug": "coruscant-senate-building",
+    "title": "Здание Сената — Корусант",
+    "place": "Coruscant",
+    "placeRu": "корусант",
+    "image": "https://lumiere-a.akamaihd.net/v1/images/coruscant-senate-building-main_2c91a2f6.jpeg?region=252%2C0%2C1416%2C796",
+    "source": "https://www.starwars.com/databank/coruscant-senate-building",
+    "terms": "city skyline architecture infrastructure senate город панорама инфраструктура сенат"
+  },
+  {
+    "slug": "jedi-temple",
+    "title": "Храм джедаев — Корусант",
+    "place": "Coruscant",
+    "placeRu": "корусант",
+    "image": "https://lumiere-a.akamaihd.net/v1/images/jedi-temple-main_33841479.jpeg?region=336%2C136%2C1185%2C668",
+    "source": "https://www.starwars.com/databank/jedi-temple",
+    "terms": "temple museum academy history jedi education храм история джедаи образование"
+  },
+  {
+    "slug": "mos-espa",
+    "title": "Улицы Мос-Эспа — Татуин",
+    "place": "Tatooine",
+    "placeRu": "татуин",
+    "image": "https://lumiere-a.akamaihd.net/v1/images/mos-espa-main_9702f604.jpeg?region=164%2C0%2C953%2C536",
+    "source": "https://www.starwars.com/databank/mos-espa",
+    "terms": "city market trade street food город рынок улица торговля кухня"
+  },
+  {
+    "slug": "medical-droid",
+    "title": "Медицинский дроид",
+    "place": "",
+    "placeRu": "",
+    "image": "https://lumiere-a.akamaihd.net/v1/images/databank_medicaldroid_01_169_59547e7e.jpeg?region=0%2C0%2C1560%2C878",
+    "source": "https://www.starwars.com/databank/medical-droid",
+    "terms": "medical droid medicine hospital health медицинский дроид медицина лечение здоровье"
+  },
+  {
+    "slug": "lars-moisture-farm",
+    "title": "Влагодобывающая ферма — Татуин",
+    "place": "Tatooine",
+    "placeRu": "татуин",
+    "image": "https://lumiere-a.akamaihd.net/v1/images/databank_larsmoisturefarm_01_169_ac15d1cd.jpeg?region=0%2C0%2C1560%2C878",
+    "source": "https://www.starwars.com/databank/lars-moisture-farm",
+    "terms": "farm moisture agriculture ферма влага сельское хозяйство"
+  },
+  {
+    "slug": "alderaan",
+    "title": "Альдераан",
+    "place": "Alderaan",
+    "placeRu": "альдераан",
+    "image": "https://lumiere-a.akamaihd.net/v1/images/alderaan-main_f5b676cf.jpeg?region=0%2C0%2C1280%2C720",
+    "source": "https://www.starwars.com/databank/alderaan",
+    "terms": "landscape nature culture горы природа пейзаж культура"
+  },
+  {
+    "slug": "hoth",
+    "title": "Хот",
+    "place": "Hoth",
+    "placeRu": "хот",
+    "image": "https://lumiere-a.akamaihd.net/v1/images/Hoth_d074d307.jpeg?region=0%2C0%2C1200%2C675",
+    "source": "https://www.starwars.com/databank/hoth",
+    "terms": "snow ice weather landscape снег лед погода пейзаж"
+  },
+  {
+    "slug": "ryloth",
+    "title": "Рилот",
+    "place": "Ryloth",
+    "placeRu": "рилот",
+    "image": "https://lumiere-a.akamaihd.net/v1/images/ryloth-main_72a1cd8c.jpeg?region=157%2C0%2C965%2C543",
+    "source": "https://www.starwars.com/databank/ryloth",
+    "terms": "landscape nature city пейзаж природа город"
+  },
+  {
+    "slug": "lothal",
+    "title": "Лотал",
+    "place": "Lothal",
+    "placeRu": "лотал",
+    "image": "https://lumiere-a.akamaihd.net/v1/images/lothal-main_4b6d48c0.jpeg?region=245%2C0%2C1429%2C804",
+    "source": "https://www.starwars.com/databank/lothal",
+    "terms": "landscape city farm пейзаж город ферма"
+  },
+  {
+    "slug": "dagobah",
+    "title": "Дагоба",
+    "place": "Dagobah",
+    "placeRu": "дагоба",
+    "image": "https://lumiere-a.akamaihd.net/v1/images/Dagobah_890df592.jpeg?region=0%2C80%2C1260%2C711",
+    "source": "https://www.starwars.com/databank/dagobah",
+    "terms": "swamp nature forest landscape болото природа лес пейзаж"
+  },
+  {
+    "slug": "malastare",
+    "title": "Маластар",
+    "place": "Malastare",
+    "placeRu": "маластар",
+    "image": "https://lumiere-a.akamaihd.net/v1/images/databank_malastare_01_169_59df245f.jpeg?region=0%2C0%2C1560%2C878",
+    "source": "https://www.starwars.com/databank/malastare",
+    "terms": "landscape nature fuel пейзаж природа топливо"
+  },
+  {
+    "slug": "alderaan",
+    "title": "Долины Альдераана",
+    "place": "Alderaan",
+    "placeRu": "альдераан",
+    "image": "https://lumiere-a.akamaihd.net/v1/images/alderaan-1-retina_6a8e77bc.jpeg?region=0%2C0%2C1200%2C511",
+    "source": "https://www.starwars.com/databank/alderaan",
+    "terms": "landscape nature valley пейзаж природа долины"
+  },
+  {
+    "slug": "alderaan",
+    "title": "Горы Альдераана",
+    "place": "Alderaan",
+    "placeRu": "альдераан",
+    "image": "https://lumiere-a.akamaihd.net/v1/images/alderaan-2-retina_7dfdb548.jpeg?region=0%2C0%2C1200%2C509",
+    "source": "https://www.starwars.com/databank/alderaan",
+    "terms": "mountains landscape nature горы пейзаж природа"
+  },
+  {
+    "slug": "lothal",
+    "title": "Шаттлы Лотала",
+    "place": "Lothal",
+    "placeRu": "лотал",
+    "image": "https://lumiere-a.akamaihd.net/v1/images/lothal-bio-1_535e05a7.jpeg?region=0%2C0%2C1280%2C720",
+    "source": "https://www.starwars.com/databank/lothal",
+    "terms": "shuttle transport travel city шаттл транспорт город"
+  },
+  {
+    "slug": "lothal",
+    "title": "Панорама столицы Лотала",
+    "place": "Lothal",
+    "placeRu": "лотал",
+    "image": "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-o2n9sf_c3d94e73.jpeg?region=0%2C0%2C1280%2C720",
+    "source": "https://www.starwars.com/databank/lothal",
+    "terms": "city architecture infrastructure skyline город архитектура инфраструктура панорама"
+  },
+  {
+    "slug": "lothal",
+    "title": "Рынки Старого города — Лотал",
+    "place": "Lothal",
+    "placeRu": "лотал",
+    "image": "https://lumiere-a.akamaihd.net/v1/images/lothal-bio-3_b7083b1b.jpeg?region=0%2C0%2C1280%2C720",
+    "source": "https://www.starwars.com/databank/lothal",
+    "terms": "market bazaar trade food рынок базар торговля кухня"
   }
 ]
