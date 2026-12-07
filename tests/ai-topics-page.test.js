@@ -1,0 +1,73 @@
+const {test}=require('node:test');const assert=require('node:assert/strict');const fs=require('node:fs');const {JSDOM}=require('jsdom');
+const id='31111111-1111-4111-8111-111111111111';
+const flush=async()=>{for(let i=0;i<8;i++)await new Promise(setImmediate);};
+async function fixture({ready=true,fail='',idle=false,confirm=true}={}){
+ const dom=new JSDOM(fs.readFileSync('ai.html','utf8'),{url:'https://site.test/ai.html',runScripts:'outside-only'}),w=dom.window;let hooks,item=null,creates=0,generates=0,publishes=0,failMode=fail,confirmResult=confirm;const calls=[];
+ w.VocAccess=require('../vendor/access-model');w.VOC_SYNC_CONFIG={supabase:{url:'https://project.supabase.co',publishableKey:'public'}};w.AbortSignal=AbortSignal;w.HTMLElement.prototype.scrollIntoView=function(){};w.confirm=()=>confirmResult;
+ w.VocCloudSync=(_cfg,h)=>(hooks=h,{accessToken:async()=> 'user-token-valid',start:async()=>h.user({key:id,username:'Editor',accessRole:'editor'}),sync:async()=>{}});
+ w.fetch=async(url,opts)=>{
+  const data=JSON.parse(opts.body);calls.push({url:String(url),data});
+  if(data.action==='status')return Response.json({configured:true,editorialTopics:ready});
+  if(String(url).endsWith('/voc_ai_topic')){creates++;item={id,owner_id:id,kind:'assistant',generation_mode:'topic',revision:1,status:'draft',notes:'Тема редактора: '+data.p_data.topic+'\n\nПожелания редактора: '+data.p_data.brief,body:null};return Response.json(item);}
+  if(data.action==='generate'){
+   generates++;assert.equal(data.id,id);assert.equal(data.notes,item.notes);
+   if(failMode==='continuity'){item={...item,status:'stale',revision:item.revision+1};return Response.json({code:'AI_CONTINUITY_FAILED',error:'AI_CONTINUITY_FAILED'},{status:400});}
+   if(failMode==='generate')return Response.json({code:'AI_PROVIDER_LIMIT',error:'AI_PROVIDER_LIMIT'},{status:429});
+   if(idle)return Response.json({idle:true,reason:'busy'});
+   if(failMode==='revoke')hooks.user({key:id,username:'Editor',accessRole:'member'});
+   item={...item,revision:item.revision+1,body:{title:'Ночной фестиваль',lead:'Жители собрались на музыкальный вечер.',paragraphs:['Во дворе прошёл концерт.'],planet:'Корусант',tags:'музыка'}};return Response.json({ok:true,postId:null});
+  }
+  if(data.p_action==='publish'){
+   assert.equal(data.p_data.revision,item.revision);publishes++;
+   if(failMode==='publish')return Response.json({code:'AI_REVISION_CONFLICT',error:'AI_REVISION_CONFLICT'},{status:409});
+   item={...item,status:'published',revision:item.revision+1,post_id:'ai-'+id};if(failMode==='publish_lost')return Response.json({error:'Ответ потерян'},{status:502});return Response.json({ok:true,result:'ai-'+id});
+  }
+  if(data.p_action==='list')return Response.json({items:item?[item]:[],media:[],today:'2026-12-04',config:{used:item?.body?2:0,dailyLimit:20}});
+  throw Error('Unexpected call '+url+' '+JSON.stringify(data));
+ };
+ w.eval(fs.readFileSync('ai-page.js','utf8'));await flush();const d=w.document;
+ function submit(publish=false){d.getElementById('aiTopicForm').dispatchEvent(new w.SubmitEvent('submit',{bubbles:true,cancelable:true,submitter:d.getElementById(publish?'aiTopicPublish':'aiTopicPrepare')}));}
+ function fill(){d.getElementById('aiTopic').value='Ночной фестиваль на Корусанте';d.getElementById('aiTopicBrief').value='<script>не HTML</script> Камерный концерт';}
+ return {w,d,calls,submit,fill,hooks:()=>hooks,counts:()=>({creates,generates,publishes}),fail:value=>{failMode=value;},confirm:value=>{confirmResult=value;},close:()=>w.close()};
+}
+test('Editor topic form: one submit creates durable task + checked draft, safe text and no calendar/publish calls',async()=>{
+ const f=await fixture();try{
+  f.fill();f.submit();f.submit();await flush();assert.deepEqual(f.counts(),{creates:1,generates:1,publishes:0});
+  assert.equal(f.d.getElementById('aiTitle').value,'Ночной фестиваль');assert.match(f.d.getElementById('aiDraftHeading').textContent,/по теме редактора/);assert.match(f.d.getElementById('aiTopicStatus').textContent,/публикации на сайте пока нет/);assert.equal(f.d.querySelector('#aiAssistantList script'),null);assert.equal(f.d.getElementById('aiTopic').value,'');
+  assert.ok(!f.calls.some(c=>['seed','replace','batch_start','settings'].includes(c.data.p_action)));
+ }finally{f.close();}
+});
+test('Editor topic form: explicit confirmation publishes latest saved revision once; cancellation creates nothing',async()=>{
+ const f=await fixture({confirm:false});try{
+  f.fill();f.submit(true);await flush();assert.deepEqual(f.counts(),{creates:0,generates:0,publishes:0});f.confirm(true);f.submit(true);await flush();
+  assert.deepEqual(f.counts(),{creates:1,generates:1,publishes:1});assert.match(f.d.getElementById('aiTopicStatus').textContent,/создана на основном сайте/);assert.equal(f.d.querySelector('#aiTopicStatus a').getAttribute('href'),'index.html?post=ai-'+id);assert.equal(f.d.getElementById('aiDraftEditor').hidden,true);
+ }finally{f.close();}
+});
+test('Editor topic form: old Edge, empty input, busy lease and provider failure never publish; retry reuses saved request',async()=>{
+ const old=await fixture({ready:false});try{old.fill();old.submit(true);await flush();assert.deepEqual(old.counts(),{creates:0,generates:0,publishes:0});assert.match(old.d.getElementById('aiStatus').textContent,/обновление/);}finally{old.close();}
+ const busy=await fixture({idle:true});try{busy.fill();busy.submit(true);await flush();assert.deepEqual(busy.counts(),{creates:1,generates:1,publishes:0});assert.ok(busy.d.getElementById('aiTopic').value);assert.match(busy.d.getElementById('aiTopicStatus').textContent,/другая генерация/);}finally{busy.close();}
+ const fail=await fixture({fail:'generate'});try{
+  fail.submit();await flush();assert.deepEqual(fail.counts(),{creates:0,generates:0,publishes:0});fail.fill();fail.submit(true);await flush();assert.deepEqual(fail.counts(),{creates:1,generates:1,publishes:0});assert.ok(fail.d.getElementById('aiTopic').value);assert.match(fail.d.getElementById('aiNotes').value,/Ночной фестиваль/);
+  fail.fail('');fail.submit();await flush();assert.deepEqual(fail.counts(),{creates:1,generates:2,publishes:0});assert.equal(fail.d.getElementById('aiTitle').value,'Ночной фестиваль');
+ }finally{fail.close();}
+});
+test('Editor topic form: publish error retains generated draft; access loss clears theme and hides workspace',async()=>{
+ const f=await fixture({fail:'publish'});try{
+  f.fill();f.submit(true);await flush();assert.deepEqual(f.counts(),{creates:1,generates:1,publishes:1});assert.equal(f.d.getElementById('aiTitle').value,'Ночной фестиваль');assert.ok(f.d.getElementById('aiTopic').value);assert.match(f.d.getElementById('aiStatus').textContent,/Материал изменён/);
+  f.hooks().user({key:id,username:'Editor',accessRole:'member'});assert.equal(f.d.getElementById('aiWorkspace').hidden,true);assert.equal(f.d.getElementById('aiTopic').value,'');f.submit(true);await flush();assert.equal(f.counts().creates,1);
+ }finally{f.close();}
+});
+
+
+test('Editor topic form: continuity failure retries same saved task; lost publish response never creates a second item',async()=>{
+ const f=await fixture({fail:'continuity'});try{
+  f.fill();f.submit(true);await flush();assert.deepEqual(f.counts(),{creates:1,generates:1,publishes:0});f.fail('');f.submit();await flush();assert.deepEqual(f.counts(),{creates:1,generates:2,publishes:0});
+ }finally{f.close();}
+ const lost=await fixture({fail:'publish_lost'});try{
+  lost.fill();lost.submit(true);await flush();assert.deepEqual(lost.counts(),{creates:1,generates:1,publishes:1});lost.fail('');lost.submit(true);await flush();assert.deepEqual(lost.counts(),{creates:1,generates:1,publishes:1});assert.match(lost.d.getElementById('aiTopicStatus').textContent,/уже опубликован/);
+ }finally{lost.close();}
+});
+
+test('Editor topic form: access revocation during generation prevents the follow-up publication',async()=>{
+ const f=await fixture({fail:'revoke'});try{f.fill();f.submit(true);await flush();assert.deepEqual(f.counts(),{creates:1,generates:1,publishes:0});assert.equal(f.d.getElementById('aiWorkspace').hidden,true);assert.equal(f.d.getElementById('aiTopic').value,'');}finally{f.close();}
+});

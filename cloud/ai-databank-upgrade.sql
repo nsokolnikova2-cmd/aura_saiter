@@ -87,15 +87,15 @@ begin
  select state,state_revision into s,rv from public.voc_room where id=1 for update;
  select * into i from voc_private.ai_items where id=p_id for update;
  if i.status='published' then return i.post_id; end if;
+ select * into c from voc_private.ai_config where id=1;
  if i.kind='rp' then
-  select * into c from voc_private.ai_config where id=1;
   if not c.enabled or not c.auto_publish or i.target_date<>(now() at time zone c.timezone)::date or (now() at time zone c.timezone)::time<make_time(c.publish_hour,0,0) or (case when i.verified_news is not null then i.verified_news is distinct from md5(coalesce(s->'articles','{}')::text) else i.verified_room is distinct from rv end) then raise exception 'AI_RP_REQUIRES_DATE_AND_CHECK';end if;
  end if;
  if i.status in ('paused','stale') or not voc_private.ai_body_valid(i.body) then raise exception 'AI_DRAFT_NOT_READY'; end if;
  if s is null or jsonb_typeof(s->'articles') is distinct from 'object' then raise exception 'AI_SITE_NOT_INITIALIZED'; end if;
  pid:='ai-'||i.id::text;stamp:=floor(extract(epoch from clock_timestamp())*1000);
  -- Only explicitly approved media. No model-provided arbitrary image URL.
- select * into media from voc_private.ai_media where approved and (i.kind<>'rp' or c.image_delivery<>'storage' or exists(select 1 from voc_private.ai_cover_cache cache where cache.ready and url=regexp_replace(c.endpoint,'/functions/v1/ai-editor$','')||'/storage/v1/object/public/voc-ai-covers/'||cache.path)) and (i.kind<>'rp' or c.image_source<>'starwars' or voc_private.ai_starwars_source_ok(source)) and (id::text=i.body->>'imageId' or ((i.kind<>'rp' or c.image_provider<>'databank') and exists(
+ select * into media from voc_private.ai_media where approved and ((i.kind<>'rp' and coalesce(to_jsonb(i)->>'generation_mode','facts')<>'topic') or c.image_delivery<>'storage' or exists(select 1 from voc_private.ai_cover_cache cache where cache.ready and url=regexp_replace(c.endpoint,'/functions/v1/ai-editor$','')||'/storage/v1/object/public/voc-ai-covers/'||cache.path)) and ((i.kind<>'rp' and coalesce(to_jsonb(i)->>'generation_mode','facts')<>'topic') or c.image_source<>'starwars' or voc_private.ai_starwars_source_ok(source)) and (id::text=i.body->>'imageId' or (((i.kind<>'rp' and coalesce(to_jsonb(i)->>'generation_mode','facts')<>'topic') or c.image_provider<>'databank') and exists(
   select 1 from regexp_split_to_table(lower(tags),'[,;]') t where char_length(trim(t))>=3 and
   strpos(lower(coalesce(i.body->>'planet','')||' '||coalesce(i.body->>'tags','')||' '||(i.body->>'title')),trim(t))>0
  ))) order by case when id::text=i.body->>'imageId' then 0 else 1 end,created_at desc,id limit 1;
