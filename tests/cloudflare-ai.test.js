@@ -4,7 +4,7 @@ const assert=require('node:assert/strict');
 test('Cloudflare Worker: public health never runs AI; secret required; bounded input and sanitized errors',async()=>{
  const {default:worker}=await import('../cloud/cloudflare-ai-worker.mjs');
  let calls=0,fail=false;
- const env={AI_SHARED_SECRET:'s'.repeat(48),AI:{run:async(model,input)=>{calls++;assert.equal(model,'@cf/meta/llama-3.1-8b-instruct');assert.equal(input.max_tokens,5000);if(fail)throw Error('private upstream error');return {response:'{"ok":true}'};}}};
+ const env={AI_SHARED_SECRET:'s'.repeat(48),AI:{run:async(model,input)=>{calls++;assert.equal(model,'@cf/google/gemma-4-26b-a4b-it');assert.equal(input.max_completion_tokens,5000);if(fail)throw Error('private upstream error');assert.deepEqual(input.response_format,{type:'json_object'});return {choices:[{finish_reason:'stop',message:{content:'{"ok":true}'}}]};}}};
  const request=(body,secret=env.AI_SHARED_SECRET)=>new Request('https://aura-ai.example.workers.dev/generate',{method:'POST',headers:{Authorization:'Bearer '+secret,'Content-Type':'application/json'},body:JSON.stringify(body)});
  assert.deepEqual(await (await worker.fetch(new Request('https://aura-ai.example.workers.dev/'),env)).json(),{service:'aura-ai',binding:true,protected:true});
  assert.equal(calls,0);
@@ -45,4 +45,37 @@ test('Cloudflare Edge: two calls, no Google fallback, no secret in payload/resul
   const status=await createHandler({...config,workerUrl},{network})(req('status'));
   assert.equal((await status.json()).configured,false);
  }
+});
+
+test('Cloudflare diagnostics: only fixed categories/numeric codes; never raw exception or credentials',async(t)=>{
+ const {default:worker}=await import('../cloud/cloudflare-ai-worker.mjs');
+ const logs=[];t.mock.method(console,'error',text=>logs.push(JSON.parse(text)));
+ let failure;
+ const env={AI_SHARED_SECRET:'s'.repeat(48),AI:{run:async()=>{throw failure;}}};
+ const check=async(error)=>{
+  failure=error;
+  await worker.fetch(new Request('https://aura-ai.example.workers.dev/generate',{method:'POST',headers:{Authorization:'Bearer '+env.AI_SHARED_SECRET,'Content-Type':'application/json'},body:JSON.stringify({system:'JSON',prompt:'test'})}),env);
+  return logs.at(-1);
+ };
+ assert.deepEqual(await check(new Error('3040: quota exceeded private request')),{event:'aura_ai_inference_failed',code:'3040',reason:'QUOTA_OR_RATE_LIMIT'});
+ assert.equal((await check({message:'input context too long SECRET',code:4006})).reason,'INPUT_OR_TOKEN_LIMIT');
+ assert.equal((await check({message:'accept model license SECRET'})).reason,'MODEL_TERMS');
+ assert.equal((await check({message:'5028: unavailable'})).reason,'MODEL_RETIRED');
+ assert.equal((await check({code:5035,message:'not available'})).reason,'PAID_MODEL_BLOCKED');
+ for(const error of [null,{},new Error('private upstream error SECRET'),{code:'SECRET',message:'Bearer SECRET'}, {message:42}]){
+  const entry=await check(error),text=JSON.stringify(entry);assert.ok(!text.includes('SECRET'));assert.ok(!text.includes('private'));assert.equal(entry.code,'UNKNOWN');
+ }
+});
+
+
+test('Cloudflare Worker accepts chat-completion output but rejects truncation and reasoning-only responses',async(t)=>{
+ const {default:worker}=await import('../cloud/cloudflare-ai-worker.mjs');
+ t.mock.method(console,'error',()=>{});
+ let result;
+ const env={AI_SHARED_SECRET:'s'.repeat(48),AI:{run:async()=>result}};
+ const run=()=>worker.fetch(new Request('https://aura-ai.example.workers.dev/generate',{method:'POST',headers:{Authorization:'Bearer '+env.AI_SHARED_SECRET,'Content-Type':'application/json'},body:JSON.stringify({system:'JSON',prompt:'test'})}),env);
+ result={choices:[{finish_reason:'stop',message:{content:'{"ok":true}',reasoning_content:'private reasoning'}}]};
+ assert.deepEqual(await (await run()).json(),{text:'{"ok":true}'});
+ result={choices:[{finish_reason:'length',message:{content:'{"partial":'}}]};assert.equal((await run()).status,502);
+ result={choices:[{finish_reason:'stop',message:{content:null,reasoning_content:'private reasoning'}}]};const response=await run();assert.equal(response.status,502);assert.ok(!(await response.text()).includes('private reasoning'));
 });

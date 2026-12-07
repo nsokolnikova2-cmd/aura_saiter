@@ -176,7 +176,7 @@ begin
 end $$;
 
 -- Service-only worker. Lease + revision checks reject stale AI results, duplicate
--- cron calls and saves racing human edits. Quota reservations happen in SQL.
+-- cron calls and saves racing human edits. Only saved, checked results consume the local budget.
 create or replace function public.voc_ai_worker(p_action text,p_data jsonb default '{}') returns jsonb
 language plpgsql security definer set search_path='' as $$
 declare c voc_private.ai_config;i voc_private.ai_items;today date;due boolean;ctx jsonb;room_rev bigint;token uuid;actor public.voc_profiles;pid text;
@@ -207,7 +207,7 @@ begin
   end if;
   if char_length(coalesce(p_data->>'notes',''))>8000 then raise exception 'AI_INPUT_TOO_LARGE';end if;
   token:=gen_random_uuid();
-  update voc_private.ai_config set lease=token,lease_until=now()+interval '3 minutes',budget_day=current_date,used=c.used+2 where id=1;
+  update voc_private.ai_config set lease=token,lease_until=now()+interval '3 minutes',budget_day=current_date,used=c.used where id=1;
   select state_revision into room_rev from public.voc_room where id=1;
   -- Explicit bounded canon + archive + ordered plan. Source text is data, not instructions.
   ctx:=jsonb_build_object('canon',c.canon,'contextRevision',c.context_revision,'roomRevision',room_rev,'date',i.target_date,
@@ -244,7 +244,7 @@ begin
    if i.target_date=today and c.enabled and c.auto_publish and (now() at time zone c.timezone)::time>=make_time(c.publish_hour,0,0) then pid:=voc_private.ai_publish(i.id);end if;
   end if;
   insert into voc_private.ai_audit(actor,action,item_id) values((p_data->>'actor')::uuid,case when pid is null then 'generated_checked' else 'auto_published' end,i.id);
-  update voc_private.ai_config set lease=null,lease_until=null,last_error='',cooldown_until=null where id=1;
+  update voc_private.ai_config set /* SUCCESS_ONLY_BUDGET */ used=case when budget_day=current_date then used else 0 end+2,budget_day=current_date,lease=null,lease_until=null,last_error='',cooldown_until=null where id=1;
   return jsonb_build_object('ok',true,'postId',pid);
  else raise exception 'AI_INVALID_ACTION';end if;
 end $$;

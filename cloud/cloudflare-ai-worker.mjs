@@ -1,11 +1,28 @@
 // Cloudflare dashboard: paste this entire file into worker.js, then Deploy.
 // Binding: Workers AI named AI. Secret: AI_SHARED_SECRET (at least 32 characters).
 // Never put this secret into the website or send it in chat.
-const MODEL = '@cf/meta/llama-3.1-8b-instruct';
+const MODEL = '@cf/google/gemma-4-26b-a4b-it';
 const MAX_BYTES = 180000;
 const json = (value, status = 200) => Response.json(value, {
   status, headers: { 'Cache-Control': 'no-store' }
 });
+
+// Do not log raw exceptions: providers may echo request text or credentials.
+function safeFailure(error) {
+  const message = typeof error?.message === 'string' ? error.message : '';
+  const prefix = message.match(/^\s*(?:[A-Za-z_]+Error:\s*)?(\d{3,6})(?:\D|$)/);
+  const code = /^\d{3,6}$/.test(String(error?.code ?? ''))
+    ? String(error.code) : prefix?.[1] || 'UNKNOWN';
+  const reason = code === '5028' ? 'MODEL_RETIRED'
+    : code === '5035' ? 'PAID_MODEL_BLOCKED'
+    : /quota|neuron|rate.?limit|too many requests/i.test(message) ? 'QUOTA_OR_RATE_LIMIT'
+    : /context|tokens?.*(?:exceed|limit|maximum)|input.*too (?:long|large)/i.test(message) ? 'INPUT_OR_TOKEN_LIMIT'
+    : /terms|agreement|accept.*(?:model|license)|license.*accept/i.test(message) ? 'MODEL_TERMS'
+    : /unauthori|forbidden|permission|access denied|authentication/i.test(message) ? 'ACCESS'
+    : /model.*(?:not found|unavailable|not supported|unknown)/i.test(message) ? 'MODEL_UNAVAILABLE'
+    : /timeout|timed out/i.test(message) ? 'TIMEOUT' : 'UNCLASSIFIED';
+  return { event: 'aura_ai_inference_failed', code, reason };
+}
 
 export default {
   async fetch(request, env) {
@@ -17,6 +34,7 @@ export default {
     if (path !== '/generate') return json({ error: 'NOT_FOUND' }, 404);
     if (request.method !== 'POST') return json({ error: 'POST_REQUIRED' }, 405);
     if (!env.AI || typeof env.AI_SHARED_SECRET !== 'string' || env.AI_SHARED_SECRET.length < 32) {
+      console.error(JSON.stringify({ event: 'aura_ai_not_configured', binding: Boolean(env.AI), secretReady: typeof env.AI_SHARED_SECRET === 'string' && env.AI_SHARED_SECRET.length >= 32 }));
       return json({ error: 'NOT_CONFIGURED' }, 503);
     }
     if (request.headers.get('Authorization') !== 'Bearer ' + env.AI_SHARED_SECRET) {
@@ -53,13 +71,22 @@ export default {
           { role: 'system', content: input.system + '\nReturn only a valid JSON object, without Markdown fences.' },
           { role: 'user', content: input.prompt }
         ],
-        max_tokens: 5000
+        max_completion_tokens: 5000,
+        response_format: { type: 'json_object' }
       });
-      if (typeof result?.response !== 'string' || !result.response.trim()) {
+      const choice = result?.choices?.[0];
+      if (choice && choice.finish_reason !== 'stop') {
+        console.error(JSON.stringify({ event: 'aura_ai_incomplete_response' }));
+        return json({ error: 'AI_INCOMPLETE_RESPONSE' }, 502);
+      }
+      const text = choice?.message?.content ?? result?.response;
+      if (typeof text !== 'string' || !text.trim()) {
+        console.error(JSON.stringify({ event: 'aura_ai_empty_response' }));
         return json({ error: 'AI_EMPTY_RESPONSE' }, 502);
       }
-      return json({ text: result.response });
-    } catch {
+      return json({ text });
+    } catch (error) {
+      console.error(JSON.stringify(safeFailure(error)));
       return json({ error: 'AI_UNAVAILABLE_OR_QUOTA' }, 503);
     }
   }

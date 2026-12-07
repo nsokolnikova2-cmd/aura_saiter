@@ -1,7 +1,7 @@
 /* Dedicated editorial page. No provider key is accepted or stored in the browser. */
 (function(){
  'use strict';
- const build='20261204-ai-cooldown-11';window.VocBuildGuard?.loaded(build);
+ const build='20261204-ai-success-budget-12';window.VocBuildGuard?.loaded(build);
  if(window.VocBuildGuard&&window.VocBuildGuard.build!==build)return;
  const $=id=>document.getElementById(id),config=window.VOC_SYNC_CONFIG?.supabase;
  let user=null,client,model={items:[],media:[]},selected=null,providerReady=false,busy=false,identity=0,loading=0;
@@ -47,7 +47,7 @@
  function render(){
   const cfg=model.config||{};
   $('aiIdentity').textContent=(user?.username||'')+' · '+permissions().label;
-  $('aiBudget').textContent='Резерв запросов сегодня: '+(cfg.used||0)+' / '+(cfg.dailyLimit||20);
+  $('aiBudget').textContent='Учтено запросов за сохранённые материалы: '+(cfg.used||0)+' / '+(cfg.dailyLimit||20);
   $('aiSchedule').textContent=cfg.enabled?(!cfg.schedulerReady?'Планировщик не установлен':cfg.autoPublish?'Автовыпуск с '+cfg.publishHour+':00 · '+cfg.timezone:'Подготовка включена · автовыпуск выключен'):'Фоновая подготовка выключена';
   $('aiSettingsTab').hidden=!permissions().settings;$('aiMediaForm').hidden=!permissions().settings;
   const assistant=$('aiAssistantList'),calendar=$('aiCalendar'),past=$('aiPast');[assistant,calendar,past].forEach(e=>e.replaceChildren());
