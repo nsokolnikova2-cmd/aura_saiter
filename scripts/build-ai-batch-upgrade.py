@@ -13,6 +13,13 @@ def definition(name):
     return source[start:end]
 
 
+# Keep staged manual jobs identical in fresh installs and targeted upgrades.
+background = Path('cloud/ai-background.sql').read_text().replace('begin;\n', '', 1).split('commit;')[0]
+a = source.index('-- MANUAL-BACKGROUND-BEGIN\n')
+b = source.index('-- MANUAL-BACKGROUND-END', a)
+source = source[:a] + '-- MANUAL-BACKGROUND-BEGIN\n' + background + source[b:]
+Path('cloud/ai-editor.sql').write_text(source)
+
 # Keep the targeted topic migration's publication checks identical to canonical SQL.
 topics_path = Path('cloud/ai-editor-topics.sql')
 topics = topics_path.read_text()
@@ -58,6 +65,8 @@ for name in [
     'voc_private.ai_dispatch',
 ]:
     out += '\n' + definition(name) + '\n'
+
+out += '\n' + Path('cloud/ai-background.sql').read_text().replace('begin;\n','',1).split('commit;')[0] + '\n'
 
 out += '\n' + Path('cloud/ai-editor-topics.sql').read_text().replace('begin;\n','',1).replace('commit;\n','',1) + '\n'
 

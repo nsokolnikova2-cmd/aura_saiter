@@ -23,8 +23,9 @@ for name, sql in [
     ('DATABANK', 'ai-databank-upgrade.sql'),
     ('IMAGE-VARIETY', 'ai-image-variety.sql'),
     ('EDITOR-TOPICS', 'ai-editor-topics.sql'),
+    ('BACKGROUND', 'ai-background.sql'),
 ]:
     guide = Path(f'cloud/AI-{name}.md')
-    fence = '~~~~' if name == 'EDITOR-TOPICS' else '```'
+    fence = '~~~~' if name in ('EDITOR-TOPICS', 'BACKGROUND') else '```'
     replace_block(guide, 'sql', f'cloud/{sql}', fence)
     replace_block(guide, 'typescript', 'cloud/ai-editor.ts', fence)
