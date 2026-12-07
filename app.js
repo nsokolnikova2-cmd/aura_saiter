@@ -7,7 +7,7 @@
 (function () {
   "use strict";
 
-  const APP_BUILD = "20261204-post-suggestions-29";
+  const APP_BUILD = "20261204-editorial-workflow-30";
   window.VocBuildGuard?.loaded(APP_BUILD);
   if (window.VocBuildGuard && window.VocBuildGuard.build !== APP_BUILD) return;
   const Portal = window.VocPortal;
@@ -410,6 +410,7 @@
   let bcChannel = null;
 
   let cloudClient = null;
+  let workflowUI = null;
   let cloudLive = null;
   let cloudPresenceReady = false;
   let cloudStateSignature = "";
@@ -1918,6 +1919,7 @@
      ------------------------------------------------------------------------ */
   function renderAll(preserveActiveFocus) {
     if (!state) return;
+    workflowUI?.update();
     document.body.classList.toggle("is-editing", isEditing);
 
     const toolbar = document.getElementById("editorToolbar");
@@ -2079,7 +2081,7 @@
   async function refreshVisibleProfiles(force) {
     if (!cloudClient?.publicProfiles || Date.now() < profileRetryAt) return;
     if (profileRefreshRunning) { profileRefreshAgain = true; return; }
-    const keys = [...new Set([currentUser?.key, ...chatMessages.slice().reverse().map(item => item.accountKey), ...discussionComments.slice().reverse().map(item => item.accountKey)])]
+    const keys = [...new Set([currentUser?.key, ...Object.values(state?.articles||{}).filter(a=>a.bylineMode==='named').map(a=>a.suggestionAuthorId), ...chatMessages.slice().reverse().map(item => item.accountKey), ...discussionComments.slice().reverse().map(item => item.accountKey)])]
       .filter(key => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(key || ''));
     const requested = force ? keys : keys.filter(key => !publicProfiles[key]);
     if (!requested.length) return;
@@ -2208,6 +2210,18 @@
     document.getElementById('memberProfileBio').textContent=user.bio || 'Участник пока не добавил описание.';
     document.getElementById('memberProfileLocation').textContent=user.location ? 'Местоположение: '+user.location : '';
     document.getElementById('memberProfileEditBtn').hidden=key!==currentUser?.key;
+    const publications=document.getElementById('memberProfilePublications');
+    publications.replaceChildren();
+    const authored=Object.entries(state.articles||{}).filter(([,a])=>a.bylineMode==='named'&&a.suggestionAuthorId===key);
+    publications.hidden=!authored.length;
+    if(authored.length){
+      const title=document.createElement('h4');title.textContent='Публикации автора';publications.append(title);
+      authored.sort(([,a],[,b])=>(Number(b.createdAt)||0)-(Number(a.createdAt)||0)).forEach(([id,a])=>{
+        const link=document.createElement('a');link.textContent=a.title||'Публикация';link.href='index.html?post='+encodeURIComponent(id);
+        link.onclick=event=>{event.preventDefault();closeModal('memberProfileModal');openPortalArticle(id);};publications.append(link);
+      });
+    }
+
   }
 
   async function openMemberProfile(key) {
@@ -2220,6 +2234,7 @@
     document.getElementById('memberProfileBio').textContent='Загрузка…';
     document.getElementById('memberProfileLocation').textContent='';
     document.getElementById('memberProfileStatus').textContent='';
+    document.getElementById('memberProfilePublications').replaceChildren();document.getElementById('memberProfilePublications').hidden=true;
     document.getElementById('memberProfileEditBtn').hidden=true;
     renderPublicProfileCard();openModal('memberProfileModal');
     try {
@@ -2423,6 +2438,11 @@
     setEditableText(document.getElementById("articleCategory"), publicArt.categoryLine || "КОРУСАНТ", preserveFocus);
     setEditableText(document.getElementById("articleTitle"), art.title || "", preserveFocus);
     setEditableText(document.getElementById("articleLead"), art.lead || "", preserveFocus);
+    const byline=document.getElementById('articleAuthorByline');byline.replaceChildren();byline.hidden=!art.bylineMode;
+    if(art.bylineMode==='named'&&/^[0-9a-f-]{36}$/i.test(art.suggestionAuthorId||'')){
+      byline.append(document.createTextNode('Автор: '));const link=document.createElement('button');link.type='button';link.className='profile-author-link';link.textContent=art.author||'Автор материала';link.dataset.openProfile=art.suggestionAuthorId;link.onclick=()=>void openMemberProfile(art.suggestionAuthorId);byline.append(link);
+    }else if(art.bylineMode){byline.textContent='Материал редакции «Голос Корусанта»';}
+
 
     const dateStamp = document.getElementById("articleDateStamp");
     if (dateStamp) {
@@ -5806,6 +5826,7 @@
     chatMessages = filterOutTombstones(chatMessages, deletedChatIds);
     discussionComments = filterOutTombstones(discussionComments, deletedDiscIds);
     ensureInitialRevision();
+    workflowUI=window.VocWorkflowUI?.create({getClient:()=>cloudClient,getUser:()=>currentUser,getState:()=>state});
     bindEvents();
     renderAll();
     broadcastMyVisitEntry();

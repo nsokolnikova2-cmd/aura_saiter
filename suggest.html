@@ -1,6 +1,7 @@
 <!doctype html>
-<html lang="ru" data-build="20261204-post-suggestions-29">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Предложить пост · Голос Корусанта</title><link rel="icon" href="assets/favicon.svg"><link rel="stylesheet" href="styles.css?v=20261204-post-suggestions-29"><link rel="stylesheet" href="ai.css?v=20261204-post-suggestions-29"><link rel="stylesheet" href="suggest.css?v=20261204-post-suggestions-29"></head>
+<html lang="ru" data-build="20261204-editorial-workflow-30">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Предложить пост · Голос Корусанта</title><link rel="icon" href="assets/favicon.svg"><link rel="stylesheet" href="styles.css?v=20261204-editorial-workflow-30"><link rel="stylesheet" href="ai.css?v=20261204-editorial-workflow-30"><link rel="stylesheet" href="suggest.css?v=20261204-editorial-workflow-30"><link rel="stylesheet" href="workflow.css?v=20261204-editorial-workflow-30">
+</head>
 <body class="ai-page">
 <header class="ai-header"><a href="index.html" class="ai-brand">ГОЛОС КОРУСАНТА<span>ПРЕДЛОЖЕНИЯ РЕДАКЦИИ</span></a><div><span id="suggestIdentity">Проверяем вход…</span><a href="index.html" class="ed-btn">← На сайт</a></div></header>
 <main class="ai-shell">
@@ -15,9 +16,10 @@
 <label>Раздел<select id="suggestSection" required></select></label>
 <label>Краткое вступление (необязательно)<textarea id="suggestLead" rows="2" maxlength="800"></textarea></label>
 <label>Текст поста<textarea id="suggestBody" required rows="9" maxlength="30000" placeholder="Отделяйте абзацы пустой строкой. До 12 абзацев, до 2500 символов каждый."></textarea></label>
-<button type="submit" class="ed-btn ed-btn-primary">Отправить на проверку</button>
+<label>Как подписать публикацию?<select id="suggestByline"><option value="editorial">От имени редакции</option><option value="named">Указать моё имя и ссылку на профиль</option></select></label><p class="ai-note">При подписи от имени редакции читатели не увидят ваш аккаунт. Проверяющие всё равно видят автора заявки. Выбор подписи делает автор, а не модератор.</p>
+<div class="ai-actions"><button type="submit" class="ed-btn ed-btn-primary">Отправить на проверку</button><button id="suggestSaveDraft" type="button" class="ed-btn">Сохранить черновик</button><button id="suggestNewDraft" type="button" class="ed-btn">Новый черновик</button><button id="suggestDeleteDraft" type="button" class="ed-btn" hidden>Удалить черновик</button></div><p id="suggestDraftStatus" class="ai-note" role="status" aria-live="polite">Личный черновик сохраняется в аккаунте через 3 секунды после ввода. Перед закрытием дождитесь подтверждения сохранения.</p>
 </form>
-<div class="ai-section-head"><h2 id="suggestListTitle">Мои предложения</h2><div class="ai-actions"><label>Статус<select id="suggestFilter"><option value="">Все статусы</option value="pending">На проверке</option><option value="ready">Проверено модератором</option><option value="rejected">Отклонено</option><option value="published">Опубликовано</option></select></label><button id="suggestRefresh" class="ed-btn" type="button">Обновить список</button></div></div>
+<div class="ai-section-head"><h2 id="suggestListTitle">Мои предложения</h2><div class="ai-actions"><label>Статус<select id="suggestFilter"><option value="">Все статусы</option value="pending">На проверке</option><option value="ready">Проверено модератором</option><option value="returned">На доработке</option><option value="rejected">Отклонено</option><option value="published">Опубликовано</option></select></label><button id="suggestRefresh" class="ed-btn" type="button">Обновить список</button></div></div>
 <div id="suggestList" class="suggest-list"></div>
 <div class="ai-actions"><button id="suggestPrev" class="ed-btn" type="button">← Назад</button><span id="suggestPage"></span><button id="suggestNext" class="ed-btn" type="button">Далее →</button></div>
 <form id="suggestDetail" class="ai-box" hidden>
@@ -26,11 +28,13 @@
 <label>Раздел<select id="reviewSection" required></select></label>
 <label>Вступление<textarea id="reviewLead" rows="2" maxlength="800"></textarea></label>
 <label>Текст<textarea id="reviewBody" rows="10" required maxlength="30000"></textarea></label>
+<label>Подпись автора<select id="reviewByline"><option value="editorial">От имени редакции</option><option value="named">Имя автора и ссылка на профиль</option></select></label>
 <label>Комментарий редакции (виден автору)<textarea id="reviewComment" rows="3" maxlength="2000"></textarea></label>
-<div class="ai-actions"><button id="reviewSave" type="button" class="ed-btn">Сохранить правки</button><button id="reviewReady" type="button" class="ed-btn">Передать редактору</button><button id="reviewReject" type="button" class="ed-btn ed-btn-danger">Отклонить</button><button id="reviewPublish" type="button" class="ed-btn ed-btn-primary">Опубликовать</button></div>
+<div class="ai-actions"><button id="reviewSave" type="button" class="ed-btn">Сохранить правки</button><button id="reviewReady" type="button" class="ed-btn">Передать редактору</button><button id="reviewReturn" type="button" class="ed-btn">Вернуть на доработку</button><button id="reviewResubmit" type="button" class="ed-btn ed-btn-primary" hidden>Отправить повторно</button><button id="reviewReject" type="button" class="ed-btn ed-btn-danger">Отклонить</button><button id="reviewPublish" type="button" class="ed-btn ed-btn-primary">Опубликовать</button></div>
 <p id="reviewStatus" role="status" aria-live="polite" class="ai-note"></p><a id="reviewPostLink" class="ed-btn" hidden>Открыть публикацию →</a>
 </form>
 </div></main>
 <aside id="siteUpdateNotice" class="site-update-notice" role="alert" hidden><span id="siteUpdateText"></span><button id="siteUpdateBtn" class="ed-btn" type="button">Обновить сайт</button></aside><p id="siteBuildLabel" class="site-build-label"></p>
-<script src="vendor/build-guard.js?v=20261204-post-suggestions-29"></script><script src="sync-config.js?v=20261204-post-suggestions-29"></script><script src="vendor/cloud-sync.js?v=20261204-post-suggestions-29"></script><script src="vendor/access-model.js?v=20261204-post-suggestions-29"></script><script src="vendor/portal-model.js?v=20261204-post-suggestions-29"></script><script src="suggest-page.js?v=20261204-post-suggestions-29"></script>
+<script src="vendor/build-guard.js?v=20261204-editorial-workflow-30"></script><script src="sync-config.js?v=20261204-editorial-workflow-30"></script><script src="vendor/cloud-sync.js?v=20261204-editorial-workflow-30"></script><script src="vendor/access-model.js?v=20261204-editorial-workflow-30"></script><script src="vendor/portal-model.js?v=20261204-editorial-workflow-30"></script><script src="vendor/workflow-ui.js?v=20261204-editorial-workflow-30"></script>
+<script src="suggest-page.js?v=20261204-editorial-workflow-30"></script>
 </body></html>

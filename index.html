@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="ru" data-build="20261204-post-suggestions-29">
+<html lang="ru" data-build="20261204-editorial-workflow-30">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -11,7 +11,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Exo+2:ital,wght@0,400;0,500;0,600;0,700;0,800;1,400;1,500&family=Inter:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Orbitron:wght@700;800;900&family=Share+Tech+Mono&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=20261204-post-suggestions-29" />
+  <link rel="stylesheet" href="styles.css?v=20261204-editorial-workflow-30" />
+<link rel="stylesheet" href="workflow.css?v=20261204-editorial-workflow-30">
 </head>
 <body>
   <p id="discordActivityStatus" class="discord-activity-status" role="status" hidden></p>
@@ -165,6 +166,7 @@
             </div>
           </div>
 
+          <div id="articleAuthorByline" class="article-author-byline" hidden></div>
           <div id="articleBody" class="voc-article-body"></div>
 
           <!-- КАРТИНКИ ВНУТРИ ПОСТА -->
@@ -435,7 +437,7 @@
       <div class="voc-modal-header"><h3 id="memberProfileHeading" class="voc-modal-title">ПРОФИЛЬ УЧАСТНИКА</h3><button type="button" class="voc-modal-close" data-close-modal="memberProfileModal" aria-label="Закрыть профиль">✕</button></div>
       <div class="voc-modal-body member-profile-card">
         <div id="memberProfileAvatar"></div><h2 id="memberProfileName"></h2><p id="memberProfileRole" class="portal-muted"></p><p id="memberProfileAccess" class="portal-muted"></p>
-        <p id="memberProfileBio" class="member-profile-bio"></p><p id="memberProfileLocation" class="portal-muted"></p>
+        <p id="memberProfileBio" class="member-profile-bio"></p><p id="memberProfileLocation" class="portal-muted"></p><section id="memberProfilePublications" class="profile-publications" hidden></section>
         <p id="memberProfileStatus" class="profile-save-status" role="status"></p>
         <button type="button" id="memberProfileEditBtn" class="ed-btn ed-btn-primary" hidden>Редактировать мой профиль</button>
       </div>
@@ -653,20 +655,21 @@
     <button type="button" id="cloudDiscardPending" class="ed-btn">Сбросить очередь и загрузить облако</button>
   </details>
   <p id="siteBuildLabel" class="site-build-label"></p>
-  <script src="vendor/build-guard.js?v=20261204-post-suggestions-29"></script>
-  <script src="vendor/media-storage.js?v=20261204-post-suggestions-29"></script>
-  <script src="vendor/mqtt.min.js?v=20261204-post-suggestions-29"></script>
-  <script src="sync-config.js?v=20261204-post-suggestions-29"></script>
-  <script src="vendor/sync-wire.js?v=20261204-post-suggestions-29"></script>
-  <script src="vendor/supabase-realtime.js?v=20261204-post-suggestions-29"></script>
-  <script src="vendor/cloud-live.js?v=20261204-post-suggestions-29"></script>
-  <script src="vendor/cloud-sync.js?v=20261204-post-suggestions-29"></script>
-  <script src="vendor/access-model.js?v=20261204-post-suggestions-29"></script>
-  <script src="vendor/staff-manager.js?v=20261204-post-suggestions-29"></script>
-  <script src="vendor/profile-model.js?v=20261204-post-suggestions-29"></script>
-  <script src="vendor/portal-model.js?v=20261204-post-suggestions-29"></script>
-  <script src="discord-config.js?v=20261204-post-suggestions-29"></script>
-  <script src="vendor/discord-activity.js?v=20261204-post-suggestions-29"></script>
-  <script src="app.js?v=20261204-post-suggestions-29"></script>
+  <script src="vendor/build-guard.js?v=20261204-editorial-workflow-30"></script>
+  <script src="vendor/media-storage.js?v=20261204-editorial-workflow-30"></script>
+  <script src="vendor/mqtt.min.js?v=20261204-editorial-workflow-30"></script>
+  <script src="sync-config.js?v=20261204-editorial-workflow-30"></script>
+  <script src="vendor/sync-wire.js?v=20261204-editorial-workflow-30"></script>
+  <script src="vendor/supabase-realtime.js?v=20261204-editorial-workflow-30"></script>
+  <script src="vendor/cloud-live.js?v=20261204-editorial-workflow-30"></script>
+  <script src="vendor/cloud-sync.js?v=20261204-editorial-workflow-30"></script>
+  <script src="vendor/access-model.js?v=20261204-editorial-workflow-30"></script>
+  <script src="vendor/staff-manager.js?v=20261204-editorial-workflow-30"></script>
+  <script src="vendor/profile-model.js?v=20261204-editorial-workflow-30"></script>
+  <script src="vendor/portal-model.js?v=20261204-editorial-workflow-30"></script>
+  <script src="discord-config.js?v=20261204-editorial-workflow-30"></script>
+  <script src="vendor/discord-activity.js?v=20261204-editorial-workflow-30"></script>
+<script src="vendor/workflow-ui.js?v=20261204-editorial-workflow-30"></script>
+  <script src="app.js?v=20261204-editorial-workflow-30"></script>
 </body>
 </html>

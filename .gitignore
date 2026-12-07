@@ -7,3 +7,6 @@ visits-runtime.json
 assets/uploads/
 .runtime-sync.json.tmp
 uploads/
+
+# Copyable installation bundles are delivered through Arena, not deployed with the site.
+deliverables/
