@@ -35,7 +35,7 @@ alter table voc_private.ai_items add column if not exists image_attempts int not
 alter table voc_private.ai_items add column if not exists image_retry_at timestamptz;
 alter table voc_private.ai_items add column if not exists image_error text not null default '';
 """
-out += '\n' + Path('cloud/ai-cover-cache.sql').read_text() + '\n'
+out += '\n' + Path('cloud/ai-cover-cache.sql').read_text() + '\n' + Path('cloud/ai-cover-usage.sql').read_text() + '\n'
 for name in [
     'voc_private.ai_starwars_source_ok',
     'voc_private.ai_image_needed',
@@ -158,6 +158,7 @@ alter table voc_private.ai_config add column if not exists image_provider text n
 """
 for name in ['voc_private.ai_starwars_source_ok', 'voc_private.ai_image_needed', 'voc_private.ai_store_image', 'voc_private.ai_publish']:
     databank += '\n' + definition(name) + '\n'
+databank += '\n' + Path('cloud/ai-cover-usage.sql').read_text() + '\n'
 databank += """
 do $activate$
 begin
@@ -177,3 +178,23 @@ commit;
 select image_source,image_delivery,image_provider from voc_private.ai_config where id=1;
 """
 Path('cloud/ai-databank-upgrade.sql').write_text(databank)
+
+
+variety = """-- Variety-only upgrade for installed Databank mode; safe while queue runs.
+-- Adds sources/read-only usage, never resets images, texts, budget, approvals or cron.
+begin;
+do $guard$
+begin
+ if not exists(select 1 from voc_private.ai_config where id=1 and image_provider='databank' and image_delivery='storage') then
+  raise exception 'Install Databank + Storage upgrades first.';
+ end if;
+end $guard$;
+"""
+variety += '\n' + definition('voc_private.ai_starwars_source_ok') + '\n'
+variety += '\n' + Path('cloud/ai-cover-usage.sql').read_text() + '\n'
+variety += """
+revoke all on function voc_private.ai_starwars_source_ok(text) from public,anon,authenticated;
+commit;
+select image_provider,image_delivery,'variety-ready' as cover_update from voc_private.ai_config where id=1;
+"""
+Path('cloud/ai-image-variety.sql').write_text(variety)
