@@ -2,6 +2,19 @@ import {TOPICS,topicById,selectTopic} from './topics.mjs';
 // Fixed-host server adapter. No keys, service credentials or raw provider errors in responses.
 const uuid=value=>typeof value==='string'&&/^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(value);
 const plain=value=>String(value||'').replace(/<[^>]*>/g,' ').replace(/&[^;]+;/g,' ').replace(/\s+/g,' ').trim();
+// Commons now adds tracking queries to originals and serves thumbnails on a
+// second CDN host. Normalize only these two fixed hosts to the existing trusted
+// upload.wikimedia.org path; never admit arbitrary image hosts or credentials.
+export function commonsRasterUrl(value){
+ try{
+  const url=new URL(value);
+  if(url.protocol!=='https:'||!['upload.wikimedia.org','thumb.wikimedia.org'].includes(url.hostname)||url.port||url.username||url.password)return '';
+  if(!/^\/wikipedia\/commons\/(?:thumb\/)?[a-f0-9]\/[a-f0-9]{2}\/.+\.(?:jpe?g|png|webp)$/i.test(url.pathname))return '';
+  if(/%(?:00|0a|0d)/i.test(url.pathname))return '';
+  url.hostname='upload.wikimedia.org';url.search='';url.hash='';
+  return url.href;
+ }catch(_){return '';}
+}
 export async function boundedText(response,limit=240000){
  const reader=response.body?.getReader();if(!reader)throw Error('AI_EMPTY_RESPONSE');
  let size=0,text='';const decoder=new TextDecoder();
@@ -132,8 +145,9 @@ export function createHandler(config,{network=fetch}={}){
   if(data.error)throw Error(['ratelimited','maxlag'].includes(data.error.code)?'AI_IMAGE_RATE_LIMIT':'AI_SEARCH_FAILED');
   return Object.values(data.query?.pages||{}).flatMap(page=>{
    const info=page.imageinfo?.[0],meta=info?.extmetadata||{},license=plain(meta.LicenseShortName?.value);
-   if(!info||!/^https:\/\/upload\.wikimedia\.org\//.test(info.url||'')||! /^(CC0|Public domain|CC BY(?:-SA)? [0-9.]+)$/i.test(license))return [];
-   return [{width:info.width||0,height:info.height||0,mime:info.mime||'',attributed:Boolean(plain(meta.Artist?.value))||/^(CC0|Public domain)$/i.test(license),title:plain(page.title).slice(0,200),url:info.url,thumbnail:/^https:\/\/upload\.wikimedia\.org\//.test(info.thumburl||'')?info.thumburl:info.url,source:'https://commons.wikimedia.org/wiki/'+encodeURIComponent(page.title.replaceAll(' ','_')),credit:plain(meta.Artist?.value).slice(0,1000)||'Автор указан на странице источника',license,tags:query}];
+   const original=commonsRasterUrl(info?.url),thumbnail=commonsRasterUrl(info?.thumburl)||original;
+   if(!info||!original||! /^(CC0|Public domain|CC BY(?:-SA)? [0-9.]+)$/i.test(license))return [];
+   return [{width:info.width||0,height:info.height||0,mime:info.mime||'',attributed:Boolean(plain(meta.Artist?.value))||/^(CC0|Public domain)$/i.test(license),title:plain(page.title).slice(0,200),url:original,thumbnail,source:'https://commons.wikimedia.org/wiki/'+encodeURIComponent(page.title.replaceAll(' ','_')),credit:plain(meta.Artist?.value).slice(0,1000)||'Автор указан на странице источника',license,tags:query}];
   });
  }
  return async function handle(request,context={}){
@@ -154,7 +168,7 @@ export function createHandler(config,{network=fetch}={}){
     context.waitUntil(runJob(null).catch(()=>{}));return json({accepted:true},202);
    }
    const user=await actor(request);
-   if(input.action==='status')return json({configured:configured(),provider:cloudflare?'Cloudflare Workers AI':'Gemini',images:'commons-retry-v2',topics:TOPICS.map(({id,label,seed})=>({id,label,seed})),freeTierConfirmed:config.freeTierConfirmed==='true'});
+   if(input.action==='status')return json({configured:configured(),provider:cloudflare?'Cloudflare Workers AI':'Gemini',images:'commons-url-v3',topics:TOPICS.map(({id,label,seed})=>({id,label,seed})),freeTierConfirmed:config.freeTierConfirmed==='true'});
    if(input.action==='search'){
     if(typeof input.query!=='string'||input.query.trim().length<2||input.query.length>100)throw Error('AI_INVALID_REQUEST');
     return json({images:await search(input.query.trim())});
