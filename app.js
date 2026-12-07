@@ -7,7 +7,7 @@
 (function () {
   "use strict";
 
-  const APP_BUILD = "20261204-ai-success-budget-12";
+  const APP_BUILD = "20261204-editorial-batch-14";
   window.VocBuildGuard?.loaded(APP_BUILD);
   if (window.VocBuildGuard && window.VocBuildGuard.build !== APP_BUILD) return;
   const Portal = window.VocPortal;
@@ -2399,8 +2399,13 @@
 
     applyBannerStyleToElement(document.getElementById("heroBg"), art.bannerImage, art.bannerStyle);
 
-    setEditableText(document.getElementById("articleBadge"), art.badge || "ГОРЯЧИЕ НОВОСТИ", preserveFocus);
-    setEditableText(document.getElementById("articleCategory"), art.categoryLine || "КОРУСАНТ", preserveFocus);
+    const publicArt = isEditing ? art : Portal.displayArticle(art);
+    const eventTag = document.getElementById("articleEventTag");
+    eventTag.textContent = Portal.priority(art).label;
+    eventTag.dataset.priority = Portal.priority(art).id;
+    document.getElementById("articleAiSource").hidden = !(access().edit && art.aiGenerated);
+    setEditableText(document.getElementById("articleBadge"), publicArt.badge || "ГОРЯЧИЕ НОВОСТИ", preserveFocus);
+    setEditableText(document.getElementById("articleCategory"), publicArt.categoryLine || "КОРУСАНТ", preserveFocus);
     setEditableText(document.getElementById("articleTitle"), art.title || "", preserveFocus);
     setEditableText(document.getElementById("articleLead"), art.lead || "", preserveFocus);
 
@@ -2412,9 +2417,10 @@
     // Абзацы текста
     const bodyEl = document.getElementById("articleBody");
     if (bodyEl && !(preserveFocus && bodyEl.contains(document.activeElement))) {
-      bodyEl.innerHTML = (art.paragraphs || [])
+      bodyEl.innerHTML = (art.paragraphs || []).map((html,index)=>({html,index}))
+        .filter(p=>isEditing || !Portal.isLegacyAiNotice(art,p.html))
         .map(
-          (pHtml, idx) => `
+          ({html:pHtml,index:idx}) => `
           <div class="voc-paragraph-wrap" style="position:relative;">
             <p class="voc-paragraph" data-para-idx="${idx}" contenteditable="${isEditing ? "true" : "false"}">${sanitizeRichParagraph(pHtml)}</p>
             ${isEditing && art.paragraphs.length > 1 ? `<button type="button" class="para-delete-btn" data-del-para="${idx}" title="Удалить абзац">✕</button>` : ""}
@@ -2464,6 +2470,16 @@
       pushUndoBeforeMutation();
       art.sectionId = sectionSelect.value;
       commitStateImmediate("Публикация перенесена в другой раздел");
+      renderAll();
+    };
+    const prioritySelect = document.getElementById('articlePrioritySelect');
+    prioritySelect.innerHTML = Portal.priorities.map(p=>`<option value="${p.id}">${p.label}</option>`).join('');
+    prioritySelect.value = Portal.priority(art).id;
+    prioritySelect.onchange = () => {
+      if (!isEditing) return;
+      pushUndoBeforeMutation();
+      art.newsPriority = prioritySelect.value;
+      commitStateImmediate('Изменена метка события');
       renderAll();
     };
     renderPostPager();
@@ -2957,10 +2973,10 @@
     const art = state.articles[id];
     if (!art) return "";
     const section = Portal.sections(state).find(item => item.id === Portal.sectionOf(state, art));
-    return `<button type="button" class="portal-story ${featured ? "portal-featured" : ""}" data-portal-post="${escapeHtml(id)}">
+    return `<button type="button" class="portal-story ${featured ? "portal-featured" : ""}" data-priority="${Portal.priority(art).id}" data-portal-post="${escapeHtml(id)}">
       <img src="${escapeHtml(art.bannerImage || "assets/banner-coruscant.jpg")}" alt="" ${featured ? 'fetchpriority="high"' : 'loading="lazy"'} />
       <span class="portal-story-copy">
-        <span class="portal-kicker">${featured ? "САМАЯ СВЕЖАЯ НОВОСТЬ · " : ""}${escapeHtml(section?.label || "НОВОСТИ")}</span>
+        <span class="portal-kicker">${escapeHtml(Portal.priority(art).label)} · ${escapeHtml(section?.label || "НОВОСТИ")}</span>
         <time>${escapeHtml(formatMskDateTime(art.createdAt))}</time>
         <span class="portal-story-title">${escapeHtml(art.title || "Без заголовка")}</span>
         <span class="portal-story-lead">${escapeHtml(art.lead || "")}</span>
@@ -2974,24 +2990,26 @@
     const sections = Portal.sections(state);
     const home = viewMode === "home";
     const section = sections.find(item => item.id === currentNavId);
-    const ids = Portal.latest(state, home ? null : currentNavId);
+    const ids = Portal.feed(state, home ? null : currentNavId);
     const pageSize = 9;
     const pages = Math.max(1, Math.ceil(ids.length / pageSize));
     sectionPage = Math.min(Math.max(1, sectionPage), pages);
     const createButton = (id) => isEditing ? `<button class="ed-btn ed-btn-primary" type="button" data-create-section="${escapeHtml(id || "society")}">＋ Написать пост</button>` : "";
     container.innerHTML = `<header class="portal-heading">
       <div><div class="portal-kicker">ПРЕСС-СЛУЖБА РЕСПУБЛИКИ</div><h1>${home ? "ГОЛОС КОРУСАНТА" : escapeHtml(section?.label || "РАЗДЕЛ")}</h1>
-      <p class="portal-muted">${home ? "Главное сейчас. Последние новости со всей Галактики." : `Публикаций: ${ids.length} · Сначала новые`}</p></div>
+      <p class="portal-muted">${home ? "Главное сейчас. Последние новости со всей Галактики." : `Публикаций: ${ids.length} · По важности, затем по дате`}</p></div>
       ${createButton(home ? "society" : currentNavId)}
     </header>
     ${home ? `
       ${ids.length ? portalPostCard(ids[0], true) : '<p class="portal-empty">Новостей пока нет. Добавьте первую публикацию.</p>'}
-      <section class="portal-latest"><h2 class="portal-block-title">ПОСЛЕДНИЕ НОВОСТИ</h2>
-        <div class="portal-story-grid">${ids.slice(1, 7).map(id => portalPostCard(id)).join("") || '<p class="portal-muted">Других публикаций пока нет.</p>'}</div>
-        <button type="button" class="ed-btn" data-portal-archive>Все публикации →</button>
-      </section>
+      ${Portal.priorities.map(priority=>{
+        const posts=ids.filter(id=>id!==ids[0] && Portal.priority(state.articles[id]).id===priority.id);
+        if(!posts.length)return '';
+        return `<section class="portal-latest" data-news-group="${priority.id}"><h2 class="portal-block-title">${priority.heading}</h2><div class="portal-story-grid">${posts.slice(0,6).map(id=>portalPostCard(id)).join('')}</div></section>`;
+      }).join('')}
+      <button type="button" class="ed-btn" data-portal-archive>Все публикации →</button>
       <div class="portal-section-grid">${sections.map(item => {
-        const posts = Portal.latest(state, item.id);
+        const posts = Portal.feed(state, item.id);
         return `<section class="portal-section-block"><button type="button" class="portal-section-link" data-portal-section="${escapeHtml(item.id)}">${escapeHtml(sectionOptionLabel(item))} <span>${posts.length} →</span></button>
           ${posts.length ? `<ul>${posts.slice(0, 3).map(id => `<li><button type="button" data-portal-post="${escapeHtml(id)}">${escapeHtml(state.articles[id].title)}</button><time>${escapeHtml(formatMskDateOnly(state.articles[id].createdAt))}</time></li>`).join("")}</ul>` : '<p class="portal-muted">Публикаций пока нет.</p>'}
           ${createButton(item.id)}</section>`;
@@ -3056,8 +3074,8 @@
             <div style="min-width:0;">
               <div class="archive-item-meta">
                 <span class="voc-hot-badge" style="font-size:9px;padding:1px 6px;">#${globalIdx + 1}</span>
-                <span>${escapeHtml(art.categoryLine || "КОРУСАНТ")}</span>
-                <span>· ${escapeHtml(formatMskDateOnly(art.createdAt))}</span>
+                <span>${escapeHtml(Portal.displayArticle(art).categoryLine || "КОРУСАНТ")}</span>
+                <span class="portal-event-tag" data-priority="${Portal.priority(art).id}">${escapeHtml(Portal.priority(art).label)}</span><span>· ${escapeHtml(formatMskDateOnly(art.createdAt))}</span>
               </div>
               <div class="archive-item-title">${escapeHtml(art.title)}</div>
               <div class="archive-item-lead">${escapeHtml(art.lead || "")}</div>
@@ -4663,16 +4681,18 @@
       <div>
         <label class="modal-label" for="npSection">РАЗДЕЛ</label>
         <select id="npSection" class="voc-input">${Portal.sections(state).map(item => `<option value="${escapeHtml(item.id)}" ${item.id === selectedSection ? "selected" : ""}>${escapeHtml(sectionOptionLabel(item))}</option>`).join("")}</select>
-        <p class="portal-muted">Пост появится в выбранном разделе и в последних новостях на главной.</p>
+        <p class="portal-muted">Метка определяет место в ленте. Внутри одной метки сначала идут новые публикации.</p>
+        <label class="modal-label" for="npPriority">МЕТКА СОБЫТИЯ</label>
+        <select id="npPriority" class="voc-input">${Portal.priorities.map(p=>`<option value="${p.id}" ${p.id==='normal'?'selected':''}>${p.label}</option>`).join('')}</select>
       </div>
       <div class="sliders-grid">
         <div>
           <div class="modal-label">РУБРИКА ВЫПУСКА</div>
-          <input type="text" id="npCategory" class="voc-input" style="width:100%;" value="ГОРЯЧИЕ СВОДКИ | КОРУСАНТ" />
+          <input type="text" id="npCategory" class="voc-input" style="width:100%;" value="НОВОСТИ | КОРУСАНТ" />
         </div>
         <div>
           <div class="modal-label">ПЛАШКА</div>
-          <input type="text" id="npBadge" class="voc-input" style="width:100%;" value="ГОРЯЧИЕ НОВОСТИ" />
+          <input type="text" id="npBadge" class="voc-input" style="width:100%;" value="РЕДАКЦИЯ" />
         </div>
       </div>
       <div>
@@ -4772,6 +4792,7 @@
             id: newId,
             createdAt: Date.now(),
             sectionId: body.querySelector("#npSection").value,
+            newsPriority: body.querySelector("#npPriority").value,
             badge: body.querySelector("#npBadge").value.trim() || "ГОРЯЧИЕ НОВОСТИ",
             categoryLine: body.querySelector("#npCategory").value.trim() || "ОБЩЕСТВО | КОРУСАНТ",
             bannerImage: bannerUrl,
