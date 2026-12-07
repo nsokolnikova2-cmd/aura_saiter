@@ -1,7 +1,7 @@
 /* Dedicated editorial page. No provider key is accepted or stored in the browser. */
 (function(){
  'use strict';
- const build='20261204-cover-storage-19';window.VocBuildGuard?.loaded(build);
+ const build='20261204-cover-check-20';window.VocBuildGuard?.loaded(build);
  if(window.VocBuildGuard&&window.VocBuildGuard.build!==build)return;
  const $=id=>document.getElementById(id),config=window.VOC_SYNC_CONFIG?.supabase;
  let user=null,client,model={items:[],media:[]},selected=null,providerReady=false,busy=false,identity=0,loading=0;
@@ -118,6 +118,29 @@
  $('aiPause').onclick=()=>{if(confirm('Отменить автоматический выпуск этого материала?'))void action(()=>selectedAction('pause'),'Выпуск снят. Он не будет опубликован автоматически.');};
  $('aiReplace').onclick=()=>{if(confirm('Отправить этот и зависящие будущие материалы на переработку? Старый текст останется виден до успешной замены.'))void action(()=>selectedAction('replace',{notes:$('aiNotes').value}),'Замена поставлена в план. Можно запустить ИИ вручную или дождаться фонового задания.');};
  $('aiPublish').onclick=()=>{if(confirm('Опубликовать сохранённый материал на основном сайте?'))void action(()=>selectedAction('publish'),'Материал опубликован на сайте.');};
+ $('aiCoverCheck').onclick=async()=>{
+  if(busy||!canEdit())return;
+  const generation=identity,output=$('aiCoverCheckResult');
+  lock(true);output.hidden=false;output.textContent='Проверяем доступ к источнику из Supabase…';
+  try{
+   const result=await request('/functions/v1/ai-cover-check',{},35000);
+   if(generation!==identity||!canEdit())return;
+   // Display only the diagnostic schema. Never render provider HTML or arbitrary data.
+   const codes=['raster_ok','timeout','network_error','redirect','http_error','unexpected_content_type','over_2_mib','signature_mismatch','unsafe_url_rejected','no_image'];
+   const clean=value=>{
+    const r={};if(!value||typeof value!=='object')return r;
+    if(codes.includes(value.result))r.result=value.result;
+    if(Number.isInteger(value.http)&&value.http>=100&&value.http<=599)r.http=value.http;
+    if(['image/jpeg','image/png','image/webp','text/html','application/json','application/octet-stream'].includes(value.type))r.type=value.type;
+    if(Number.isInteger(value.bytes)&&value.bytes>=0&&value.bytes<=2097152)r.bytes=value.bytes;
+    if(typeof value.redirectToSameAllowedCdn==='boolean')r.redirectToSameAllowedCdn=value.redirectToSameAllowedCdn;
+    return r;
+   };
+   const report=result.diagnostic==='cover-check-v1'?{diagnostic:'cover-check-v1',apiUrl:clean(result.apiUrl),currentLoaderUrl:clean(result.currentLoaderUrl),changesMade:false}:{stage:'wiki_api',...clean(result)};
+   output.textContent='Результат проверки (материалы не изменены):\n'+JSON.stringify(report,null,2);
+  }catch(error){if(generation===identity&&canEdit())output.textContent='Проверка не выполнена: '+error.message;}
+  finally{if(generation===identity)lock(false);}
+ };
  $('aiImageSearch').onsubmit=event=>{event.preventDefault();void action(async()=>{const result=await edge({action:'search',query:$('aiImageQuery').value.trim()});$('aiImageResults').replaceChildren();result.images.forEach(image=>$('aiImageResults').append(mediaCard(image,true)));$('aiImageStatus').textContent=result.images.length?(result.images.some(i=>i.url)?'Проверьте содержание и атрибуцию на странице источника. Превью загружаются из хранилища сайта.':'Материалы найдены, но сервер не смог подготовить копии. Причина указана на карточках.'):'Подходящих изображений не найдено.';},'Поиск завершён. Картинки не добавлены в медиатеку автоматически.');};
  $('aiMediaForm').onsubmit=event=>{event.preventDefault();const data=Object.fromEntries(new FormData(event.target));delete data.rights;void action(()=>rpc('media',data),'Иллюстрация одобрена и добавлена.');};
  $('aiBudgetForm').onsubmit=event=>{event.preventDefault();const dailyLimit=Number(event.target.elements.dailyLimit.value);if(!Number.isInteger(dailyLimit)||dailyLimit<2||dailyLimit>50){message('Бюджет — целое число от 2 до 50.',true);return;}if(!confirm('Изменить внутренний бюджет на '+dailyLimit+'? Это не повышает бесплатную квоту Cloudflare и не включает платные услуги.'))return;void action(()=>rpc('budget',{dailyLimit}),'Внутренний бюджет сохранён. Квота внешнего ИИ не изменилась.');};
@@ -128,7 +151,7 @@
  const refreshRow=element('div',undefined,'ai-actions');refreshRow.append(refresh);$('aiWorkspace').prepend(refreshRow);
  if(!config?.url||!config?.publishableKey||!window.VocCloudSync){message('Облачная конфигурация сайта не найдена.',true);$('aiLocked').hidden=false;return;}
  client=window.VocCloudSync(config,{status(text,ok){if(!ok&&text.includes('Облако:'))message(text,true);},snapshot(){},user(value){
-  identity++;lock(false);user=value;selected=null;providerReady=false;const allowed=canEdit();$('aiLocked').hidden=allowed;$('aiWorkspace').hidden=!allowed;
+  identity++;lock(false);$('aiCoverCheckResult').textContent='';$('aiCoverCheckResult').hidden=true;user=value;selected=null;providerReady=false;const allowed=canEdit();$('aiLocked').hidden=allowed;$('aiWorkspace').hidden=!allowed;
   $('aiDraftEditor').hidden=true;if(!allowed){$('aiIdentity').textContent=value?.username||'Вход на основном сайте';message('Для доступа нужна роль редактора, помощника или владельца.');return;}
   const generation=identity;void load().then(()=>{if(generation===identity)message(model.config?.lastError?'Последняя фоновая ошибка: '+(translations[model.config.lastError]||model.config.lastError):'Редакция загружена. Неопубликованные материалы видит только редакция.');}).catch(error=>message(error.message,true));
   void edge({action:'status'}).then(status=>{if(generation!==identity)return;providerReady=status.configured===true;const bank=$('aiTopicBank');bank.replaceChildren();(status.topics||[]).forEach(t=>{const li=element('li');li.append(element('strong',t.label),element('p',t.seed));bank.append(li);});if(!bank.childElementCount)bank.append(element('li','Банк направлений появится после обновления серверной функции.'));$('aiProvider').textContent=providerReady?(status.provider||'ИИ')+' · сервер настроен (доступ к модели ещё требует проверки)':'ИИ · не подключён';}).catch(error=>{if(generation===identity){$('aiProvider').textContent='ИИ · не подключён';message(error.message,true);}});

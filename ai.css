@@ -3,3 +3,5 @@
 .ai-day-cover{width:calc(100% + 36px);max-width:none;height:145px;object-fit:cover;margin:-18px -18px 4px;border-radius:9px 9px 0 0;background:#0b1729}.ai-day .ai-day-lead{font-size:12px;line-height:1.65;margin:0;color:#a8bfd8}.ai-day small{overflow-wrap:anywhere}.ai-day{overflow:hidden}@media(max-width:600px){.ai-day-cover{height:180px}}
 
 .ai-topic-bank{border:1px solid #304a66;border-radius:9px;background:#101d2e;padding:16px 20px;margin:22px 0}.ai-topic-bank summary{cursor:pointer;color:#ead6a6;font-weight:600}.ai-topic-bank ol{display:grid;grid-template-columns:1fr 1fr;gap:18px 32px;padding-left:20px}.ai-topic-bank li{padding-left:4px;color:#e0eafa}.ai-topic-bank li p{font-size:12px;margin:5px 0}.ai-topic-label{font-size:10px;color:#d6bf8f;letter-spacing:.04em}@media(max-width:600px){.ai-topic-bank ol{grid-template-columns:1fr}}
+
+.ai-cover-report{max-width:100%;white-space:pre-wrap;overflow-wrap:anywhere;border:1px solid #38516f;border-radius:8px;padding:16px;background:#0b1524;color:#d6e3f7;font-size:13px;line-height:1.6}
