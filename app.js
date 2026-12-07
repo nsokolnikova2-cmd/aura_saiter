@@ -7,7 +7,7 @@
 (function () {
   "use strict";
 
-  const APP_BUILD = "20261204-ai-background-26";
+  const APP_BUILD = "20261204-ticker-today-27";
   window.VocBuildGuard?.loaded(APP_BUILD);
   if (window.VocBuildGuard && window.VocBuildGuard.build !== APP_BUILD) return;
   const Portal = window.VocPortal;
@@ -532,6 +532,7 @@
     const el = document.getElementById("mskClock");
     const tick = () => {
       if (el) el.textContent = formatMskClockHeader(Date.now());
+      if (state && tickerRenderedDay && tickerRenderedDay !== formatMskDateOnly(Date.now())) renderTicker();
     };
     tick();
     setInterval(tick, 1000);
@@ -3451,11 +3452,14 @@
     showToast(CLOUD_ENABLED ? "Голос в очереди на сохранение. Подтверждение — в статусе облака." : "Выбор обновлён");
   }
 
+  let tickerRenderedDay = "";
   function renderTicker() {
     setEditableText(document.getElementById("tickerLabel"), state.tickerLabel || "ЭКСТРЕННЫЕ НОВОСТИ", false);
     const track = document.getElementById("tickerTrack");
     if (!track) return;
-    const items = getActiveTickerList();
+    tickerRenderedDay = formatMskDateOnly(Date.now());
+    const news = Portal.tickerPosts(state);
+    const items = news.length ? news.map(id => state.articles[id].title || "Без заголовка") : getActiveTickerList();
     const rowHtml = (items.length ? items : ["Канал Пресс-службы Республики работает в штатном режиме"])
       .map((txt) => `<span class="voc-ticker-segment">${escapeHtml(txt)}<span class="voc-ticker-sep">•</span></span>`)
       .join("");
@@ -4952,6 +4956,10 @@
 
   // 7. Настройка бегущей строки, опроса и блокировок
   function openTickerModal() {
+    if (Portal.tickerPosts(state).length) {
+      showToast("Строка собирается автоматически: главная новость, затем сегодняшние по времени МСК. Заголовки меняются в самих публикациях.");
+      return;
+    }
     const list = getActiveTickerList();
     openUtilityModal(
       "РЕДАКТИРОВАНИЕ БЕГУЩЕЙ СТРОКИ ЭКСТРЕННЫХ НОВОСТЕЙ",

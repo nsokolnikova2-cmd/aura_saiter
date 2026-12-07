@@ -678,3 +678,46 @@ test('Homepage without bulletins has no empty summary; bulletin-only lead is nev
  const template=clone(state.articles['post-1']);state.articles={one:{...template,id:'one',newsPriority:'bulletin',createdAt:2},two:{...template,id:'two',newsPriority:'bulletin',createdAt:1}};state.postOrder=['two','one'];
  const only=await page(false,state);try{assert.equal(only.doc.querySelector('.portal-featured').dataset.portalPost,'one');assert.deepEqual([...only.doc.querySelectorAll('[data-news-group="bulletin"] [data-portal-post]')].map(e=>e.dataset.portalPost),['two']);assert.equal(only.errors.length,0);}finally{only.close();}
 });
+
+test('Ticker model: homepage lead first, then only today newest first in Moscow, no mutation or repeated lead',()=>{
+ const now=Date.parse('2026-12-04T22:00:00Z'),at=s=>Date.parse(s);
+ const state={articles:{
+  lead:{title:'Главная',newsPriority:'urgent',createdAt:at('2026-12-01T12:00:00Z')},
+  yesterday:{title:'Вчера',createdAt:at('2026-12-04T20:59:59Z')},
+  midnight:{title:'Сегодня в полночь',createdAt:at('2026-12-04T21:00:00Z')},
+  newest:{title:'Новая',newsPriority:'bulletin',createdAt:at('2026-12-04T21:59:00Z')},
+  tomorrow:{title:'Завтра',createdAt:at('2026-12-05T21:00:00Z')},
+  invalid:{title:'Без даты',createdAt:'no date'}
+ },postOrder:['yesterday','midnight','lead','newest','newest','missing','tomorrow','invalid']};
+ const before=JSON.stringify(state);
+ assert.deepEqual(Portal.tickerPosts(state,now),['lead','newest','midnight']);
+ assert.deepEqual(Portal.tickerPosts(state,at('2026-12-05T21:00:00Z')),['lead','tomorrow']);
+ assert.equal(JSON.stringify(state),before);
+ assert.deepEqual(Portal.tickerPosts(state,at('2026-12-10T12:00:00Z')),['lead'],'with no news today, only the lead remains');
+ state.articles.lead.createdAt=now;assert.deepEqual(Portal.tickerPosts(state,now),['lead','newest','midnight']);
+ assert.deepEqual(Portal.tickerPosts({articles:{},postOrder:[]},now),[]);
+});
+
+test('Ticker DOM: global lead and today remain on archive articles/sections; live publication and deletion update both loops safely',async()=>{
+ const state=clone(initial),template=clone(state.articles['post-1']),now=Date.now();
+ const day=new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Moscow',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(now));
+ // Local site noon avoids crossing midnight when the test runs near the boundary.
+ const noon=Date.parse(day+'T12:00:00+03:00');
+ state.articles={
+  lead:{...template,id:'lead',title:'Главная старая',newsPriority:'urgent',createdAt:noon-86400000,issueTicker:['Старая ручная строка']},
+  old:{...template,id:'old',title:'Вчерашний выпуск',newsPriority:'normal',createdAt:noon-86400000},
+  fresh:{...template,id:'fresh',title:'Сегодня <script>не HTML</script>',newsPriority:'bulletin',createdAt:noon},
+  early:{...template,id:'early',title:'Ранняя сегодня',newsPriority:'normal',createdAt:noon-1000}
+ };state.postOrder=['old','early','fresh','lead'];
+ const p=await page(false,state);
+ const headlines=()=>[...p.doc.querySelector('#tickerTrack > div').querySelectorAll('.voc-ticker-segment')].map(el=>el.firstChild.textContent);
+ try{
+  assert.deepEqual(headlines(),['Главная старая','Сегодня <script>не HTML</script>','Ранняя сегодня']);
+  assert.equal(p.doc.querySelectorAll('#tickerTrack script').length,0);
+  assert.equal(p.doc.querySelector('#tickerTrack').children[0].innerHTML,p.doc.querySelector('#tickerTrack').children[1].innerHTML);
+  p.doc.querySelector('[data-portal-post="lead"]').click();assert.deepEqual(headlines(),['Главная старая','Сегодня <script>не HTML</script>','Ранняя сегодня']);
+  const next=clone(state);delete next.articles.fresh;next.articles.new={...template,id:'new',title:'Ещё новее',createdAt:noon+1000};next.updatedAt=Date.now()+10000;
+  p.hooks.snapshot({state:next,votes:{},chat:[],discussions:[]});await tick();await tick();
+  assert.deepEqual(headlines(),['Главная старая','Ещё новее','Ранняя сегодня']);assert.equal(p.errors.length,0);
+ }finally{p.close();}
+});
