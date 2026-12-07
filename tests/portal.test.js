@@ -72,6 +72,7 @@ async function page(isAdmin=false, state=clone(initial), options={}) {
     discordLinkCode:options.discordLinkCode,discordUnlink:options.discordUnlink,
     publicProfiles:options.profiles ? async(ids,known={})=>ids.map(id=>options.profiles[id]).filter(value=>value&&String(known[value.key])!==String(value.updatedAt)).map(clone) : undefined,
     saveProfile:options.profileSave ? async draft=>{const result=await options.profileSave(draft);hooks.user(result);return result;} : undefined,
+    pendingIssues:options.pendingIssues||[],discussionTopics:clone(state.discussionTopics||[]),recoverDiscussion:options.recoverDiscussion,
     async sync(){}, get pendingVotes(){return pending;}, get pendingCount(){return pending.length;}, send(packet){packets.push(clone(packet));if(packet.type === 'vote'){pending.push(packet);if(!options.delayVotes) queueMicrotask(()=>acknowledge(packet));}}, registrationInfo:async()=>({mailer_autoconfirm:true})};
   };
   w.eval(fs.readFileSync('app.js','utf8'));
@@ -780,4 +781,25 @@ test('DOM: new discussion commits topic before its first comment and rechecks cr
   const topicId=p.packets[comment].comment.topicId;const commit=p.packets.findIndex(x=>x.type==='state_commit'&&x.state.discussionTopics.some(t=>t.id===topicId));assert.ok(commit>=0&&commit<comment,'topic must precede its first comment');assert.equal(p.packets[comment].comment.text,'Первое сообщение');
  }finally{p.close();}
  const member=await page(false);try{member.doc.getElementById('newDiscussionTopicBtn').click();assert.equal(member.doc.getElementById('newTopicTitleInp'),null);assert.equal(member.packets.filter(x=>x.type==='state_commit').length,0);}finally{member.close();}
+});
+
+test('DOM: cloud discussions never use a fabricated topic, reject oversized comments without losing text and delete own chat with correct event',async()=>{
+ const state=clone(initial);delete state.discussionTopics;
+ const empty=await page(false,state);try{
+  assert.equal(empty.doc.getElementById('discussionTopicSelect').options.length,0);assert.equal(empty.doc.getElementById('discussionTopicNotice').hidden,false);assert.equal(empty.doc.querySelector('#discussionForm button[type="submit"]').disabled,true);
+  empty.doc.getElementById('discussionInput').value='Не терять';empty.doc.getElementById('discussionForm').dispatchEvent(new empty.w.Event('submit',{cancelable:true,bubbles:true}));assert.equal(empty.doc.getElementById('discussionInput').value,'Не терять');assert.ok(!empty.packets.some(p=>p.type==='disc_msg'));
+ }finally{empty.close();}
+ const p=await page();try{
+  p.doc.getElementById('discussionInput').value='x'.repeat(801);p.doc.getElementById('discussionForm').dispatchEvent(new p.w.Event('submit',{cancelable:true,bubbles:true}));assert.equal(p.doc.getElementById('discussionInput').value.length,801);assert.ok(!p.packets.some(p=>p.type==='disc_msg'));
+  const msg={id:'own-message',accountKey:'user-1',senderId:'user-1',author:'Редактор',text:'Удалить моё сообщение',ts:Date.now()};
+  p.hooks.snapshot({state:clone(initial),chat:[msg],discussions:[],votes:{},cloudRevision:2});const button=p.doc.querySelector('[data-del-chat="own-message"]');assert.ok(button);button.click();assert.ok(p.packets.some(packet=>packet.type==='chat_delete'&&packet.id===msg.id));
+  p.hooks.snapshot({state:clone(initial),chat:[],discussions:[],deletedChatIds:{'own-message':Date.now()},votes:{},cloudRevision:3});assert.equal(p.doc.querySelector('[data-del-chat="own-message"]'),null);
+ }finally{p.close();}
+});
+test('DOM: preserved orphan comments are text-only, explicit recovery chooses an existing topic and logout clears private pending panel',async()=>{
+ const recovered=[],entry={error:'TOPIC_NOT_FOUND',packet:{type:'disc_msg',msgId:'saved',comment:{id:'comment',topicId:'gone',text:'<script>Личный неотправленный текст</script>'}}};
+ const p=await page(false,clone(initial),{pendingIssues:[entry],recoverDiscussion:async(...args)=>{recovered.push(args);}});try{
+  const panel=p.doc.getElementById('cloudPendingList');assert.match(panel.textContent,/Личный неотправленный текст/);assert.equal(panel.querySelector('script'),null);assert.equal(recovered.length,0);panel.querySelector('select').value='topic-main';panel.querySelector('button').click();await tick();assert.deepEqual(recovered,[['saved','topic-main']]);
+  p.hooks.user(null);assert.equal(panel.children.length,0);assert.ok(!panel.textContent.includes('Личный'));
+ }finally{p.close();}
 });

@@ -385,7 +385,7 @@ test('Cloud: installed SQL accepts recovered persisted comment-before-topic outb
  }finally{await db.close();}
 });
 
-test('Cloud: missing topic without a safe dependency preserves queue; unrelated or live snapshots are not promoted; revision conflicts never force overwrite',async()=>{
+test('Cloud: missing topics preserve queued text; independent snapshots keep their order and revision conflicts never force overwrite',async()=>{
  for(const mode of ['missing','unrelated','live','conflict']){
   const topic={id:'topic-new'},draft={...structuredClone(initial),discussionTopics:[topic]},packets=[{packet:{type:'disc_msg',msgId:'comment',comment:{id:'c',topicId:topic.id,text:'Сохранить'}},base:0}];
   if(mode==='unrelated')packets.push({packet:{type:'state_commit',msgId:'unrelated',state:initial},base:0});
@@ -403,6 +403,71 @@ test('Cloud: missing topic without a safe dependency preserves queue; unrelated 
   }});
   await api.auth({email:'test@example.test',password:'example'});await api.sync();assert.equal(api.pendingCount,packets.length,mode);
   const kept=JSON.parse(api.exportPending());assert.ok(kept.some(e=>e.packet.comment?.text==='Сохранить'));assert.ok(kept.every(e=>e.base===0),'never rewrite expected revision');
-  if(mode==='conflict'){assert.equal(calls.length,2);assert.equal(calls[1].p_event.msgId,'create');assert.match(statuses.at(-1),/Конфликт/);}else{assert.ok(calls.every(c=>c.p_event.type==='disc_msg'));assert.match(statuses.at(-1),/Сообщение сохранено на устройстве/);}
+  if(mode==='missing'){assert.equal(calls.length,2);assert.ok(calls.every(c=>c.p_event.type==='disc_msg'));assert.match(statuses.at(-1),/Сообщение сохранено на устройстве/);}else{assert.ok(calls.length>=2);assert.equal(calls[0].p_event.msgId,'comment');assert.equal(calls[1].p_event.msgId,mode==='conflict'?'create':mode);assert.ok(calls.slice(2).every(c=>c.p_event.type==='disc_msg'));assert.match(statuses.at(-1),/Конфликт/);}
  }
+});
+
+async function communityFixture({empty=false}={}){
+ const db=await database();
+ await as(db,admin,"select public.voc_me('Dofri Sanders','Сенат')");await as(db,reader,"select public.voc_me('Читатель','Гражданин')");await db.query('update public.voc_profiles set is_admin=true where id=$1',[admin]);await db.exec(fs.readFileSync(path.join(root,'cloud/roles.sql'),'utf8'));
+ const state=structuredClone(initial);if(empty)delete state.discussionTopics;
+ state.announcement={title:'Не менять объявление',expiresAt:9999999999999};await db.query('update public.voc_room set state=$1::jsonb where id=1',[JSON.stringify(state)]);
+ async function makeClient(who,entries=[]){
+  const storage=new Map([['voc_cloud_project.supabase.co_outbox_'+who,JSON.stringify(entries)]]),calls=[],statuses=[],snapshots=[];
+  const api=createCloud({url:'https://project.supabase.co',publishableKey:'sb_publishable_test'},{snapshot(s){snapshots.push(s);},user(){},status(s){statuses.push(s);}},{storage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v)},now:()=>Date.now(),fetch:async(url,options)=>{
+   const body=JSON.parse(options.body||'{}');let result;
+   if(url.includes('/auth/v1/token'))result={access_token:'jwt',expires_at:9999999999,user:{id:who}};
+   else try{
+    if(url.endsWith('voc_me'))result=(await as(db,who,'select public.voc_me() r'))[0].r;
+    else if(url.endsWith('voc_access_me'))result=(await as(db,who,'select public.voc_access_me() r'))[0].r;
+    else if(url.endsWith('voc_snapshot'))result=(await as(db,null,'select public.voc_snapshot($1) r',[body.p_since]))[0].r;
+    else if(url.endsWith('voc_apply')){calls.push(body);result=(await as(db,who,'select public.voc_apply($1::jsonb,$2) r',[JSON.stringify(body.p_event),body.p_expected]))[0].r;}
+    else throw Error('Unexpected endpoint '+url);
+   }catch(error){return {ok:false,status:400,json:async()=>({message:error.message})};}
+   return {ok:true,status:200,json:async()=>result};
+  }});
+  await api.auth({email:'test@example.test',password:'example'});await api.sync();return {api,calls,statuses,snapshots,storage};
+ }
+ return {db,state,makeClient,async apply(who,event,rev=0){return (await as(db,who,'select public.voc_apply($1::jsonb,$2) r',[JSON.stringify(event),rev]))[0].r;},close:()=>db.close()};
+}
+test('Community recovery: absent default topic and stale publication cannot block actual chat deletion or discussion; original orphan text remains recoverable',async()=>{
+ const f=await communityFixture({empty:true});try{
+  await f.apply(reader,{type:'chat_msg',msgId:'seed-chat',message:{id:'delete-me',text:'Удалить'}});
+  const entries=[
+   {packet:{type:'disc_msg',msgId:'orphan',comment:{id:'orphan-comment',topicId:'topic-gone',text:'Сохранённый комментарий'}},base:0},
+   {packet:{type:'state_commit',msgId:'stale',state:{...f.state,siteTitle:'Не перезаписывать'}},base:-1},
+   {packet:{type:'chat_delete',msgId:'delete',id:'delete-me'},base:0},
+   {packet:{type:'disc_msg',msgId:'valid-comment',comment:{id:'valid',topicId:'topic-main',text:'Обсуждения работают'}},base:0}
+  ];
+  const c=await f.makeClient(admin,entries);const room=(await f.db.query('select * from public.voc_room')).rows[0];
+  assert.equal(room.chat.length,0,'deletion went past orphan and stale publication');assert.ok(room.deleted_chat['delete-me']);assert.equal(room.discussions[0].text,'Обсуждения работают');assert.equal(room.state.siteTitle,f.state.siteTitle);assert.equal(room.state.discussionTopics[0].id,'topic-main');assert.deepEqual(room.state.articles,f.state.articles);assert.deepEqual(room.state.announcement,f.state.announcement);
+  assert.equal(c.api.pendingCount,2);assert.equal(c.api.pendingIssues.length,2);assert.equal(JSON.parse(c.api.exportPending()).find(e=>e.packet.msgId==='stale').base,-1);
+  const orphan=c.api.pendingIssues.find(e=>e.packet.msgId==='orphan');assert.equal(orphan.packet.comment.text,'Сохранённый комментарий');assert.equal(orphan.packet.comment.topicId,'topic-gone');
+  await assert.rejects(async()=>c.api.recoverDiscussion('orphan','missing'),/существующую/);
+  await c.api.recoverDiscussion('orphan','topic-main');assert.equal(c.api.pendingCount,1);assert.equal((await f.db.query('select discussions from public.voc_room')).rows[0].discussions.length,2);
+  await c.api.sync();assert.equal((await f.db.query('select discussions from public.voc_room')).rows[0].discussions.length,2,'retry does not duplicate recovered comment');
+ }finally{await f.close();}
+});
+test('Community: member can delete own chat and comments despite unrelated failures; forbidden deletion restores authoritative snapshot and never escalates privileges',async()=>{
+ const f=await communityFixture();try{
+  await f.apply(reader,{type:'chat_msg',msgId:'own',message:{id:'own-chat',text:'Моё'}});await f.apply(admin,{type:'chat_msg',msgId:'foreign',message:{id:'foreign-chat',text:'Чужое'}});
+  await f.apply(reader,{type:'disc_msg',msgId:'own-disc',comment:{id:'own-comment',topicId:'topic-main',text:'Мой комментарий'}});
+  const entries=[
+   {packet:{type:'disc_msg',msgId:'invalid',comment:{id:'invalid',topicId:'topic-main',text:'x'.repeat(801)}},base:0},
+   {packet:{type:'chat_delete',msgId:'forbidden',id:'foreign-chat'},base:0},
+   {packet:{type:'chat_delete',msgId:'own-delete',id:'own-chat'},base:0},
+   {packet:{type:'disc_delete',msgId:'own-disc-delete',id:'own-comment'},base:0},
+   {packet:{type:'disc_msg',msgId:'new-disc',comment:{id:'new-comment',topicId:'topic-main',text:'Новое обсуждение'}},base:0}
+  ];
+  const c=await f.makeClient(reader,entries);const room=(await f.db.query('select * from public.voc_room')).rows[0];assert.deepEqual(room.chat.map(m=>m.id),['foreign-chat']);assert.ok(room.deleted_chat['own-chat']);assert.ok(!room.deleted_chat['foreign-chat']);assert.ok(room.deleted_disc['own-comment']);assert.deepEqual(room.discussions.map(m=>m.id),['new-comment']);assert.equal(c.api.pendingCount,2);
+  assert.equal(c.snapshots.at(-1).chat[0].id,'foreign-chat');assert.ok(c.api.pendingIssues.find(e=>e.error==='FORBIDDEN'));assert.ok(c.api.pendingIssues.find(e=>e.error==='INVALID_MESSAGE'));
+ }finally{await f.close();}
+});
+test('Community: default initialization adds only a topic and rebases only exact own revision, not older publication drafts',async()=>{
+ const f=await communityFixture({empty:true});try{
+  const state={...f.state,siteTitle:'Собственная ожидающая правка'};
+  const c=await f.makeClient(admin,[{packet:{type:'state_commit',msgId:'own-publication',state},base:0},{packet:{type:'disc_msg',msgId:'first-default',comment:{id:'first-default',topicId:'topic-main',text:'Первое сообщение'}},base:0}]);
+  assert.equal(c.api.pendingCount,0);const room=(await f.db.query('select * from public.voc_room')).rows[0];assert.equal(room.state.siteTitle,state.siteTitle);assert.equal(room.state.discussionTopics[0].id,'topic-main');assert.equal(room.discussions[0].text,'Первое сообщение');assert.equal(room.state_revision,2);assert.deepEqual(room.state.articles,f.state.articles);
+  const creation=c.calls.find(c=>c.p_event.msgId==='own-publication');assert.equal(creation.p_expected,1);assert.ok(creation.p_event.state.discussionTopics.some(t=>t.id==='topic-main'));
+ }finally{await f.close();}
 });

@@ -2575,3 +2575,5 @@ body:not(.is-editing) .editorial-reading .voc-paragraph-wrap:first-child:not(.ed
   .voc-header{padding-top:84px}
   .voc-header-right{flex-wrap:wrap}
 }
+
+.cloud-pending-item{padding:14px;border:1px solid #77623d;margin:12px 0;border-radius:8px;overflow-wrap:anywhere}.cloud-pending-item p{white-space:pre-wrap}.cloud-pending-item select{max-width:100%;margin:6px 12px 6px 0;background:#172235;color:#e3ebff;padding:8px;border:1px solid #536483}
