@@ -915,3 +915,80 @@ test('Variety deployment: standalone Edge, targeted non-resetting SQL, exact inl
  const ui=fs.readFileSync('ai-page.js','utf8');assert.ok(ui.includes("['starwars-databank-storage-v3','starwars-databank-variety-v4'].includes(status.images)"));
  assert.match(fs.readFileSync('cloud/ai-editor.ts','utf8'),/getRandomValues/);
 });
+
+async function topicCall(db,index,data={}){
+ await db.query("select set_config('request.jwt.claim.sub',$1,false)",[index===null?'':ids[index]]);await db.exec('set role '+(index===null?'anon':'authenticated'));
+ try{return (await db.query('select public.voc_ai_topic($1::jsonb) as r',[JSON.stringify(data)])).rows[0].r;}finally{await db.exec('reset role');}
+}
+test('Editor topics SQL: authorized independent draft, durable brief, mode isolation, validation, ownership, no plan/budget/room reset',async()=>{
+ const db=await setup();try{
+  await configure(db);await call(db,2,'seed');
+  const factual=await call(db,2,'new',{generation_mode:'topic'});assert.equal(factual.generation_mode,'facts');
+  const configBefore=(await db.query('select to_jsonb(c) as r from voc_private.ai_config c')).rows;
+  const planBefore=(await db.query("select to_jsonb(i) as r from voc_private.ai_items i where kind='rp' order by target_date")).rows;
+  const roomBefore=(await db.query('select state from public.voc_room where id=1')).rows;
+  const sql=fs.readFileSync('cloud/ai-editor-topics.sql','utf8');await db.exec(sql);await db.exec(sql);
+  for(const index of [null,3,4])await assert.rejects(topicCall(db,index,{topic:'Фестиваль на Корусанте'}),/permission denied|EDITOR_REQUIRED/);
+  for(const data of [null,[],{topic:''},{topic:'аб'},{topic:'a'.repeat(301)},{topic:[]},{topic:'Тема',brief:null},{topic:'Тема',brief:'a'.repeat(6001)}])await assert.rejects(topicCall(db,2,data),/AI_INVALID_TOPIC/);
+  const topic=await topicCall(db,2,{topic:'  Ночной фестиваль на Корусанте  ',brief:'  Камерный концерт во дворе.  ',owner_id:ids[0],target_date:'2026-12-17',status:'published'});
+  assert.equal(topic.owner_id,ids[2]);assert.equal(topic.kind,'assistant');assert.equal(topic.generation_mode,'topic');assert.equal(topic.status,'draft');assert.equal(topic.body,null);assert.equal(topic.target_date,null);assert.equal(topic.notes,'Тема редактора: Ночной фестиваль на Корусанте\n\nПожелания редактора: Камерный концерт во дворе.');
+  assert.deepEqual((await db.query('select to_jsonb(c) as r from voc_private.ai_config c')).rows,configBefore);
+  assert.deepEqual((await db.query("select to_jsonb(i) as r from voc_private.ai_items i where kind='rp' order by target_date")).rows,planBefore);assert.deepEqual((await db.query('select state from public.voc_room where id=1')).rows,roomBefore);
+  assert.equal((await call(db,2,'list')).items.find(i=>i.id===topic.id).notes,topic.notes);
+  await assert.rejects(call(db,2,'publish',{id:topic.id,revision:topic.revision}),/AI_DRAFT_NOT_READY/);
+  const ownerTopic=await topicCall(db,0,{topic:'История мастерской'});await assert.rejects(worker(db,'claim',{actor:ids[2],id:ownerTopic.id}),/AI_DRAFT_NOT_READY/);
+  await db.exec(`update public.voc_room set state=jsonb_set(state,'{bannedUsers}',jsonb_build_object($$acc:${ids[2]}$$,true)) where id=1`);
+  await assert.rejects(topicCall(db,2,{topic:'Фестиваль'}),/BANNED/);
+ }finally{await db.close();}
+});
+
+test('Editor topic Edge + SQL: explicit fictional prompt, canon check, two units on saved text, publish once, fail keeps topic and no publication',async()=>{
+ const db=await setup();try{
+  const {createHandler}=await handlerModule();const calls=[];let consistent=true;
+  const network=async(url,opts={})=>{
+   const data=opts.body?JSON.parse(opts.body):{};
+   if(String(url).endsWith('/auth/v1/user'))return Response.json({id:ids[2]});
+   if(String(url).endsWith('/voc_access_me'))return Response.json({accessRole:'editor'});
+   if(String(url).endsWith('/voc_ai_worker'))return Response.json(await worker(db,data.p_action,data.p_data));
+   if(String(url).startsWith('https://generativelanguage.googleapis.com/')){
+    calls.push(data);const check=calls.length%2===0;
+    return Response.json({candidates:[{finishReason:'STOP',content:{parts:[{text:JSON.stringify(check?{consistent,problems:consistent?[]:['Нарушена хронология']}:{...body,title:'Ночной музыкальный фестиваль',planet:'Илум'})}]}}]});
+   }
+   if(String(url).endsWith('/voc_ai_cover_usage'))return Response.json({urls:[]});
+   throw Error('Unexpected URL '+url);
+  };
+  const handler=createHandler({...settings,imageSource:'starwars',imageProvider:'databank',mirrorCovers:true},{network});
+  const topic=await topicCall(db,2,{topic:'Ночной музыкальный фестиваль'});
+  const response=await handler(post({action:'generate',id:topic.id}));assert.equal(response.status,200);assert.equal((await response.json()).postId,null);
+  assert.match(calls[0].systemInstruction.parts[0].text,/отдельный материал по заданной редактором теме/);const prompt=JSON.parse(calls[0].contents[0].parts[0].text);
+  assert.equal(prompt.notes,topic.notes);assert.equal(prompt.date,prompt.today);assert.equal(prompt.topic.mode,'brief');assert.equal(prompt.topicBank,undefined);
+  assert.equal(JSON.parse(calls[1].contents[0].parts[0].text).editorTopic,true);
+  let list=await call(db,2,'list'),row=list.items.find(i=>i.id===topic.id);assert.equal(list.config.used,2);assert.equal(row.generation_mode,'topic');assert.equal(row.notes,topic.notes);assert.equal(row.body.topicLabel,'Тема редактора');assert.equal(row.status,'draft');
+  const published=await call(db,2,'publish',{id:row.id,revision:row.revision});assert.equal(published.result,'ai-'+row.id);
+  await assert.rejects(call(db,2,'publish',{id:row.id,revision:row.revision}),/AI_ALREADY_PUBLISHED|AI_REVISION_CONFLICT/);
+  const site=(await db.query('select state from public.voc_room where id=1')).rows[0].state;assert.equal(site.articles[published.result].title,'Ночной музыкальный фестиваль');assert.equal(site.articles[published.result].aiKind,'assistant');assert.equal((await call(db,2,'list')).config.used,2);
+  consistent=false;const bad=await topicCall(db,2,{topic:'Новый праздник'});const failed=await handler(post({action:'generate',id:bad.id}));assert.equal(failed.status,400);assert.equal((await failed.json()).code,'AI_CONTINUITY_FAILED');
+  list=await call(db,2,'list');row=list.items.find(i=>i.id===bad.id);assert.equal(row.notes,bad.notes);assert.equal(row.body,null);assert.equal(list.config.used,2);assert.deepEqual((await db.query('select state from public.voc_room where id=1')).rows[0].state,site);
+ }finally{await db.close();}
+});
+
+test('Editor topic deployment: safe targeted SQL and complete one-file guide; no Worker/Secrets/JWT/scheduler setup',()=>{
+ const sql=fs.readFileSync('cloud/ai-editor-topics.sql','utf8'),guide=fs.readFileSync('cloud/AI-EDITOR-TOPICS.md','utf8');
+ for(const [language,path] of [['sql','cloud/ai-editor-topics.sql'],['typescript','cloud/ai-editor.ts']])assert.ok(guide.includes('~~~~'+language+'\n'+fs.readFileSync(path,'utf8').trimEnd()+'\n~~~~'));
+ assert.ok(!/update voc_private\.ai_config|cron\.|delete from/i.test(sql.replace(/^--.*$/gm,'')));
+ assert.match(sql,/created:=public.voc_ai\('new'/);assert.match(sql,/owner_id=auth.uid\(\)/);assert.match(fs.readFileSync('cloud/ai-editor.ts','utf8'),/editorialTopics: true/);
+ const install=sql.replace('begin;\n','').replace('commit;\n','');assert.ok(fs.readFileSync('cloud/ai-editor.sql','utf8').includes(install.split('-- TOPIC-PUBLICATION-BEGIN')[0]));assert.ok(fs.readFileSync('cloud/ai-batch-upgrade.sql','utf8').includes(install));
+});
+
+test('Editor topic publication: no wrong-planet tag fallback and no unmirrored/source-forged auto cover in Databank mode',async()=>{
+ const db=await setup();try{
+  await db.exec(fs.readFileSync('cloud/ai-editor-topics.sql','utf8'));
+  await db.exec("update voc_private.ai_config set image_source='starwars',image_provider='databank',image_delivery='storage',endpoint='https://project.supabase.co/functions/v1/ai-editor'");
+  const path='a'.repeat(64)+'.jpg';await db.query('insert into voc_private.ai_cover_cache(path,bytes,ready) values($1,4,true)',[path]);
+  await db.query("insert into voc_private.ai_media(url,source,title,credit,license,tags,approved) values($1,'https://www.starwars.com/databank/tatooine','Татуин','См. источник','Несвободное изображение; разрешение не подтверждено','Илум',true)",['https://project.supabase.co/storage/v1/object/public/voc-ai-covers/'+path]);
+  const topic=await topicCall(db,2,{topic:'Музыка на Илуме'}),job=await worker(db,'claim',{actor:ids[2],id:topic.id});
+  await worker(db,'complete',{...complete(job,{actor:ids[2],newsContext:job.newsContext}),body:{...body,title:'Музыка на Илуме',planet:'Илум',tags:'Илум'}});
+  const row=(await call(db,2,'list')).items.find(i=>i.id===topic.id);const posted=await call(db,2,'publish',{id:row.id,revision:row.revision});
+  const page=(await db.query('select state from public.voc_room where id=1')).rows[0].state.articles[posted.result];assert.equal(page.bannerImage,'');assert.equal(page.paragraphs.length,body.paragraphs.length);
+ }finally{await db.close();}
+});
