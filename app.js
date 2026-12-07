@@ -7,7 +7,7 @@
 (function () {
   "use strict";
 
-  const APP_BUILD = "20261204-databank-covers-22";
+  const APP_BUILD = "20261204-home-bulletins-23";
   window.VocBuildGuard?.loaded(APP_BUILD);
   if (window.VocBuildGuard && window.VocBuildGuard.build !== APP_BUILD) return;
   const Portal = window.VocPortal;
@@ -3005,6 +3005,12 @@
     const home = viewMode === "home";
     const section = sections.find(item => item.id === currentNavId);
     const ids = Portal.feed(state, home ? null : currentNavId);
+    // Homepage placement is independent of news priority: keep the lead story,
+    // then show fresh editorial bulletins before the remaining news groups.
+    const homeGroups = [
+      ...Portal.priorities.filter(priority => priority.id === "bulletin"),
+      ...Portal.priorities.filter(priority => priority.id !== "bulletin")
+    ];
     const pageSize = 9;
     const pages = Math.max(1, Math.ceil(ids.length / pageSize));
     sectionPage = Math.min(Math.max(1, sectionPage), pages);
@@ -3016,7 +3022,7 @@
     </header>
     ${home ? `
       ${ids.length ? portalPostCard(ids[0], true) : '<p class="portal-empty">Новостей пока нет. Добавьте первую публикацию.</p>'}
-      ${Portal.priorities.map(priority=>{
+      ${homeGroups.map(priority=>{
         const posts=ids.filter(id=>id!==ids[0] && Portal.priority(state.articles[id]).id===priority.id);
         if(!posts.length)return '';
         return `<section class="portal-latest" data-news-group="${priority.id}"><h2 class="portal-block-title">${priority.heading}</h2><div class="portal-story-grid">${posts.slice(0,6).map(id=>portalPostCard(id)).join('')}</div></section>`;

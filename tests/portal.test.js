@@ -615,7 +615,7 @@ test('public editorial projection hides only legacy generated notices and preser
  assert.equal(Portal.displayArticle({...article,badge:'ЭКСКЛЮЗИВ'}).badge,'ЭКСКЛЮЗИВ');
 });
 
-test('DOM event hierarchy: hot glows first, auto news has a separate lower group, legacy AI labels are not shown to reader',async()=>{
+test('DOM event hierarchy: hot lead stays first, editorial summary is immediately below, legacy AI labels are not shown to reader',async()=>{
  const state=clone(initial);const notice='Вымышленная RP-новость. Подготовлено с помощью ИИ; это не сообщение о реальном событии.';
  state.articles.hot={...clone(state.articles['post-1']),id:'hot',newsPriority:'urgent',title:'Срочная ручная новость',createdAt:10};
  state.articles.auto={...clone(state.articles['post-1']),id:'auto',aiGenerated:true,title:'Сводка',badge:'RP · ИИ',categoryLine:'ВЫМЫШЛЕННЫЕ СОБЫТИЯ ГОЛОНЕТА',paragraphs:[notice,'Текст сводки.'],createdAt:Date.now()+10000};
@@ -623,7 +623,9 @@ test('DOM event hierarchy: hot glows first, auto news has a separate lower group
  const p=await page(false,state);try{
   assert.equal(p.doc.querySelector('.portal-featured').dataset.portalPost,'hot');
   assert.equal(p.doc.querySelector('.portal-featured').dataset.priority,'urgent');
-  const groups=[...p.doc.querySelectorAll('[data-news-group]')].map(x=>x.dataset.newsGroup);assert.equal(groups.at(-1),'bulletin');
+  const groups=[...p.doc.querySelectorAll('[data-news-group]')].map(x=>x.dataset.newsGroup);assert.equal(groups[0],'bulletin');
+  const featured=p.doc.querySelector('.portal-featured');assert.equal(featured.nextElementSibling.dataset.newsGroup,'bulletin');
+  assert.equal(featured.nextElementSibling.querySelector('h2').textContent,'СВОДКА РЕДАКЦИЙ');
   p.doc.querySelector('[data-portal-post="auto"]').click();
   assert.equal(p.doc.getElementById('articleBadge').textContent,'РЕДАКЦИЯ');
   assert.ok(!p.doc.getElementById('articleBody').textContent.includes(notice));
@@ -645,4 +647,34 @@ test('DOM editor can set event priority at creation and change it on existing po
   saved=p.packets.filter(packet=>packet.type==='state_commit').at(-1).state;
   assert.equal(saved.articles[id].newsPriority,'urgent');assert.equal(p.errors.length,0,p.errors.join('\n'));
  }finally{p.close();}
+});
+
+test('Homepage editorial summary precedes other news, latest bulletins first, main is not duplicated and section priority is unchanged',async()=>{
+ const state=clone(initial),template=clone(state.articles['post-1']);
+ state.articles={
+  main:{...template,id:'main',title:'Главная',newsPriority:'urgent',createdAt:10},
+  otherHot:{...template,id:'otherHot',title:'Ещё срочная',newsPriority:'urgent',createdAt:9},
+  important:{...template,id:'important',title:'В центре внимания',newsPriority:'important',createdAt:500},
+  normal:{...template,id:'normal',title:'Остальные новости',newsPriority:'normal',createdAt:600},
+  old:{...template,id:'old',title:'Предыдущая сводка',newsPriority:'bulletin',createdAt:100},
+  fresh:{...template,id:'fresh',title:'Новая сводка',newsPriority:'bulletin',createdAt:200}
+ };
+ state.postOrder=['old','normal','main','fresh','important','otherHot'];
+ const before=JSON.stringify(state),p=await page(false,state);
+ try{
+  const container=p.doc.getElementById('portalCard'),featured=container.querySelector('.portal-featured'),groups=[...container.querySelectorAll('[data-news-group]')];
+  assert.equal(featured.dataset.portalPost,'main');assert.equal(featured.nextElementSibling,groups[0]);
+  assert.deepEqual(groups.map(g=>g.dataset.newsGroup),['bulletin','urgent','important','normal']);
+  assert.deepEqual([...groups[0].querySelectorAll('[data-portal-post]')].map(e=>e.dataset.portalPost),['fresh','old']);
+  assert.equal(container.querySelectorAll('.portal-featured').length,1);assert.ok(!groups.some(g=>g.querySelector('[data-portal-post="main"]')));
+  assert.deepEqual(Portal.feed(state),['main','otherHot','important','normal','fresh','old']);assert.equal(JSON.stringify(state),before);assert.equal(p.errors.length,0);
+  groups[0].querySelector('[data-portal-post="fresh"]').click();assert.equal(p.doc.getElementById('articleTitle').textContent,'Новая сводка');
+ }finally{p.close();}
+});
+
+test('Homepage without bulletins has no empty summary; bulletin-only lead is never repeated in its summary',async()=>{
+ const state=clone(initial);const noBulletins=await page(false,state);
+ try{assert.equal(noBulletins.doc.querySelector('[data-news-group="bulletin"]'),null);}finally{noBulletins.close();}
+ const template=clone(state.articles['post-1']);state.articles={one:{...template,id:'one',newsPriority:'bulletin',createdAt:2},two:{...template,id:'two',newsPriority:'bulletin',createdAt:1}};state.postOrder=['two','one'];
+ const only=await page(false,state);try{assert.equal(only.doc.querySelector('.portal-featured').dataset.portalPost,'one');assert.deepEqual([...only.doc.querySelectorAll('[data-news-group="bulletin"] [data-portal-post]')].map(e=>e.dataset.portalPost),['two']);assert.equal(only.errors.length,0);}finally{only.close();}
 });
