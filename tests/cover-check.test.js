@@ -54,10 +54,10 @@ function pageHarness({report,delayed=false,status=200}={}){
  w.eval(fs.readFileSync('ai-page.js','utf8'));return {dom,w,calls,get hooks(){return hooks;},release(){resolve();}};
 }
 test('Diagnostic button uses signed-in staff session, fixed endpoint and safe schema; no generation or writes',async()=>{
- const h=pageHarness({report:{diagnostic:'cover-check-v1',apiUrl:{http:403,result:'http_error',raw:'SECRET',type:'<img src=x onerror=alert(1)>'},currentLoaderUrl:{result:'timeout'},secret:'SECRET'}});
+ const h=pageHarness({report:{diagnostic:'cover-check-v1',apiUrl:{http:403,result:'http_error',raw:'SECRET',type:'<img src=x onerror=alert(1)>'},currentLoaderUrl:{result:'timeout'},officialCdn:{http:200,result:'raster_ok',secret:'SECRET'},secret:'SECRET'}});
  try{
   await flush();h.w.document.getElementById('aiCoverCheck').click();await flush();const call=h.calls.find(c=>c.url.endsWith('/ai-cover-check'));assert.ok(call);assert.deepEqual(call.body,{});assert.equal(call.options.headers.Authorization,'Bearer user-token-valid');assert.equal(call.options.headers.apikey,'public');
-  const output=h.w.document.getElementById('aiCoverCheckResult');assert.equal(output.hidden,false);assert.match(output.textContent,/403/);assert.match(output.textContent,/timeout/);assert.ok(!output.textContent.includes('SECRET'));assert.equal(output.querySelector('img'),null);assert.equal(h.w.document.getElementById('aiCoverCheck').disabled,false);
+  const output=h.w.document.getElementById('aiCoverCheckResult');assert.equal(output.hidden,false);assert.match(output.textContent,/403/);assert.match(output.textContent,/timeout/);assert.match(output.textContent,/officialCdn/);assert.match(output.textContent,/raster_ok/);assert.ok(!output.textContent.includes('SECRET'));assert.equal(output.querySelector('img'),null);assert.equal(h.w.document.getElementById('aiCoverCheck').disabled,false);
   assert.ok(!h.calls.some(c=>c.body.action==='generate'||['save','configure','seed','media'].includes(c.body.p_action)));
  }finally{h.w.close();}
 });
@@ -71,4 +71,16 @@ test('Diagnostic button cancels stale UI results on signout and cannot run as no
 test('Diagnostic button shows authorization failure without treating it as a CDN result',async()=>{
  const h=pageHarness({status:403,report:{error:'Staff authorization required'}});
  try{await flush();h.w.document.getElementById('aiCoverCheck').click();await flush();const text=h.w.document.getElementById('aiCoverCheckResult').textContent;assert.match(text,/Проверка не выполнена/);assert.match(text,/Staff authorization required/);assert.ok(!text.includes('raster_ok'));}finally{h.w.close();}
+});
+
+test('Official CDN probe is fixed to a fetched Databank asset, bounded, no credentials, no redirects, no Storage mutations',async()=>{
+ const {createCoverCheck}=await mod;const calls=[];
+ const handler=createCoverCheck({...config,checkOfficial:true},{network:async(url,options)=>{
+  calls.push(url);assert.equal(options.headers.Authorization,undefined);assert.equal(options.headers.apikey,undefined);assert.equal(options.method,undefined);
+  if(url.startsWith('https://starwars.fandom.com/'))return pages();
+  if(url.startsWith('https://static.wikia.nocookie.net/'))return new Response('Forbidden',{status:403,headers:{'content-type':'text/html'}});
+  assert.equal(url,'https://lumiere-a.akamaihd.net/v1/images/coruscant-main_d2fad5f2.jpeg?region=245%2C0%2C1430%2C804&width=1280');assert.equal(options.redirect,'manual');
+  return new Response(Uint8Array.from([255,216,255,0]),{headers:{'content-type':'image/jpeg'}});
+ }});
+ const report=await (await handler(request())).json();assert.equal(report.apiUrl.http,403);assert.equal(report.currentLoaderUrl.http,403);assert.equal(report.officialCdn.result,'raster_ok');assert.equal(report.officialCdn.http,200);assert.equal(calls.length,4);assert.equal(report.changesMade,false);
 });
