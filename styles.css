@@ -2551,3 +2551,13 @@ body.is-editing [contenteditable="true"]:focus {
 .portal-staff-source[hidden] {display:none;}
 #articleSectionTools {flex-wrap:wrap;gap:8px;}
 #articleSectionTools select {width:auto;max-width:100%;}
+
+/* Magazine reading layout for newsroom stories; source text and editor indices stay intact. */
+.editorial-reading .voc-article-title{font-size:clamp(25px,3vw,36px);line-height:1.18;letter-spacing:-.025em;text-wrap:balance}
+.editorial-reading .voc-article-lead{font-size:clamp(14px,1.6vw,17px);line-height:1.7;font-style:normal;color:#e0e8f5;max-width:65ch}
+.editorial-reading .voc-article-body{padding:30px clamp(20px,4vw,44px) 32px;max-width:82ch;margin-inline:auto}
+.editorial-reading .voc-paragraph{font-size:clamp(15px,1.6vw,17px);line-height:1.9;overflow-wrap:anywhere}
+.editorial-reading .voc-paragraph-wrap{margin-bottom:24px}
+body:not(.is-editing) .editorial-reading .voc-paragraph-wrap:first-child:not(.editorial-credit) .voc-paragraph::first-letter{float:left;font-size:3.3em;font-weight:700;line-height:.95;padding:6px 9px 0 0;color:#d8b879}
+.editorial-reading .editorial-credit{padding-top:16px;border-top:1px solid #31445c;margin-top:28px}
+.editorial-reading .editorial-credit .voc-paragraph{font-family:Inter,Segoe UI,sans-serif;font-size:11px;color:#8fa8c5;line-height:1.75}

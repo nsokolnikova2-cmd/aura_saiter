@@ -22,7 +22,7 @@ async function call(db,index,action,data={}){
  await db.query("select set_config('request.jwt.claim.sub',$1,false)",[index===null?'':ids[index]]);await db.exec('set role '+(index===null?'anon':'authenticated'));
  try{return (await db.query('select public.voc_ai($1,$2::jsonb) as r',[action,JSON.stringify(data)])).rows[0].r;}finally{await db.exec('reset role');}
 }
-async function worker(db,action,data={}){await db.exec('set role service_role');try{return (await db.query('select public.voc_ai_worker($1,$2::jsonb) as r',[action,JSON.stringify(data)])).rows[0].r;}finally{await db.exec('reset role');}}
+async function worker(db,action,data={}){if(action==='claim')data={protocol:2,...data};await db.exec('set role service_role');try{return (await db.query('select public.voc_ai_worker($1,$2::jsonb) as r',[action,JSON.stringify(data)])).rows[0].r;}finally{await db.exec('reset role');}}
 const complete=(job,extra={})=>({id:job.item.id,lease:job.lease,revision:job.item.revision,contextRevision:job.contextRevision,roomRevision:job.roomRevision,checked:true,body,...extra});
 async function configure(db,extra={}){return call(db,0,'settings',{timezone:'Europe/Moscow',publishHour:0,canon:'Республика. Чандрила — планета. События RP вымышлены.',enabled:true,autoPublish:false,...extra});}
 
@@ -323,7 +323,7 @@ test('AI batch dispatch: persists over local quota, finishes once, respects leas
   assert.equal((await db.query('select count(*)::int as n from public.dispatched')).rows[0].n,2,'resumes after daily reset');
   await db.exec("update voc_private.ai_config set lease_until=now()+interval '3 minutes'; select voc_private.ai_dispatch()");
   assert.equal((await db.query('select count(*)::int as n from public.dispatched')).rows[0].n,2);
-  await db.query("update voc_private.ai_items set body=$1::jsonb,status='draft'",[JSON.stringify(body)]);
+  await db.query("update voc_private.ai_items set body=$1::jsonb,status='draft',image_attempted=true",[JSON.stringify(body)]);
   await db.exec('update voc_private.ai_config set lease_until=null; select voc_private.ai_dispatch()');
   assert.equal((await call(db,2,'list')).config.batchUntil,null);
   assert.equal((await db.query('select count(*)::int as n from public.dispatched')).rows[0].n,2,'completed queue does not generate duplicates');
@@ -394,4 +394,107 @@ test('AI batch page: single RPC queues all dates, safe progress and no polling o
   d.querySelector('#aiCalendar button').click();d.getElementById('aiTitle').value='Несохранённая правка';const before=actions.length;
   timers.at(-1)();await flush();assert.equal(actions.length,before);assert.equal(d.getElementById('aiTitle').value,'Несохранённая правка');
  }finally{w.close();}
+});
+
+const commonsImage={url:'https://upload.wikimedia.org/wikipedia/commons/a/ab/Garden.jpg',source:'https://commons.wikimedia.org/wiki/File%3AGarden.jpg',title:'File:Garden.jpg',credit:'Example Photographer',license:'CC BY-SA 4.0',tags:'botanical garden greenhouse'};
+
+test('AI news context: chat/poll traffic no longer discards generation, actual article changes still reject stale work',async()=>{
+ const db=await setup();try{
+  const item=await call(db,2,'new');let job=await worker(db,'claim',{actor:ids[2],id:item.id});assert.ok(job.newsContext);
+  await db.exec("update public.voc_room set state=state||'{\"chat\":[\"new message\"],\"pollVotes\":{}}'::jsonb,state_revision=state_revision+1");
+  await worker(db,'complete',complete(job,{actor:ids[2],newsContext:job.newsContext}));
+  assert.equal((await call(db,2,'list')).config.used,2);
+  job=await worker(db,'claim',{actor:ids[2],id:item.id});
+  await db.exec("update public.voc_room set state=jsonb_set(state,'{articles}',state->'articles'||'{\"changed\":{\"title\":\"New event\",\"createdAt\":1}}'::jsonb),state_revision=state_revision+1");
+  await assert.rejects(worker(db,'complete',complete(job,{actor:ids[2],newsContext:job.newsContext})),/AI_CONTEXT_CHANGED/);
+  await worker(db,'fail',{lease:job.lease,error:'AI_CONTEXT_CHANGED'});
+ }finally{await db.close();}
+});
+
+test('AI images: safe Commons cover backfills a ready RP draft at zero budget, preserves text and publishes with attribution despite chat',async()=>{
+ const db=await setup();try{
+  await configure(db);await call(db,2,'seed');let job=await worker(db,'claim');await worker(db,'complete',complete(job,{newsContext:job.newsContext}));
+  const id=job.item.id;
+  await db.exec('update voc_private.ai_config set used=20');
+  await db.query('update voc_private.ai_items set image_attempted=false where id=$1',[id]);
+  job=await worker(db,'claim');assert.equal(job.imageOnly,true);assert.equal(job.item.id,id);
+  await worker(db,'complete_image',{...complete(job),newsContext:job.newsContext,image:commonsImage});
+  let list=await call(db,0,'list');const draft=list.items.find(i=>i.id===id);assert.equal(draft.body.title,body.title);assert.deepEqual(draft.body.paragraphs,body.paragraphs);assert.equal(draft.image_attempted,true);assert.ok(draft.body.imageId);assert.equal(list.config.used,20);
+  await db.exec("update voc_private.ai_config set auto_publish=true; update public.voc_room set state=state||'{\"chat\":[1]}'::jsonb,state_revision=state_revision+1");
+  const postId=(await db.query('select voc_private.ai_publish_due() as p')).rows[0].p;assert.ok(postId);
+  const post=(await db.query('select state from public.voc_room where id=1')).rows[0].state.articles[postId];assert.equal(post.bannerImage,commonsImage.url);assert.match(post.paragraphs.at(-1),/Example Photographer.*CC BY-SA 4.0/);assert.ok(post.paragraphs.at(-1).includes(commonsImage.source));
+  for(const image of [{...commonsImage,url:'https://evil.test/a.jpg'},{...commonsImage,license:'All rights reserved'},{...commonsImage,credit:''},{...commonsImage,url:'https://upload.wikimedia.org.evil.test/a.jpg'},{...commonsImage,url:'https://upload.wikimedia.org/a.svg'}])assert.equal((await db.query('select voc_private.ai_store_image($1::jsonb) as id',[JSON.stringify(image)])).rows[0].id,null);
+  await db.exec('set role authenticated');await assert.rejects(db.query('select voc_private.ai_store_image($1::jsonb)',[JSON.stringify(commonsImage)]),/permission denied/);await db.exec('reset role');
+ }finally{await db.close();}
+});
+
+test('AI full plan: owner-approved 28-unit internal budget prepares all 14 dates, never changes provider billing or saved usage',async()=>{
+ const db=await setup();try{
+  await configure(db);await call(db,0,'budget',{dailyLimit:28});
+  await assert.rejects(call(db,2,'budget',{dailyLimit:50}),/SETTINGS_FORBIDDEN/);await assert.rejects(call(db,0,'budget',{dailyLimit:51}),/AI_INVALID_SETTINGS/);
+  for(let day=0;day<14;day++){
+   const job=await worker(db,'claim');assert.ok(job.item);assert.equal(job.imageOnly,false);
+   await worker(db,'complete',complete(job,{newsContext:job.newsContext}));
+  }
+  const list=await call(db,0,'list');assert.equal(list.items.filter(i=>i.kind==='rp'&&i.body&&i.status==='draft').length,14);assert.equal(list.config.used,28);assert.equal((await worker(db,'claim')).idle,true);
+  await call(db,0,'budget',{dailyLimit:30});assert.equal((await call(db,0,'list')).config.used,28);
+ }finally{await db.close();}
+});
+
+test('AI Edge illustrations: imports landscape raster metadata, includes news fingerprint, tolerates unavailable/misattributed images',async()=>{
+ const {createHandler,imageQuery}=await handlerModule();assert.equal(imageQuery({title:'Новые биолюминесцентные сады'}),'botanical garden greenhouse');
+ for(const mode of ['ok','missing-credit','timeout','image-only']){
+  const mock=transport();let saved;
+  const network=async(url,opts={})=>{
+   const data=opts.body?JSON.parse(opts.body):{};
+   if(String(url).startsWith('https://commons.wikimedia.org/')){
+    if(mode==='timeout')throw Error('network timeout');
+    return Response.json({query:{pages:{one:{title:'File:Garden.jpg',imageinfo:[{url:commonsImage.url,width:1800,height:1000,mime:'image/jpeg',extmetadata:{LicenseShortName:{value:commonsImage.license},Artist:{value:mode==='missing-credit'?'':'<b>Example Photographer</b>'}}}]}}}});
+   }
+   if(data.p_action==='complete'||data.p_action==='complete_image')saved=data;
+   const res=await mock.network(url,opts);
+   if(data.p_action==='claim'){const job=await res.json();job.newsContext='articles-only-hash';job.imageOnly=mode==='image-only';if(job.imageOnly)job.item.body=body;return Response.json(job);}
+   return res;
+  };
+  const response=await createHandler(settings,{network})(post({action:'generate'}));assert.equal(response.status,200);assert.equal(saved.p_data.newsContext,'articles-only-hash');
+  if(mode==='ok'||mode==='image-only'){assert.equal(saved.p_data.image.url,commonsImage.url);assert.equal(saved.p_data.image.credit,'Example Photographer');}else assert.equal(saved.p_data.image,undefined,'missing image does not fail article');
+  assert.equal(saved.p_action,mode==='image-only'?'complete_image':'complete');
+  if(mode==='image-only')assert.equal(mock.calls.filter(c=>c.url.startsWith('https://generativelanguage')).length,0,'backfill consumes no LLM calls');
+ }
+});
+
+test('AI topic bank: exactly 20 varied starters, image hints, stable rotation, free invention and editorial briefs',async()=>{
+ const {TOPICS,selectTopic}=await import('../supabase/functions/ai-editor/topics.mjs');
+ assert.equal(TOPICS.length,20);assert.equal(new Set(TOPICS.map(t=>t.id)).size,20);assert.equal(new Set(TOPICS.map(t=>t.imageQuery)).size,20);
+ for(const topic of TOPICS){assert.ok(topic.seed.length>50);assert.ok(topic.label.length>5);assert.match(topic.imageQuery,/^[a-z ]+$/);}
+ const plan=[];let originals=0;
+ for(let n=0;n<14;n++){
+  const date=new Date(Date.UTC(2026,11,4+n)).toISOString().slice(0,10);
+  const job={date,notes:'',item:{failures:0},archive:[],plan};const topic=selectTopic(job);assert.deepEqual(selectTopic(job),topic);
+  if(topic.mode==='original')originals++;else assert.ok(!plan.some(row=>row.body.topicId===topic.id),'unused baseline direction preferred');
+  plan.push({date,body:{topicId:topic.id}});
+ }
+ assert.ok(originals>=2&&originals<=3,'free invention remains part of every fortnight');
+ assert.equal(selectTopic({date:'2026-12-04',notes:'Матч по моим фактам'}).mode,'brief');
+ const bankDate=plan.find(r=>r.body.topicId!=='original').date;
+ const first=selectTopic({date:bankDate});const alternative=selectTopic({date:bankDate,archive:[{topicId:first.id}]});assert.notEqual(first.id,alternative.id);
+ assert.notEqual(selectTopic({date:bankDate,item:{failures:1}}).id,first.id,'failed idea can switch direction on next attempt');
+});
+
+test('AI Edge uses topic starter as inspiration, stamps trusted topic metadata, leaves assistant briefs outside automatic topic bank',async()=>{
+ const {createHandler}=await handlerModule();
+ for(const kind of ['rp','assistant']){
+  const mock=transport();let saved,generation;
+  const network=async(url,opts={})=>{
+   const data=opts.body?JSON.parse(opts.body):{};
+   if(data.p_action==='complete')saved=data.p_data;
+   if(data.systemInstruction&&!data.systemInstruction.parts[0].text.includes('проверяющий'))generation=JSON.parse(data.contents[0].parts[0].text);
+   const response=await mock.network(url,opts);
+   if(data.p_action==='claim'){const job=await response.json();job.item.kind=kind;job.notes='';job.date='2026-12-04';return Response.json(job);}
+   return response;
+  };
+  assert.equal((await createHandler(settings,{network})(post({action:'generate'}))).status,200);
+  if(kind==='rp'){assert.ok(generation.topic);assert.equal(generation.topicBank.length,20);assert.equal(saved.body.topicId,generation.topic.id);assert.equal(saved.body.topicLabel,generation.topic.label);}
+  else{assert.equal(generation.topic,undefined);assert.equal(saved.body.topicId,undefined);}
+ }
 });

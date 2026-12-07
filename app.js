@@ -7,7 +7,7 @@
 (function () {
   "use strict";
 
-  const APP_BUILD = "20261204-editorial-batch-14";
+  const APP_BUILD = "20261204-editorial-illustrated-15";
   window.VocBuildGuard?.loaded(APP_BUILD);
   if (window.VocBuildGuard && window.VocBuildGuard.build !== APP_BUILD) return;
   const Portal = window.VocPortal;
@@ -2399,6 +2399,7 @@
 
     applyBannerStyleToElement(document.getElementById("heroBg"), art.bannerImage, art.bannerStyle);
 
+    document.getElementById('mainArticleCard').classList.toggle('editorial-reading',Boolean(art.aiGenerated));
     const publicArt = isEditing ? art : Portal.displayArticle(art);
     const eventTag = document.getElementById("articleEventTag");
     eventTag.textContent = Portal.priority(art).label;
@@ -2421,7 +2422,7 @@
         .filter(p=>isEditing || !Portal.isLegacyAiNotice(art,p.html))
         .map(
           ({html:pHtml,index:idx}) => `
-          <div class="voc-paragraph-wrap" style="position:relative;">
+          <div class="voc-paragraph-wrap ${String(pHtml).startsWith('Иллюстрация:') ? 'editorial-credit' : ''}" style="position:relative;">
             <p class="voc-paragraph" data-para-idx="${idx}" contenteditable="${isEditing ? "true" : "false"}">${sanitizeRichParagraph(pHtml)}</p>
             ${isEditing && art.paragraphs.length > 1 ? `<button type="button" class="para-delete-btn" data-del-para="${idx}" title="Удалить абзац">✕</button>` : ""}
           </div>
