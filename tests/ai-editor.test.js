@@ -218,16 +218,60 @@ test('AI SQL: 30-second error cooldown and idempotent migration preserve quota a
   const job=await worker(db,'claim',{actor:ids[2],id:draft.id});
   await worker(db,'fail',{lease:job.lease,error:'AI_PROVIDER_FAILED'});
   const state=async()=>(await db.query('select used,extract(epoch from cooldown_until-now())::float8 as seconds from voc_private.ai_config where id=1')).rows[0];
-  let value=await state();assert.equal(value.used,2);assert.ok(value.seconds>25&&value.seconds<=30);
+  let value=await state();assert.equal(value.used,0);assert.ok(value.seconds>25&&value.seconds<=30);
   await assert.rejects(worker(db,'claim',{actor:ids[2],id:draft.id}),/AI_COOLDOWN/);
   const old=(await db.query("select pg_get_functiondef('public.voc_ai_worker(text,jsonb)'::regprocedure) as definition")).rows[0].definition.replace("interval '30 seconds'","interval '10 minutes'");
   await db.exec(old);
   await db.exec("update voc_private.ai_config set cooldown_until=now()+interval '10 minutes'");
   const patch=fs.readFileSync('cloud/ai-cooldown-30s.sql','utf8');await db.exec(patch);
-  value=await state();assert.equal(value.used,2);assert.ok(value.seconds>25&&value.seconds<=30);
+  value=await state();assert.equal(value.used,0);assert.ok(value.seconds>25&&value.seconds<=30);
   await db.exec("update voc_private.ai_config set cooldown_until=now()+interval '5 seconds'");
   await db.exec(patch);value=await state();assert.ok(value.seconds>0&&value.seconds<=5,'reapplying never extends a shorter wait');
   await db.exec("update voc_private.ai_config set cooldown_until=now()-interval '1 second'");
-  const next=await worker(db,'claim',{actor:ids[2],id:draft.id});assert.ok(next.lease);assert.equal((await state()).used,4);
+  const next=await worker(db,'claim',{actor:ids[2],id:draft.id});assert.ok(next.lease);assert.equal((await state()).used,0);
+ }finally{await db.close();}
+});
+
+test('AI SQL: charge only saved results; failures, expired work, replay and midnight do not leak budget',async()=>{
+ const db=await setup();try{
+  const usage=async()=>(await db.query('select used from voc_private.ai_config where id=1')).rows[0].used;
+  const draft=await call(db,2,'new');
+  let job=await worker(db,'claim',{actor:ids[2],id:draft.id});assert.equal(await usage(),0);
+  await worker(db,'fail',{lease:job.lease,error:'AI_PROVIDER_FAILED'});assert.equal(await usage(),0);
+  await assert.rejects(worker(db,'fail',{lease:job.lease,error:'AI_PROVIDER_FAILED'}),/AI_LEASE_EXPIRED/);assert.equal(await usage(),0);
+  await db.exec('update voc_private.ai_config set cooldown_until=null');
+  job=await worker(db,'claim',{actor:ids[2],id:draft.id});
+  await db.exec("update voc_private.ai_config set lease_until=now()-interval '1 second'");
+  await assert.rejects(worker(db,'complete',complete(job,{actor:ids[2]})),/AI_LEASE_EXPIRED/);assert.equal(await usage(),0);
+  job=await worker(db,'claim',{actor:ids[2],id:draft.id});
+  await worker(db,'complete',complete(job,{actor:ids[2]}));assert.equal(await usage(),2);
+  await assert.rejects(worker(db,'complete',complete(job,{actor:ids[2]})),/AI_LEASE_EXPIRED/);assert.equal(await usage(),2);
+  job=await worker(db,'claim',{actor:ids[2],id:draft.id});
+  await db.exec('update public.voc_room set state_revision=state_revision+1');
+  await assert.rejects(worker(db,'complete',complete(job,{actor:ids[2]})),/AI_CONTEXT_CHANGED/);
+  await worker(db,'fail',{lease:job.lease,error:'AI_CONTEXT_CHANGED'});assert.equal(await usage(),2);
+  await db.exec('update voc_private.ai_config set cooldown_until=null,used=18');
+  job=await worker(db,'claim',{actor:ids[2],id:draft.id});
+  await db.exec('update voc_private.ai_config set budget_day=current_date-1');
+  await worker(db,'complete',complete(job,{actor:ids[2]}));assert.equal(await usage(),2,'completion charges current day only');
+ }finally{await db.close();}
+});
+
+test('AI SQL: success-only patch handles formatted legacy function, recovers failed usage, is idempotent, blocks active work',async()=>{
+ const db=await setup();try{
+  const patch=fs.readFileSync('cloud/ai-success-only-budget.sql','utf8');
+  const draft=await call(db,2,'new');let job=await worker(db,'claim',{actor:ids[2],id:draft.id});
+  await assert.rejects(db.exec(patch),/AI_BUSY/);await db.exec('rollback');
+  await worker(db,'complete',complete(job,{actor:ids[2]}));
+  let definition=(await db.query("select pg_get_functiondef('public.voc_ai_worker(text,jsonb)'::regprocedure) as d")).rows[0].d;
+  definition=definition.replace('/* SUCCESS_ONLY_BUDGET */ used=case when budget_day=current_date then used else 0 end+2,budget_day=current_date,','').replace('used=c.used where id=1;','used = c.used + 2 where id=1;').replace("set lease=null,lease_until=null,last_error='',cooldown_until=null", "set lease = null,\nlease_until = null,\nlast_error = '',\ncooldown_until = null");
+  await db.exec(definition);await db.exec('update voc_private.ai_config set used=20');
+  await db.exec(patch);
+  assert.equal((await db.query('select used from voc_private.ai_config')).rows[0].used,2);
+  await db.exec(patch);assert.equal((await db.query('select used from voc_private.ai_config')).rows[0].used,2);
+  job=await worker(db,'claim',{actor:ids[2],id:draft.id});
+  assert.equal((await db.query('select used from voc_private.ai_config')).rows[0].used,2);
+  await worker(db,'fail',{lease:job.lease,error:'AI_PROVIDER_FAILED'});
+  assert.equal((await db.query('select used from voc_private.ai_config')).rows[0].used,2);
  }finally{await db.close();}
 });
