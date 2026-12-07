@@ -225,7 +225,7 @@ begin
      update voc_private.ai_config set context_revision=context_revision+1 where id=1;
     end if;
    end if;
-   update voc_private.ai_config set lease=null,lease_until=null,last_error=left(coalesce(p_data->>'error','AI_FAILED'),150),cooldown_until=now()+interval '10 minutes' where id=1;
+   update voc_private.ai_config set lease=null,lease_until=null,last_error=left(coalesce(p_data->>'error','AI_FAILED'),150),cooldown_until=now()+interval '30 seconds' where id=1;
    return jsonb_build_object('ok',true);
   end if;
   select * into i from voc_private.ai_items where id=(p_data->>'id')::uuid for update;
