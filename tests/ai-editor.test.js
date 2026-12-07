@@ -211,3 +211,23 @@ test('AI page DOM: anonymous restoration shows login rather than an endless load
  w.VocCloudSync=()=>({start:async()=>{},sync:async()=>{}});
  try{w.eval(fs.readFileSync('ai-page.js','utf8'));await new Promise(setImmediate);assert.equal(w.document.getElementById('aiLocked').hidden,false);assert.match(w.document.getElementById('aiStatus').textContent,/Войдите/);}finally{w.close();}
 });
+
+test('AI SQL: 30-second error cooldown and idempotent migration preserve quota and shorten existing wait',async()=>{
+ const db=await setup();try{
+  const draft=await call(db,2,'new');
+  const job=await worker(db,'claim',{actor:ids[2],id:draft.id});
+  await worker(db,'fail',{lease:job.lease,error:'AI_PROVIDER_FAILED'});
+  const state=async()=>(await db.query('select used,extract(epoch from cooldown_until-now())::float8 as seconds from voc_private.ai_config where id=1')).rows[0];
+  let value=await state();assert.equal(value.used,2);assert.ok(value.seconds>25&&value.seconds<=30);
+  await assert.rejects(worker(db,'claim',{actor:ids[2],id:draft.id}),/AI_COOLDOWN/);
+  const old=(await db.query("select pg_get_functiondef('public.voc_ai_worker(text,jsonb)'::regprocedure) as definition")).rows[0].definition.replace("interval '30 seconds'","interval '10 minutes'");
+  await db.exec(old);
+  await db.exec("update voc_private.ai_config set cooldown_until=now()+interval '10 minutes'");
+  const patch=fs.readFileSync('cloud/ai-cooldown-30s.sql','utf8');await db.exec(patch);
+  value=await state();assert.equal(value.used,2);assert.ok(value.seconds>25&&value.seconds<=30);
+  await db.exec("update voc_private.ai_config set cooldown_until=now()+interval '5 seconds'");
+  await db.exec(patch);value=await state();assert.ok(value.seconds>0&&value.seconds<=5,'reapplying never extends a shorter wait');
+  await db.exec("update voc_private.ai_config set cooldown_until=now()-interval '1 second'");
+  const next=await worker(db,'claim',{actor:ids[2],id:draft.id});assert.ok(next.lease);assert.equal((await state()).used,4);
+ }finally{await db.close();}
+});
