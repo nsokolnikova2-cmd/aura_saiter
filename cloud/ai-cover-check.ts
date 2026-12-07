@@ -1,6 +1,7 @@
 // supabase/functions/ai-cover-check/handler.mjs
 var FILE = "File:Insider34-Coruscant.png";
 var CDN = "static.wikia.nocookie.net";
+var OFFICIAL = "https://lumiere-a.akamaihd.net/v1/images/coruscant-main_d2fad5f2.jpeg?region=245%2C0%2C1430%2C804&width=1280";
 function safeImage(value) {
   try {
     const u = new URL(value);
@@ -44,7 +45,7 @@ function createCoverCheck(config, { network = fetch } = {}) {
   if (!base.startsWith("https://")) throw Error("HTTPS_REQUIRED");
   const json = (value, status = 200) => Response.json(value, { status, headers: { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization,apikey,content-type", "Access-Control-Allow-Methods": "POST,OPTIONS", "Cache-Control": "no-store" } });
   async function probe(value) {
-    const u = safeImage(value);
+    const u = config.checkOfficial && value === OFFICIAL ? new URL(OFFICIAL) : safeImage(value);
     if (!u) return { result: "unsafe_url_rejected" };
     try {
       const response = await network(u.href, { redirect: "manual", signal: AbortSignal.timeout(8e3), headers: { Accept: "image/jpeg,image/png,image/webp", "User-Agent": "VoiceOfCoruscant/1.0 editorial cover cache" } });
@@ -128,8 +129,8 @@ function createCoverCheck(config, { network = fetch } = {}) {
       const normalized = new URL(original);
       normalized.search = "";
       normalized.pathname = normalized.pathname.replace(/\/scale-to-width-down\/\d{2,4}$/, "") + "/scale-to-width-down/1280";
-      const [apiUrl, currentLoaderUrl] = await Promise.all([probe(original.href), probe(normalized.href)]);
-      return json({ diagnostic: "cover-check-v1", file: FILE, apiMime: String(info.mime || "").slice(0, 80), apiUrl, currentLoaderUrl, changesMade: false });
+      const [apiUrl, currentLoaderUrl, officialCdn] = await Promise.all([probe(original.href), probe(normalized.href), config.checkOfficial ? probe(OFFICIAL) : null]);
+      return json({ diagnostic: "cover-check-v1", file: FILE, apiMime: String(info.mime || "").slice(0, 80), apiUrl, currentLoaderUrl, ...officialCdn ? { officialCdn } : {}, changesMade: false });
     } catch (error) {
       return json({ stage: "wiki_api", result: transportReason(error), changesMade: false });
     }
@@ -138,6 +139,7 @@ function createCoverCheck(config, { network = fetch } = {}) {
 
 // supabase/functions/ai-cover-check/index.ts
 var handler = createCoverCheck({
+  checkOfficial: true,
   supabaseUrl: Deno.env.get("SUPABASE_URL"),
   anonKey: Deno.env.get("SUPABASE_ANON_KEY"),
   serviceKey: Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")

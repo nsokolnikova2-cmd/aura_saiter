@@ -1,6 +1,8 @@
 // Temporary read-only staff diagnostic. Fixed source, no uploads, no AI calls.
 const FILE='File:Insider34-Coruscant.png';
 const CDN='static.wikia.nocookie.net';
+// Exact public image linked by the official Coruscant Databank page.
+const OFFICIAL='https://lumiere-a.akamaihd.net/v1/images/coruscant-main_d2fad5f2.jpeg?region=245%2C0%2C1430%2C804&width=1280';
 function safeImage(value){
  try{const u=new URL(value);return u.protocol==='https:'&&u.hostname===CDN&&!u.port&&!u.username&&!u.password&&/^\/starwars\/images\/[a-f0-9]\/[a-f0-9]{2}\/[^/]+\.(jpe?g|png|webp)\/revision\/latest(?:\/scale-to-width-down\/\d{2,4})?$/i.test(u.pathname)&&!/%(?:00|0a|0d|2f|5c)/i.test(u.pathname)&&[...u.searchParams].every(([k,v])=>k==='cb'&&/^\d{1,20}$/.test(v))&&!u.hash?u:null;}catch(_){return null;}
 }
@@ -16,7 +18,7 @@ export function createCoverCheck(config,{network=fetch}={}){
  if(!base.startsWith('https://'))throw Error('HTTPS_REQUIRED');
  const json=(value,status=200)=>Response.json(value,{status,headers:{'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'authorization,apikey,content-type','Access-Control-Allow-Methods':'POST,OPTIONS','Cache-Control':'no-store'}});
  async function probe(value){
-  const u=safeImage(value);if(!u)return {result:'unsafe_url_rejected'};
+  const u=config.checkOfficial&&value===OFFICIAL?new URL(OFFICIAL):safeImage(value);if(!u)return {result:'unsafe_url_rejected'};
   try{
    const response=await network(u.href,{redirect:'manual',signal:AbortSignal.timeout(8000),headers:{Accept:'image/jpeg,image/png,image/webp','User-Agent':'VoiceOfCoruscant/1.0 editorial cover cache'}});
    const report={http:response.status,type:(response.headers.get('content-type')||'').split(';')[0].slice(0,80),declaredBytes:response.headers.get('content-length')};
@@ -63,8 +65,8 @@ export function createCoverCheck(config,{network=fetch}={}){
    if(!info)return json({stage:'wiki_api',result:'no_image'});
    const original=safeImage(info.thumburl||info.url);if(!original)return json({stage:'wiki_api',result:'unsafe_url_rejected'});
    const normalized=new URL(original);normalized.search='';normalized.pathname=normalized.pathname.replace(/\/scale-to-width-down\/\d{2,4}$/,'')+'/scale-to-width-down/1280';
-   const [apiUrl,currentLoaderUrl]=await Promise.all([probe(original.href),probe(normalized.href)]);
-   return json({diagnostic:'cover-check-v1',file:FILE,apiMime:String(info.mime||'').slice(0,80),apiUrl,currentLoaderUrl,changesMade:false});
+   const [apiUrl,currentLoaderUrl,officialCdn]=await Promise.all([probe(original.href),probe(normalized.href),config.checkOfficial?probe(OFFICIAL):null]);
+   return json({diagnostic:'cover-check-v1',file:FILE,apiMime:String(info.mime||'').slice(0,80),apiUrl,currentLoaderUrl,...(officialCdn?{officialCdn}:{}),changesMade:false});
   }catch(error){return json({stage:'wiki_api',result:transportReason(error),changesMade:false});}
  };
 }

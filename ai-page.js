@@ -1,7 +1,7 @@
 /* Dedicated editorial page. No provider key is accepted or stored in the browser. */
 (function(){
  'use strict';
- const build='20261204-cover-check-20';window.VocBuildGuard?.loaded(build);
+ const build='20261204-cover-check-21';window.VocBuildGuard?.loaded(build);
  if(window.VocBuildGuard&&window.VocBuildGuard.build!==build)return;
  const $=id=>document.getElementById(id),config=window.VOC_SYNC_CONFIG?.supabase;
  let user=null,client,model={items:[],media:[]},selected=null,providerReady=false,busy=false,identity=0,loading=0;
@@ -136,7 +136,7 @@
     if(typeof value.redirectToSameAllowedCdn==='boolean')r.redirectToSameAllowedCdn=value.redirectToSameAllowedCdn;
     return r;
    };
-   const report=result.diagnostic==='cover-check-v1'?{diagnostic:'cover-check-v1',apiUrl:clean(result.apiUrl),currentLoaderUrl:clean(result.currentLoaderUrl),changesMade:false}:{stage:'wiki_api',...clean(result)};
+   const report=result.diagnostic==='cover-check-v1'?{diagnostic:'cover-check-v1',apiUrl:clean(result.apiUrl),currentLoaderUrl:clean(result.currentLoaderUrl),...(result.officialCdn?{officialCdn:clean(result.officialCdn)}:{}),changesMade:false}:{stage:'wiki_api',...clean(result)};
    output.textContent='Результат проверки (материалы не изменены):\n'+JSON.stringify(report,null,2);
   }catch(error){if(generation===identity&&canEdit())output.textContent='Проверка не выполнена: '+error.message;}
   finally{if(generation===identity)lock(false);}

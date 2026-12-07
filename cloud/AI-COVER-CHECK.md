@@ -52,3 +52,26 @@ claim the CDN is down and do not automatically alter JWT configuration.
 The temporary function accepts verified staff sessions, so this avoids the dashboard's
 missing staff authorization. Actual live success remains unconfirmed until user tests.
 No additional SQL, Worker/secrets changes, or ai-editor reinstall is needed for this step.
+
+## Screenshot121: confirmed response, official-source candidate (21)
+
+The signed-in site button works. Both apiUrl and currentLoaderUrl return http=403,
+type=text/html,result=http_error. Therefore the tested Fandom CDN file is denied from
+the deployed Supabase function even with the untouched API URL. Do not blame cb
+stripping, Storage RBAC or assert a universal regional ban based on this one test.
+No Storage upload was tested. Do not repeat the same Fandom-only probe.
+
+Fetched official source https://www.starwars.com/databank/coruscant exposes
+https://lumiere-a.akamaihd.net/v1/images/coruscant-main_d2fad5f2.jpeg?region=245%2C0%2C1430%2C804
+as the Coruscant hero image. New diagnostic bundle adds only this exact image URL
+with width=1280, no arbitrary upstream selection. Auth, bounded byte/MIME/signature
+checks, no redirects/credentials/uploads remain intact. UI displays officialCdn.
+The official candidate is NOT yet wired into production ai-editor or SQL/media
+allowlists; downloading from live Supabase remains unverified. Rights remain nonfree;
+an official source does not grant permission. No new paid service.
+
+Next manual action: replace only temporary ai-cover-check/index.ts with complete
+cloud/ai-cover-check.ts, deploy, confirm. Then separately press the existing site
+button after Ctrl+F5 and inspect officialCdn. Never change ai-editor/Worker/secrets/JWT
+or re-enable queue at this diagnostic checkpoint. If successful, integrate a bounded
+official Databank provider with exact source attribution and matching SQL allowlists.
