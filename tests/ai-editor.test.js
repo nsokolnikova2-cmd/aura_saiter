@@ -349,18 +349,25 @@ test('AI batch upgrade: migrates live pre-batch release, preserves settings/budg
  const db=await setup();try{
   const {execFileSync}=require('node:child_process');
   const old=execFileSync('git',['show','bfaea7e:cloud/ai-editor.sql'],{encoding:'utf8'});
-  // Recreate exactly the definitions deployed before this release, not the new base SQL.
-  await db.exec(old.split('-- SCHEDULER-BEGIN')[0]);
+  // A deployed function may differ in whitespace/comments or local patches.
+  await db.exec(old.split('-- SCHEDULER-BEGIN')[0].replaceAll("if i.kind='rp' then","if  i.kind = 'rp' then").replaceAll("'RP · ИИ'","'РЕДАКЦИЯ'"));
   await db.exec(`create schema net;create schema cron;create table cron.job(jobid int,jobname text,active boolean);
    create function cron.unschedule(int) returns boolean language sql as $$select true$$;
    create function cron.schedule(text,text,text) returns bigint language sql as $$select 1::bigint$$;
    create function net.http_post(url text,body jsonb,headers jsonb,timeout_milliseconds int) returns bigint language sql as $$select 1::bigint$$;`);
   const patch=fs.readFileSync('cloud/ai-batch-upgrade.sql','utf8');
+  assert.ok(!patch.includes('pg_get_functiondef'));
+  const saved=await call(db,2,'new');
+  await call(db,2,'save',{id:saved.id,revision:saved.revision,body,notes:'Сохранить задачу'});
+  const roomBefore=(await db.query('select state from public.voc_room where id=1')).rows[0].state;
   await db.exec('update voc_private.ai_config set used=6,enabled=true,auto_publish=true');
   await db.exec(patch);await db.exec(patch);
   let cfg=(await db.query('select * from voc_private.ai_config')).rows[0];assert.equal(cfg.used,6);assert.equal(cfg.enabled,true);assert.equal(cfg.auto_publish,true);
+  assert.deepEqual((await db.query('select state from public.voc_room where id=1')).rows[0].state,roomBefore);
+  const preserved=(await call(db,2,'list')).items.find(i=>i.id===saved.id);assert.deepEqual(preserved.body,body);assert.equal(preserved.notes,'Сохранить задачу');
+  await assert.rejects(call(db,null,'list'),/permission denied/);
   await db.exec("insert into cron.job values(1,'voc-ai-editor',true)");
-  await call(db,2,'batch_start');assert.equal((await call(db,2,'list')).items.length,14);
+  await call(db,2,'batch_start');assert.equal((await call(db,2,'list')).items.filter(i=>i.kind==='rp').length,14);
   const job=await worker(db,'claim');await worker(db,'fail',{id:job.item.id,revision:job.item.revision,lease:job.lease,error:'AI_CONTINUITY_FAILED',problems:['Исправить дату']});
   assert.equal((await call(db,2,'list')).items[0].failures,1);
   await db.exec("update voc_private.ai_config set lease_until=now()+interval '2 minutes'");
