@@ -2537,3 +2537,17 @@ body.is-editing [contenteditable="true"]:focus {
 
 .ai-entry {margin:12px 18px;display:inline-flex;}
 .ai-entry[hidden] {display:none;}
+
+/* Editorial event hierarchy: independent of date and section. */
+.portal-story[data-priority="urgent"] {border-color:#ff795f;box-shadow:0 0 17px #ff634530;}
+.portal-story[data-priority="urgent"] .portal-kicker {color:#ffad90;}
+.portal-story[data-priority="important"] {border-color:#d6b760;}
+.portal-story[data-priority="important"] .portal-kicker {color:#f1d58d;}
+.portal-story[data-priority="bulletin"] {border-color:#34506b;}
+.portal-event-tag {display:inline-block;margin:8px 14px;padding:5px 9px;border:1px solid #42688c;border-radius:5px;color:#b7d6f3;font-size:10px;font-weight:700;letter-spacing:.06em;}
+.portal-event-tag[data-priority="urgent"] {color:#ffd2bc;border-color:#ff795f;background:#552a24;box-shadow:0 0 12px #ff634540;}
+.portal-event-tag[data-priority="important"] {color:#f1d58d;border-color:#b69b55;}
+.portal-staff-source {margin:10px 16px;color:#98abc2;font-size:11px;}
+.portal-staff-source[hidden] {display:none;}
+#articleSectionTools {flex-wrap:wrap;gap:8px;}
+#articleSectionTools select {width:auto;max-width:100%;}

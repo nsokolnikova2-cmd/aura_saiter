@@ -60,7 +60,7 @@ test('AI SQL: rolling 14 dates, unapproved daily publication, paused exclusion, 
   const result=await worker(db,'complete',complete(job));assert.ok(result.postId,'draft without approval publishes on its day');
   list=await call(db,0,'list');assert.equal(list.items[0].status,'published');
   const article=(await db.query('select state from public.voc_room where id=1')).rows[0].state.articles[result.postId];
-  assert.match(article.paragraphs[0],/Вымышленная RP/);assert.equal(article.aiTargetDate,list.today);
+  assert.equal(article.paragraphs[0],body.paragraphs[0]);assert.equal(article.badge,'РЕДАКЦИЯ');assert.equal(article.newsPriority,'bulletin');assert.equal(article.aiTargetDate,list.today);
   assert.equal((await db.query('select voc_private.ai_publish_due() as p')).rows[0].p,null,'no duplicate publication');
   const second=await worker(db,'claim',{});assert.equal(second.item.id,tomorrow.id);
   await worker(db,'complete',complete(second));
@@ -201,7 +201,7 @@ test('AI deployment artifacts: standalone bundle, cache consistency, private sch
  for(const asset of html.matchAll(/(?:src|href)="((?:vendor\/[^\"]+\.js|ai-page\.js|sync-config\.js|styles\.css|ai\.css))([^\"]*)"/g))assert.equal(asset[2],'?v='+build);
  const bundle=require('esbuild').buildSync({entryPoints:['supabase/functions/ai-editor/index.ts'],bundle:true,format:'esm',platform:'neutral',target:'es2022',charset:'utf8',banner:{js:'// GENERATED. Paste into ai-editor/index.ts. Keys belong ONLY in Edge Secrets.'},write:false}).outputFiles[0].text;
  assert.equal(fs.readFileSync('cloud/ai-editor.ts','utf8'),bundle);
- const sql=fs.readFileSync('cloud/ai-editor.sql','utf8');assert.match(sql,/revoke all on net\.http_request_queue/);assert.match(sql,/cron\.schedule\('voc-ai-editor','\*\/10/);assert.match(sql,/perform voc_private\.ai_publish_due\(\)/);
+ const sql=fs.readFileSync('cloud/ai-editor.sql','utf8');assert.match(sql,/revoke all on net\.http_request_queue/);assert.match(sql,/cron\.schedule\('voc-ai-editor','\* \* \* \* \*'/);assert.match(sql,/perform voc_private\.ai_publish_due\(\)/);
  const browser=html+fs.readFileSync('ai-page.js','utf8')+fs.readFileSync('sync-config.js','utf8');assert.ok(!browser.includes('generativelanguage.googleapis.com'));assert.ok(!browser.includes('GEMINI_API_KEY'));assert.ok(!browser.includes('SUPABASE_SERVICE_ROLE_KEY'));
 });
 
@@ -274,4 +274,117 @@ test('AI SQL: success-only patch handles formatted legacy function, recovers fai
   await worker(db,'fail',{lease:job.lease,error:'AI_PROVIDER_FAILED'});
   assert.equal((await db.query('select used from voc_private.ai_config')).rows[0].used,2);
  }finally{await db.close();}
+});
+
+test('AI cloud batch: one click persists 14 dates, preserves ready/paused, starts dispatch, retries with feedback and bounds failures',async()=>{
+ const db=await setup();try{
+  await db.exec(`create or replace function voc_private.ai_scheduler_ready() returns boolean language sql as $$select true$$;
+   create table public.dispatch_calls(id int);
+   create or replace function voc_private.ai_dispatch() returns void language sql as $$insert into public.dispatch_calls values(1)$$;`);
+  await db.exec('update voc_private.ai_config set auto_publish=true,publish_hour=0');
+  await call(db,2,'batch_start');
+  let list=await call(db,2,'list');assert.equal(list.items.length,14);assert.ok(list.config.batchUntil);assert.equal(list.config.enabled,false);
+  assert.equal((await db.query('select count(*)::int as n from public.dispatch_calls')).rows[0].n,1);
+  const token=(await db.query('select scheduler_token from voc_private.ai_config')).rows[0].scheduler_token;
+  assert.equal((await worker(db,'tick_auth',{token})).ok,true,'one-shot queue runs even with regular automation off');
+  let job=await worker(db,'claim');await worker(db,'complete',complete(job));
+  const saved=(await call(db,2,'list')).items[0];
+  await call(db,2,'batch_start');list=await call(db,2,'list');assert.deepEqual(list.items[0].body,saved.body);assert.equal(list.items[0].revision,saved.revision);
+  await call(db,2,'pause',{id:list.items[2].id,revision:list.items[2].revision});
+  for(let n=1;n<=3;n++){
+   job=await worker(db,'claim');assert.equal(job.item.id,list.items[1].id);
+   if(n>1)assert.deepEqual(job.item.problems,['Конкретное противоречие в дате']);
+   await worker(db,'fail',{id:job.item.id,lease:job.lease,revision:job.item.revision,error:'AI_CONTINUITY_FAILED',problems:['Конкретное противоречие в дате']});
+   await db.exec('update voc_private.ai_config set cooldown_until=null');
+  }
+  assert.equal((await worker(db,'claim')).reason,'needs_attention','does not skip broken chronology or loop forever');
+  assert.equal((await call(db,2,'list')).config.used,2,'only successful material consumed quota');
+  await call(db,2,'batch_start');job=await worker(db,'claim');assert.equal(job.item.failures,0);
+  await worker(db,'fail',{id:job.item.id,lease:job.lease,revision:job.item.revision,error:'AI_PROVIDER_LIMIT'});
+  const cfg=(await db.query('select * from voc_private.ai_config')).rows[0];assert.ok(new Date(cfg.cooldown_until)>new Date(Date.now()+60000));
+  assert.equal((await db.query('select failures from voc_private.ai_items where id=$1',[job.item.id])).rows[0].failures,0,'provider quota waits for next day without exhausting retries');
+  await call(db,2,'batch_stop');assert.equal((await worker(db,'tick_auth',{token})).ok,false);
+  assert.equal((await worker(db,'claim')).idle,true);
+ }finally{await db.close();}
+});
+
+test('AI batch dispatch: persists over local quota, finishes once, respects lease and disabled automation',async()=>{
+ const db=await setup();try{
+  await db.exec(`create or replace function voc_private.ai_scheduler_ready() returns boolean language sql as $$select true$$;
+   create schema net; create table public.dispatched(body jsonb);
+   create function net.http_post(url text,body jsonb,headers jsonb,timeout_milliseconds int) returns bigint language plpgsql as $$begin insert into public.dispatched values(body);return 1;end$$;`);
+  const sql=fs.readFileSync('cloud/ai-editor.sql','utf8');
+  await db.exec(sql.slice(sql.indexOf('create or replace function voc_private.ai_dispatch()'),sql.indexOf('revoke all on function voc_private.ai_dispatch()')));
+  await call(db,2,'batch_start');assert.equal((await db.query('select count(*)::int as n from public.dispatched')).rows[0].n,1);
+  await db.exec('update voc_private.ai_config set used=20');
+  await db.exec('select voc_private.ai_dispatch()');assert.ok((await call(db,2,'list')).config.batchUntil);
+  assert.equal((await db.query('select count(*)::int as n from public.dispatched')).rows[0].n,1);
+  await db.exec("update voc_private.ai_config set budget_day=current_date-1; select voc_private.ai_dispatch()");
+  assert.equal((await db.query('select count(*)::int as n from public.dispatched')).rows[0].n,2,'resumes after daily reset');
+  await db.exec("update voc_private.ai_config set lease_until=now()+interval '3 minutes'; select voc_private.ai_dispatch()");
+  assert.equal((await db.query('select count(*)::int as n from public.dispatched')).rows[0].n,2);
+  await db.query("update voc_private.ai_items set body=$1::jsonb,status='draft'",[JSON.stringify(body)]);
+  await db.exec('update voc_private.ai_config set lease_until=null; select voc_private.ai_dispatch()');
+  assert.equal((await call(db,2,'list')).config.batchUntil,null);
+  assert.equal((await db.query('select count(*)::int as n from public.dispatched')).rows[0].n,2,'completed queue does not generate duplicates');
+ }finally{await db.close();}
+});
+
+test('AI Edge: continuity problems reach fail storage and next prompt; RP inventions are not rejected only for being new',async()=>{
+ const {createHandler}=await handlerModule();const mock=transport({check:false});let prompt;
+ const network=async(url,opts={})=>{
+  const data=opts.body?JSON.parse(opts.body):{};
+  const response=await mock.network(url,opts);
+  if(data.p_action==='claim'){const job=await response.json();job.item.kind='rp';job.item.problems=['Исправить дату матча'];return Response.json(job);}
+  if(String(url).startsWith('https://generativelanguage')&&!data.systemInstruction.parts[0].text.includes('проверяющий'))prompt=JSON.parse(data.contents[0].parts[0].text);
+  return response;
+ };
+ const result=await createHandler(settings,{network})(post({action:'generate'}));assert.equal((await result.json()).code,'AI_CONTINUITY_FAILED');
+ assert.deepEqual(prompt.previousProblems,['Исправить дату матча']);
+ assert.deepEqual(mock.calls.find(c=>c.data.p_action==='fail').data.p_data.problems,['Неверный результат матча']);
+ assert.match(mock.calls.find(c=>c.data.systemInstruction?.parts[0].text.includes('проверяющий')).data.systemInstruction.parts[0].text,/отсутствие в архиве само по себе НЕ противоречие/);
+});
+
+test('AI batch upgrade: migrates live pre-batch release, preserves settings/budget and is idempotent with active-work guard',async()=>{
+ const db=await setup();try{
+  const {execFileSync}=require('node:child_process');
+  const old=execFileSync('git',['show','bfaea7e:cloud/ai-editor.sql'],{encoding:'utf8'});
+  // Recreate exactly the definitions deployed before this release, not the new base SQL.
+  await db.exec(old.split('-- SCHEDULER-BEGIN')[0]);
+  await db.exec(`create schema net;create schema cron;create table cron.job(jobid int,jobname text,active boolean);
+   create function cron.unschedule(int) returns boolean language sql as $$select true$$;
+   create function cron.schedule(text,text,text) returns bigint language sql as $$select 1::bigint$$;
+   create function net.http_post(url text,body jsonb,headers jsonb,timeout_milliseconds int) returns bigint language sql as $$select 1::bigint$$;`);
+  const patch=fs.readFileSync('cloud/ai-batch-upgrade.sql','utf8');
+  await db.exec('update voc_private.ai_config set used=6,enabled=true,auto_publish=true');
+  await db.exec(patch);await db.exec(patch);
+  let cfg=(await db.query('select * from voc_private.ai_config')).rows[0];assert.equal(cfg.used,6);assert.equal(cfg.enabled,true);assert.equal(cfg.auto_publish,true);
+  await db.exec("insert into cron.job values(1,'voc-ai-editor',true)");
+  await call(db,2,'batch_start');assert.equal((await call(db,2,'list')).items.length,14);
+  const job=await worker(db,'claim');await worker(db,'fail',{id:job.item.id,revision:job.item.revision,lease:job.lease,error:'AI_CONTINUITY_FAILED',problems:['Исправить дату']});
+  assert.equal((await call(db,2,'list')).items[0].failures,1);
+  await db.exec("update voc_private.ai_config set lease_until=now()+interval '2 minutes'");
+  await assert.rejects(db.exec(patch),/AI_BUSY/);await db.exec('rollback');
+ }finally{await db.close();}
+});
+
+test('AI batch page: single RPC queues all dates, safe progress and no polling over an open draft',async()=>{
+ const dom=new JSDOM(fs.readFileSync('ai.html','utf8'),{url:'https://site.test/ai.html',runScripts:'outside-only'}),w=dom.window;const actions=[],timers=[];
+ w.VocAccess=require('../vendor/access-model');w.VOC_SYNC_CONFIG={supabase:{url:'https://project.supabase.co',publishableKey:'public'}};
+ let queued=false;
+ const item={id:ids[2],kind:'rp',target_date:'2026-12-04',status:'stale',revision:1,failures:3,problems:['<script>not executable</script>'],body};
+ w.fetch=async(url,options)=>{
+  const data=JSON.parse(options.body||'{}');if(data.p_action){actions.push(data.p_action);if(data.p_action==='batch_start')queued=true;}
+  return Response.json(String(url).includes('/functions/')?{configured:true}:{items:[item],today:'2026-12-04',media:[],config:{batchUntil:queued?'2026-12-17':null,schedulerReady:true,used:2,dailyLimit:20}});
+ };
+ w.setInterval=(fn)=>{timers.push(fn);return timers.length;};w.HTMLElement.prototype.scrollIntoView=function(){};w.AbortSignal=AbortSignal;
+ w.VocCloudSync=(_cfg,h)=>({accessToken:async()=> 'user-token-valid',start:async()=>h.user({key:ids[2],username:'Editor',accessRole:'editor'}),sync:async()=>{}});
+ const flush=async()=>{await new Promise(setImmediate);await new Promise(setImmediate);};
+ try{
+  w.eval(fs.readFileSync('ai-page.js','utf8'));await flush();
+  const d=w.document;d.getElementById('aiBatch').click();d.getElementById('aiBatch').click();await flush();
+  assert.equal(actions.filter(a=>a==='batch_start').length,1);assert.match(d.getElementById('aiBatchProgress').textContent,/после 3 ошибок/);assert.equal(d.querySelector('#aiCalendar script'),null);
+  d.querySelector('#aiCalendar button').click();d.getElementById('aiTitle').value='Несохранённая правка';const before=actions.length;
+  timers.at(-1)();await flush();assert.equal(actions.length,before);assert.equal(d.getElementById('aiTitle').value,'Несохранённая правка');
+ }finally{w.close();}
 });

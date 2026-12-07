@@ -77,6 +77,29 @@
       .filter(item=>!included||included.has(sectionOf(state,{...articles[item.id],id:item.id})))
       .sort((a,b)=>b.at-a.at||a.index-b.index).map(item=>item.id);
   }
+  const priorities=[
+    {id:'urgent',label:'ГОРЯЧАЯ НОВОСТЬ',heading:'ГОРЯЧИЕ НОВОСТИ'},
+    {id:'important',label:'В ЦЕНТРЕ ВНИМАНИЯ',heading:'В ЦЕНТРЕ ВНИМАНИЯ'},
+    {id:'normal',label:'НОВОСТИ',heading:'ЛЕНТА СОБЫТИЙ'},
+    {id:'bulletin',label:'СВОДКА РЕДАКЦИИ',heading:'СВОДКИ РЕДАКЦИИ'}
+  ];
+  function priority(article) {
+    return priorities.find(p=>p.id===article?.newsPriority) || priorities[article?.aiGenerated ? 3 : 2];
+  }
+  function feed(state,sectionId) {
+    // Stable within each priority: newest first, then saved manual order.
+    return latest(state,sectionId).sort((a,b)=>priorities.indexOf(priority(state.articles[a]))-priorities.indexOf(priority(state.articles[b])));
+  }
+  function isLegacyAiNotice(article,text) {
+    return article?.aiGenerated===true && String(text).trim()==='Вымышленная RP-новость. Подготовлено с помощью ИИ; это не сообщение о реальном событии.';
+  }
+  function displayArticle(article) {
+    if(!article?.aiGenerated)return article;
+    return {...article,
+      badge:['RP · ИИ','РЕДАКЦИЯ · ИИ'].includes(article.badge)?'РЕДАКЦИЯ':article.badge,
+      categoryLine:article.categoryLine==='ВЫМЫШЛЕННЫЕ СОБЫТИЯ ГОЛОНЕТА'?'НОВОСТИ ГАЛАКТИКИ':article.categoryLine,
+      paragraphs:(article.paragraphs||[]).filter(p=>!isLegacyAiNotice(article,p))};
+  }
   function poll(state, article) {
     if (!article) return null;
     const fallback=state.poll||{};
@@ -89,5 +112,5 @@
     const leftPct=total?Math.round(left/total*100):0;
     return {left,right,total,leftPct,rightPct:total?100-leftPct:0,mine:votes?.[voter]||null};
   }
-  return {sections,descendants,saveSection,removeSection,sectionOf,latest,poll,results};
+  return {sections,descendants,saveSection,removeSection,sectionOf,latest,feed,priorities,priority,displayArticle,isLegacyAiNotice,poll,results};
 });

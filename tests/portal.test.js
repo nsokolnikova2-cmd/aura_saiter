@@ -594,3 +594,55 @@ test('DOM RBAC content boundary: an editor publication cannot run HTML or javasc
     assert.ok(!p.w.pwned);
   }finally{p.close();}
 });
+
+test('event feed: urgent, important, normal, automatic; newest within tier, explicit editorial promotion, no state mutation',()=>{
+ const state={articles:{a:{id:'a',createdAt:500,aiGenerated:true},b:{id:'b',createdAt:400},c:{id:'c',createdAt:10,newsPriority:'urgent'},d:{id:'d',createdAt:20,newsPriority:'important'},e:{id:'e',createdAt:30,newsPriority:'urgent'},f:{id:'f',createdAt:600,newsPriority:'<script>'}},postOrder:['a','b','c','d','e','f']};
+ const before=JSON.stringify(state);
+ assert.deepEqual(Portal.feed(state),['e','c','d','f','b','a']);
+ assert.equal(JSON.stringify(state),before);
+ state.articles.a.newsPriority='urgent';assert.equal(Portal.feed(state)[0],'a');
+ assert.equal(Portal.latest(state)[0],'f','archive chronology helper remains chronological');
+});
+
+test('public editorial projection hides only legacy generated notices and preserves source and custom text',()=>{
+ const notice='Вымышленная RP-новость. Подготовлено с помощью ИИ; это не сообщение о реальном событии.';
+ const article={aiGenerated:true,badge:'RP · ИИ',categoryLine:'ВЫМЫШЛЕННЫЕ СОБЫТИЯ ГОЛОНЕТА',paragraphs:[notice,'Основной текст','Иллюстрация: автор, лицензия, источник.']};
+ const shown=Portal.displayArticle(article);
+ assert.equal(shown.badge,'РЕДАКЦИЯ');assert.equal(shown.categoryLine,'НОВОСТИ ГАЛАКТИКИ');
+ assert.deepEqual(shown.paragraphs,['Основной текст','Иллюстрация: автор, лицензия, источник.']);
+ assert.equal(article.paragraphs.length,3);assert.equal(article.aiGenerated,true);
+ assert.equal(Portal.displayArticle({...article,aiGenerated:false}).paragraphs.length,3);
+ assert.equal(Portal.displayArticle({...article,badge:'ЭКСКЛЮЗИВ'}).badge,'ЭКСКЛЮЗИВ');
+});
+
+test('DOM event hierarchy: hot glows first, auto news has a separate lower group, legacy AI labels are not shown to reader',async()=>{
+ const state=clone(initial);const notice='Вымышленная RP-новость. Подготовлено с помощью ИИ; это не сообщение о реальном событии.';
+ state.articles.hot={...clone(state.articles['post-1']),id:'hot',newsPriority:'urgent',title:'Срочная ручная новость',createdAt:10};
+ state.articles.auto={...clone(state.articles['post-1']),id:'auto',aiGenerated:true,title:'Сводка',badge:'RP · ИИ',categoryLine:'ВЫМЫШЛЕННЫЕ СОБЫТИЯ ГОЛОНЕТА',paragraphs:[notice,'Текст сводки.'],createdAt:Date.now()+10000};
+ state.postOrder.unshift('auto','hot');
+ const p=await page(false,state);try{
+  assert.equal(p.doc.querySelector('.portal-featured').dataset.portalPost,'hot');
+  assert.equal(p.doc.querySelector('.portal-featured').dataset.priority,'urgent');
+  const groups=[...p.doc.querySelectorAll('[data-news-group]')].map(x=>x.dataset.newsGroup);assert.equal(groups.at(-1),'bulletin');
+  p.doc.querySelector('[data-portal-post="auto"]').click();
+  assert.equal(p.doc.getElementById('articleBadge').textContent,'РЕДАКЦИЯ');
+  assert.ok(!p.doc.getElementById('articleBody').textContent.includes(notice));
+  assert.equal(p.doc.getElementById('articleAiSource').hidden,true);
+  assert.equal(p.errors.length,0,p.errors.join('\n'));
+ }finally{p.close();}
+});
+
+test('DOM editor can set event priority at creation and change it on existing post; snapshot persists it',async()=>{
+ const p=await page(true);try{
+  p.doc.getElementById('editorToggleBtn').click();
+  p.doc.querySelector('[data-create-section]').click();
+  p.doc.getElementById('npPriority').value='important';
+  p.doc.getElementById('npTitle').value='Особая новость';
+  p.doc.getElementById('publishNewPostBtn').click();
+  let saved=p.packets.filter(packet=>packet.type==='state_commit').at(-1).state;
+  const id=saved.postOrder[0];assert.equal(saved.articles[id].newsPriority,'important');
+  const select=p.doc.getElementById('articlePrioritySelect');select.value='urgent';select.dispatchEvent(new p.w.Event('change'));
+  saved=p.packets.filter(packet=>packet.type==='state_commit').at(-1).state;
+  assert.equal(saved.articles[id].newsPriority,'urgent');assert.equal(p.errors.length,0,p.errors.join('\n'));
+ }finally{p.close();}
+});

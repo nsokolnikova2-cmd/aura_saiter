@@ -1,14 +1,14 @@
 /* Dedicated editorial page. No provider key is accepted or stored in the browser. */
 (function(){
  'use strict';
- const build='20261204-ai-success-budget-12';window.VocBuildGuard?.loaded(build);
+ const build='20261204-editorial-batch-14';window.VocBuildGuard?.loaded(build);
  if(window.VocBuildGuard&&window.VocBuildGuard.build!==build)return;
  const $=id=>document.getElementById(id),config=window.VOC_SYNC_CONFIG?.supabase;
  let user=null,client,model={items:[],media:[]},selected=null,providerReady=false,busy=false,identity=0,loading=0;
  const permissions=()=>window.VocAccess.permissions(user),canEdit=()=>permissions().edit;
  const message=(text,error=false)=>{$('aiStatus').textContent=text;$('aiStatus').classList.toggle('error',error);};
  const labels={draft:'Черновик',approved:'Одобрено',paused:'Снято',published:'Опубликовано',stale:'Нужна переработка'};
- const translations={AI_COOLDOWN:'После ошибки действует пауза. Повторите через 30 секунд.',AI_NOT_CONFIGURED:'ИИ ещё не подключён.',AI_PROVIDER_LIMIT:'Исчерпана квота ИИ. Платного резерва нет.',AI_PROVIDER_ACCESS:'Провайдер отказал в доступе: проверьте серверные настройки.',AI_PROVIDER_FAILED:'ИИ временно недоступен.',AI_CONTINUITY_FAILED:'Найдены противоречия хронологии. Новость не опубликована.',EDITOR_REQUIRED:'Нужна роль редактора.',BANNED:'Аккаунт заблокирован.',AI_REVISION_CONFLICT:'Материал изменён другим редактором. Ваш текст оставлен в форме. Обновите список перед повторной правкой.',AI_DRAFT_NOT_READY:'Материал ещё не готов или снят с публикации.',AI_RP_REQUIRES_DATE_AND_CHECK:'RP-выпуск публикуется в свой день после проверки хронологии.',AI_ALREADY_PUBLISHED:'Материал уже опубликован. Правьте его в обычном редакторе сайта.',SETTINGS_FORBIDDEN:'Эти настройки доступны владельцу и помощникам.',AI_CONTEXT_CHANGED:'Контекст изменился. Результат не записан — обновите список.',AI_INVALID_ARTICLE:'Проверьте заголовок, лид и текст: от 1 до 12 абзацев, каждый до 2500 символов.'};
+ const translations={AI_INVALID_ACTION:'Облачная часть ещё не поддерживает эту кнопку. Установите обновление из инструкции AI-UPDATE.',AI_SCHEDULER_REQUIRED:'Сначала установите обновление облачного планировщика.',AI_DAILY_LIMIT:'Дневной бюджет исчерпан. Облачная очередь продолжится после сброса квоты.',AI_COOLDOWN:'После ошибки действует пауза. Повторите через 30 секунд.',AI_NOT_CONFIGURED:'ИИ ещё не подключён.',AI_PROVIDER_LIMIT:'Исчерпана квота ИИ. Платного резерва нет.',AI_PROVIDER_ACCESS:'Провайдер отказал в доступе: проверьте серверные настройки.',AI_PROVIDER_FAILED:'ИИ временно недоступен.',AI_CONTINUITY_FAILED:'Найдены противоречия хронологии. Новость не опубликована.',EDITOR_REQUIRED:'Нужна роль редактора.',BANNED:'Аккаунт заблокирован.',AI_REVISION_CONFLICT:'Материал изменён другим редактором. Ваш текст оставлен в форме. Обновите список перед повторной правкой.',AI_DRAFT_NOT_READY:'Материал ещё не готов или снят с публикации.',AI_RP_REQUIRES_DATE_AND_CHECK:'RP-выпуск публикуется в свой день после проверки хронологии.',AI_ALREADY_PUBLISHED:'Материал уже опубликован. Правьте его в обычном редакторе сайта.',SETTINGS_FORBIDDEN:'Эти настройки доступны владельцу и помощникам.',AI_CONTEXT_CHANGED:'Контекст изменился. Результат не записан — обновите список.',AI_INVALID_ARTICLE:'Проверьте заголовок, лид и текст: от 1 до 12 абзацев, каждый до 2500 символов.'};
  async function request(path,body,timeout=110000){
   const token=await client.accessToken();if(!token)throw Error('Сначала войдите в аккаунт на основном сайте.');
   const response=await fetch(config.url.replace(/\/$/,'')+path,{method:'POST',headers:{apikey:config.publishableKey,Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(timeout)});
@@ -30,15 +30,18 @@
   catch(error){if(generation===identity)message(error.name==='TimeoutError'?'Ожидание закончилось. Задание могло сохраниться на сервере — обновите список, прежде чем повторять.':error.message,true);}
   finally{if(generation===identity)lock(false);}
  }
- async function load(){
-  if(!canEdit())return;const generation=identity,request=++loading;
+ async function load(background=false){
+  if(!canEdit()||(background&&(selected||busy)))return;const generation=identity,request=++loading;
   const result=await rpc('list');if(generation!==identity||request!==loading||!canEdit())return;
+  if(background&&(selected||busy))return;
   model=result;render();
  }
  function card(item){
   const card=element('article',undefined,'ai-day'),badge=element('span',labels[item.status]||item.status,'ai-badge '+item.status);
   if(item.target_date){const date=element('time',new Intl.DateTimeFormat('ru-RU',{day:'numeric',month:'long',timeZone:'UTC'}).format(new Date(item.target_date+'T12:00:00Z')));date.dateTime=item.target_date;card.append(date);}
   card.append(badge,element('strong',item.body?.title||'Сюжет ещё не подготовлен'));
+  if(item.failures)card.append(element('small','Неудачных попыток: '+item.failures+' / 3'));
+  (item.problems||[]).forEach(problem=>card.append(element('small',problem)));
   if(item.status==='published'&&item.post_id){const link=element('a','Читать выпуск','ed-btn');link.href='index.html?post='+encodeURIComponent(item.post_id);card.append(link);}
   else card.append(button('Открыть материал',()=>openDraft(item)));
   return card;
@@ -49,10 +52,17 @@
   $('aiIdentity').textContent=(user?.username||'')+' · '+permissions().label;
   $('aiBudget').textContent='Учтено запросов за сохранённые материалы: '+(cfg.used||0)+' / '+(cfg.dailyLimit||20);
   $('aiSchedule').textContent=cfg.enabled?(!cfg.schedulerReady?'Планировщик не установлен':cfg.autoPublish?'Автовыпуск с '+cfg.publishHour+':00 · '+cfg.timezone:'Подготовка включена · автовыпуск выключен'):'Фоновая подготовка выключена';
+  const planned=model.items.filter(i=>i.kind==='rp'&&i.target_date>=model.today&&(!cfg.batchUntil||i.target_date<=cfg.batchUntil));
+  const ready=planned.filter(i=>i.status==='published'||(['draft','approved'].includes(i.status)&&i.body)).length;
+  const pending=planned.filter(i=>i.status!=='paused'&&i.status!=='published'&&(!i.body||i.status==='stale'));
+  const cooling=cfg.cooldownUntil&&new Date(cfg.cooldownUntil)>new Date();
+  const blocked=pending.find(i=>i.failures>=3),quota=(cfg.used||0)+2>(cfg.dailyLimit||20);
+  $('aiBatchStop').hidden=!cfg.batchUntil;
+  $('aiBatchProgress').textContent='Готово: '+ready+' / '+planned.length+' · снято: '+planned.filter(i=>i.status==='paused').length+'. '+(cfg.batchUntil?(blocked?'Очередь приостановлена после 3 ошибок. Откройте материал и уточните правила или задачу, затем запустите план снова.':quota?'Ожидаем сброса дневного бюджета в 00:00 UTC. Продолжение автоматическое.':cooling?'Пауза до '+new Date(cfg.cooldownUntil).toLocaleString('ru-RU')+'. Продолжение автоматическое.':'Облачная очередь включена. Материалы готовятся по порядку; страница может быть закрыта.'):'Нажмите «Подготовить все 14 дней». Фоновая подготовка по настройкам управляется отдельно.')+(cfg.lastError?' Последняя ошибка: '+(translations[cfg.lastError]||cfg.lastError):'');
   $('aiSettingsTab').hidden=!permissions().settings;$('aiMediaForm').hidden=!permissions().settings;
   const assistant=$('aiAssistantList'),calendar=$('aiCalendar'),past=$('aiPast');[assistant,calendar,past].forEach(e=>e.replaceChildren());
   model.items.forEach(item=>{if(item.kind==='assistant')assistant.append(card(item));else if(item.target_date>=model.today)calendar.append(card(item));else past.append(card(item));});
-  empty(assistant,'Начните с нового материала: передайте факты, затем уточняйте текст вместе с ИИ.');empty(calendar,'Нажмите «Создать даты», затем «Сгенерировать следующий».');empty(past,'Предыдущих выпусков пока нет.');
+  empty(assistant,'Начните с нового материала: передайте факты, затем уточняйте текст вместе с ИИ.');empty(calendar,'Нажмите «Подготовить все 14 дней».');empty(past,'Предыдущих выпусков пока нет.');
   const media=$('aiMedia');media.replaceChildren();(model.media||[]).forEach(item=>media.append(mediaCard(item,false)));empty(media,'Одобренных иллюстраций пока нет. Можно публиковать без картинки.');
   if(permissions().settings){const form=$('aiSettingsForm');['canon','timezone','publishHour'].forEach(key=>form.elements[key].value=cfg[key]??'');form.elements.enabled.checked=Boolean(cfg.enabled);form.elements.autoPublish.checked=Boolean(cfg.autoPublish);}
   if(selected){const item=model.items.find(i=>i.id===selected.id);if(item&&item.status!=='published')openDraft(item,false);else closeDraft();}
@@ -83,6 +93,11 @@
  $('aiCloseDraft').onclick=closeDraft;
  $('aiNew').onclick=()=>void action(async()=>{const item=await rpc('new');selected=item;},'Новый черновик создан. Опишите задачу ниже.');
  $('aiSeed').onclick=()=>void action(()=>rpc('seed'),'Даты созданы. Существующие материалы не заменены.');
+ $('aiBatch').onclick=()=>{
+  if(!providerReady){message('Подключение ИИ пока не подтверждено.',true);return;}
+  void action(()=>rpc('batch_start'),'План поставлен в облачную очередь. Страницу можно закрыть. Выпуски появятся на сайте в назначенные дни при включённом автовыпуске.');
+ };
+ $('aiBatchStop').onclick=()=>void action(()=>rpc('batch_stop'),'Разовая очередь остановлена. Уже выполняющийся запрос может завершиться. Регулярная фоновая подготовка, если включена, управляется в настройках.');
  $('aiStep').onclick=()=>void action(()=>edge({action:'generate'}),result=>result.idle?'Нет свободных задач или другая генерация ещё идёт.':result.postId?'RP-выпуск проверен и опубликован на основном сайте.':'Материал подготовлен и проверен.');
  $('aiGenerate').onclick=()=>{if(!selected)return;if(!providerReady){message('Сначала подключите ИИ по инструкции cloud/AI.md.',true);return;}if(selected.body&&!confirm('ИИ заменит текущий текст черновика. Несохранённые изменения формы не используются. Продолжить?'))return;const item=selected,notes=$('aiNotes').value;void action(async()=>{if(item.kind==='rp'){await rpc('replace',{id:item.id,revision:item.revision,notes});await load();}return edge({action:'generate',id:item.id,notes});},result=>result.idle?'Другая генерация ещё идёт. Нового ответа пока нет.':result.postId?'RP-выпуск проверен и опубликован на основном сайте.':'Ответ ИИ сохранён в черновике.');};
  $('aiDraftForm').onsubmit=event=>{event.preventDefault();void action(()=>selectedAction('save',{notes:$('aiNotes').value,body:{title:$('aiTitle').value.trim(),lead:$('aiLead').value.trim(),paragraphs:$('aiParagraphs').value.split(/\n\s*\n/).map(p=>p.trim()).filter(Boolean),planet:$('aiPlanet').value,tags:$('aiTags').value,imageId:$('aiDraftImage').value}}),'Текст сохранён. RP-новость пройдёт отдельную проверку перед автовыпуском.');};
@@ -105,6 +120,6 @@
   void edge({action:'status'}).then(status=>{if(generation!==identity)return;providerReady=status.configured===true;$('aiProvider').textContent=providerReady?(status.provider||'ИИ')+' · сервер настроен (доступ к модели ещё требует проверки)':'ИИ · не подключён';}).catch(error=>{if(generation===identity){$('aiProvider').textContent='ИИ · не подключён';message(error.message,true);}});
  }});
  void client.start().then(()=>{if(!user){$('aiLocked').hidden=false;$('aiIdentity').textContent='Вход на основном сайте';message('Войдите на основном сайте в аккаунт редактора.');}});
- setInterval(()=>{if(!document.hidden&&!busy)void client.sync();},15000);
+ setInterval(()=>{if(!document.hidden&&!busy){void client.sync();if(canEdit()&&model.config?.batchUntil&&!selected&&!$('aiTab-plan').hidden)void load(true).catch(error=>message(error.message,true));}},15000);
  window.addEventListener('focus',()=>{if(!busy)void client.sync();});
 })();
