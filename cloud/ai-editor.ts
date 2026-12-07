@@ -55,13 +55,16 @@ function starWarsImageUrl(value, width = 1280) {
     return "";
   }
 }
-function isStarWarsMedia(media) {
+function isStarWarsSource(value) {
   try {
-    const u = new URL(media?.source);
-    return u.protocol === "https:" && u.hostname === "starwars.fandom.com" && !u.port && !u.username && !u.password && /^\/wiki\/File(?::|%3a)[^/]+$/i.test(u.pathname) && Boolean(starWarsImageUrl(media?.url));
+    const u = new URL(value);
+    return u.protocol === "https:" && u.hostname === "starwars.fandom.com" && !u.port && !u.username && !u.password && /^\/wiki\/File(?::|%3a)[^/]+$/i.test(u.pathname);
   } catch (_) {
     return false;
   }
+}
+function isStarWarsMedia(media) {
+  return isStarWarsSource(media?.source) && Boolean(starWarsImageUrl(media?.url));
 }
 var PLANETS = { "корусант": "Coruscant", "чандрила": "Chandrila", "маластар": "Malastare", "маластаре": "Malastare", "татуин": "Tatooine", "набу": "Naboo", "альдераан": "Alderaan", "кореллия": "Corellia", "беспин": "Bespin", "кашиик": "Kashyyyk", "рилот": "Ryloth", "те́д": "Theed", "тед": "Theed", "хот": "Hoth", "дагоба": "Dagobah", "мон-кала": "Mon Cala", "мандалор": "Mandalore", "дантуин": "Dantooine", "илум": "Ilum", "суллуст": "Sullust", "тэлос": "Telos IV", "телос": "Telos IV" };
 var THEMES = { "speeder-racing": "podrace", "local-sport": "stadium", "music-festivals": "Galaxies Opera House", "holocinema": "Galaxies Opera House", "food-markets": "market", "urban-gardens": "garden", "astronomy": "observatory", "civil-medicine": "medical droid", "everyday-droids": "astromech", "city-transport": "air taxi", "infrastructure": "city", "spaceport-life": "spaceport", "museums-history": "museum", "education": "academy", "recycling": "scrapyard", "planet-weather": "landscape", "hydroponics": "farm", "holonet-culture": "HoloNet", "volunteers": "city", "craft-technology": "workshop" };
@@ -75,7 +78,7 @@ function starWarsQueries(body = {}) {
   }
   return [.../* @__PURE__ */ new Set([planet + " " + theme, planet, theme])];
 }
-var EXCLUDE = /cosplay|cosplayer|comic.?con|celebration|premiere|red.?carpet|behind.?the.?scenes|filming|lego|legoland|hasbro|action.?figure|disneyland|disney.?world|disney.?park|fan.?convention/i;
+var EXCLUDE = /cosplay|cosplayer|comic.?con|celebration|premiere|red.?carpet|behind.?the.?scenes|filming|lego|legoland|hasbro|action.?figure|disneyland|disney.?world|disney.?park|fan.?convention|this.?week.?in.?star.?wars|star.?wars.?show|show.?host|presenter/i;
 async function searchStarWars(network, query, { timeout = 5e3, width = 1280 } = {}, read) {
   const url = new URL("https://starwars.fandom.com/api.php");
   url.search = new URLSearchParams({ action: "query", format: "json", generator: "search", gsrnamespace: "6", gsrsearch: query + " -cosplay -LEGO -Hasbro -premiere -Celebration", gsrlimit: "16", prop: "imageinfo", iiprop: "url|size|mime|extmetadata", iiextmetadatafilter: "Artist|Credit", iiurlwidth: String(width) }).toString();
@@ -98,6 +101,106 @@ async function searchStarWars(network, query, { timeout = 5e3, width = 1280 } = 
     const artist = clean(info.extmetadata?.Artist?.value || info.extmetadata?.Credit?.value).slice(0, 900);
     return [{ width: info.width || 0, height: info.height || 0, mime: info.mime, attributed: true, title: title.slice(0, 200), url: image, thumbnail: image, source: "https://starwars.fandom.com/wiki/" + encodeURIComponent(page.title.replaceAll(" ", "_")), credit: artist || "Автор и правообладатель: см. страницу источника", license: STARWARS_RIGHTS, tags: "starwars " + query }];
   });
+}
+
+// supabase/functions/ai-editor/cover-cache.mjs
+var COVER_BUCKET = "voc-ai-covers";
+var COVER_MAX_BYTES = 2 * 1024 * 1024;
+function mirroredCoverUrl(value, supabase) {
+  try {
+    const u = new URL(value), base = new URL(supabase);
+    return u.origin === base.origin && !u.username && !u.password && !u.search && !u.hash && new RegExp("^/storage/v1/object/public/" + COVER_BUCKET + "/[a-f0-9]{64}\\.(jpg|png|webp)$").test(u.pathname) ? u.href : "";
+  } catch (_) {
+    return "";
+  }
+}
+function isMirroredStarWarsMedia(media, supabase) {
+  return Boolean(mirroredCoverUrl(media?.url, supabase)) && isStarWarsSource(media?.source);
+}
+async function boundedImage(response, max = COVER_MAX_BYTES) {
+  const contentType = (response.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
+  if (!["image/jpeg", "image/png", "image/webp"].includes(contentType) || Number(response.headers.get("content-length")) > max) {
+    try {
+      await response.body?.cancel();
+    } catch (_) {
+    }
+    throw Error("AI_IMAGE_DOWNLOAD_FAILED");
+  }
+  const reader = response.body?.getReader();
+  if (!reader) throw Error("AI_IMAGE_DOWNLOAD_FAILED");
+  let size = 0;
+  const chunks = [];
+  try {
+    for (; ; ) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > max) throw Error("AI_IMAGE_DOWNLOAD_FAILED");
+      chunks.push(value);
+    }
+  } finally {
+    try {
+      await reader.cancel();
+    } catch (_) {
+    }
+  }
+  const bytes = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.length;
+  }
+  const png = bytes.length >= 8 && [137, 80, 78, 71, 13, 10, 26, 10].every((v, i) => bytes[i] === v);
+  const jpg = bytes.length >= 3 && bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255;
+  const webp = bytes.length >= 12 && String.fromCharCode(...bytes.slice(0, 4)) === "RIFF" && String.fromCharCode(...bytes.slice(8, 12)) === "WEBP";
+  if (!(contentType === "image/png" && png || contentType === "image/jpeg" && jpg || contentType === "image/webp" && webp)) throw Error("AI_IMAGE_DOWNLOAD_FAILED");
+  return { bytes, contentType };
+}
+function createCoverMirror({ supabase, serviceKey, network, cacheRpc }) {
+  const base = new URL(supabase).origin;
+  return async function mirror(image) {
+    if (isMirroredStarWarsMedia(image, base)) return image;
+    if (!isStarWarsMedia(image)) throw Error("AI_IMAGE_DOWNLOAD_FAILED");
+    const upstream = starWarsImageUrl(image.url, 1280), extensions = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp" };
+    const extension = extensions[image.mime] || (/\.png\/revision\//i.test(upstream) ? "png" : /\.webp\/revision\//i.test(upstream) ? "webp" : "jpg");
+    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(upstream)));
+    const path = Array.from(digest, (b) => b.toString(16).padStart(2, "0")).join("") + "." + extension;
+    const publicUrl = base + "/storage/v1/object/public/" + COVER_BUCKET + "/" + path;
+    const cached = await cacheRpc("get", { path });
+    if (cached.ready) return { ...image, url: publicUrl, thumbnail: publicUrl, upstreamUrl: upstream };
+    let response;
+    try {
+      response = await network(upstream, { redirect: "error", signal: AbortSignal.timeout(8e3), headers: { Accept: "image/jpeg,image/png,image/webp", "User-Agent": "VoiceOfCoruscant/1.0 editorial cover cache" } });
+    } catch (_) {
+      throw Error("AI_IMAGE_DOWNLOAD_FAILED");
+    }
+    if (!response.ok) {
+      try {
+        await response.body?.cancel();
+      } catch (_) {
+      }
+      throw Error("AI_IMAGE_DOWNLOAD_FAILED");
+    }
+    const { bytes, contentType } = await boundedImage(response);
+    if (extensions[contentType] !== extension) throw Error("AI_IMAGE_DOWNLOAD_FAILED");
+    const reservation = await cacheRpc("reserve", { path, bytes: bytes.byteLength });
+    if (reservation.ready) return { ...image, url: publicUrl, thumbnail: publicUrl, upstreamUrl: upstream };
+    if (!reservation.lease) throw Error("AI_IMAGE_CACHE_BUSY");
+    const uploaded = await network(base + "/storage/v1/object/" + COVER_BUCKET + "/" + path, { method: "POST", redirect: "error", headers: { apikey: serviceKey, Authorization: "Bearer " + serviceKey, "Content-Type": contentType, "Cache-Control": "max-age=31536000", "x-upsert": "true" }, body: bytes, signal: AbortSignal.timeout(12e3) }).catch(() => null);
+    if (!uploaded?.ok) {
+      try {
+        await uploaded?.body?.cancel();
+      } catch (_) {
+      }
+      throw Error("AI_IMAGE_STORAGE_FAILED");
+    }
+    try {
+      await uploaded.body?.cancel();
+    } catch (_) {
+    }
+    await cacheRpc("complete", { path, lease: reservation.lease });
+    return { ...image, url: publicUrl, thumbnail: publicUrl, upstreamUrl: upstream };
+  };
 }
 
 // supabase/functions/ai-editor/handler.mjs
@@ -153,7 +256,10 @@ function imageFallback(query) {
   const groups = [[/garden|greenhouse|hydroponic/, "botanical garden"], [/racing|stadium/, "sports stadium"], [/concert|theatre/, "theatre stage"], [/medical|laboratory/, "science laboratory"], [/observatory|space|nebula/, "nebula"], [/robot|engineering|workshop|waste/, "technology workshop"], [/aircraft|spacecraft|hangar/, "aircraft hangar"], [/market|food/, "food market"], [/museum|archaeology/, "museum exhibition"], [/railway|transport/, "railway station"], [/city|bridge|architecture/, "city skyline"], [/art|installation/, "light installation"], [/education/, "science classroom"], [/aurora/, "aurora sky"]];
   return groups.find(([re]) => re.test(query))?.[1] || query;
 }
-var errors = { AI_NOT_CONFIGURED: "ИИ ещё не подключён: нужны серверные настройки и подтверждённый бесплатный доступ.", AI_DAILY_LIMIT: "Дневной лимит редакции исчерпан. Повторите завтра.", AI_COOLDOWN: "После ошибки действует пауза. Повторите через 30 секунд.", AI_PROVIDER_LIMIT: "Провайдер ИИ отклонил запрос из-за квоты. Платный резерв не используется.", AI_PROVIDER_ACCESS: "Провайдер отказал в доступе. Проверьте серверный ключ и настройки.", AI_PROVIDER_FAILED: "ИИ временно недоступен. Черновик не потерян.", AI_CONTINUITY_FAILED: "Проверка хронологии не пройдена. Материал не опубликован; требуется замена или уточнение канона.", AI_CONTEXT_CHANGED: "Архив, план или черновик изменился во время генерации. Результат не сохранён; обновите список.", AI_LEASE_EXPIRED: "Задание устарело. Обновите список.", EDITOR_REQUIRED: "Нужна роль редактора.", BANNED: "Доступ ограничен.", AI_DRAFT_NOT_READY: "Черновик снят, опубликован или недоступен.", AI_INVALID_ARTICLE: "ИИ вернул некорректную статью. Публикация отменена.", AI_INVALID_REQUEST: "Некорректный запрос.", AI_SEARCH_FAILED: "Поиск иллюстраций недоступен. Можно использовать одобренную медиатеку." };
+var errors = { AI_IMAGE_STORAGE_FULL: "Лимит хранилища обложек достигнут. Платное расширение не включается.", AI_IMAGE_STORAGE_FAILED: "Не удалось сохранить обложку в хранилище.", AI_IMAGE_DOWNLOAD_FAILED: "Сервер не смог скачать изображение источника.", AI_IMAGE_CACHE_BUSY: "Обложка уже загружается. Повторите позже.", AI_NOT_CONFIGURED: "ИИ ещё не подключён: нужны серверные настройки и подтверждённый бесплатный доступ.", AI_DAILY_LIMIT: "Дневной лимит редакции исчерпан. Повторите завтра.", AI_COOLDOWN: "После ошибки действует пауза. Повторите через 30 секунд.", AI_PROVIDER_LIMIT: "Провайдер ИИ отклонил запрос из-за квоты. Платный резерв не используется.", AI_PROVIDER_ACCESS: "Провайдер отказал в доступе. Проверьте серверный ключ и настройки.", AI_PROVIDER_FAILED: "ИИ временно недоступен. Черновик не потерян.", AI_CONTINUITY_FAILED: "Проверка хронологии не пройдена. Материал не опубликован; требуется замена или уточнение канона.", AI_CONTEXT_CHANGED: "Архив, план или черновик изменился во время генерации. Результат не сохранён; обновите список.", AI_LEASE_EXPIRED: "Задание устарело. Обновите список.", EDITOR_REQUIRED: "Нужна роль редактора.", BANNED: "Доступ ограничен.", AI_DRAFT_NOT_READY: "Черновик снят, опубликован или недоступен.", AI_INVALID_ARTICLE: "ИИ вернул некорректную статью. Публикация отменена.", AI_INVALID_REQUEST: "Некорректный запрос.", AI_SEARCH_FAILED: "Поиск иллюстраций недоступен. Можно использовать одобренную медиатеку." };
+function mirrorError(error) {
+  return { AI_IMAGE_STORAGE_FULL: "storage_full", AI_IMAGE_STORAGE_FAILED: "storage_failed", AI_IMAGE_DOWNLOAD_FAILED: "download_failed", AI_IMAGE_CACHE_BUSY: "cache_busy" }[error?.message] || "storage_failed";
+}
 function createHandler(config, { network = fetch } = {}) {
   const supabase = new URL(config.supabaseUrl).origin;
   if (!/^https:\/\//.test(supabase)) throw Error("HTTPS_REQUIRED");
@@ -166,8 +272,8 @@ function createHandler(config, { network = fetch } = {}) {
   } catch (_) {
   }
   const configured = () => cloudflare ? Boolean(workerUrl && config.workerSecret?.length >= 32 && config.freeTierConfirmed === "true") : Boolean(config.apiKey && /^[a-z0-9][a-z0-9._-]{1,90}$/i.test(config.model || "") && config.freeTierConfirmed === "true");
-  async function rpc(action, data) {
-    const response = await network(supabase + "/rest/v1/rpc/voc_ai_worker", { method: "POST", headers: { apikey: config.serviceKey, Authorization: "Bearer " + config.serviceKey, "Content-Type": "application/json" }, body: JSON.stringify({ p_action: action, p_data: data }), signal: AbortSignal.timeout(15e3) });
+  async function rpc(action, data, method = "voc_ai_worker") {
+    const response = await network(supabase + "/rest/v1/rpc/" + method, { method: "POST", headers: { apikey: config.serviceKey, Authorization: "Bearer " + config.serviceKey, "Content-Type": "application/json" }, body: JSON.stringify({ p_action: action, p_data: data }), signal: AbortSignal.timeout(15e3) });
     const value = JSON.parse(await boundedText(response, 5e5));
     if (!response.ok) {
       const code = Object.keys(errors).find((key) => String(value.message).includes(key));
@@ -175,6 +281,8 @@ function createHandler(config, { network = fetch } = {}) {
     }
     return value;
   }
+  const mirror = config.mirrorCovers ? createCoverMirror({ supabase, serviceKey: config.serviceKey, network, cacheRpc: (action, data) => rpc(action, data, "voc_ai_cover_cache") }) : null;
+  const eligible = (media) => mirror ? isMirroredStarWarsMedia(media, supabase) : isStarWarsMedia(media);
   async function actor(request) {
     const token = request.headers.get("authorization") || "";
     if (!/^Bearer \S{10,8192}$/.test(token)) throw Error("EDITOR_REQUIRED");
@@ -271,7 +379,7 @@ function createHandler(config, { network = fetch } = {}) {
   }
   async function illustrate(body, media) {
     if (starwars) {
-      media = media.filter(isStarWarsMedia);
+      media = media.filter(eligible);
       if (!media.some((m) => m.id === body.imageId)) delete body.imageId;
     }
     if (body.imageId && media.some((m) => m.id === body.imageId && m.approved)) return { imageError: "" };
@@ -292,7 +400,17 @@ function createHandler(config, { network = fetch } = {}) {
         let hash = 0;
         for (const c of String(body.title)) hash = hash * 31 + c.charCodeAt(0) >>> 0;
         const image = pool[hash % pool.length];
-        if (image) return { image: { title: image.title, url: image.thumbnail || image.url, source: image.source, credit: image.credit, license: image.license, tags: (starwars ? "starwars " : "") + query }, imageError: "" };
+        if (image) {
+          let stored = image;
+          if (mirror) {
+            try {
+              stored = await mirror(image);
+            } catch (error) {
+              return { imageError: mirrorError(error) };
+            }
+          }
+          return { image: { title: stored.title, url: stored.thumbnail || stored.url, source: stored.source, credit: stored.credit, license: stored.license, tags: (starwars ? "starwars " : "") + query }, imageError: "" };
+        }
       } catch (error) {
         imageError = error.message === "AI_IMAGE_RATE_LIMIT" ? "rate_limit" : error.name === "TimeoutError" ? "timeout" : "search_unavailable";
         if (imageError === "rate_limit") break;
@@ -347,10 +465,25 @@ function createHandler(config, { network = fetch } = {}) {
         return json({ accepted: true }, 202);
       }
       const user = await actor(request);
-      if (input.action === "status") return json({ configured: configured(), provider: cloudflare ? "Cloudflare Workers AI" : "Gemini", images: starwars ? "starwars-wookieepedia-v1" : "commons-url-v3", topics: TOPICS.map(({ id, label, seed }) => ({ id, label, seed })), freeTierConfirmed: config.freeTierConfirmed === "true" });
+      if (input.action === "status") return json({ configured: configured(), provider: cloudflare ? "Cloudflare Workers AI" : "Gemini", images: starwars ? mirror ? "starwars-storage-v2" : "starwars-wookieepedia-v1" : "commons-url-v3", topics: TOPICS.map(({ id, label, seed }) => ({ id, label, seed })), freeTierConfirmed: config.freeTierConfirmed === "true" });
       if (input.action === "search") {
         if (typeof input.query !== "string" || input.query.trim().length < 2 || input.query.length > 100) throw Error("AI_INVALID_REQUEST");
-        return json({ images: await search(input.query.trim()) });
+        let images = await search(input.query.trim());
+        if (mirror) {
+          const results = [];
+          images = images.slice(0, 4);
+          for (let i = 0; i < images.length; i += 2) {
+            results.push(...await Promise.all(images.slice(i, i + 2).map(async (image) => {
+              try {
+                return await mirror(image);
+              } catch (error) {
+                return { ...image, url: "", thumbnail: "", mirrorError: mirrorError(error) };
+              }
+            })));
+          }
+          images = results;
+        }
+        return json({ images });
       }
       if (input.action !== "generate" || input.id !== void 0 && !uuid(input.id) || input.notes !== void 0 && (typeof input.notes !== "string" || input.notes.length > 8e3)) throw Error("AI_INVALID_REQUEST");
       return json(await runJob(user, input));
@@ -368,6 +501,7 @@ var handler = createHandler({
   serviceKey: Deno.env.get("SUPABASE_SERVICE_ROLE_KEY"),
   provider: "cloudflare",
   imageSource: "starwars",
+  mirrorCovers: true,
   workerUrl: Deno.env.get("CLOUDFLARE_AI_URL"),
   workerSecret: Deno.env.get("CLOUDFLARE_AI_SECRET"),
   freeTierConfirmed: Deno.env.get("CLOUDFLARE_FREE_TIER_CONFIRMED"),

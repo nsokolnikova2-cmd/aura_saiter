@@ -10,6 +10,7 @@ begin
 end $guard$;
 alter table voc_private.ai_config add column if not exists batch_until date;
 alter table voc_private.ai_config add column if not exists image_source text not null default 'commons';
+alter table voc_private.ai_config add column if not exists image_delivery text not null default 'direct';
 alter table voc_private.ai_items add column if not exists failures int not null default 0;
 alter table voc_private.ai_items add column if not exists problems jsonb not null default '[]';
 alter table voc_private.ai_items add column if not exists verified_news text;
@@ -18,10 +19,50 @@ alter table voc_private.ai_items add column if not exists image_attempts int not
 alter table voc_private.ai_items add column if not exists image_retry_at timestamptz;
 alter table voc_private.ai_items add column if not exists image_error text not null default '';
 
+-- Service-only manifest. Reservation cap covers completed and failed/unknown uploads;
+-- never evict objects referenced by published articles. No browser write access.
+create table if not exists voc_private.ai_cover_cache (
+ path text primary key check(path ~ '^[a-f0-9]{64}\.(jpg|png|webp)$'),
+ bytes int not null check(bytes between 1 and 2097152),
+ ready boolean not null default false,
+ lease uuid,lease_until timestamptz,created_at timestamptz not null default now()
+);
+alter table voc_private.ai_cover_cache enable row level security;
+revoke all on voc_private.ai_cover_cache from public,anon,authenticated;
+create or replace function public.voc_ai_cover_cache(p_action text,p_data jsonb default '{}') returns jsonb
+language plpgsql security definer set search_path='' as $$
+declare entry voc_private.ai_cover_cache;token uuid;n bigint;total bigint;requested int;object_path text:=p_data->>'path';
+begin
+ if coalesce(object_path,'') !~ '^[a-f0-9]{64}\.(jpg|png|webp)$' then raise exception 'AI_IMAGE_STORAGE_FAILED';end if;
+ -- One independent lock avoids racing manual preview uploads from multiple staff.
+ perform pg_advisory_xact_lock(1940736291);
+ select * into entry from voc_private.ai_cover_cache where path=object_path for update;
+ if p_action='get' then return jsonb_build_object('ready',coalesce(entry.ready,false));end if;
+ if p_action='reserve' then
+  if entry.ready then return jsonb_build_object('ready',true);end if;
+  if entry.lease_until>now() then return jsonb_build_object('busy',true);end if;
+  requested:=(p_data->>'bytes')::int;
+  if requested is null or requested not between 1 and 2097152 then raise exception 'AI_IMAGE_STORAGE_FAILED';end if;
+  select count(*),coalesce(sum(bytes),0) into n,total from voc_private.ai_cover_cache;
+  if (entry.path is null and n>=256) or total-coalesce(entry.bytes,0)+requested>67108864 then raise exception 'AI_IMAGE_STORAGE_FULL';end if;
+  token:=gen_random_uuid();
+  insert into voc_private.ai_cover_cache(path,bytes,lease,lease_until) values(object_path,requested,token,now()+interval '3 minutes')
+   on conflict(path) do update set bytes=excluded.bytes,lease=excluded.lease,lease_until=excluded.lease_until;
+  return jsonb_build_object('lease',token);
+ elsif p_action='complete' then
+  if entry.path is null or entry.lease is null or entry.lease is distinct from (p_data->>'lease')::uuid or entry.lease_until<now() then raise exception 'AI_IMAGE_STORAGE_FAILED';end if;
+  update voc_private.ai_cover_cache set ready=true,lease=null,lease_until=null where path=object_path;
+  return jsonb_build_object('ready',true);
+ else raise exception 'AI_INVALID_ACTION';end if;
+end $$;
+revoke all on function public.voc_ai_cover_cache(text,jsonb) from public,anon,authenticated;
+grant execute on function public.voc_ai_cover_cache(text,jsonb) to service_role;
+
+
 create or replace function voc_private.ai_image_needed(i voc_private.ai_items) returns boolean
 language sql stable security definer set search_path='' as $$
  select i.kind='rp' and i.status in ('draft','approved') and i.body is not null and i.image_attempts<4
-  and not exists(select 1 from voc_private.ai_media m where m.approved and m.id::text=i.body->>'imageId' and ((select image_source from voc_private.ai_config where id=1)<>'starwars' or m.source ~ '^https://starwars\.fandom\.com/wiki/File(:|%3[Aa])'))
+  and not exists(select 1 from voc_private.ai_media m where m.approved and m.id::text=i.body->>'imageId' and ((select image_source from voc_private.ai_config where id=1)<>'starwars' or m.source ~ '^https://starwars\.fandom\.com/wiki/File(:|%3[Aa])') and ((select image_delivery from voc_private.ai_config where id=1)<>'storage' or exists(select 1 from voc_private.ai_cover_cache cache,voc_private.ai_config cfg where cache.ready and cfg.id=1 and m.url=regexp_replace(cfg.endpoint,'/functions/v1/ai-editor$','')||'/storage/v1/object/public/voc-ai-covers/'||cache.path)))
 $$;
 
 create or replace function voc_private.ai_body_valid(b jsonb) returns boolean language plpgsql immutable set search_path='' as $$
@@ -52,7 +93,13 @@ begin
   (coalesce(p->>'url','') ~* '^https://static\.wikia\.nocookie\.net/starwars/images/[a-f0-9]/[a-f0-9]{2}/[^/[:space:]?#]+\.(jpg|jpeg|png|webp)/revision/latest/scale-to-width-down/(320|480|640|960|1280)$'
    and coalesce(p->>'source','') ~ '^https://starwars\.fandom\.com/wiki/File(:|%3[Aa])[^[:space:]]+$'
    and coalesce(p->>'license','')='Несвободное изображение; разрешение не подтверждено'
-   and exists(select 1 from voc_private.ai_config where id=1 and image_source='starwars'))
+   and exists(select 1 from voc_private.ai_config where id=1 and image_source='starwars' and image_delivery<>'storage'))
+  or
+  (coalesce(p->>'source','') ~ '^https://starwars\.fandom\.com/wiki/File(:|%3[Aa])[^[:space:]]+$'
+   and coalesce(p->>'license','')='Несвободное изображение; разрешение не подтверждено'
+   and exists(select 1 from voc_private.ai_config c,voc_private.ai_cover_cache cache
+    where c.id=1 and c.image_source='starwars' and cache.ready
+     and p->>'url'=regexp_replace(c.endpoint,'/functions/v1/ai-editor$','')||'/storage/v1/object/public/voc-ai-covers/'||cache.path))
  ) then return null;end if;
  select id into image_id from voc_private.ai_media where url=p->>'url' and approved order by created_at limit 1;
  if image_id is null then
@@ -76,7 +123,7 @@ begin
  if s is null or jsonb_typeof(s->'articles') is distinct from 'object' then raise exception 'AI_SITE_NOT_INITIALIZED'; end if;
  pid:='ai-'||i.id::text;stamp:=floor(extract(epoch from clock_timestamp())*1000);
  -- Only explicitly approved media. No model-provided arbitrary image URL.
- select * into media from voc_private.ai_media where approved and (i.kind<>'rp' or c.image_source<>'starwars' or source ~ '^https://starwars\.fandom\.com/wiki/File(:|%3[Aa])') and (id::text=i.body->>'imageId' or exists(
+ select * into media from voc_private.ai_media where approved and (i.kind<>'rp' or c.image_delivery<>'storage' or exists(select 1 from voc_private.ai_cover_cache cache where cache.ready and url=regexp_replace(c.endpoint,'/functions/v1/ai-editor$','')||'/storage/v1/object/public/voc-ai-covers/'||cache.path)) and (i.kind<>'rp' or c.image_source<>'starwars' or source ~ '^https://starwars\.fandom\.com/wiki/File(:|%3[Aa])') and (id::text=i.body->>'imageId' or exists(
   select 1 from regexp_split_to_table(lower(tags),'[,;]') t where char_length(trim(t))>=3 and
   strpos(lower(coalesce(i.body->>'planet','')||' '||coalesce(i.body->>'tags','')||' '||(i.body->>'title')),trim(t))>0
  )) order by case when id::text=i.body->>'imageId' then 0 else 1 end,created_at desc,id limit 1;
@@ -277,7 +324,7 @@ begin
    image_id:=voc_private.ai_store_image(p_data->'image');
    if image_id is null then select id into image_id from voc_private.ai_media where approved and id::text=p_data->>'imageId';end if;
    update voc_private.ai_items set image_attempted=true,image_attempts=image_attempts+1,
-    image_error=case when image_id is not null then '' when p_data->>'imageError' in ('no_match','rate_limit','timeout','search_unavailable') then p_data->>'imageError' else 'no_match' end,
+    image_error=case when image_id is not null then '' when p_data->>'imageError' in ('no_match','rate_limit','timeout','search_unavailable','download_failed','storage_failed','storage_full','cache_busy') then p_data->>'imageError' else 'no_match' end,
     image_retry_at=case when image_id is not null then null when p_data->>'imageError'='rate_limit' then now()+interval '30 minutes' else now()+interval '5 minutes'*(image_attempts+1) end,body=case when image_id is null then body else jsonb_set(body,'{imageId}',to_jsonb(image_id::text)) end,revision=revision+1,updated_at=now() where id=i.id;
    update voc_private.ai_config set lease=null,lease_until=null where id=1;
    return jsonb_build_object('ok',true,'imageOnly',true,'imageFound',image_id is not null);
@@ -286,7 +333,7 @@ begin
   image_id:=voc_private.ai_store_image(p_data->'image');
   if image_id is not null then p_data:=jsonb_set(p_data,'{body,imageId}',to_jsonb(image_id::text));end if;
   update voc_private.ai_items set failures=0,problems='[]',image_attempted=true,image_attempts=image_attempts+1,
-   image_error=case when image_id is not null or exists(select 1 from voc_private.ai_media m where m.approved and m.id::text=p_data->'body'->>'imageId') then '' when p_data->>'imageError' in ('no_match','rate_limit','timeout','search_unavailable') then p_data->>'imageError' else 'no_match' end,
+   image_error=case when image_id is not null or exists(select 1 from voc_private.ai_media m where m.approved and m.id::text=p_data->'body'->>'imageId') then '' when p_data->>'imageError' in ('no_match','rate_limit','timeout','search_unavailable','download_failed','storage_failed','storage_full','cache_busy') then p_data->>'imageError' else 'no_match' end,
    image_retry_at=case when image_id is not null or exists(select 1 from voc_private.ai_media m where m.approved and m.id::text=p_data->'body'->>'imageId') then null when p_data->>'imageError'='rate_limit' then now()+interval '30 minutes' else now()+interval '5 minutes'*(image_attempts+1) end,verified_news=p_data->>'newsContext',body=p_data->'body',verified_room=(p_data->>'roomRevision')::bigint,notes=left(coalesce(p_data->>'notes',notes),8000),status=case when status='approved' and body is not distinct from p_data->'body' then 'approved' else 'draft' end,revision=revision+1,updated_at=now() where id=i.id;
   if i.kind='rp' then
    if i.body is distinct from p_data->'body' then
