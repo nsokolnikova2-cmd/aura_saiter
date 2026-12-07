@@ -16,6 +16,7 @@ create table if not exists voc_private.ai_config (
  lease uuid, lease_until timestamptz, cooldown_until timestamptz, last_error text not null default ''
 );
 alter table voc_private.ai_config add column if not exists batch_until date;
+alter table voc_private.ai_config add column if not exists image_source text not null default 'commons';
 insert into voc_private.ai_config(id) values(1) on conflict do nothing;
 create table if not exists voc_private.ai_items (
  id uuid primary key default gen_random_uuid(), kind text not null check(kind in ('rp','assistant')),
@@ -51,7 +52,7 @@ alter table voc_private.ai_audit enable row level security;
 create or replace function voc_private.ai_image_needed(i voc_private.ai_items) returns boolean
 language sql stable security definer set search_path='' as $$
  select i.kind='rp' and i.status in ('draft','approved') and i.body is not null and i.image_attempts<4
-  and not exists(select 1 from voc_private.ai_media m where m.approved and m.id::text=i.body->>'imageId')
+  and not exists(select 1 from voc_private.ai_media m where m.approved and m.id::text=i.body->>'imageId' and ((select image_source from voc_private.ai_config where id=1)<>'starwars' or m.source ~ '^https://starwars\.fandom\.com/wiki/File(:|%3[Aa])'))
 $$;
 
 create or replace function voc_private.ai_escape(v text) returns text language sql immutable set search_path='' as $$
@@ -71,16 +72,23 @@ begin
  return true;
 end $$;
 
--- Only the service worker can import trusted Commons metadata, never browser/model URLs.
+-- Service-only fixed-host metadata. Star Wars nonfree sources are explicitly marked, never claimed CC-licensed.
 create or replace function voc_private.ai_store_image(p jsonb) returns uuid language plpgsql security definer set search_path='' as $$
 declare image_id uuid;
 begin
  if p is null or jsonb_typeof(p)<>'object' or octet_length(p::text)>8000 then return null;end if;
- if coalesce(p->>'url','') !~* '^https://upload\.wikimedia\.org/[^[:space:]?#]+\.(jpg|jpeg|png|webp)$'
- or coalesce(p->>'source','') !~ '^https://commons\.wikimedia\.org/wiki/File(:|%3[Aa])[^[:space:]]+$'
- or coalesce(p->>'license','') !~ '^(CC0|Public domain|CC BY(-SA)? (2\.0|2\.5|3\.0|4\.0))$'
- or length(coalesce(p->>'credit','')) not between 1 and 1000
+ if length(coalesce(p->>'credit','')) not between 1 and 1000
  or length(coalesce(p->>'title','')) not between 1 and 200 then return null;end if;
+ if not (
+  (coalesce(p->>'url','') ~* '^https://upload\.wikimedia\.org/[^[:space:]?#]+\.(jpg|jpeg|png|webp)$'
+   and coalesce(p->>'source','') ~ '^https://commons\.wikimedia\.org/wiki/File(:|%3[Aa])[^[:space:]]+$'
+   and coalesce(p->>'license','') ~ '^(CC0|Public domain|CC BY(-SA)? (2\.0|2\.5|3\.0|4\.0))$')
+  or
+  (coalesce(p->>'url','') ~* '^https://static\.wikia\.nocookie\.net/starwars/images/[a-f0-9]/[a-f0-9]{2}/[^/[:space:]?#]+\.(jpg|jpeg|png|webp)/revision/latest/scale-to-width-down/(320|480|640|960|1280)$'
+   and coalesce(p->>'source','') ~ '^https://starwars\.fandom\.com/wiki/File(:|%3[Aa])[^[:space:]]+$'
+   and coalesce(p->>'license','')='Несвободное изображение; разрешение не подтверждено'
+   and exists(select 1 from voc_private.ai_config where id=1 and image_source='starwars'))
+ ) then return null;end if;
  select id into image_id from voc_private.ai_media where url=p->>'url' and approved order by created_at limit 1;
  if image_id is null then
   insert into voc_private.ai_media(url,source,title,credit,license,tags,approved)
@@ -103,12 +111,14 @@ begin
  if s is null or jsonb_typeof(s->'articles') is distinct from 'object' then raise exception 'AI_SITE_NOT_INITIALIZED'; end if;
  pid:='ai-'||i.id::text;stamp:=floor(extract(epoch from clock_timestamp())*1000);
  -- Only explicitly approved media. No model-provided arbitrary image URL.
- select * into media from voc_private.ai_media where approved and (id::text=i.body->>'imageId' or exists(
+ select * into media from voc_private.ai_media where approved and (i.kind<>'rp' or c.image_source<>'starwars' or source ~ '^https://starwars\.fandom\.com/wiki/File(:|%3[Aa])') and (id::text=i.body->>'imageId' or exists(
   select 1 from regexp_split_to_table(lower(tags),'[,;]') t where char_length(trim(t))>=3 and
   strpos(lower(coalesce(i.body->>'planet','')||' '||coalesce(i.body->>'tags','')||' '||(i.body->>'title')),trim(t))>0
  )) order by case when id::text=i.body->>'imageId' then 0 else 1 end,created_at desc,id limit 1;
  select coalesce(jsonb_agg(to_jsonb(voc_private.ai_escape(value#>>'{}'))),'[]') into paras from jsonb_array_elements(i.body->'paragraphs');
- if media.id is not null then paras:=paras||jsonb_build_array(voc_private.ai_escape('Иллюстрация: '||media.title||'. '||media.credit||'. Лицензия: '||media.license||'. Источник: '||media.source));end if;
+ if media.id is not null then paras:=paras||jsonb_build_array(
+  'Иллюстрация: <a href="'||voc_private.ai_escape(media.source)||'" target="_blank" rel="noopener noreferrer">Источник изображения</a> · '||voc_private.ai_escape(media.credit||' · '||media.license)
+ );end if;
  select x->>'id' into section_id from jsonb_array_elements(coalesce(s->'navItems','[]')) x
   where x->>'id' not in ('main','archive') order by case when x->>'id'='holonet' then 0 else 1 end limit 1;
  article:=jsonb_build_object('id',pid,'title',i.body->>'title','lead',i.body->>'lead','paragraphs',paras,

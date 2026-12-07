@@ -24,6 +24,7 @@ begin
  end if;
 end $guard$;
 alter table voc_private.ai_config add column if not exists batch_until date;
+alter table voc_private.ai_config add column if not exists image_source text not null default 'commons';
 alter table voc_private.ai_items add column if not exists failures int not null default 0;
 alter table voc_private.ai_items add column if not exists problems jsonb not null default '[]';
 alter table voc_private.ai_items add column if not exists verified_news text;
@@ -55,3 +56,36 @@ select cron.schedule('voc-ai-editor','* * * * *','select voc_private.ai_dispatch
 commit;
 """
 Path('cloud/ai-batch-upgrade.sql').write_text(out)
+
+
+photo = """-- Star Wars image-source upgrade for installed SQL16+. Full function replacements.
+begin;
+do $guard$
+begin
+ perform 1 from public.voc_room where id=1 for update;
+ if exists(select 1 from voc_private.ai_config where lease_until>now()) then
+  raise exception 'AI_BUSY: wait 3 minutes, then run this code again.';
+ end if;
+end $guard$;
+alter table voc_private.ai_config add column if not exists image_source text not null default 'commons';
+"""
+for name in ['voc_private.ai_image_needed', 'voc_private.ai_store_image', 'voc_private.ai_publish']:
+    photo += '\n' + definition(name) + '\n'
+photo += """
+-- Activate once: drop only Earth-cover references on unpublished, ready future RP
+-- drafts and re-arm image attempts. Text, dates, approvals, verified context stay.
+do $activate$
+begin
+ if exists(select 1 from voc_private.ai_config where id=1 and image_source<>'starwars') then
+  update voc_private.ai_items i set body=body-'imageId',image_attempted=false,image_attempts=0,image_retry_at=null,image_error='',revision=revision+1
+   where i.kind='rp' and i.status in ('draft','approved')
+    and i.target_date >= (select (now() at time zone timezone)::date from voc_private.ai_config where id=1)
+    and not exists(select 1 from voc_private.ai_media m where m.approved and m.id::text=i.body->>'imageId' and m.source ~ '^https://starwars\.fandom\.com/wiki/File(:|%3[Aa])');
+  update voc_private.ai_config set image_source='starwars' where id=1;
+ end if;
+end $activate$;
+revoke all on function voc_private.ai_image_needed(voc_private.ai_items),voc_private.ai_store_image(jsonb),voc_private.ai_publish(uuid) from public,anon,authenticated;
+commit;
+select image_source as image_mode from voc_private.ai_config where id=1;
+"""
+Path('cloud/ai-starwars-upgrade.sql').write_text(photo)

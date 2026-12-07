@@ -1,0 +1,94 @@
+-- Star Wars image-source upgrade for installed SQL16+. Full function replacements.
+begin;
+do $guard$
+begin
+ perform 1 from public.voc_room where id=1 for update;
+ if exists(select 1 from voc_private.ai_config where lease_until>now()) then
+  raise exception 'AI_BUSY: wait 3 minutes, then run this code again.';
+ end if;
+end $guard$;
+alter table voc_private.ai_config add column if not exists image_source text not null default 'commons';
+
+create or replace function voc_private.ai_image_needed(i voc_private.ai_items) returns boolean
+language sql stable security definer set search_path='' as $$
+ select i.kind='rp' and i.status in ('draft','approved') and i.body is not null and i.image_attempts<4
+  and not exists(select 1 from voc_private.ai_media m where m.approved and m.id::text=i.body->>'imageId' and ((select image_source from voc_private.ai_config where id=1)<>'starwars' or m.source ~ '^https://starwars\.fandom\.com/wiki/File(:|%3[Aa])'))
+$$;
+
+create or replace function voc_private.ai_store_image(p jsonb) returns uuid language plpgsql security definer set search_path='' as $$
+declare image_id uuid;
+begin
+ if p is null or jsonb_typeof(p)<>'object' or octet_length(p::text)>8000 then return null;end if;
+ if length(coalesce(p->>'credit','')) not between 1 and 1000
+ or length(coalesce(p->>'title','')) not between 1 and 200 then return null;end if;
+ if not (
+  (coalesce(p->>'url','') ~* '^https://upload\.wikimedia\.org/[^[:space:]?#]+\.(jpg|jpeg|png|webp)$'
+   and coalesce(p->>'source','') ~ '^https://commons\.wikimedia\.org/wiki/File(:|%3[Aa])[^[:space:]]+$'
+   and coalesce(p->>'license','') ~ '^(CC0|Public domain|CC BY(-SA)? (2\.0|2\.5|3\.0|4\.0))$')
+  or
+  (coalesce(p->>'url','') ~* '^https://static\.wikia\.nocookie\.net/starwars/images/[a-f0-9]/[a-f0-9]{2}/[^/[:space:]?#]+\.(jpg|jpeg|png|webp)/revision/latest/scale-to-width-down/(320|480|640|960|1280)$'
+   and coalesce(p->>'source','') ~ '^https://starwars\.fandom\.com/wiki/File(:|%3[Aa])[^[:space:]]+$'
+   and coalesce(p->>'license','')='Несвободное изображение; разрешение не подтверждено'
+   and exists(select 1 from voc_private.ai_config where id=1 and image_source='starwars'))
+ ) then return null;end if;
+ select id into image_id from voc_private.ai_media where url=p->>'url' and approved order by created_at limit 1;
+ if image_id is null then
+  insert into voc_private.ai_media(url,source,title,credit,license,tags,approved)
+  values(p->>'url',p->>'source',p->>'title',p->>'credit',p->>'license',left(coalesce(p->>'tags',''),300),true) returning id into image_id;
+ end if;
+ return image_id;
+end $$;
+
+create or replace function voc_private.ai_publish(p_id uuid) returns text language plpgsql security definer set search_path='' as $$
+declare i voc_private.ai_items;c voc_private.ai_config;rv bigint;s jsonb;article jsonb;pid text;stamp bigint;media voc_private.ai_media;paras jsonb;section_id text;
+begin
+ select state,state_revision into s,rv from public.voc_room where id=1 for update;
+ select * into i from voc_private.ai_items where id=p_id for update;
+ if i.status='published' then return i.post_id; end if;
+ if i.kind='rp' then
+  select * into c from voc_private.ai_config where id=1;
+  if not c.enabled or not c.auto_publish or i.target_date<>(now() at time zone c.timezone)::date or (now() at time zone c.timezone)::time<make_time(c.publish_hour,0,0) or (case when i.verified_news is not null then i.verified_news is distinct from md5(coalesce(s->'articles','{}')::text) else i.verified_room is distinct from rv end) then raise exception 'AI_RP_REQUIRES_DATE_AND_CHECK';end if;
+ end if;
+ if i.status in ('paused','stale') or not voc_private.ai_body_valid(i.body) then raise exception 'AI_DRAFT_NOT_READY'; end if;
+ if s is null or jsonb_typeof(s->'articles') is distinct from 'object' then raise exception 'AI_SITE_NOT_INITIALIZED'; end if;
+ pid:='ai-'||i.id::text;stamp:=floor(extract(epoch from clock_timestamp())*1000);
+ -- Only explicitly approved media. No model-provided arbitrary image URL.
+ select * into media from voc_private.ai_media where approved and (i.kind<>'rp' or c.image_source<>'starwars' or source ~ '^https://starwars\.fandom\.com/wiki/File(:|%3[Aa])') and (id::text=i.body->>'imageId' or exists(
+  select 1 from regexp_split_to_table(lower(tags),'[,;]') t where char_length(trim(t))>=3 and
+  strpos(lower(coalesce(i.body->>'planet','')||' '||coalesce(i.body->>'tags','')||' '||(i.body->>'title')),trim(t))>0
+ )) order by case when id::text=i.body->>'imageId' then 0 else 1 end,created_at desc,id limit 1;
+ select coalesce(jsonb_agg(to_jsonb(voc_private.ai_escape(value#>>'{}'))),'[]') into paras from jsonb_array_elements(i.body->'paragraphs');
+ if media.id is not null then paras:=paras||jsonb_build_array(
+  'Иллюстрация: <a href="'||voc_private.ai_escape(media.source)||'" target="_blank" rel="noopener noreferrer">Источник изображения</a> · '||voc_private.ai_escape(media.credit||' · '||media.license)
+ );end if;
+ select x->>'id' into section_id from jsonb_array_elements(coalesce(s->'navItems','[]')) x
+  where x->>'id' not in ('main','archive') order by case when x->>'id'='holonet' then 0 else 1 end limit 1;
+ article:=jsonb_build_object('id',pid,'title',i.body->>'title','lead',i.body->>'lead','paragraphs',paras,
+ 'createdAt',stamp,'sectionId',coalesce(section_id,'holonet'),'badge','РЕДАКЦИЯ','newsPriority','bulletin',
+ 'categoryLine','НОВОСТИ ГАЛАКТИКИ',
+ 'bannerImage',coalesce(media.url,''),'aiGenerated',true,'aiKind',i.kind,'aiTargetDate',i.target_date,'aiTopicId',i.body->>'topicId',
+ 'inlineImages','[]'::jsonb,'videos','[]'::jsonb,'docs','[]'::jsonb,
+ 'issuePoll',jsonb_build_object('id','poll-'||pid,'question','Какие новости вы хотели бы увидеть дальше?','leftLabel','События планет','rightLabel','Спорт и культура','baseLeft',0,'baseRight',0));
+ s:=jsonb_set(s,'{articles}',s->'articles'||jsonb_build_object(pid,article));
+ s:=jsonb_set(s,'{postOrder}',jsonb_build_array(pid)||coalesce(s->'postOrder','[]'));
+ s:=s||jsonb_build_object('updatedAt',stamp);
+ update public.voc_room set state=s,state_revision=state_revision+1,revision=revision+1 where id=1;
+ update voc_private.ai_items set status='published',post_id=pid,revision=revision+1,updated_at=now() where id=i.id;
+ return pid;
+end $$;
+
+-- Activate once: drop only Earth-cover references on unpublished, ready future RP
+-- drafts and re-arm image attempts. Text, dates, approvals, verified context stay.
+do $activate$
+begin
+ if exists(select 1 from voc_private.ai_config where id=1 and image_source<>'starwars') then
+  update voc_private.ai_items i set body=body-'imageId',image_attempted=false,image_attempts=0,image_retry_at=null,image_error='',revision=revision+1
+   where i.kind='rp' and i.status in ('draft','approved')
+    and i.target_date >= (select (now() at time zone timezone)::date from voc_private.ai_config where id=1)
+    and not exists(select 1 from voc_private.ai_media m where m.approved and m.id::text=i.body->>'imageId' and m.source ~ '^https://starwars\.fandom\.com/wiki/File(:|%3[Aa])');
+  update voc_private.ai_config set image_source='starwars' where id=1;
+ end if;
+end $activate$;
+revoke all on function voc_private.ai_image_needed(voc_private.ai_items),voc_private.ai_store_image(jsonb),voc_private.ai_publish(uuid) from public,anon,authenticated;
+commit;
+select image_source as image_mode from voc_private.ai_config where id=1;
