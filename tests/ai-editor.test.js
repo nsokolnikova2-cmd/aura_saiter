@@ -323,7 +323,7 @@ test('AI batch dispatch: persists over local quota, finishes once, respects leas
   assert.equal((await db.query('select count(*)::int as n from public.dispatched')).rows[0].n,2,'resumes after daily reset');
   await db.exec("update voc_private.ai_config set lease_until=now()+interval '3 minutes'; select voc_private.ai_dispatch()");
   assert.equal((await db.query('select count(*)::int as n from public.dispatched')).rows[0].n,2);
-  await db.query("update voc_private.ai_items set body=$1::jsonb,status='draft',image_attempted=true",[JSON.stringify(body)]);
+  await db.query("update voc_private.ai_items set body=$1::jsonb,status='draft',image_attempted=true,image_attempts=4",[JSON.stringify(body)]);
   await db.exec('update voc_private.ai_config set lease_until=null; select voc_private.ai_dispatch()');
   assert.equal((await call(db,2,'list')).config.batchUntil,null);
   assert.equal((await db.query('select count(*)::int as n from public.dispatched')).rows[0].n,2,'completed queue does not generate duplicates');
@@ -416,7 +416,7 @@ test('AI images: safe Commons cover backfills a ready RP draft at zero budget, p
   await configure(db);await call(db,2,'seed');let job=await worker(db,'claim');await worker(db,'complete',complete(job,{newsContext:job.newsContext}));
   const id=job.item.id;
   await db.exec('update voc_private.ai_config set used=20');
-  await db.query('update voc_private.ai_items set image_attempted=false where id=$1',[id]);
+  await db.query('update voc_private.ai_items set image_attempted=false,image_retry_at=null where id=$1',[id]);
   job=await worker(db,'claim');assert.equal(job.imageOnly,true);assert.equal(job.item.id,id);
   await worker(db,'complete_image',{...complete(job),newsContext:job.newsContext,image:commonsImage});
   let list=await call(db,0,'list');const draft=list.items.find(i=>i.id===id);assert.equal(draft.body.title,body.title);assert.deepEqual(draft.body.paragraphs,body.paragraphs);assert.equal(draft.image_attempted,true);assert.ok(draft.body.imageId);assert.equal(list.config.used,20);
@@ -497,4 +497,128 @@ test('AI Edge uses topic starter as inspiration, stamps trusted topic metadata, 
   if(kind==='rp'){assert.ok(generation.topic);assert.equal(generation.topicBank.length,20);assert.equal(saved.body.topicId,generation.topic.id);assert.equal(saved.body.topicLabel,generation.topic.label);}
   else{assert.equal(generation.topic,undefined);assert.equal(saved.body.topicId,undefined);}
  }
+});
+
+test('AI cover retries: legacy attempted drafts retry with backoff, zero budget, no text failures or downstream invalidation',async()=>{
+ const db=await setup();try{
+  await configure(db);await call(db,2,'seed');let job=await worker(db,'claim');
+  await worker(db,'complete',complete(job,{newsContext:job.newsContext,imageError:'search_unavailable'}));
+  const id=job.item.id;
+  // Simulate existing deployed metadata: previously attempted, but new counters default to zero.
+  await db.query('update voc_private.ai_items set image_attempts=0,image_retry_at=null where id=$1',[id]);
+  const before=(await call(db,0,'list')).items.find(i=>i.id===id);
+  const contextBefore=(await db.query('select context_revision from voc_private.ai_config')).rows[0].context_revision;
+  await db.exec('update voc_private.ai_config set used=20');
+  for(let attempt=1;attempt<=4;attempt++){
+   job=await worker(db,'claim');assert.equal(job.item.id,id);assert.equal(job.imageOnly,true);
+   await worker(db,'complete_image',{...complete(job),newsContext:job.newsContext,imageError:attempt===1?'rate_limit':'no_match'});
+   const after=(await call(db,0,'list')).items.find(i=>i.id===id);
+   assert.deepEqual(after.body,before.body);assert.equal(after.target_date,before.target_date);assert.equal(after.failures,0);assert.equal(after.image_attempts,attempt);
+   const wait=(await db.query('select extract(epoch from image_retry_at-now())::int as seconds from voc_private.ai_items where id=$1',[id])).rows[0].seconds;
+   assert.ok(wait>=(attempt===1?1790:attempt*300-10));
+   // Not due yet: exhausted text budget is not consumed by futile photo loops.
+   await assert.rejects(worker(db,'claim'),/AI_DAILY_LIMIT/);
+   await db.query("update voc_private.ai_items set image_retry_at=now()-interval '1 second' where id=$1",[id]);
+  }
+  assert.equal((await db.query('select voc_private.ai_image_needed(i) as needed from voc_private.ai_items i where id=$1',[id])).rows[0].needed,false);
+  assert.equal((await call(db,0,'list')).config.used,20);
+  assert.equal((await db.query('select context_revision from voc_private.ai_config')).rows[0].context_revision,contextBefore);
+ }finally{await db.close();}
+});
+
+test('AI photo backoff: one-shot batch survives future retry, image-only success preserves approvals and publication checks',async()=>{
+ const db=await setup();try{
+  await configure(db);await call(db,2,'seed');let job=await worker(db,'claim');
+  await worker(db,'complete',complete(job,{newsContext:job.newsContext}));
+  const id=job.item.id;
+  await db.query("update voc_private.ai_items set status='paused' where id<>$1",[id]);
+  await db.exec('update voc_private.ai_config set enabled=false,batch_until=current_date+13');
+  assert.equal((await worker(db,'claim')).idle,true);
+  assert.ok((await call(db,0,'list')).config.batchUntil,'backoff must not silently cancel one-shot queue');
+  await db.query("update voc_private.ai_items set image_retry_at=now()-interval '1 second',status='approved' where id=$1",[id]);
+  job=await worker(db,'claim');assert.equal(job.imageOnly,true);
+  await worker(db,'complete_image',{...complete(job),newsContext:job.newsContext,image:commonsImage});
+  const row=(await call(db,0,'list')).items.find(i=>i.id===id);
+  assert.equal(row.status,'approved');assert.equal(row.verified_news,job.newsContext);assert.equal(row.image_error,'');assert.equal(row.image_retry_at,null);assert.equal(row.body.title,body.title);
+  assert.equal((await worker(db,'claim')).idle,true);assert.equal((await call(db,0,'list')).config.batchUntil,null);
+ }finally{await db.close();}
+});
+
+test('AI photo retry button RPC: RBAC, optimistic revision, no text regeneration, no archive or settings changes',async()=>{
+ const db=await setup();try{
+  await configure(db);await call(db,2,'seed');const job=await worker(db,'claim');await worker(db,'complete',complete(job,{newsContext:job.newsContext}));
+  await db.exec(`create or replace function voc_private.ai_scheduler_ready() returns boolean language sql as $$select true$$;
+   create or replace function voc_private.ai_dispatch() returns void language plpgsql as $$begin return;end$$;`);
+  await db.query("update voc_private.ai_items set image_attempts=4,image_error='no_match' where id=$1",[job.item.id]);
+  let before=(await call(db,2,'list')).items.find(i=>i.id===job.item.id);
+  const configBefore=(await call(db,0,'list')).config;
+  for(const actor of [null,3,4])await assert.rejects(call(db,actor,'image_retry',{id:before.id,revision:before.revision}),/permission denied|EDITOR_REQUIRED/);
+  await assert.rejects(call(db,2,'image_retry',{id:before.id,revision:before.revision-1}),/AI_REVISION_CONFLICT/);
+  await call(db,2,'image_retry',{id:before.id,revision:before.revision});
+  const after=(await call(db,2,'list')).items.find(i=>i.id===before.id);
+  assert.deepEqual(after.body,before.body);assert.equal(after.status,before.status);assert.equal(after.verified_news,before.verified_news);assert.equal(after.image_attempts,0);assert.equal(after.image_attempted,false);
+  const cfg=(await call(db,0,'list')).config;for(const key of ['canon','timezone','enabled','autoPublish','used'])assert.equal(cfg[key],configBefore[key]);
+  await db.query("update voc_private.ai_items set status='published' where id=$1",[before.id]);
+  await assert.rejects(call(db,2,'image_retry',{id:after.id,revision:after.revision}),/AI_ALREADY_PUBLISHED/);
+ }finally{await db.close();}
+});
+
+test('AI Commons fallback: broadens empty search, keeps license/credit, classifies throttling and stops immediate retry',async()=>{
+ const {createHandler}=await handlerModule();
+ for(const mode of ['fallback','rate_limit','unavailable','no_match']){
+  const mock=transport();let saved;const queries=[];
+  const network=async(url,opts={})=>{
+   const data=opts.body?JSON.parse(opts.body):{};
+   if(String(url).startsWith('https://commons.wikimedia.org/')){
+    const query=new URL(url).searchParams.get('gsrsearch');queries.push(query);
+    assert.match(query,/filetype:bitmap/);assert.ok(opts.headers['User-Agent']);
+    if(mode==='rate_limit')return new Response('slow down',{status:429});
+    if(mode==='unavailable')throw Error('unavailable');
+    if(mode==='no_match'||queries.length===1)return Response.json({batchcomplete:''});
+    return Response.json({query:{pages:{one:{title:'File:Garden.jpg',imageinfo:[{url:commonsImage.url,thumburl:commonsImage.url,width:800,height:600,mime:'image/jpeg',extmetadata:{LicenseShortName:{value:'CC BY-SA 4.0'},Artist:{value:'Example Photographer'}}}]}}}});
+   }
+   if(data.p_action==='complete_image')saved=data.p_data;
+   const res=await mock.network(url,opts);
+   if(data.p_action==='claim'){const job=await res.json();job.imageOnly=true;job.item.body={...body,title:'Сады города'};return Response.json(job);}
+   return res;
+  };
+  assert.equal((await createHandler(settings,{network})(post({action:'generate'}))).status,200);
+  if(mode==='fallback'){assert.ok(queries.length>=2);assert.notEqual(queries[0],queries[1]);assert.ok(saved.image);assert.equal(saved.imageError,'');}
+  else{assert.equal(saved.image,undefined);assert.equal(saved.imageError,{rate_limit:'rate_limit',unavailable:'search_unavailable',no_match:'no_match'}[mode]);}
+  if(mode==='rate_limit')assert.equal(queries.length,1);
+  assert.equal(mock.calls.filter(c=>c.url.startsWith('https://generativelanguage')).length,0);
+ }
+});
+
+test('AI image-only save failure does not poison text generation retries or quota',async()=>{
+ const db=await setup();try{
+  await configure(db);await call(db,2,'seed');let job=await worker(db,'claim');await worker(db,'complete',complete(job,{newsContext:job.newsContext}));
+  await db.query('update voc_private.ai_items set image_retry_at=null where id=$1',[job.item.id]);
+  job=await worker(db,'claim');assert.equal(job.imageOnly,true);
+  await worker(db,'fail',{lease:job.lease,id:job.item.id,revision:job.item.revision,imageOnly:true,error:'AI_CONTEXT_CHANGED'});
+  const row=(await call(db,2,'list')).items.find(i=>i.id===job.item.id);
+  assert.equal(row.failures,0);assert.equal(row.status,'draft');assert.equal(row.image_error,'context_changed');assert.equal((await call(db,0,'list')).config.used,2);
+ }finally{await db.close();}
+});
+
+test('AI photo page: actionable error and retry button queue only photo RPC, never save or generate article',async()=>{
+ const dom=new JSDOM(fs.readFileSync('ai.html','utf8'),{url:'https://site.test/ai.html',runScripts:'outside-only'}),w=dom.window;const calls=[];
+ w.VocAccess=require('../vendor/access-model');w.VOC_SYNC_CONFIG={supabase:{url:'https://project.supabase.co',publishableKey:'public'}};
+ const item={id:ids[2],kind:'rp',target_date:'2026-12-04',status:'draft',revision:7,body,image_attempted:true,image_attempts:4,image_error:'rate_limit'};
+ w.fetch=async(url,opts)=>{const data=JSON.parse(opts.body);calls.push(data);return Response.json(String(url).includes('/functions/')?{configured:true}:{items:[item],today:'2026-12-04',media:[],config:{enabled:false,used:20,dailyLimit:20}});};
+ w.VocCloudSync=(_cfg,h)=>({accessToken:async()=> 'user-token-valid',start:async()=>h.user({key:ids[2],username:'Editor',accessRole:'editor'}),sync:async()=>{}});
+ w.AbortSignal=AbortSignal;
+ const flush=async()=>{await new Promise(setImmediate);await new Promise(setImmediate);};
+ try{
+  w.eval(fs.readFileSync('ai-page.js','utf8'));await flush();
+  const calendar=w.document.getElementById('aiCalendar');assert.match(calendar.textContent,/Источник временно ограничил поиск/);assert.match(calendar.textContent,/автоповторы завершены/);
+  [...calendar.querySelectorAll('button')].find(b=>b.textContent==='Повторить подбор фото').click();await flush();
+  assert.deepEqual(calls.find(c=>c.p_action==='image_retry'),{p_action:'image_retry',p_data:{id:item.id,revision:7}});
+  assert.ok(!calls.some(c=>c.action==='generate'||c.p_action==='save'||c.p_action==='replace'));
+ }finally{w.close();}
+});
+
+test('AI photo deployment guide contains exact full SQL and Edge artifacts, not stale hand-edited snippets',()=>{
+ const guide=fs.readFileSync('cloud/AI-UPDATE.md','utf8');
+ for(const [language,path] of [['sql','cloud/ai-batch-upgrade.sql'],['typescript','cloud/ai-editor.ts']])assert.ok(guide.includes('```'+language+'\n'+fs.readFileSync(path,'utf8').trimEnd()+'\n```'));
 });
