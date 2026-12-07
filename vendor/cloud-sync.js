@@ -68,6 +68,10 @@
         const missingDiscord = /voc_discord_code|voc_discord_unlink/.test(String(rawMessage)) && (response.status === 404 || data.code === 'PGRST202');
         const missingProfiles = /voc_profile_update|voc_public_profiles/.test(String(rawMessage)) && (response.status === 404 || data.code === 'PGRST202');
         const roleMessages={ROLE_MANAGER_REQUIRED:'Нет права управлять ролями.',OWNER_PROTECTED:'Аккаунт владельца и собственную роль менять нельзя.',OWNER_REQUIRED:'Только владелец назначает и снимает помощников.',ROLE_CONFLICT:'Роль уже изменена другим руководителем. Обновите список.',SETTINGS_FORBIDDEN:'Редактор может менять публикации, но не настройки сайта.',EDITOR_REQUIRED:'Для публикации нужна роль редактора.',MODERATOR_REQUIRED:'Нет права модерировать участников.',PROTECTED_MEMBER:'Этого участника нельзя заблокировать с вашими правами.',BANNED:'Действие запрещено: аккаунт заблокирован.'};
+        const suggestionMessages={SUGGESTION_INVALID:'Проверьте заголовок (3–180 символов), лид (до 800) и текст (1–12 абзацев, до 2500 символов каждый).',SUGGESTION_SECTION_INVALID:'Раздел удалён или недоступен. Выберите существующий раздел.',SUGGESTION_REVIEW_REQUIRED:'Нет права просматривать очередь модерации.',SUGGESTION_CONFLICT:'Предложение уже изменилось. Обновите список; введённый текст оставлен в форме.',SUGGESTION_NOT_FOUND:'Предложение не найдено или недоступно.',SUGGESTION_COOLDOWN:'Между новыми предложениями нужна пауза 30 секунд.',SUGGESTION_LIMIT:'Не более 5 предложений за 24 часа и 3 ожидающих проверки.',SUGGESTION_FINAL:'Материал уже опубликован или отклонён. Обновите список.',SUGGESTION_REASON_REQUIRED:'Укажите причину отклонения для автора.',SUGGESTION_SITE_NOT_READY:'Облачное состояние сайта ещё не готово к публикации.'};
+        const suggestionCode=Object.keys(suggestionMessages).find(key=>String(rawMessage).includes(key));
+        if(String(rawMessage).includes('voc_post_suggestions')&&(response.status===404||data.code==='PGRST202'))throw new Error('Предложения постов ещё не подключены. Владельцу нужно установить SQL post-suggestions.sql.');
+        if(suggestionCode)throw new Error(suggestionMessages[suggestionCode]);
         const roleCode=Object.keys(roleMessages).find(key=>String(rawMessage).includes(key));
         const friendly = missingRoles ? 'Роли ещё не настроены в облаке. Владельцу нужно выполнить cloud/roles.sql.' : roleCode ? roleMessages[roleCode] : missingDiscord ? 'Discord-бот ещё не настроен. Владельцу нужно выполнить cloud/discord-app.sql и развернуть обработчик команд.' : missingProfiles ? 'Профили ещё не включены в облаке. Владельцу нужно выполнить cloud/profiles.sql в SQL Editor.' : String(rawMessage).includes('voc_username_unique') ? 'Позывной уже занят. Укажите другой позывной и повторите отправку формы.' : profileCode ? profileMessages[profileCode] : rawMessage;
         const error = new Error(messages[data.code || data.error_code] || friendly);
@@ -184,6 +188,19 @@
     },
     sync,
     accessToken: token,
+    async suggestions(action,data={}) {
+      const owner=user?.key,activeGeneration=generation;
+      if(!owner)throw new Error('Сначала войдите в аккаунт');
+      const result=await rpc('voc_post_suggestions',{p_action:action,p_data:data},true);
+      if(generation!==activeGeneration||user?.key!==owner)throw new Error('Аккаунт изменился во время операции');
+      if(action==='publish'&&result?.status==='published') {
+        if(hooks.committed)hooks.committed();
+        // Publication is already atomic on the server. A refresh failure must not
+        // masquerade as a rejected publish, or encourage a duplicate submission.
+        try{await sync();}catch(_){}
+      }
+      return result;
+    },
     async publicProfiles(ids, known = {}) {
       const result = await rpc('voc_public_profiles', {p_ids:ids,p_known:known}, false);
       if (!Array.isArray(result)) throw new Error('Профили ещё не настроены в облаке');
