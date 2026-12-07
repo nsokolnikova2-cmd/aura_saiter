@@ -7,7 +7,7 @@
 (function () {
   "use strict";
 
-  const APP_BUILD = "20261204-editorial-workflow-30";
+  const APP_BUILD = "20261204-discussion-order-31";
   window.VocBuildGuard?.loaded(APP_BUILD);
   if (window.VocBuildGuard && window.VocBuildGuard.build !== APP_BUILD) return;
   const Portal = window.VocPortal;
@@ -5688,6 +5688,7 @@
         openUserAuthModal("register");
         return;
       }
+      if(CLOUD_ENABLED&&!access().settings){showToast('Создавать темы могут только владелец и помощники.');return;}
       openUtilityModal(
         "СОЗДАТЬ НОВУЮ ТЕМУ ОБСУЖДЕНИЯ",
         `
@@ -5709,6 +5710,7 @@
             b.addEventListener("click", () => closeModal("utilityModal"))
           );
           body.querySelector("#createTopicConfirmBtn").addEventListener("click", () => {
+            if(!canPostInChatAndDiscussions()||(CLOUD_ENABLED&&!access().settings)){showToast("Нет права создавать темы обсуждения.");return;}
             const title = body.querySelector("#newTopicTitleInp").value.trim();
             if (!title) {
               showToast("Введите название темы");
@@ -5725,6 +5727,8 @@
             });
             currentTopicId = tId;
 
+            // Queue the topic snapshot first: cloud validates a comment's topic.
+            commitStateImmediate(`Создана тема обсуждения: «${title.slice(0, 36)}»`);
             const firstText = body.querySelector("#newTopicFirstMsg").value.trim();
             if (firstText) {
               const cm = {
@@ -5743,7 +5747,6 @@
               sendPacket({ type: "disc_msg", comment: cm }, "disc", false);
             }
 
-            commitStateImmediate(`Создана тема обсуждения: «${title.slice(0, 36)}»`);
             renderDiscussions();
             closeModal("utilityModal");
           });
