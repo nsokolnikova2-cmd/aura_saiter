@@ -801,7 +801,7 @@ test('Homepage summary carousel: all bulletins newest first, three-card navigati
  }finally{p.close();}
 });
 
-test('Homepage summary carousel: no overflow disables both arrows and normal news retain their own grid',async()=>{
+test('Homepage carousels: short feeds disable both arrows and normal events have independent navigation',async()=>{
  const state=clone(initial),template=clone(state.articles['post-1']);
  state.articles={main:{...template,id:'main',newsPriority:'urgent'},summary:{...template,id:'summary',newsPriority:'bulletin'},normal:{...template,id:'normal',newsPriority:'normal'}};state.postOrder=['main','summary','normal'];
  const p=await page(false,state);try{
@@ -810,7 +810,8 @@ test('Homepage summary carousel: no overflow disables both arrows and normal new
   p.w.dispatchEvent(new p.w.Event('resize'));
   assert.ok([...summary.querySelectorAll('.portal-summary-arrow')].every(b=>b.disabled));
   assert.equal(viewport.querySelectorAll('[data-portal-post]').length,1);
-  assert.ok(p.doc.querySelector('[data-news-group="normal"] > .portal-story-grid'));
+  assert.ok(p.doc.querySelector('[data-news-group="normal"] .portal-summary-viewport'));
+  assert.equal(p.doc.querySelector('[data-news-group="normal"] > .portal-story-grid'),null);
   assert.equal(p.errors.length,0);
  }finally{p.close();}
 });
@@ -954,6 +955,39 @@ test('DOM characters: failed/missing migration shows retry and leaves original p
   assert.equal(p.doc.getElementById('characterRetryBtn').hidden,false);
   assert.equal(p.doc.getElementById('profileSaveBtn').disabled,false);
   assert.equal(p.doc.getElementById('characterCreateBtn').disabled,true);
+  assert.deepEqual(p.errors,[]);
+ }finally{p.close();}
+});
+
+test('Homepage events carousel: all events newest first, five per desktop row, independent summary position, keyboard and live refresh',async()=>{
+ const state=clone(initial),template=clone(state.articles['post-1']);
+ state.articles={main:{...template,id:'main',newsPriority:'urgent',createdAt:1}};
+ for(let i=1;i<=12;i++)state.articles['event-'+i]={...template,id:'event-'+i,title:'Событие '+i,newsPriority:'normal',createdAt:i+10};
+ for(let i=1;i<=4;i++)state.articles['brief-'+i]={...template,id:'brief-'+i,newsPriority:'bulletin',createdAt:i+30};
+ state.postOrder=Object.keys(state.articles);const before=JSON.stringify(state),p=await page(false,state);
+ try{
+  const events=p.doc.querySelector('[data-news-group="normal"]'),summary=p.doc.querySelector('[data-news-group="bulletin"]');
+  const viewport=events.querySelector('.portal-summary-viewport'),other=summary.querySelector('.portal-summary-viewport');
+  const cards=[...viewport.querySelectorAll('[data-portal-post]')];
+  assert.deepEqual(cards.map(c=>c.dataset.portalPost),Array.from({length:12},(_,i)=>'event-'+(12-i)));
+  assert.equal(new Set([...p.doc.querySelectorAll('[id]')].map(e=>e.id)).size,p.doc.querySelectorAll('[id]').length,'no duplicate IDs');
+  assert.equal(events.querySelector('[data-summary-direction="1"]').getAttribute('aria-controls'),viewport.id);
+  let width=986;
+  Object.defineProperties(viewport,{clientWidth:{get:()=>width},scrollWidth:{get:()=>2386}});
+  cards.forEach((card,i)=>Object.defineProperties(card,{offsetLeft:{get:()=>i*200},offsetWidth:{get:()=>186}}));
+  viewport.scrollBy=opts=>{viewport.scrollLeft=Math.max(0,Math.min(2386-width,viewport.scrollLeft+opts.left));viewport.dispatchEvent(new p.w.Event('scroll'));};
+  p.w.dispatchEvent(new p.w.Event('resize'));
+  const next=events.querySelector('[data-summary-direction="1"]'),prev=events.querySelector('[data-summary-direction="-1"]');
+  assert.equal(events.querySelector('[role="status"]').textContent,'1–5 из 12');assert.equal(prev.disabled,true);
+  next.click();assert.equal(viewport.scrollLeft,1000);assert.equal(events.querySelector('[role="status"]').textContent,'6–10 из 12');assert.equal(other.scrollLeft,0);
+  next.click();assert.equal(viewport.scrollLeft,1400);assert.equal(next.disabled,true);
+  viewport.dispatchEvent(new p.w.KeyboardEvent('keydown',{key:'ArrowLeft',bubbles:true,cancelable:true}));assert.equal(viewport.scrollLeft,400);
+  viewport.scrollLeft=1000;viewport.dispatchEvent(new p.w.Event('scroll'));
+  p.hooks.snapshot({state:clone(state),votes:{},chat:[],discussions:[]});await tick();
+  assert.equal(p.doc.getElementById('portalEventsViewport').scrollLeft,1000);
+  assert.equal(p.doc.getElementById('portalSummaryViewport').scrollLeft,0);
+  assert.equal(JSON.stringify(state),before);assert.equal(p.packets.length,0);
+  p.doc.querySelector('[data-portal-post="event-1"]').click();assert.equal(p.doc.getElementById('articleTitle').textContent,'Событие 1');
   assert.deepEqual(p.errors,[]);
  }finally{p.close();}
 });
