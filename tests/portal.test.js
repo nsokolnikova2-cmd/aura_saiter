@@ -68,6 +68,9 @@ async function page(isAdmin=false, state=clone(initial), options={}) {
       hooks.snapshot({state:clone(state),votes:{},chat:[],discussions:[]});
       hooks.user(options.user || {key:'user-1',username:'Редактор',isAdmin});
     },
+    characters:options.characters,
+    selectCharacter:options.selectCharacter ? async id=>{const value=await options.selectCharacter(id);hooks.user(value);return value;} : undefined,
+    createCharacter:options.createCharacter ? async name=>{const value=await options.createCharacter(name);hooks.user(value);return value;} : undefined,
     staffMembers:options.staffMembers,setAccessRole:options.setAccessRole,moderateMember:options.moderateMember,
     publicProfiles:options.profiles ? async(ids,known={})=>ids.map(id=>options.profiles[id]).filter(value=>value&&String(known[value.key])!==String(value.updatedAt)).map(clone) : undefined,
     saveProfile:options.profileSave ? async draft=>{const result=await options.profileSave(draft);hooks.user(result);return result;} : undefined,
@@ -904,4 +907,53 @@ test('DOM: retired Discord stays absent even with old saved settings, profile an
     assert.equal(p.doc.getElementById('discordSettingsBtn'),null);
     assert.deepEqual(p.errors,[]);
   }finally{p.close();}
+});
+
+test('DOM characters: all registered players can create/switch, three-slot limit, cancel dirty edits and character-specific public chat',async()=>{
+ const account='22222222-2222-4222-8222-222222222222',alt='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',third='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+ const main={key:account,username:'Основной',role:'Гражданин',bio:'',location:'',avatarData:'',updatedAt:1,accessRole:'member'};
+ let rows=[main],created=0;
+ const p=await page(false,clone(initial),{
+  user:main,characters:async()=>({characters:clone(rows),limit:3}),
+  createCharacter:async name=>{const value={...main,key:created++?third:alt,username:name,role:'ВАР',updatedAt:2};rows.push(value);return {...value,key:account,characterId:value.key};},
+  selectCharacter:async id=>({...rows.find(c=>c.key===id),key:account,characterId:id}),
+  profiles:{[account]:main,[alt]:{...main,key:alt,username:'Рекс',updatedAt:2}},
+ });
+ try{
+  p.doc.getElementById('userAccountBtn').click();await tick();
+  assert.equal(p.doc.getElementById('charactersSection').hidden,false);
+  assert.equal(p.doc.getElementById('characterCount').textContent,'1 / 3');
+  const create=p.doc.getElementById('characterCreateForm');
+  p.doc.getElementById('characterNewName').value='Рекс';create.dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));await tick();
+  assert.equal(p.doc.getElementById('profileUsername').value,'Рекс');
+  assert.equal(p.doc.getElementById('headerUserLabel').textContent,'Рекс');
+  assert.equal(p.doc.getElementById('editorToolbar').hidden,true);
+  p.doc.getElementById('profileBio').value='Несохранённое';p.w.confirm=()=>false;
+  p.doc.querySelector(`[data-character-id="${account}"]`).click();await tick();
+  assert.equal(p.doc.getElementById('profileUsername').value,'Рекс');assert.equal(p.doc.getElementById('profileBio').value,'Несохранённое');
+  p.w.confirm=()=>true;p.doc.querySelector(`[data-character-id="${account}"]`).click();await tick();
+  assert.equal(p.doc.getElementById('profileUsername').value,'Основной');
+  p.doc.getElementById('characterNewName').value='Сенатор';create.dispatchEvent(new p.w.Event('submit',{bubbles:true,cancelable:true}));await tick();
+  assert.equal(p.doc.getElementById('characterCount').textContent,'3 / 3');assert.equal(create.hidden,true);
+  p.hooks.snapshot({state:clone(initial),votes:{},discussions:[],chat:[
+   {id:'main-message',accountKey:account,characterId:account,author:'Основной',text:'Первый',ts:1},
+   {id:'alt-message',accountKey:account,characterId:alt,author:'Рекс',text:'Второй',ts:2},
+  ]});await tick();await tick();
+  assert.match(p.doc.getElementById('chatMessagesBox').textContent,/Основной/);
+  assert.match(p.doc.getElementById('chatMessagesBox').textContent,/Рекс/);
+  assert.ok(p.doc.querySelector(`[data-open-profile="${alt}"]`));
+  assert.deepEqual(p.errors,[]);
+ }finally{p.close();}
+});
+
+test('DOM characters: failed/missing migration shows retry and leaves original profile editable',async()=>{
+ const p=await page(false,clone(initial),{characters:async()=>{throw Error('Установите cloud/characters.sql');}});
+ try{
+  p.doc.getElementById('userAccountBtn').click();await tick();
+  assert.match(p.doc.getElementById('characterStatus').textContent,/characters.sql/);
+  assert.equal(p.doc.getElementById('characterRetryBtn').hidden,false);
+  assert.equal(p.doc.getElementById('profileSaveBtn').disabled,false);
+  assert.equal(p.doc.getElementById('characterCreateBtn').disabled,true);
+  assert.deepEqual(p.errors,[]);
+ }finally{p.close();}
 });

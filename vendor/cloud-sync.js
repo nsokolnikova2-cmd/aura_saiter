@@ -21,7 +21,7 @@
   function write(key, value) { env.storage.setItem(prefix + key, JSON.stringify(value)); }
   let session = read('_session', null), user = null, queue = [], working = false, initialized = false;
   let stateRevision = 0, revision = -1, conflict = false, deferredState = false, generation = 0, rerun = false;
-  let pendingProfileEmail = null, accessRevision = null, accessUnavailable = false;
+  let pendingProfileEmail = null, accessRevision = null, accessUnavailable = false, characterVersion = 0;
   // Match the SQL editorial allowlist; preserve server-owned settings when an old
   // snapshot gains UI normalization defaults (sections/nav etc.). SQL still
   // validates direct requests independently of this convenience projection.
@@ -55,6 +55,11 @@
           weak_password: 'Пароль не соответствует требованиям проекта. Используйте более длинный и сложный пароль.'
         };
         const rawMessage = data.msg || data.message || data.error_description || data.error || 'Ошибка облачного сервиса';
+        if(/voc_characters|voc_character_update/.test(String(rawMessage))&&(response.status===404||data.code==='PGRST202'))throw new Error('Персонажи ещё не подключены. Владельцу нужно установить cloud/characters.sql в Supabase.');
+        const characterMessages={CHARACTER_LIMIT:'Можно создать не более трёх персонажей, включая первого.',CHARACTER_NOT_FOUND:'Персонаж не найден или принадлежит другому игроку.',INVALID_CHARACTER:'Некорректные данные персонажа.'};
+        const characterCode=Object.keys(characterMessages).find(code=>String(rawMessage).includes(code));
+        if(characterCode)throw new Error(characterMessages[characterCode]);
+        if(String(rawMessage).includes('voc_character_username_unique'))throw new Error('Позывной уже занят. Выберите другой.');
         const profileMessages = {
           INVALID_USERNAME:'Позывной должен содержать от 2 до 24 символов без переносов строк.',
           INVALID_STATUS:'Статус должен содержать от 1 до 80 символов без переносов строк.',
@@ -123,10 +128,43 @@
     }
   }
   async function profile(username, role) {
-    user = await rpc('voc_me', { p_username: username || session.user?.user_metadata?.username || ('Участник-' + String(session.user?.id || '').slice(0,8)), p_role: role || session.user?.user_metadata?.role || 'Гражданин' }, true);
+    const context=generation;
+    const loaded = await rpc('voc_me', { p_username: username || session.user?.user_metadata?.username || ('Участник-' + String(session.user?.id || '').slice(0,8)), p_role: role || session.user?.user_metadata?.role || 'Гражданин' }, true);
+    if(context!==generation)throw Error('Аккаунт изменился во время входа');
+    user=loaded;
+    const savedCharacter=read('_character_'+user.key,null);
+    if(savedCharacter && savedCharacter!==user.key){
+      try {
+        const list=await characterList();
+        const selected=list.characters.find(value=>value.key===savedCharacter);
+        if(selected)user=withCharacter(selected);
+      }catch(error){if(context!==generation)throw error;status('Не удалось восстановить персонажа. Пока выбран основной профиль; откройте «Мои персонажи».',false);}
+    }
     queue = read('_outbox_' + user.key, []);
     accessUnavailable=false;accessRevision=null;
     revision=-1;
+    hooks.user(user);
+    return user;
+  }
+  function withCharacter(value) {
+    if(!value||typeof value.key!=='string'||typeof value.username!=='string')throw Error('Облако не подтвердило персонажа');
+    return {...user,...value,key:user.key,characterId:value.key,isAdmin:user.isAdmin,accessRole:user.accessRole};
+  }
+  async function characterList(action='list',data={}) {
+    const owner=user?.key,context=generation;
+    if(!owner)throw Error('Сначала войдите в аккаунт');
+    const result=await rpc('voc_characters',{p_action:action,p_data:data},true);
+    if(context!==generation||user?.key!==owner)throw Error('Аккаунт изменился во время операции');
+    if(!Array.isArray(result?.characters)||result.characters.length>3||result.limit!==3)throw Error('Облако не подтвердило список персонажей');
+    return result;
+  }
+  async function chooseCharacter(id,createName) {
+    const task=++characterVersion;
+    const result=await characterList(createName===undefined?'list':'create',createName===undefined?{}:{username:createName});
+    if(task!==characterVersion)throw Error('Выбор персонажа уже изменился');
+    const selected=result.characters.find(value=>value.key===(createName===undefined?id:result.createdId));
+    if(!selected)throw Error('Облако не подтвердило персонажа');
+    user=withCharacter(selected);write('_character_'+user.key,user.characterId);
     hooks.user(user);
     return user;
   }
@@ -295,6 +333,9 @@
       if (!Array.isArray(result)) throw new Error('Профили ещё не настроены в облаке');
       return result;
     },
+    characters: () => characterList(),
+    selectCharacter: id => chooseCharacter(id),
+    createCharacter: username => chooseCharacter(null,username),
     refreshAccess,
     staffMembers: (search='',offset=0) => rpc('voc_staff_members',{p_search:search,p_offset:offset},true),
     async setAccessRole(target,role,expected) {
@@ -315,10 +356,10 @@
     },
     async saveProfile({username,bio,location,avatarData,role}) {
       if (!user) throw new Error('Сначала войдите в аккаунт');
-      const activeGeneration = generation, owner = user.key;
-      const result = await rpc('voc_profile_update', {p_username:username,p_bio:bio,p_location:location,p_avatar_data:avatarData,...(role===undefined?{}:{p_role:role})}, true);
-      if (generation !== activeGeneration || user?.key !== owner) throw new Error('Аккаунт изменился во время сохранения. Откройте свой профиль заново.');
-      if (result?.key !== owner) throw new Error('Облако не подтвердило сохранение вашего профиля');
+      const activeGeneration = generation, owner = user.key, selected=user.characterId, version=characterVersion;
+      const result = await rpc(selected?'voc_character_update':'voc_profile_update', {...(selected?{p_id:selected}:{}),p_username:username,p_bio:bio,p_location:location,p_avatar_data:avatarData,...(role===undefined?{}:{p_role:role})}, true);
+      if (generation !== activeGeneration || user?.key !== owner || selected!==user?.characterId || version!==characterVersion) throw new Error('Аккаунт изменился или выбран другой персонаж во время сохранения. Откройте свой профиль заново.');
+      if (result?.key !== owner || (selected&&result.characterId!==selected)) throw new Error('Облако не подтвердило сохранение вашего профиля');
       user = {...user,...result};
       hooks.user(user);
       if (hooks.committed) hooks.committed();
@@ -357,6 +398,8 @@
       if (!user) { status('Войдите в облачный аккаунт. Изменение не отправлено.', false); return; }
       if (!initialized && packet.type.startsWith('state_')) { status('Дождитесь загрузки облачной базы перед редактированием', false); return; }
       const copy = JSON.parse(JSON.stringify(packet));
+      // Freeze identity at enqueue time, not when a later reconnect delivers it.
+      if(['chat_msg','disc_msg'].includes(copy.type)&&user.characterId)copy.characterId=user.characterId;
       if(user.accessRole==='editor'&&copy.type.startsWith('state_')&&copy.state&&canonicalState){
         copy.state={...canonicalState,...Object.fromEntries(editorialFields.filter(key=>Object.hasOwn(copy.state,key)).map(key=>[key,copy.state[key]]))};
       }
