@@ -12,3 +12,7 @@
 @media(min-width:761px){body .voc-header{padding-top:76px}.voc-header-right{left:270px;max-width:none;flex-wrap:wrap}}
 @media(min-width:761px) and (max-width:1100px){body .voc-header{padding-top:125px}}
 @media(max-width:760px){.voc-header-left{position:static;align-self:stretch;justify-content:flex-start;order:-1;margin-bottom:8px}#suggestPostBtn{min-height:48px;font-size:16px;padding:13px 24px}.notification-card{grid-template-columns:1fr}.notification-delete{justify-self:end}#notificationDeleteAll{margin:8px 0 0 8px}}
+
+.editorial-overview{grid-template-columns:repeat(2,minmax(0,1fr))}#editorialPublications time{font-size:13px;line-height:1.5;color:#b8c8dd}
+
+#editorialPublications{max-height:520px;overflow:auto;padding:2px 5px 2px 0;scrollbar-gutter:stable}@media(max-width:720px){#editorialPublications{max-height:380px}}

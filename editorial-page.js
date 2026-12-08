@@ -1,9 +1,9 @@
 (function(){
  'use strict';
- const build='20261204-ai-queue-wait-41';window.VocBuildGuard?.loaded(build);
+ const build='20261204-publication-dates-42';window.VocBuildGuard?.loaded(build);
  if(window.VocBuildGuard&&window.VocBuildGuard.build!==build)return;
  const $=id=>document.getElementById(id),config=window.VOC_SYNC_CONFIG?.supabase;
- let user=null,client,identity=0,loading=0,busy=false,model=null,dirty=false,revision=0,requestMemo=null,workflowUI;
+ let user=null,client,identity=0,loading=0,busy=false,model=null,dirty=false,revision=0,requestMemo=null,workflowUI,siteLoaded=false,publishedLimit=20;
  const labels={pending:'На проверке',ready:'Готово редактору',returned:'На доработке',rejected:'Отклонено',published:'Опубликовано',draft:'Черновик',approved:'Одобрено',paused:'Снято',stale:'Нужна переработка'};
  const errors={AI_PROVIDER_TIMEOUT:'ИИ не успел ответить. Уже опубликованные материалы не затронуты.',AI_PROVIDER_LIMIT:'Достигнута квота ИИ. Платный резерв не подключается.',AI_DAILY_LIMIT:'Достигнут внутренний дневной бюджет.',AI_PROVIDER_ACCESS:'Провайдер отказал в доступе. Проверьте серверные настройки.',AI_JOB_INTERRUPTED:'Прервано фоновое задание. Продолжить можно в ИИ-редакции.',AI_CONTINUITY_FAILED:'Нужна перепроверка хронологии.'};
  const permissions=()=>window.VocAccess.permissions(user),allowed=()=>Boolean(user&&(permissions().edit||permissions().moderate));
@@ -18,12 +18,33 @@
   $('announcementStatus').textContent=a.expiresAt>Date.now()?'Закреплено до '+format(a.expiresAt):'Активного объявления нет.';dirty=false;requestMemo=null;timing();
  }
  function timing(){const stamp=Date.parse($('announcementExpiry').value);$('announcementTiming').textContent=Number.isFinite(stamp)?'Время снятия: '+format(stamp):'Выберите дату и время снятия.';}
+ function renderPublications(){
+  if(!allowed())return;
+  const posts=Object.entries(site.articles||{}).filter(([,a])=>a&&typeof a==='object').sort((a,b)=>(Number(b[1].createdAt)||0)-(Number(a[1].createdAt)||0));
+  const today=new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Moscow',year:'numeric',month:'2-digit',day:'2-digit'});
+  const valid=stamp=>stamp!=null&&stamp!==''&&Number.isFinite(Number(stamp))&&Number.isFinite(new Date(Number(stamp)).getTime());
+  const sameDay=stamp=>valid(stamp)&&today.format(new Date(Number(stamp)))===today.format(new Date());
+  const overview=$('editorialOverview');overview.replaceChildren();
+  for(const [key,value,label] of [['site',siteLoaded?posts.length:'…','Опубликовано на сайте'],['today',siteLoaded?posts.filter(([,a])=>sameDay(a.createdAt)).length:'…','Опубликовано сегодня · МСК']]){
+   const card=el('div',undefined,'editorial-stat');card.dataset.editorialCount=key;card.append(el('strong',String(value)),el('span',label));overview.append(card);
+  }
+  const list=$('editorialPublications');list.replaceChildren();
+  posts.slice(0,publishedLimit).forEach(([id,a])=>{
+   const link=el('a',undefined,'editorial-item');link.href='index.html?post='+encodeURIComponent(id);
+   const time=el('time',valid(a.createdAt)?'Опубликовано: '+format(Number(a.createdAt)):'Дата публикации не указана');
+   if(valid(a.createdAt))time.dateTime=new Date(Number(a.createdAt)).toISOString();
+   link.append(el('strong',a.title||'Без заголовка'),time);list.append(link);
+  });
+  if(!posts.length)list.append(el('p',siteLoaded?'На сайте пока нет опубликованных статей.':'Загружаем публикации сайта…','ai-note'));
+  $('editorialMorePublications').hidden=posts.length<=publishedLimit;
+ }
  function render(){
-  const counts=$('editorialCounts');counts.replaceChildren();['pending','ready','returned','published'].forEach(key=>{const card=el('div',undefined,'editorial-stat');card.append(el('strong',String(model.counts?.[key]||0)),el('span',labels[key]));counts.append(card);});
+  renderPublications();
+  const counts=$('editorialCounts');counts.replaceChildren();['pending','ready','returned','published'].forEach(key=>{const card=el('div',undefined,'editorial-stat');card.append(el('strong',String(model.counts?.[key]||0)),el('span','Заявки: '+labels[key].toLowerCase()));counts.append(card);});
   const proposals=$('editorialProposals');proposals.replaceChildren();(model.proposals||[]).forEach(item=>{
    if(!/^[0-9a-f-]{36}$/i.test(item.id||''))return;const link=el('a',undefined,'editorial-item');link.href='suggest.html?scope=all&proposal='+encodeURIComponent(item.id);
    link.append(el('strong',item.title||'Без заголовка'),el('span',(labels[item.status]||item.status)+' · '+item.author_name),el('small',item.byline_mode==='named'?'Подпись: имя автора и профиль':'Подпись: от имени редакции'));proposals.append(link);
-  });if(!proposals.children.length)proposals.append(el('p','Нет материалов, ожидающих работы.','ai-note'));
+  });if(!proposals.children.length)proposals.append(el('p','Нет заявок участников, ожидающих работы. Опубликованные статьи сайта показаны выше, ИИ-план — в отдельном блоке.','ai-note'));
   $('editorialAiBox').hidden=!permissions().edit;$('editorialAiLink').hidden=!permissions().edit;$('announcementBox').hidden=!permissions().edit;
   if(permissions().edit){
    const c=model.aiConfig||{};$('editorialAiHealth').textContent=model.aiAvailable?[(c.enabled?'Планировщик включён':'Планировщик выключен'),(c.autoPublish?'Автовыпуск включён':'Ручная публикация'),'Бюджет: '+(c.used||0)+' / '+(c.dailyLimit||'—')].join(' · '):'ИИ-очередь пока не установлена. Этот кабинет не создаёт и не сбрасывает её.';
@@ -53,15 +74,16 @@
  $('announcementForm').addEventListener('input',()=>{dirty=true;timing();});
  $('announcementClear').onclick=()=>void save('announcement_clear');
  $('announcementReload').onclick=()=>{if(dirty&&!confirm('Заменить несохранённый текст текущим объявлением?'))return;fillAnnouncement(true);};
- $('editorialRefresh').onclick=()=>{if(busy)return;const context=identity;lock(true);void load().catch(error=>{if(context===identity)message(error.message,true);}).finally(()=>{if(context===identity)lock(false);});};
+ $('editorialRefresh').onclick=()=>{if(busy)return;const context=identity;lock(true);void Promise.all([client.sync(),load()]).catch(error=>{if(context===identity)message(error.message,true);}).finally(()=>{if(context===identity)lock(false);});};
+ $('editorialMorePublications').onclick=()=>{publishedLimit+=20;renderPublications();};
  if(!config?.url||!config?.publishableKey||!window.VocCloudSync){message('Облачная конфигурация не найдена.',true);return;}
  let site={};
- client=window.VocCloudSync(config,{snapshot(value){site=value?.state||value||{};workflowUI?.update();},user(value){
+ client=window.VocCloudSync(config,{snapshot(value){site=value?.state||value||{};siteLoaded=true;renderPublications();workflowUI?.update();},user(value){
   identity++;loading++;lock(false);user=value;model=null;dirty=false;revision=0;requestMemo=null;
-  ['editorialCounts','editorialProposals','editorialAiItems'].forEach(id=>$(id).replaceChildren());['announcementTitle','announcementText','announcementExpiry'].forEach(id=>$(id).value='');
+  ['editorialCounts','editorialProposals','editorialAiItems','editorialOverview','editorialPublications'].forEach(id=>$(id).replaceChildren());['announcementTitle','announcementText','announcementExpiry'].forEach(id=>$(id).value='');
   $('editorialAiError').textContent='';$('announcementStatus').textContent='';$('editorialIdentity').textContent=value?.username||'Гость';$('editorialWorkspace').hidden=!allowed();$('editorialLocked').hidden=allowed();workflowUI?.update();
   if(!allowed()){message('Войдите в аккаунт сотрудника редакции.');return;}
-  const context=identity;void load().catch(error=>{if(context===identity)message(error.message,true);});
+  publishedLimit=20;renderPublications();const context=identity;void load().catch(error=>{if(context===identity)message(error.message,true);});
  }});
  workflowUI=window.VocWorkflowUI?.create({getClient:()=>client,getUser:()=>user,getState:()=>site});
  void client.start().catch(error=>message(error.message,true));
