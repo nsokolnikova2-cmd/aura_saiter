@@ -803,3 +803,50 @@ test('DOM: preserved orphan comments are text-only, explicit recovery chooses an
   p.hooks.user(null);assert.equal(panel.children.length,0);assert.ok(!panel.textContent.includes('Личный'));
  }finally{p.close();}
 });
+
+test('Homepage summary carousel: all bulletins newest first, three-card navigation, keyboard, edges and snapshot position',async()=>{
+ const state=clone(initial),template=clone(state.articles['post-1']);
+ state.articles={main:{...template,id:'main',newsPriority:'urgent',createdAt:1}};
+ for(let i=1;i<=8;i++)state.articles['bulletin-'+i]={...template,id:'bulletin-'+i,title:'Сводка '+i,newsPriority:'bulletin',createdAt:i+10};
+ state.postOrder=['main',...Array.from({length:8},(_,i)=>'bulletin-'+(i+1))];
+ const before=JSON.stringify(state),p=await page(false,state);
+ try{
+  const summary=p.doc.querySelector('.portal-summary'),viewport=summary.querySelector('.portal-summary-viewport');
+  const prev=summary.querySelector('[data-summary-direction="-1"]'),next=summary.querySelector('[data-summary-direction="1"]');
+  const cards=[...viewport.querySelectorAll('[data-portal-post]')];
+  assert.deepEqual(cards.map(c=>c.dataset.portalPost),Array.from({length:8},(_,i)=>'bulletin-'+(8-i)),'not truncated to six');
+  assert.equal(summary.getAttribute('aria-labelledby'),summary.querySelector('h2').id);
+  assert.equal(prev.getAttribute('aria-controls'),viewport.id);assert.equal(next.getAttribute('aria-controls'),viewport.id);
+  let width=586; // Three 186px cards with two 14px gaps.
+  Object.defineProperties(viewport,{clientWidth:{get:()=>width},scrollWidth:{get:()=>1586}});
+  cards.forEach((card,index)=>Object.defineProperties(card,{offsetLeft:{get:()=>index*200},offsetWidth:{get:()=>186}}));
+  const moves=[];viewport.scrollBy=opts=>{moves.push(opts);viewport.scrollLeft=Math.max(0,Math.min(1586-width,viewport.scrollLeft+opts.left));viewport.dispatchEvent(new p.w.Event('scroll'));};
+  p.w.dispatchEvent(new p.w.Event('resize'));
+  assert.equal(prev.disabled,true);assert.equal(next.disabled,false);assert.equal(summary.querySelector('[role="status"]').textContent,'1–3 из 8');
+  next.click();assert.equal(viewport.scrollLeft,600);assert.equal(moves[0].left,600);assert.equal(summary.querySelector('[role="status"]').textContent,'4–6 из 8');
+  assert.equal(p.doc.getElementById('portalCard').hidden,false,'navigation never opens an article');
+  next.click();assert.equal(viewport.scrollLeft,1000);assert.equal(next.disabled,true);assert.equal(prev.disabled,false);
+  prev.click();assert.equal(viewport.scrollLeft,400);
+  viewport.dispatchEvent(new p.w.KeyboardEvent('keydown',{key:'ArrowLeft',bubbles:true,cancelable:true}));assert.equal(viewport.scrollLeft,0);assert.equal(prev.disabled,true);
+  width=186;p.w.dispatchEvent(new p.w.Event('resize'));next.click();assert.equal(moves.at(-1).left,200,'one card per mobile-sized viewport');
+  assert.equal(JSON.stringify(state),before,'no content/order mutations');assert.equal(p.packets.length,0,'carousel never publishes edits');
+  p.hooks.snapshot({state:clone(state),votes:{},chat:[],discussions:[]});await tick();
+  const restored=p.doc.querySelector('.portal-summary-viewport');assert.equal(restored.scrollLeft,200,'live refresh retains position');
+  restored.querySelector('[data-portal-post="bulletin-1"]').click();assert.equal(p.doc.getElementById('articleTitle').textContent,'Сводка 1');
+  assert.equal(p.errors.length,0,p.errors.join('\n'));
+ }finally{p.close();}
+});
+
+test('Homepage summary carousel: no overflow disables both arrows and normal news retain their own grid',async()=>{
+ const state=clone(initial),template=clone(state.articles['post-1']);
+ state.articles={main:{...template,id:'main',newsPriority:'urgent'},summary:{...template,id:'summary',newsPriority:'bulletin'},normal:{...template,id:'normal',newsPriority:'normal'}};state.postOrder=['main','summary','normal'];
+ const p=await page(false,state);try{
+  const summary=p.doc.querySelector('.portal-summary'),viewport=summary.querySelector('.portal-summary-viewport');
+  Object.defineProperties(viewport,{clientWidth:{get:()=>600},scrollWidth:{get:()=>600}});
+  p.w.dispatchEvent(new p.w.Event('resize'));
+  assert.ok([...summary.querySelectorAll('.portal-summary-arrow')].every(b=>b.disabled));
+  assert.equal(viewport.querySelectorAll('[data-portal-post]').length,1);
+  assert.ok(p.doc.querySelector('[data-news-group="normal"] > .portal-story-grid'));
+  assert.equal(p.errors.length,0);
+ }finally{p.close();}
+});
