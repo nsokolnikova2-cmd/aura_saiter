@@ -1290,7 +1290,7 @@ body.is-editing [contenteditable="true"]:focus {
     padding: 12px 12px 24px;
   }
   .voc-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
   .voc-nav-box {
     flex-direction: row;
@@ -2420,6 +2420,7 @@ body.is-editing [contenteditable="true"]:focus {
 }
 
 /* Editorial front page and real section feeds */
+.voc-center-col { min-width:0; }
 .portal-card { color: var(--text-main, #e3ebff); min-width: 0; }
 .portal-heading { display:flex; align-items:center; justify-content:space-between; gap:16px; margin: 4px 0 18px; flex-wrap:wrap; }
 .portal-heading h1 { margin:5px 0; font-size:clamp(20px, 2.6vw, 30px); letter-spacing:.05em; }
@@ -2442,6 +2443,29 @@ body.is-editing [contenteditable="true"]:focus {
 .portal-story-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; margin-bottom:18px; }
 .portal-block-title { font-size:14px; letter-spacing:.07em; margin:0 0 14px; color:#b5ceff; }
 .portal-latest { margin-bottom:26px; }
+/* Centered, three-card editorial summary; isolated from regular section grids. */
+.portal-summary { width:100%; margin-inline:auto; }
+.portal-summary > .portal-block-title { text-align:center; }
+.portal-summary-shell { display:grid; grid-template-columns:34px minmax(0,1fr) 34px; align-items:center; gap:10px; }
+.portal-summary-viewport { position:relative; display:flex; gap:14px; min-width:0; overflow-x:auto; overscroll-behavior-x:contain; scroll-snap-type:x mandatory; scrollbar-width:none; padding-block:4px; }
+.portal-summary-viewport::-webkit-scrollbar { display:none; }
+.portal-summary-viewport > .portal-story { flex:0 0 calc((100% - 28px)/3); min-width:0; scroll-snap-align:start; }
+.portal-summary .portal-story-copy { flex:1; padding:12px; }
+.portal-summary .portal-story-title { font-size:14px; }
+.portal-summary .portal-read { margin-top:auto; padding-top:5px; }
+.portal-summary-arrow { display:grid; place-items:center; width:34px; height:44px; padding:0; border:1px solid #42688c; border-radius:6px; background:#101e33; color:#b5ceff; font:inherit; font-size:30px; line-height:1; cursor:pointer; transition:background .15s,border-color .15s; }
+.portal-summary-arrow:hover:not(:disabled) { background:#1b3152; border-color:#8eb6ff; }
+.portal-summary-arrow:disabled { opacity:.3; cursor:default; }
+.portal-summary-arrow:focus-visible, .portal-summary-viewport:focus-visible { outline:2px solid #8eb6ff; outline-offset:2px; }
+.portal-summary-status { margin:10px 0 0; text-align:center; color:#92a5c7; font-size:11px; }
+@media (max-width:1000px) and (min-width:761px), (max-width:640px) {
+  .portal-summary-viewport > .portal-story { flex-basis:calc((100% - 14px)/2); }
+}
+@media (max-width:440px) {
+  .portal-summary-shell { grid-template-columns:30px minmax(0,1fr) 30px; gap:6px; }
+  .portal-summary-arrow { width:30px; }
+  .portal-summary-viewport > .portal-story { flex-basis:100%; }
+}
 .portal-section-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; }
 .portal-section-block { border:1px solid #253957; border-top:2px solid #427bd0; background:#0c1526; border-radius:5px; padding:16px; min-width:0; }
 .portal-section-link { border:0; padding:0; background:none; color:#a4c6ff; font:inherit; font-size:12px; font-weight:800; text-align:left; width:100%; cursor:pointer; display:flex; gap:10px; justify-content:space-between; }
