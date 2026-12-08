@@ -1,6 +1,6 @@
 (function(){
  'use strict';
- const build='20261204-editorial-tools-39';window.VocBuildGuard?.loaded(build);
+ const build='20261204-fresh-themes-40';window.VocBuildGuard?.loaded(build);
  if(window.VocBuildGuard&&window.VocBuildGuard.build!==build)return;
  const $=id=>document.getElementById(id),config=window.VOC_SYNC_CONFIG?.supabase;
  let user=null,client,identity=0,loading=0,busy=false,model=null,dirty=false,revision=0,requestMemo=null,workflowUI;
