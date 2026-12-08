@@ -2650,3 +2650,29 @@ body:not(.is-editing) .editorial-reading .voc-paragraph-wrap:first-child:not(.ed
 .is-earned .achievement-date { color:#b8cbdb; }
 .member-achievements { margin-top:18px;padding-top:14px;border-top:1px solid #2b4263; }
 .member-achievements > h4 { color:#d7bf89;font-size:12px;letter-spacing:.05em; }
+
+.dm-modal { width:min(920px,96vw);max-width:920px; }
+.dm-layout { display:grid;grid-template-columns:minmax(170px, .75fr) minmax(0,2fr);gap:12px;padding:0 16px 16px;min-height:280px; }
+.dm-identity,.dm-privacy,.dm-status { margin:10px 16px; }
+.dm-identity { color:#b4d1fd;font-size:12px; }
+.dm-inbox { max-height:420px;overflow-y:auto;display:flex;flex-direction:column;gap:6px;min-width:0; }
+.dm-thread { padding:10px;border:1px solid #2b496d;border-radius:5px;background:#101e32;color:#d8e9ff;text-align:left;display:grid;gap:4px;cursor:pointer;overflow-wrap:anywhere; }
+.dm-thread[aria-current="true"] { border-color:#78b5ff;background:#1a3556; }
+.dm-thread small { color:#9aadc8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%; }
+.dm-thread span { color:#e3c680;font-size:11px; }
+.dm-chat { min-width:0; }
+.dm-chat h4 { margin:0 0 8px;overflow-wrap:anywhere; }
+.dm-actions { display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px; }
+.dm-messages { height:280px;overflow-y:auto;overscroll-behavior:contain;border:1px solid #304967;border-radius:5px;background:#080f1b;padding:10px; }
+.dm-message { margin-bottom:9px;padding:9px;border-radius:5px;background:#142138;overflow-wrap:anywhere; }
+.dm-message.is-mine { background:#173549;margin-left:20px; }
+.dm-message p { margin:6px 0;white-space:pre-wrap;font-size:13px;line-height:1.5; }
+.dm-message time,.dm-message small { font-size:10px;color:#9bb4d3; }
+.dm-compose { display:grid;gap:8px;margin-top:8px; }
+.dm-compose textarea { width:100%;box-sizing:border-box;min-width:0; }
+.dm-compose button { justify-self:end; }
+.article-ratings { display:flex;align-items:center;flex-wrap:wrap;gap:10px;padding:16px;border-top:1px solid #2b405e; }
+.article-ratings strong { font-size:12px;color:#b5cdef; }
+.article-ratings .portal-muted { flex-basis:100%;margin:0;font-size:11px; }
+.article-ratings button[aria-pressed="true"] { border-color:#8ebfff;background:#234775;color:#fff; }
+@media(max-width:600px){.dm-layout { grid-template-columns:minmax(0,1fr); }.dm-inbox { max-height:130px; }.dm-messages { height:240px; }.dm-modal { width:96vw; }}

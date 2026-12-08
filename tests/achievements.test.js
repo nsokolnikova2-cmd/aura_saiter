@@ -59,10 +59,10 @@ test('Achievements SQL: named published articles only, thresholds 1/5/10, no edi
  }finally{await db.close();}
 });
 
-test('Achievement cards: six known badges, safe text, capped progress, earned-only public view and no unknown forged rewards',()=>{
+test('Achievement cards: twelve known badges, safe text, capped progress, earned-only public view and no unknown forged rewards',()=>{
  const dom=new JSDOM('<div id="host"></div>'),host=dom.window.document.getElementById('host');try{
   const data={earned:[{id:'citizen',earnedAt:Date.now()},{id:'<img src=x onerror=alert(1)>',earnedAt:Date.now()}],progress:{publications:999,three_faces:-10,dossier:'<script>x</script>'}};
-  assert.equal(Badges.render(host,data,{own:true}),1);assert.equal(host.querySelectorAll('.achievement-card').length,6);assert.equal(host.querySelectorAll('.is-earned').length,1);assert.equal(host.querySelector('img'),null);assert.equal(host.querySelector('script'),null);assert.match(host.textContent,/5 \/ 5/);assert.match(host.textContent,/0 \/ 3/);
+  assert.equal(Badges.render(host,data,{own:true}),1);assert.equal(host.querySelectorAll('.achievement-card').length,12);assert.equal(host.querySelectorAll('.is-earned').length,1);assert.equal(host.querySelector('img'),null);assert.equal(host.querySelector('script'),null);assert.match(host.textContent,/5 \/ 5/);assert.match(host.textContent,/0 \/ 3/);
   Badges.render(host,data);assert.equal(host.querySelectorAll('.achievement-card').length,1);assert.equal(host.querySelector('.achievement-progress'),null);
   Badges.render(host,{earned:[]});assert.match(host.textContent,/впереди/);
   assert.throws(()=>Badges.render(host,{}),/не подтвердило/);

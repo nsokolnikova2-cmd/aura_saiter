@@ -7,7 +7,13 @@
   {id:'three_faces',icon:'◈',title:'Три роли',description:'Создайте трёх персонажей, включая первого.',metric:'three_faces',goal:3},
   {id:'first_signal',icon:'✦',title:'Первый сигнал',description:'Опубликуйте первый материал с именным авторством.',metric:'publications',goal:1},
   {id:'correspondent',icon:'✧',title:'Корреспондент',description:'Пять опубликованных материалов с именным авторством.',metric:'publications',goal:5},
-  {id:'chronicler',icon:'✺',title:'Хроникёр',description:'Десять опубликованных материалов с именным авторством.',metric:'publications',goal:10}
+  {id:'chronicler',icon:'✺',title:'Хроникёр',description:'Десять опубликованных материалов с именным авторством.',metric:'publications',goal:10},
+  {id:'chat_10',icon:'◇',title:'На общей частоте',description:'10 зачтённых сообщений в общем чате.',metric:'chat',goal:10},
+  {id:'chat_50',icon:'◈',title:'Голос Голонета',description:'50 зачтённых сообщений в общем чате.',metric:'chat',goal:50},
+  {id:'chat_150',icon:'✵',title:'Легенда эфира',description:'150 зачтённых сообщений в общем чате.',metric:'chat',goal:150},
+  {id:'comments_5',icon:'◌',title:'Есть мнение',description:'5 зачтённых комментариев в обсуждениях.',metric:'comments',goal:5},
+  {id:'comments_25',icon:'◎',title:'Собеседник',description:'25 зачтённых комментариев в обсуждениях.',metric:'comments',goal:25},
+  {id:'comments_100',icon:'✹',title:'Голос трибуны',description:'100 зачтённых комментариев в обсуждениях.',metric:'comments',goal:100}
  ].map(Object.freeze));
  function render(host,data,{own=false}={}){
   if(!Array.isArray(data?.earned))throw Error('Облако не подтвердило достижения');
