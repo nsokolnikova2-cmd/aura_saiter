@@ -730,9 +730,9 @@ function createHandler(config, { network = fetch, random = randomUnit } = {}) {
         const result2 = await illustrate(job.item.body, job.media || [], imageHistory);
         return await rpc("complete_image", { ...completion, ...result2, ...job.item.body.imageId ? { imageId: job.item.body.imageId } : {} });
       }
-      const body = await writeBody(job, input);
+      const body = await writeBody(job, input, 45e3);
       try {
-        await checkBody(job, body);
+        await checkBody(job, body, 45e3);
       } catch (error) {
         problems = error.problems || [];
         throw error;
@@ -741,7 +741,7 @@ function createHandler(config, { network = fetch, random = randomUnit } = {}) {
       return await rpc("complete", { ...completion, body, checked: true, ...result, ...input.notes !== void 0 ? { notes: input.notes } : {} });
     } catch (error) {
       if (job?.lease) try {
-        await rpc("fail", { lease: job.lease, id: job.item.id, revision: job.item.revision, ...job.imageOnly ? { imageOnly: true } : {}, ...problems.length ? { problems } : {}, error: Object.hasOwn(errors, error.message) ? error.message : "AI_PROVIDER_FAILED" });
+        await rpc("fail", { lease: job.lease, id: job.item.id, revision: job.item.revision, ...job.imageOnly ? { imageOnly: true } : {}, ...problems.length ? { problems } : {}, error: error.name === "TimeoutError" ? "AI_PROVIDER_TIMEOUT" : Object.hasOwn(errors, error.message) ? error.message : "AI_PROVIDER_FAILED" });
       } catch (_) {
       }
       throw error;
@@ -787,6 +787,13 @@ function createHandler(config, { network = fetch, random = randomUnit } = {}) {
     const allowed = new Map(candidates.map((m) => [supabase + "/storage/v1/object/public/voc-ai-covers/" + m.cachePath, m.source]));
     if (approved.some((m) => m.id === body.imageId && allowed.get(m.url) === m.source)) return { imageError: "" };
     delete body.imageId;
+    for (const image of candidates) {
+      const cached = approved.find((m) => m.url === supabase + "/storage/v1/object/public/voc-ai-covers/" + image.cachePath && m.source === image.source);
+      if (cached) {
+        body.imageId = cached.id;
+        return { imageError: "" };
+      }
+    }
     let imageError = "no_match";
     const started = Date.now();
     for (const image of candidates.slice(0, 3)) {
@@ -899,12 +906,14 @@ function createHandler(config, { network = fetch, random = randomUnit } = {}) {
       }
       const user = await actor(request);
       if (input.action === "status") {
-        let backgroundJobs = false;
+        let backgroundJobs = false, recoveryVersion = 0;
         try {
-          backgroundJobs = (await manual("version", { actor: user })).version === 1;
+          const capabilities = await manual("version", { actor: user });
+          backgroundJobs = capabilities.version === 1;
+          recoveryVersion = capabilities.recoveryVersion || 0;
         } catch (_) {
         }
-        return json({ configured: configured(), provider: cloudflare ? "Cloudflare Workers AI" : "Gemini", editorialTopics: true, backgroundJobs, images: starwars ? official ? "starwars-databank-variety-v4" : mirror ? "starwars-storage-v2" : "starwars-wookieepedia-v1" : "commons-url-v3", topics: TOPICS.map(({ id, label, seed }) => ({ id, label, seed })), freeTierConfirmed: config.freeTierConfirmed === "true" });
+        return json({ configured: configured(), provider: cloudflare ? "Cloudflare Workers AI" : "Gemini", editorialTopics: true, backgroundJobs, recoveryVersion, images: starwars ? official ? "starwars-databank-variety-v4" : mirror ? "starwars-storage-v2" : "starwars-wookieepedia-v1" : "commons-url-v3", topics: TOPICS.map(({ id, label, seed }) => ({ id, label, seed })), freeTierConfirmed: config.freeTierConfirmed === "true" });
       }
       if (["generate_start", "generate_poll", "generate_resume"].includes(input.action)) {
         if (!configured()) throw Error("AI_NOT_CONFIGURED");

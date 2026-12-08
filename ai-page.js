@@ -1,11 +1,11 @@
 /* Dedicated editorial page. No provider key is accepted or stored in the browser. */
 (function(){
  'use strict';
- const build='20261204-suggestion-lifecycle-34';window.VocBuildGuard?.loaded(build);
+ const build='20261204-ai-reliability-35';window.VocBuildGuard?.loaded(build);
  if(window.VocBuildGuard&&window.VocBuildGuard.build!==build)return;
  const $=id=>document.getElementById(id),config=window.VOC_SYNC_CONFIG?.supabase;
  let site={},workflowUI=null;
- let user=null,client,model={items:[],media:[]},selected=null,providerReady=false,editorTopicsReady=false,backgroundReady=false,topicDraft=null,busy=false,identity=0,loading=0;
+ let user=null,client,model={items:[],media:[]},selected=null,providerReady=false,editorTopicsReady=false,backgroundReady=false,recoveryReady=false,topicDraft=null,busy=false,identity=0,loading=0;
  const databankInfo=$('aiImageProviderInfo').textContent;
  const permissions=()=>window.VocAccess.permissions(user),canEdit=()=>permissions().edit;
  const message=(text,error=false)=>{$('aiStatus').textContent=text;$('aiStatus').classList.toggle('error',error);};
@@ -18,7 +18,7 @@
   if(!response.ok){
    const raw=String(value.error||value.message||'Ошибка облака');
    if(response.status===404||value.code==='PGRST202')throw Error(path.endsWith('/voc_ai_topic')?'Серверная функция тем ещё не установлена. Нужен SQL из cloud/AI-EDITOR-TOPICS.md.':'ИИ-редакция ещё не установлена в облаке. Инструкция: cloud/AI.md.');
-   const code=Object.hasOwn(translations,value.code)?value.code:Object.keys(translations).find(c=>raw.includes(c));throw Error(code?translations[code]:value.error?raw:'Облачная операция отклонена. Проверьте подключение и права.');
+   const code=Object.hasOwn(translations,value.code)?value.code:Object.keys(translations).find(c=>raw.includes(c));const error=Error(code?translations[code]:value.error?raw:'Облачная операция отклонена. Проверьте подключение и права.');error.retryable=response.status>=500&&!code;throw error;
   }return value;
  }
  const rpc=(action,data={})=>request('/rest/v1/rpc/voc_ai',{p_action:action,p_data:data},25000);
@@ -36,18 +36,25 @@
    result=await edge({action:'generate_start',...input,requestId:memo.requestId});
   }
   current();
-  const started=Date.now();
+  const started=Date.now();let pollFailures=0;
   for(;;){
    if(result.idle){generationMemos.delete(key);return result;}
    if(result.state==='done'){memo.requestId=null;generationMemos.delete(key);return {...result.result,itemId:result.itemId};}
    if(result.state==='failed'){memo.requestId=null;generationMemos.delete(key);throw Error(translations[result.error]||'Фоновая подготовка не завершена. Обновите список материалов.');}
    if(!result.jobId||!['queued','running'].includes(result.state))throw Error('Сервер не подтвердил фоновое задание. Обновите список перед повтором.');
    const phase={write:'ИИ пишет текст',check:'Проверяем канон и хронологию',cover:'Подбираем иллюстрацию и сохраняем черновик'}[result.phase]||'Готовим материал';
-   message(phase+'… Задание сохранено в облаке.');
-   $('aiTopicStatus').textContent=phase+'…';
+   const retry=result.retryAt&&Date.parse(result.retryAt)>Date.now()?' Временная ошибка; повтор этого этапа '+(result.retryCount||1)+' / 2 после '+new Date(result.retryAt).toLocaleTimeString('ru-RU')+'.':'';
+   message(phase+'… '+Math.round((Date.now()-started)/1000)+' с. Задание сохранено в облаке.'+retry);
+   $('aiTopicStatus').textContent=phase+'…'+retry;
    if(Date.now()-started>480000)throw Error('Ожидание приостановлено. Нажмите «Продолжить фоновое задание»; не создавайте второй материал.');
    await new Promise(resolve=>setTimeout(resolve,2000));current();
-   result=await edge({action:'generate_poll',jobId:result.jobId});current();
+   try{result=await edge({action:'generate_poll',jobId:result.jobId});pollFailures=0;}
+   catch(error){
+    current();
+    if((error.retryable||['TimeoutError','AbortError','TypeError'].includes(error.name))&&pollFailures<2){pollFailures++;message('Связь с заданием прервалась. Повтор проверки '+pollFailures+' / 2; новый материал не создаём.');await new Promise(resolve=>setTimeout(resolve,2000*pollFailures));continue;}
+    throw error;
+   }
+   current();
   }
  }
 
@@ -80,7 +87,8 @@
    if(item.kind==='rp'&&['draft','approved'].includes(item.status)&&item.target_date>=model.today&&item.image_attempted)card.append(button('Повторить подбор фото',()=>action(()=>rpc('image_retry',{id:item.id,revision:item.revision}),'Подбор фото поставлен в облачную очередь. Текст и дата не изменены.')));
   }}
   if(item.body?.topicLabel)card.append(element('span',item.body.topicLabel,'ai-topic-label'));
-  if(item.failures)card.append(element('small','Неудачных попыток: '+item.failures+' / 3'));
+  if(item.failures)card.append(element('small','Неудачных попыток: '+item.failures+(item.failure_code?' · '+(translations[item.failure_code]||item.failure_code):'')));
+  if(item.text_retry_at&&new Date(item.text_retry_at)>new Date())card.append(element('small','Следующая автоматическая попытка не раньше '+new Date(item.text_retry_at).toLocaleString('ru-RU')));
   (item.problems||[]).forEach(problem=>card.append(element('small',problem)));
   if(item.status==='published'&&item.post_id){const link=element('a','Читать выпуск','ed-btn');link.href='index.html?post='+encodeURIComponent(item.post_id);card.append(link);}
   else card.append(button('Открыть материал',()=>openDraft(item)));
@@ -96,11 +104,12 @@
   const ready=planned.filter(i=>i.status==='published'||(['draft','approved'].includes(i.status)&&i.body)).length;
   const pending=planned.filter(i=>i.status!=='paused'&&i.status!=='published'&&(!i.body||i.status==='stale'));
   const cooling=cfg.cooldownUntil&&new Date(cfg.cooldownUntil)>new Date();
-  const blocked=pending.find(i=>i.failures>=3),quota=(cfg.used||0)+2>(cfg.dailyLimit||20);
+  const transient=i=>['AI_PROVIDER_TIMEOUT','AI_PROVIDER_FAILED','AI_JOB_INTERRUPTED'].includes(i.failure_code||cfg.lastError);
+  const waiting=pending.find(i=>i.failures>=3&&transient(i)),blocked=pending.find(i=>i.failures>=3&&!transient(i)),quota=(cfg.used||0)+2>(cfg.dailyLimit||20);
   const available=Math.max(0,Math.floor(((cfg.dailyLimit||20)-(cfg.used||0))/2));
   $('aiBudget').textContent+=' · можно сохранить ещё '+available+' материалов сегодня';
   $('aiBatchStop').hidden=!cfg.batchUntil;
-  $('aiBatchProgress').textContent='Готово: '+ready+' / '+planned.length+' · снято: '+planned.filter(i=>i.status==='paused').length+'. '+(cfg.batchUntil?(blocked?'Очередь приостановлена после 3 ошибок. Откройте материал и уточните правила или задачу, затем запустите план снова.':quota?'Ожидаем сброса дневного бюджета в 00:00 UTC. Продолжение автоматическое.':cooling?'Пауза до '+new Date(cfg.cooldownUntil).toLocaleString('ru-RU')+'. Продолжение автоматическое.':'Облачная очередь включена. Материалы готовятся по порядку; страница может быть закрыта.'):'Нажмите «Подготовить все 14 дней». Фоновая подготовка по настройкам управляется отдельно.')+(cfg.lastError?' Последняя ошибка: '+(translations[cfg.lastError]||cfg.lastError):'');
+  $('aiBatchProgress').textContent='Готово: '+ready+' / '+planned.length+' · снято: '+planned.filter(i=>i.status==='paused').length+'. '+(cfg.batchUntil?(blocked?'Очередь приостановлена после 3 ошибок. Откройте материал и уточните правила или задачу, затем запустите план снова.':waiting&&recoveryReady?'Временная ошибка. Очередь сохранена; повтор не раньше '+(waiting.text_retry_at?new Date(waiting.text_retry_at).toLocaleString('ru-RU'):'ближайшего запуска планировщика после установки обновления повторов')+'. Не более 6 неудачных попыток на материал в сутки.':waiting?'Временная ошибка. Для автоматических повторов нужно обновление AI-RELIABILITY (SQL и ai-editor). Очередь и тексты не сбрасывайте.':quota?'Ожидаем сброса дневного бюджета в 00:00 UTC. Продолжение автоматическое.':cooling?'Пауза до '+new Date(cfg.cooldownUntil).toLocaleString('ru-RU')+'. Продолжение автоматическое.':'Облачная очередь включена. Материалы готовятся по порядку; страница может быть закрыта.'):'Нажмите «Подготовить все 14 дней». Фоновая подготовка по настройкам управляется отдельно.')+(cfg.lastError?' Последняя ошибка: '+(translations[cfg.lastError]||cfg.lastError):'');
   $('aiSettingsTab').hidden=!permissions().settings;$('aiMediaForm').hidden=!permissions().settings;
   const assistant=$('aiAssistantList'),calendar=$('aiCalendar'),past=$('aiPast');[assistant,calendar,past].forEach(e=>e.replaceChildren());
   model.items.forEach(item=>{if(item.kind==='assistant')assistant.append(card(item));else if(item.target_date>=model.today)calendar.append(card(item));else past.append(card(item));});
@@ -239,10 +248,10 @@
  const refreshRow=element('div',undefined,'ai-actions');refreshRow.append(refresh);$('aiWorkspace').prepend(refreshRow);
  if(!config?.url||!config?.publishableKey||!window.VocCloudSync){message('Облачная конфигурация сайта не найдена.',true);$('aiLocked').hidden=false;return;}
  client=window.VocCloudSync(config,{status(text,ok){if(!ok&&text.includes('Облако:'))message(text,true);},snapshot(value){site=value?.state||value||{};workflowUI?.update();},user(value){
-  identity++;user=value;workflowUI?.update();lock(false);$('aiCoverCheckResult').textContent='';$('aiCoverCheckResult').hidden=true;user=value;selected=null;providerReady=false;editorTopicsReady=false;backgroundReady=false;generationMemos.clear();topicDraft=null;$('aiTopic').value='';$('aiTopicBrief').value='';$('aiTopicStatus').textContent='Проверяем поддержку заданных тем на сервере…';const allowed=canEdit();$('aiLocked').hidden=allowed;$('aiWorkspace').hidden=!allowed;
+  identity++;user=value;workflowUI?.update();lock(false);$('aiCoverCheckResult').textContent='';$('aiCoverCheckResult').hidden=true;user=value;selected=null;providerReady=false;editorTopicsReady=false;backgroundReady=false;recoveryReady=false;generationMemos.clear();topicDraft=null;$('aiTopic').value='';$('aiTopicBrief').value='';$('aiTopicStatus').textContent='Проверяем поддержку заданных тем на сервере…';const allowed=canEdit();$('aiLocked').hidden=allowed;$('aiWorkspace').hidden=!allowed;
   $('aiDraftEditor').hidden=true;if(!allowed){$('aiIdentity').textContent=value?.username||'Вход на основном сайте';message('Для доступа нужна роль редактора, помощника или владельца.');return;}
   const generation=identity;void load().then(()=>{if(generation===identity)message(model.config?.lastError?'Последняя фоновая ошибка: '+(translations[model.config.lastError]||model.config.lastError):'Редакция загружена. Неопубликованные материалы видит только редакция.');}).catch(error=>message(error.message,true));
-  void edge({action:'status'}).then(status=>{if(generation!==identity)return;providerReady=status.configured===true;editorTopicsReady=status.editorialTopics===true;backgroundReady=status.backgroundJobs===true;$('aiTopicStatus').textContent=editorTopicsReady&&!backgroundReady?translations.AI_BACKGROUND_REQUIRED:editorTopicsReady?'Можно задать свою тему. Публикация на сайте — только по выбранному вами действию.':'Для этой формы требуется обновление «Темы редактора»: cloud/AI-EDITOR-TOPICS.md. Обычный помощник и план работают отдельно.';const imageInfo=$('aiImageProviderInfo');imageInfo.textContent=['starwars-databank-storage-v3','starwars-databank-variety-v4'].includes(status.images)?databankInfo:'Сервер ещё использует предыдущий источник изображений. Для перехода на официальный Databank требуется установка нового SQL и ai-editor; показанный тест CDN сам источник не переключает. Без земных фото на замену и генерации картинок.';imageInfo.hidden=false;const bank=$('aiTopicBank');bank.replaceChildren();(status.topics||[]).forEach(t=>{const li=element('li');li.append(element('strong',t.label),element('p',t.seed));bank.append(li);});if(!bank.childElementCount)bank.append(element('li','Банк направлений появится после обновления серверной функции.'));$('aiProvider').textContent=providerReady?(status.provider||'ИИ')+' · сервер настроен (доступ к модели ещё требует проверки)':'ИИ · не подключён';}).catch(error=>{if(generation===identity){$('aiProvider').textContent='ИИ · не подключён';message(error.message,true);}});
+  void edge({action:'status'}).then(status=>{if(generation!==identity)return;providerReady=status.configured===true;editorTopicsReady=status.editorialTopics===true;backgroundReady=status.backgroundJobs===true;recoveryReady=status.recoveryVersion>=1;$('aiTopicStatus').textContent=editorTopicsReady&&!backgroundReady?translations.AI_BACKGROUND_REQUIRED:editorTopicsReady?'Можно задать свою тему. Публикация на сайте — только по выбранному вами действию.':'Для этой формы требуется обновление «Темы редактора»: cloud/AI-EDITOR-TOPICS.md. Обычный помощник и план работают отдельно.';const imageInfo=$('aiImageProviderInfo');imageInfo.textContent=['starwars-databank-storage-v3','starwars-databank-variety-v4'].includes(status.images)?databankInfo:'Сервер ещё использует предыдущий источник изображений. Для перехода на официальный Databank требуется установка нового SQL и ai-editor; показанный тест CDN сам источник не переключает. Без земных фото на замену и генерации картинок.';imageInfo.hidden=false;const bank=$('aiTopicBank');bank.replaceChildren();(status.topics||[]).forEach(t=>{const li=element('li');li.append(element('strong',t.label),element('p',t.seed));bank.append(li);});if(!bank.childElementCount)bank.append(element('li','Банк направлений появится после обновления серверной функции.'));$('aiProvider').textContent=providerReady?(status.provider||'ИИ')+' · сервер настроен (доступ к модели ещё требует проверки)':'ИИ · не подключён';}).catch(error=>{if(generation===identity){$('aiProvider').textContent='ИИ · не подключён';message(error.message,true);}});
  }});
  workflowUI=window.VocWorkflowUI?.create({getClient:()=>client,getUser:()=>user,getState:()=>site});
  void client.start().then(()=>{if(!user){$('aiLocked').hidden=false;$('aiIdentity').textContent='Вход на основном сайте';message('Войдите на основном сайте в аккаунт редактора.');}});
