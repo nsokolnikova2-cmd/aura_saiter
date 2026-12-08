@@ -219,7 +219,7 @@ begin
  if i.status='published' then return i.post_id; end if;
  select * into c from voc_private.ai_config where id=1;
  if i.kind='rp' then
-  if not c.enabled or not c.auto_publish or i.target_date<>(now() at time zone c.timezone)::date or (now() at time zone c.timezone)::time<make_time(c.publish_hour,0,0) or (case when i.verified_news is not null then i.verified_news is distinct from md5(coalesce(s->'articles','{}')::text) else i.verified_room is distinct from rv end) then raise exception 'AI_RP_REQUIRES_DATE_AND_CHECK';end if;
+  if not c.auto_publish or i.target_date<>(now() at time zone c.timezone)::date or (now() at time zone c.timezone)::time<make_time(c.publish_hour,0,0) or (case when i.verified_news is not null then i.verified_news is distinct from md5(coalesce(s->'articles','{}')::text) else i.verified_room is distinct from rv end) then raise exception 'AI_RP_REQUIRES_DATE_AND_CHECK';end if;
  end if;
  if i.status in ('paused','stale') or not voc_private.ai_body_valid(i.body) then raise exception 'AI_DRAFT_NOT_READY'; end if;
  if s is null or jsonb_typeof(s->'articles') is distinct from 'object' then raise exception 'AI_SITE_NOT_INITIALIZED'; end if;
@@ -503,9 +503,9 @@ declare c voc_private.ai_config;i voc_private.ai_items;rv bigint;
 begin
  select state_revision into rv from public.voc_room where id=1 for update;
  select * into c from voc_private.ai_config where id=1 for update;
- if not c.enabled or not c.auto_publish then return null;end if;
+ if not c.auto_publish then return null;end if;
  select * into i from voc_private.ai_items where kind='rp' and target_date=(now() at time zone c.timezone)::date
-  and status in ('draft','approved') and (case when verified_news is not null then verified_news=(select md5(coalesce(state->'articles','{}')::text) from public.voc_room where id=1) else verified_room=rv end) for update;
+  and status in ('draft','approved') and voc_private.ai_body_valid(body) and (case when verified_news is not null then verified_news=(select md5(coalesce(state->'articles','{}')::text) from public.voc_room where id=1) else verified_room=rv end) for update;
  if not found or (now() at time zone c.timezone)::time<make_time(c.publish_hour,0,0) then return null;end if;
  return voc_private.ai_publish(i.id);
 end $$;
@@ -651,4 +651,6 @@ end $$;
 revoke all on function voc_private.ai_dispatch() from public,anon,authenticated;
 select cron.unschedule(jobid) from cron.job where jobname='voc-ai-editor';
 select cron.schedule('voc-ai-editor','* * * * *','select voc_private.ai_dispatch();');
+-- Separate SQL-only transaction: a later dispatch/HTTP error cannot roll back publication.
+select cron.schedule('voc-ai-publish','* * * * *','select voc_private.ai_publish_due();');
 -- SCHEDULER-END

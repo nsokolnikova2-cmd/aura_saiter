@@ -1,7 +1,7 @@
 /* Dedicated editorial page. No provider key is accepted or stored in the browser. */
 (function(){
  'use strict';
- const build='20261204-ai-reliability-35';window.VocBuildGuard?.loaded(build);
+ const build='20261204-ai-autopublish-36';window.VocBuildGuard?.loaded(build);
  if(window.VocBuildGuard&&window.VocBuildGuard.build!==build)return;
  const $=id=>document.getElementById(id),config=window.VOC_SYNC_CONFIG?.supabase;
  let site={},workflowUI=null;
@@ -99,7 +99,7 @@
   const cfg=model.config||{};
   $('aiIdentity').textContent=(user?.username||'')+' · '+permissions().label;
   $('aiBudget').textContent='Бюджет сохранённых текстов: '+(cfg.used||0)+' / '+(cfg.dailyLimit||20);
-  $('aiSchedule').textContent=cfg.enabled?(!cfg.schedulerReady?'Планировщик не установлен':cfg.autoPublish?'Автовыпуск с '+cfg.publishHour+':00 · '+cfg.timezone:'Подготовка включена · автовыпуск выключен'):'Фоновая подготовка выключена';
+  $('aiSchedule').textContent=cfg.autoPublish?(!cfg.schedulerReady?'Автовыпуск включён, но планировщик не установлен':'Автовыпуск '+String(cfg.publishHour).padStart(2,'0')+':00 · '+cfg.timezone+' · без одобрения'):(cfg.enabled?'Подготовка включена · автовыпуск выключен':'Подготовка и автовыпуск выключены');
   const planned=model.items.filter(i=>i.kind==='rp'&&i.target_date>=model.today&&(!cfg.batchUntil||i.target_date<=cfg.batchUntil));
   const ready=planned.filter(i=>i.status==='published'||(['draft','approved'].includes(i.status)&&i.body)).length;
   const pending=planned.filter(i=>i.status!=='paused'&&i.status!=='published'&&(!i.body||i.status==='stale'));
@@ -241,7 +241,7 @@
  $('aiImageSearch').onsubmit=event=>{event.preventDefault();void action(async()=>{const result=await edge({action:'search',query:$('aiImageQuery').value.trim()});$('aiImageResults').replaceChildren();result.images.forEach(image=>$('aiImageResults').append(mediaCard(image,true)));$('aiImageStatus').textContent=result.images.length?(result.images.some(i=>i.url)?'Проверьте содержание и атрибуцию на странице источника. Превью загружаются из хранилища сайта.':'Материалы найдены, но сервер не смог подготовить копии. Причина указана на карточках.'):'Подходящих изображений не найдено.';},'Поиск завершён. Картинки не добавлены в медиатеку автоматически.');};
  $('aiMediaForm').onsubmit=event=>{event.preventDefault();const data=Object.fromEntries(new FormData(event.target));delete data.rights;void action(()=>rpc('media',data),'Иллюстрация одобрена и добавлена.');};
  $('aiBudgetForm').onsubmit=event=>{event.preventDefault();const dailyLimit=Number(event.target.elements.dailyLimit.value);if(!Number.isInteger(dailyLimit)||dailyLimit<2||dailyLimit>50){message('Бюджет — целое число от 2 до 50.',true);return;}if(!confirm('Изменить внутренний бюджет на '+dailyLimit+'? Это не повышает бесплатную квоту Cloudflare и не включает платные услуги.'))return;void action(()=>rpc('budget',{dailyLimit}),'Внутренний бюджет сохранён. Квота внешнего ИИ не изменилась.');};
- $('aiSettingsForm').onsubmit=event=>{event.preventDefault();const form=event.target,data={canon:form.elements.canon.value,timezone:form.elements.timezone.value,publishHour:Number(form.elements.publishHour.value),enabled:form.elements.enabled.checked,autoPublish:form.elements.autoPublish.checked};if(data.enabled&&!model.config?.schedulerReady){message('Облачный планировщик не установлен. Выполните блок SCHEDULER в cloud/ai-editor.sql; ручная генерация доступна отдельно.',true);return;}if(data.enabled&&!providerReady){message('ИИ пока не подключён или статус не подтверждён. Сначала выполните инструкцию cloud/AI.md.',true);return;}if(data.autoPublish&&!confirm('RP-материалы будут выходить автоматически в свой день, даже без вашей отметки «Устраивает». Снятые материалы не выходят. Включить?'))return;void action(()=>rpc('settings',data),'Правила сохранены. Изменение канона или часового пояса отправляет будущие RP-материалы на перепроверку.');};
+ $('aiSettingsForm').onsubmit=event=>{event.preventDefault();const form=event.target,data={canon:form.elements.canon.value,timezone:form.elements.timezone.value,publishHour:Number(form.elements.publishHour.value),enabled:form.elements.enabled.checked,autoPublish:form.elements.autoPublish.checked};if((data.enabled||data.autoPublish)&&!model.config?.schedulerReady){message('Облачный планировщик не установлен. Выполните блок SCHEDULER в cloud/ai-editor.sql; ручная генерация доступна отдельно.',true);return;}if(data.enabled&&!providerReady){message('ИИ пока не подключён или статус не подтверждён. Сначала выполните инструкцию cloud/AI.md.',true);return;}if(data.autoPublish&&!confirm('RP-материалы будут выходить автоматически в свой день, даже без вашей отметки «Устраивает». Снятые материалы не выходят. Включить?'))return;void action(()=>rpc('settings',data),'Правила сохранены. Изменение канона или часового пояса отправляет будущие RP-материалы на перепроверку.');};
  const refresh=button('Обновить список',()=>void action(load,'Список обновлён. Несохранённые правки формы заменены серверной версией.'));
  
  // Visible refresh is explicit: background polling must not erase a typed draft.

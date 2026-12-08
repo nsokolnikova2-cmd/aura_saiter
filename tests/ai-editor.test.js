@@ -1168,3 +1168,117 @@ test('AI reliability upgrade: preserves queue/config/posts and reinstalls withou
   const active=await worker(db,'claim',{actor:ids[2],id:job.item.id}).catch(()=>null);if(active?.lease)await assert.rejects(db.exec(sql),/AI_BUSY/);
  }finally{await db.close();}
 });
+
+function aiDefinition(source,name){
+ const start=source.indexOf('create or replace function '+name+'(');
+ assert.ok(start>=0,name+' exists');
+ return source.slice(start,source.indexOf('$$;',source.indexOf('as $$',start)+5)+3);
+}
+async function fixedPublicationClock(db,instant){
+ const source=fs.readFileSync('cloud/ai-editor.sql','utf8');
+ for(const name of ['voc_private.ai_publish','voc_private.ai_publish_due']){
+  await db.exec(aiDefinition(source,name).replaceAll('now()',"current_setting('test.ai_now')::timestamptz"));
+ }
+ await db.query("select set_config('test.ai_now',$1,false)",[instant]);
+}
+
+test('AI schedule: 07:00 Moscow publishes unapproved text with preparation off, exhausted budget, cooldown and no cover',async()=>{
+ const db=await setup();try{
+  await configure(db,{enabled:false,autoPublish:true,publishHour:7});
+  await db.exec("update voc_private.ai_config set used=daily_limit,budget_day=current_date,cooldown_until=now()+interval '1 day',lease=gen_random_uuid(),lease_until=now()+interval '3 minutes'");
+  const hash=(await db.query("select md5(coalesce(state->'articles','{}')::text) as h from public.voc_room where id=1")).rows[0].h;
+  const {id}=(await db.query("insert into voc_private.ai_items(kind,target_date,status,body,verified_news) values('rp','2026-12-04','draft',$1::jsonb,$2) returning id",[JSON.stringify(body),hash])).rows[0];
+  await fixedPublicationClock(db,'2026-12-04T03:59:59Z'); // 06:59:59 Moscow, not UTC.
+  assert.equal((await db.query('select voc_private.ai_publish_due() as p')).rows[0].p,null);
+  await assert.rejects(db.query('select voc_private.ai_publish($1)',[id]),/AI_RP_REQUIRES_DATE_AND_CHECK/);
+  await db.query("select set_config('test.ai_now','2026-12-04T04:00:00Z',false)");
+  const post=(await db.query('select voc_private.ai_publish_due() as p')).rows[0].p;
+  assert.equal(post,'ai-'+id);
+  assert.equal((await db.query('select voc_private.ai_publish_due() as p')).rows[0].p,null,'no duplicate tick');
+  assert.equal((await db.query('select voc_private.ai_publish($1) as p',[id])).rows[0].p,post,'idempotent publish');
+  const article=(await db.query('select state from public.voc_room where id=1')).rows[0].state.articles[post];
+  assert.equal(article.bannerImage,'');assert.equal(article.aiTargetDate,'2026-12-04');
+  assert.equal((await db.query('select used=daily_limit as unchanged from voc_private.ai_config')).rows[0].unchanged,true);
+ }finally{await db.close();}
+});
+
+test('AI schedule: no approval gate, but opt-out, paused/stale/invalid/unverified text and wrong dates stay blocked',async()=>{
+ const db=await setup();try{
+  await configure(db,{enabled:false,autoPublish:true,publishHour:7});
+  await fixedPublicationClock(db,'2026-12-04T05:15:00Z'); // Catch up at 08:15 same Moscow day.
+  const hash=(await db.query("select md5(coalesce(state->'articles','{}')::text) as h from public.voc_room where id=1")).rows[0].h;
+  const id=(await db.query("insert into voc_private.ai_items(kind,target_date,status,body,verified_news) values('rp','2026-12-04','draft',$1::jsonb,$2) returning id",[JSON.stringify(body),hash])).rows[0].id;
+  await db.exec('update voc_private.ai_config set auto_publish=false');
+  assert.equal((await db.query('select voc_private.ai_publish_due() as p')).rows[0].p,null);
+  await db.exec('update voc_private.ai_config set auto_publish=true');
+  for(const status of ['paused','stale']){
+   await db.query('update voc_private.ai_items set status=$1 where id=$2',[status,id]);
+   assert.equal((await db.query('select voc_private.ai_publish_due() as p')).rows[0].p,null,status);
+   await assert.rejects(db.query('select voc_private.ai_publish($1)',[id]),/AI_DRAFT_NOT_READY/);
+  }
+  await db.query("update voc_private.ai_items set status='draft',body=null where id=$1",[id]);
+  assert.equal((await db.query('select voc_private.ai_publish_due() as p')).rows[0].p,null,'empty body');
+  await db.query('update voc_private.ai_items set body=$1::jsonb,verified_news=null,verified_room=null where id=$2',[JSON.stringify(body),id]);
+  assert.equal((await db.query('select voc_private.ai_publish_due() as p')).rows[0].p,null,'unverified text');
+  await db.query('update voc_private.ai_items set verified_news=$1 where id=$2',[hash,id]);
+  await db.exec(`update public.voc_room set state=jsonb_set(state,'{articles,unrelated}', '{"title":"New archive article"}'::jsonb)`);
+  assert.equal((await db.query('select voc_private.ai_publish_due() as p')).rows[0].p,null,'changed archive requires chronology review');
+  await db.query("update voc_private.ai_items set verified_news=(select md5(coalesce(state->'articles','{}')::text) from public.voc_room where id=1) where id=$1",[id]);
+  for(const date of ['2026-12-03','2026-12-05']){
+   await db.query('update voc_private.ai_items set target_date=$1 where id=$2',[date,id]);
+   assert.equal((await db.query('select voc_private.ai_publish_due() as p')).rows[0].p,null,date);
+   await assert.rejects(db.query('select voc_private.ai_publish($1)',[id]),/AI_RP_REQUIRES_DATE_AND_CHECK/);
+  }
+  await db.query("update voc_private.ai_items set target_date='2026-12-04' where id=$1",[id]);
+  assert.equal((await db.query('select voc_private.ai_publish_due() as p')).rows[0].p,'ai-'+id,'same-day catch up');
+ }finally{await db.close();}
+});
+
+test('AI scheduled publication upgrade: exact canonical functions, repeatable SQL-only job, no queue/config reset',async()=>{
+ const db=await setup();try{
+  await configure(db,{enabled:false,autoPublish:true,publishHour:7});await call(db,0,'seed');
+  await db.exec(`create schema cron;
+   create table cron.job(jobname text primary key,schedule text,command text,active boolean default true);
+   create function cron.schedule(n text,s text,c text) returns bigint language plpgsql as $$begin
+    insert into cron.job(jobname,schedule,command) values(n,s,c) on conflict(jobname) do update set schedule=excluded.schedule,command=excluded.command,active=true;
+    return 1;end$$;`);
+  const before=(await db.query('select to_jsonb(c) as c from voc_private.ai_config c')).rows;
+  const items=(await db.query('select to_jsonb(i) as i from voc_private.ai_items i order by target_date')).rows;
+  const source=fs.readFileSync('cloud/ai-editor.sql','utf8'),upgrade=fs.readFileSync('cloud/ai-autopublish-upgrade.sql','utf8');
+  for(const name of ['voc_private.ai_publish','voc_private.ai_publish_due'])assert.equal(aiDefinition(upgrade,name),aiDefinition(source,name));
+  await db.exec(upgrade);await db.exec(upgrade);
+  assert.deepEqual((await db.query('select to_jsonb(c) as c from voc_private.ai_config c')).rows,before);
+  assert.deepEqual((await db.query('select to_jsonb(i) as i from voc_private.ai_items i order by target_date')).rows,items);
+  assert.deepEqual((await db.query('select jobname,schedule,command from cron.job')).rows,[{jobname:'voc-ai-publish',schedule:'* * * * *',command:'select voc_private.ai_publish_due();'}]);
+  for(const role of ['anon','authenticated']){
+   await db.exec('set role '+role);await assert.rejects(db.query('select voc_private.ai_publish_due()'),/permission denied/);await db.exec('reset role');
+  }
+  assert.match(source,/cron.schedule\('voc-ai-publish','\* \* \* \* \*','select voc_private.ai_publish_due\(\);'\)/);
+ }finally{await db.close();}
+});
+
+test('AI settings UI: autopublish remains visible and can be saved with preparation/provider off; missing scheduler is explicit',async()=>{
+ for(const schedulerReady of [true,false]){
+  const dom=new JSDOM(fs.readFileSync('ai.html','utf8'),{url:'https://site.test/ai.html',runScripts:'outside-only'}),w=dom.window;
+  const settings=[];
+  const cfg={enabled:false,autoPublish:true,schedulerReady,timezone:'Europe/Moscow',publishHour:7,canon:'Республика',used:20,dailyLimit:20};
+  w.VocAccess=require('../vendor/access-model');w.VOC_SYNC_CONFIG={supabase:{url:'https://project.supabase.co',publishableKey:'public'}};
+  w.VocCloudSync=(_cfg,h)=>({accessToken:async()=> 'owner-token',start:async()=>h.user({key:ids[0],username:'Owner',accessRole:'owner'}),sync:async()=>{}});
+  w.AbortSignal=AbortSignal;w.confirm=()=>true;w.HTMLElement.prototype.scrollIntoView=function(){};
+  w.fetch=async(url,opts)=>{
+   const data=JSON.parse(opts.body);
+   if(data.action==='status')return Response.json({configured:false});
+   if(data.p_action==='settings'){settings.push(data.p_data);return Response.json({ok:true});}
+   if(data.p_action==='list')return Response.json({items:[],media:[],today:'2026-12-04',config:cfg});
+   throw Error('Unexpected request '+url);
+  };
+  try{
+   w.eval(fs.readFileSync('ai-page.js','utf8'));for(let n=0;n<8;n++)await new Promise(setImmediate);
+   const d=w.document,form=d.getElementById('aiSettingsForm');
+   assert.match(d.getElementById('aiSchedule').textContent,schedulerReady?/07:00.*Europe\/Moscow.*без одобрения/:/планировщик не установлен/);
+   form.dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));for(let n=0;n<8;n++)await new Promise(setImmediate);
+   assert.equal(settings.length,schedulerReady?1:0);
+   if(schedulerReady)assert.deepEqual(JSON.parse(JSON.stringify(settings[0])),{canon:'Республика',timezone:'Europe/Moscow',publishHour:7,enabled:false,autoPublish:true});
+  }finally{w.close();}
+ }
+});
