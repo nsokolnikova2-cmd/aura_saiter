@@ -7,7 +7,7 @@
 (function () {
   "use strict";
 
-  const APP_BUILD = "20261204-no-discord-44";
+  const APP_BUILD = "20261204-characters-45";
   window.VocBuildGuard?.loaded(APP_BUILD);
   if (window.VocBuildGuard && window.VocBuildGuard.build !== APP_BUILD) return;
   const Portal = window.VocPortal;
@@ -353,6 +353,7 @@
   const publicProfiles = Object.create(null);
   let profileDirectoryVersion=0, lastProfilesRevision=-1, profileRetryAt=0;
   let profileRefreshRunning=false, profileRefreshAgain=false;
+  let characterRows=[],characterBusy=false,characterUiTask=0;
   let profileDraftAvatar='', profileAvatarTask=0, profileSaving=false, profilePreparing=false, profileSaveTask=0;
   let lastCloudRevision = null;
   let legacyPollCleanupNeeded = false;
@@ -1258,10 +1259,18 @@
           },
           user(user) {
             const identityChanged = currentUser?.key !== user?.key;
+            const characterChanged = (currentUser?.characterId||currentUser?.key)!==(user?.characterId||user?.key);
+            if(identityChanged){characterUiTask++;characterRows=[];characterBusy=false;}
             if (identityChanged) { pendingPollVotes = {}; fillProfileEditor(null); }
             if(user) cachePublicProfile(user);
             const previousAccess = access();
             currentUser = user;
+            if(characterChanged && !identityChanged){
+              fillProfileEditor(user);
+              document.getElementById('loggedUsernameDisplay').textContent=user?.username||'';
+              document.getElementById('loggedRoleDisplay').textContent='Статус: '+(user?.role||'Гражданин');
+            }
+            renderCharacterList();
             if (cloudLive) cloudLive.identity(user);
             isAdminUnlocked = window.VocAccess ? window.VocAccess.permissions(user).edit : Boolean(user?.isAdmin);
             if (!isAdminUnlocked) isEditing = false;
@@ -2032,7 +2041,7 @@
 
   function cachePublicProfile(raw) {
     if (!Profile || !/^[0-9a-f-]{36}$/i.test(raw?.key || '')) return false;
-    const value = Profile.clean(raw);
+    const value = Profile.clean({...raw,key:raw.characterId||raw.key});
     if (publicProfiles[value.key]?.updatedAt > value.updatedAt) return false;
     if (JSON.stringify(publicProfiles[value.key]) === JSON.stringify(value)) return false;
     publicProfiles[value.key] = value;
@@ -2055,7 +2064,7 @@
   async function refreshVisibleProfiles(force) {
     if (!cloudClient?.publicProfiles || Date.now() < profileRetryAt) return;
     if (profileRefreshRunning) { profileRefreshAgain = true; return; }
-    const keys = [...new Set([currentUser?.key, ...Object.values(state?.articles||{}).filter(a=>a.bylineMode==='named').map(a=>a.suggestionAuthorId), ...chatMessages.slice().reverse().map(item => item.accountKey), ...discussionComments.slice().reverse().map(item => item.accountKey)])]
+    const keys = [...new Set([currentUser?.characterId||currentUser?.key, ...Object.values(state?.articles||{}).filter(a=>a.bylineMode==='named').map(a=>a.suggestionAuthorId), ...chatMessages.slice().reverse().map(item => item.characterId||item.accountKey), ...discussionComments.slice().reverse().map(item => item.characterId||item.accountKey)])]
       .filter(key => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(key || ''));
     const requested = force ? keys : keys.filter(key => !publicProfiles[key]);
     if (!requested.length) return;
@@ -2069,9 +2078,9 @@
         for (const profile of profiles) if (ids.includes(profile.key)) changed = cachePublicProfile(profile) || changed;
       }
       if (changed) {
-        const own = publicProfiles[currentUser?.key];
+        const own = publicProfiles[currentUser?.characterId||currentUser?.key];
         if (own && own.updatedAt > (currentUser.updatedAt || 0)) {
-          currentUser={...currentUser,...own};
+          currentUser={...currentUser,...own,key:currentUser.key,characterId:currentUser.characterId};
           renderUserAccountBadge();
           if(cloudLive)cloudLive.identity(currentUser);
         }
@@ -2082,6 +2091,71 @@
       profileRefreshRunning=false;
       if (profileRefreshAgain) { profileRefreshAgain=false; void refreshVisibleProfiles(true); }
     }
+  }
+
+  function characterProfileDirty() {
+    if(!currentUser)return false;
+    return [['profileUsername','username'],['profileRole','role'],['profileBio','bio'],['profileLocation','location']]
+      .some(([id,key])=>document.getElementById(id).value.trim()!==String(currentUser[key]||'').trim()) || profileDraftAvatar!==(currentUser.avatarData||'');
+  }
+
+  function renderCharacterList() {
+    const section=document.getElementById('charactersSection');
+    if(!section)return;
+    section.hidden=!currentUser||!CLOUD_ENABLED||!cloudClient?.characters;
+    if(section.hidden)return;
+    const selected=currentUser.characterId||currentUser.key;
+    document.getElementById('characterCount').textContent=characterRows.length+' / 3';
+    const list=document.getElementById('characterList');list.replaceChildren();
+    for(const character of characterRows){
+      const button=document.createElement('button');button.type='button';button.className='character-option';
+      button.dataset.characterId=character.key;button.setAttribute('aria-pressed',String(character.key===selected));
+      button.disabled=characterBusy||profileSaving||profilePreparing;
+      button.innerHTML=avatarMarkup(character)+`<span class="character-option-text"><strong>${escapeHtml(character.username)}</strong><small>${escapeHtml(character.role||'Гражданин')}</small></span><span class="character-selected">${character.key===selected?'Выбран':'Выбрать'}</span>`;
+      button.onclick=()=>void changeCharacter(character.key);list.append(button);
+    }
+    const full=characterRows.length>=3;
+    document.getElementById('characterCreateForm').hidden=full;
+    document.getElementById('characterCreateBtn').disabled=characterBusy||!characterRows.length;
+    document.getElementById('characterNewName').disabled=characterBusy||!characterRows.length;
+    document.getElementById('characterRetryBtn').disabled=characterBusy;
+  }
+
+  async function loadCharacterList() {
+    renderCharacterList();
+    if(!currentUser||!cloudClient?.characters||characterBusy)return;
+    const owner=currentUser.key,task=++characterUiTask;
+    const status=document.getElementById('characterStatus');
+    characterBusy=true;renderCharacterList();status.textContent='Загружаем персонажей…';
+    document.getElementById('characterRetryBtn').hidden=true;
+    try{
+      const result=await cloudClient.characters();
+      if(task!==characterUiTask||currentUser?.key!==owner)return;
+      characterRows=result.characters;status.textContent='Выбрано: '+currentUser.username+'. Настройки персонажа — ниже.';
+    }catch(error){
+      if(task===characterUiTask&&currentUser?.key===owner){status.textContent=error.message;document.getElementById('characterRetryBtn').hidden=false;}
+    }finally{if(task===characterUiTask&&currentUser?.key===owner){characterBusy=false;renderCharacterList();}}
+  }
+
+  async function changeCharacter(id,createName) {
+    if(!currentUser||characterBusy||profileSaving||profilePreparing)return;
+    if(createName===undefined&&id===(currentUser.characterId||currentUser.key))return;
+    if(window.VocBuildGuard?.outdated){document.getElementById('characterStatus').textContent='Обновите сайт перед сменой персонажа.';return;}
+    if(characterProfileDirty()&&!window.confirm('В профиле есть несохранённые изменения. Переключить персонажа без сохранения?'))return;
+    const owner=currentUser.key,task=++characterUiTask,status=document.getElementById('characterStatus');
+    characterBusy=true;renderCharacterList();setProfileFormBusy(true);
+    status.textContent=createName===undefined?'Переключаем персонажа…':'Создаём персонажа…';
+    try{
+      const saved=createName===undefined?await cloudClient.selectCharacter(id):await cloudClient.createCharacter(createName);
+      if(task!==characterUiTask||currentUser?.key!==owner)return;
+      const profile={...saved,key:saved.characterId||saved.key};
+      characterRows=characterRows.some(value=>value.key===profile.key)?characterRows.map(value=>value.key===profile.key?profile:value):characterRows.concat(profile);
+      fillProfileEditor(saved);
+      document.getElementById('characterNewName').value='';
+      status.textContent=(createName===undefined?'Выбран: ':'Создан и выбран: ')+saved.username+'. Сообщения будут от его имени.';
+      showToast('Персонаж: '+saved.username);
+    }catch(error){if(task===characterUiTask&&currentUser?.key===owner)status.textContent=error.message;}
+    finally{if(task===characterUiTask&&currentUser?.key===owner){characterBusy=false;setProfileFormBusy(false);renderCharacterList();}}
   }
 
   function setProfileFormBusy(value) {
@@ -2104,7 +2178,7 @@
   }
 
   async function selectProfilePhoto(file) {
-    if (!currentUser || !file || profileSaving) return;
+    if (!currentUser || !file || profileSaving || characterBusy) return;
     const task = ++profileAvatarTask, owner=currentUser.key;
     const status = document.getElementById('profileSaveStatus');
     status.textContent='Подготавливаем фото…'; status.classList.remove('is-error');
@@ -2121,7 +2195,7 @@
 
   async function savePersonalProfile(event) {
     event.preventDefault();
-    if (profileSaving || profilePreparing || !currentUser) return;
+    if (profileSaving || profilePreparing || characterBusy || !currentUser) return;
     const form=document.getElementById('personalProfileForm');
     if (!form.reportValidity()) return;
     const status=document.getElementById('profileSaveStatus');
@@ -2135,6 +2209,8 @@
       const saved=await cloudClient.saveProfile(draft);
       if(currentUser?.key!==owner || task!==profileSaveTask)return;
       fillProfileEditor(saved);
+      const profileKey=saved.characterId||saved.key;
+      characterRows=characterRows.map(value=>value.key===profileKey?{...saved,key:profileKey}:value);renderCharacterList();
       document.getElementById('loggedUsernameDisplay').textContent=saved.username;
       document.getElementById('loggedRoleDisplay').textContent='Статус: '+saved.role;
       status.textContent='Профиль сохранён в облаке.';
@@ -2153,7 +2229,7 @@
     document.getElementById('memberProfileAccess').textContent=window.VocAccess?.labels[user.accessRole]||'';
     document.getElementById('memberProfileBio').textContent=user.bio || 'Участник пока не добавил описание.';
     document.getElementById('memberProfileLocation').textContent=user.location ? 'Местоположение: '+user.location : '';
-    document.getElementById('memberProfileEditBtn').hidden=key!==currentUser?.key;
+    document.getElementById('memberProfileEditBtn').hidden=key!==(currentUser?.characterId||currentUser?.key);
     const publications=document.getElementById('memberProfilePublications');
     publications.replaceChildren();
     const authored=Object.entries(state.articles||{}).filter(([,a])=>a.bylineMode==='named'&&a.suggestionAuthorId===key);
@@ -3496,6 +3572,7 @@
       loggedView.hidden = false;
       document.getElementById('personalProfileForm').hidden=!CLOUD_ENABLED;
       fillProfileEditor(currentUser);
+      void loadCharacterList();
       document.getElementById("loggedUsernameDisplay").textContent = currentUser.username;
       document.getElementById("loggedRoleDisplay").textContent = "Статус: " + (currentUser.role || "Гражданин Республики");
     } else {
@@ -3683,6 +3760,7 @@
     const msg = {
       id: uid("chat"),
       senderId: visitorId,
+      characterId: currentUser?.characterId || currentUser?.key || "",
       accountKey: currentUser ? currentUser.key : isAdminUnlocked ? "__editor__" : "",
       author: getActorDisplayName(),
       role: getActorRoleLabel(),
@@ -3722,13 +3800,13 @@
           (myAccountKey && m.accountKey && String(m.accountKey).toLowerCase() === myAccountKey) ||
           (!m.accountKey && m.senderId === visitorId);
         const canDeleteMsg = canMod || isMine;
-        const authorDisplay = publicProfiles[m.accountKey]?.username || m.author || "Участник";
+        const authorDisplay = publicProfiles[m.characterId||m.accountKey]?.username || m.author || "Участник";
 
         return `
           <div class="chat-msg ${isMine ? "is-mine" : ""}">
             <div class="chat-msg-top">
               <span class="msg-author">
-                ${authorProfileMarkup(m.accountKey,authorDisplay)}
+                ${authorProfileMarkup(m.characterId||m.accountKey,authorDisplay)}
                 <button type="button" class="msg-author-btn" data-reply-nick="${escapeHtml(authorDisplay)}" title="Ответить @${escapeHtml(authorDisplay)}">${escapeHtml(authorDisplay)}</button>
                 ${isMine ? `<span class="role-badge" style="color:#4de2b8;border-color:rgba(77,226,184,0.4);">Вы</span>` : ""}
                 ${m.isEditor ? `<span class="badge-editor-tag">РЕДАКЦИЯ</span>` : m.role ? `<span class="role-badge">${escapeHtml(m.role)}</span>` : ""}
@@ -3899,8 +3977,8 @@
             <div class="disc-item">
               <div class="disc-item-top">
                 <span class="msg-author">
-                  ${authorProfileMarkup(c.accountKey,publicProfiles[c.accountKey]?.username || c.author || "Гражданин")}
-                  ${escapeHtml(publicProfiles[c.accountKey]?.username || c.author || "Гражданин")}
+                  ${authorProfileMarkup(c.characterId||c.accountKey,publicProfiles[c.characterId||c.accountKey]?.username || c.author || "Гражданин")}
+                  ${escapeHtml(publicProfiles[c.characterId||c.accountKey]?.username || c.author || "Гражданин")}
                   ${isMine ? `<span class="role-badge" style="color:#4de2b8;border-color:rgba(77,226,184,0.4);">Вы</span>` : ""}
                   ${c.isEditor ? `<span class="badge-editor-tag">РЕДАКЦИЯ</span>` : c.role ? `<span class="role-badge">${escapeHtml(c.role)}</span>` : ""}
                 </span>
@@ -5241,6 +5319,11 @@
     document.getElementById("userAuthForm").addEventListener("submit", handleUserAuthSubmit);
     document.getElementById("userLogoutBtn").addEventListener("click", handleUserLogout);
     document.getElementById('personalProfileForm').addEventListener('submit',savePersonalProfile);
+    document.getElementById('characterCreateForm').addEventListener('submit',event=>{
+      event.preventDefault();if(!event.currentTarget.reportValidity())return;
+      void changeCharacter(null,document.getElementById('characterNewName').value.trim());
+    });
+    document.getElementById('characterRetryBtn').onclick=()=>void loadCharacterList();
     document.getElementById('profilePhotoInput').addEventListener('change',event=>void selectProfilePhoto(event.target.files?.[0]));
     document.getElementById('profileChoosePhoto').onclick=()=>{const input=document.getElementById('profilePhotoInput');input.value='';input.click();};
     document.getElementById('profileRemovePhoto').onclick=()=>{
@@ -5690,6 +5773,7 @@
                 id: uid("disc"),
                 topicId: tId,
                 senderId: visitorId,
+                characterId: currentUser?.characterId || currentUser?.key || "",
                 accountKey: currentUser ? currentUser.key : "",
                 author: getActorDisplayName(),
                 role: currentUser ? currentUser.role : "Редакция",
@@ -5725,6 +5809,7 @@
         id: uid("disc"),
         topicId: currentTopicId,
         senderId: visitorId,
+        characterId: currentUser?.characterId || currentUser?.key || "",
         accountKey: currentUser ? currentUser.key : "",
         author: getActorDisplayName(),
         role: currentUser ? currentUser.role : "Редакция",
