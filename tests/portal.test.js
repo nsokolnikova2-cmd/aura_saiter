@@ -881,3 +881,40 @@ test('DOM article recommendations: contextual navigation and editorial per-artic
   assert.equal(p.errors.length,0,p.errors.join('\n'));
  }finally{p.close();}
 });
+
+test('Recommendations: bulletin has today’s themes across sections, never yesterday, tomorrow or another bulletin (Moscow day)',()=>{
+ const now=Date.parse('2026-12-04T22:30:00Z'); // Dec 5 in Moscow, still Dec 4 in UTC.
+ const art=(id,sectionId,newsPriority,at)=>({id,title:id,sectionId,newsPriority,createdAt:Date.parse(at)});
+ const state={navItems:initial.navItems,articles:{
+  current:art('current','holonet','bulletin','2026-12-04T21:10:00Z'),
+  main:art('main','army','urgent','2026-12-04T22:20:00Z'),
+  politics:art('politics','politics','normal','2026-12-04T22:00:00Z'),
+  army:art('army','army','normal','2026-12-04T21:00:00Z'),
+  yesterday:art('yesterday','holonet','normal','2026-12-04T20:59:59Z'),
+  tomorrow:art('tomorrow','holonet','normal','2026-12-05T21:00:00Z'),
+  otherBulletin:art('otherBulletin','holonet','bulletin','2026-12-04T22:25:00Z'),
+  undated:{id:'undated',sectionId:'holonet'}
+ }};
+ assert.deepEqual(Portal.recommendations(state,'current',now),{main:['main'],related:['politics','army'],bulletins:[]});
+ state.articles.current.recommendations={relatedIds:['yesterday','otherBulletin']};
+ assert.deepEqual(Portal.recommendations(state,'current',now).related,['politics','army']);
+ state.articles.current.recommendations={sectionIds:['army']};
+ assert.deepEqual(Portal.recommendations(state,'current',now).related,['army']);
+ delete state.articles.army;delete state.articles.politics;
+ assert.deepEqual(Portal.recommendations(state,'current',now).related,[]);
+});
+
+test('DOM bulletin recommendations: today’s articles remain visible under their own heading without other summaries',async()=>{
+ const state=clone(initial),now=Date.now();
+ state.articles['post-1'].newsPriority='bulletin';state.articles['post-1'].sectionId='holonet';
+ state.articles['post-2'].newsPriority='normal';state.articles['post-2'].sectionId='politics';state.articles['post-2'].createdAt=now;
+ state.articles.fresh={...state.articles['post-2'],id:'fresh',sectionId:'army',title:'Свежая новость армии',createdAt:now-1};
+ state.articles.main={...state.articles['post-2'],id:'main',newsPriority:'urgent',title:'Главная новость дня',createdAt:now};
+ const p=await page(true,state);try{
+  p.doc.querySelector('[data-portal-post="post-1"]').click();
+  assert.equal(p.doc.querySelector('[data-recommend-group="related"] h3').textContent,'СЕГОДНЯ В РАЗДЕЛАХ');
+  assert.equal(p.doc.querySelectorAll('[data-recommend-group="related"] [data-recommend-post]').length,2);
+  assert.equal(p.doc.querySelector('[data-recommend-group="bulletins"]'),null);
+  assert.equal(p.errors.length,0);
+ }finally{p.close();}
+});

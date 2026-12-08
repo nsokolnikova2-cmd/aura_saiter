@@ -7,7 +7,7 @@
 (function () {
   "use strict";
 
-  const APP_BUILD = "20261204-editorial-tools-39";
+  const APP_BUILD = "20261204-fresh-themes-40";
   window.VocBuildGuard?.loaded(APP_BUILD);
   if (window.VocBuildGuard && window.VocBuildGuard.build !== APP_BUILD) return;
   const Portal = window.VocPortal;
@@ -3376,7 +3376,7 @@
     if (!box || (preserveFocus && box.contains(document.activeElement))) return;
     const id=viewMode==='article'?currentArticleId:Portal.feed(state,viewMode==='section'?currentNavId:null)[0];
     const groups=Portal.recommendations(state,id);
-    const titles={main:'САМОЕ СВЕЖЕЕ · ГЛАВНОЕ',related:'ПО ТЕМЕ СТАТЬИ',bulletins:'СВОДКИ РЕДАКЦИИ'};
+    const titles={main:'САМОЕ СВЕЖЕЕ · ГЛАВНОЕ',related:Portal.priority(state.articles[id]).id==='bulletin'?'СЕГОДНЯ В РАЗДЕЛАХ':'ПО ТЕМЕ СТАТЬИ',bulletins:'СВОДКИ РЕДАКЦИИ'};
     box.innerHTML=(isEditing&&id?'<button type="button" class="ed-btn recommend-settings" data-recommendations-settings>⚙ Настроить рекомендации</button>':'')+Object.entries(groups).map(([group,ids])=>ids.length?`<section class="recommend-group" data-recommend-group="${group}"><h3 class="recommend-heading">${titles[group]}</h3>${ids.map(key=>{
       const art=Portal.displayArticle(state.articles[key]);
       return `<button type="button" class="voc-sidebar-item recommend-item" data-recommend-post="${escapeHtml(key)}"><img class="voc-sidebar-thumb" src="${escapeHtml(art.bannerImage||'assets/banner-coruscant.jpg')}" alt="" loading="lazy"><span class="voc-sidebar-text"><span class="voc-sidebar-item-title">${escapeHtml(art.title||'Без заголовка')}</span><span class="voc-sidebar-item-desc">${escapeHtml(art.lead||'')}</span></span></button>`;

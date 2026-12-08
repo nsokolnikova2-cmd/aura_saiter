@@ -121,7 +121,7 @@
   }
   // Reader sidebar: one fresh headline, two related stories, then editorial bulletins.
   // Per-article selections are optional; legacy issueSidebar data is never mutated.
-  function recommendations(state,currentId) {
+  function recommendations(state,currentId,now=Date.now()) {
     const articles=state.articles||{},current=articles[currentId];
     const config=current?.recommendations||{},used=new Set([currentId]);
     const ordered=latest(state),isBulletin=id=>priority(articles[id]).id==='bulletin';
@@ -137,7 +137,15 @@
     const topics=configured.length?configured:current?[sectionOf(state,current)]:[];
     const included=new Set(topics.flatMap(id=>[...descendants(state,id)]));
     const pinned=Array.isArray(config.relatedIds)?config.relatedIds.slice(0,2):[];
-    const related=take([...pinned.filter(id=>articles[id]&&!isBulletin(id)),...ordered.filter(id=>!isBulletin(id)&&included.has(sectionOf(state,articles[id])))],2);
+    // A bulletin spans several themes: show today's stories, not older bulletins
+    // sharing its default section. Explicit editorial themes still narrow the list.
+    const currentBulletin=Boolean(current&&isBulletin(currentId)),today=tickerDay(now);
+    const eligible=id=>articles[id]&&!isBulletin(id)&&(!currentBulletin||(
+      Number.isFinite(Number(articles[id].createdAt))&&articles[id].createdAt!=null&&
+      tickerDay(Number(articles[id].createdAt))===today));
+    const matching=ordered.filter(id=>eligible(id)&&included.has(sectionOf(state,articles[id])));
+    const freshThemes=currentBulletin&&!configured.length?ordered.filter(eligible):[];
+    const related=take([...pinned.filter(eligible),...matching,...freshThemes],2);
     const count=[0,1,2].includes(config.bulletinCount)?config.bulletinCount:2;
     const bulletins=current&&isBulletin(currentId)?[]:take(ordered.filter(isBulletin),count);
     return {main,related,bulletins};
