@@ -8,7 +8,7 @@ create table if not exists voc_private.post_suggestions (
  author_id uuid not null references public.voc_profiles(id) on delete cascade,
  author_name text not null,
  payload jsonb not null,
- status text not null default 'pending' check(status in ('draft','pending','ready','returned','rejected','published')),
+ status text not null default 'pending' check(status in ('draft','pending','ready','returned','rejected','published','withdrawn','deleted')),
  revision bigint not null default 1,
  comment text not null default '',
  reviewer_id uuid references public.voc_profiles(id) on delete set null,
@@ -23,7 +23,7 @@ alter table voc_private.post_suggestions add column if not exists submitted_at t
 alter table voc_private.post_suggestions add column if not exists last_submitted_at timestamptz;
 alter table voc_private.post_suggestions add column if not exists last_request_id uuid;
 alter table voc_private.post_suggestions drop constraint if exists post_suggestions_status_check;
-alter table voc_private.post_suggestions add constraint post_suggestions_status_check check(status in ('draft','pending','ready','returned','rejected','published'));
+alter table voc_private.post_suggestions add constraint post_suggestions_status_check check(status in ('draft','pending','ready','returned','rejected','published','withdrawn','deleted'));
 update voc_private.post_suggestions set submitted_at=created_at,last_submitted_at=coalesce(last_submitted_at,created_at) where submitted_at is null and status<>'draft';
 
 create index if not exists post_suggestions_author_time on voc_private.post_suggestions(author_id,created_at desc);
@@ -96,7 +96,7 @@ begin
   offset_n:=greatest(0,least(100000,coalesce((p_data->>'offset')::integer,0)));
   select coalesce(jsonb_agg(to_jsonb(q) order by q.created_at desc,q.id),'[]') into rows from (
    select id,author_id,author_name,payload,draft,byline_mode,status,revision,comment,post_id,created_at,updated_at from voc_private.post_suggestions
-   where (author_id=u or (staff and p_data->>'scope'='all' and status<>'draft'))
+   where status<>'deleted' and (author_id=u or (staff and p_data->>'scope'='all' and status<>'draft'))
     and (coalesce(p_data->>'scope','mine')<>'all' or status<>'draft')
     and (coalesce(p_data->>'status','')='' or status=p_data->>'status')
    order by created_at desc,id offset offset_n limit 20
@@ -126,7 +126,7 @@ begin
  else
   select * into j from voc_private.post_suggestions where id=(p_data->>'id')::uuid for update;
   if not found or (j.author_id<>u and (not staff or j.status='draft')) then raise exception 'SUGGESTION_NOT_FOUND';end if;
-  if p_action='get' then return to_jsonb(j)-'reviewer_id';end if;
+  if p_action='get' then if j.status='deleted' then raise exception 'SUGGESTION_NOT_FOUND';end if;return to_jsonb(j)-'reviewer_id';end if;
   if p_action='draft_delete' then
    if j.author_id<>u or j.status<>'draft' then raise exception 'SUGGESTION_NOT_FOUND';end if;
    if j.revision is distinct from (p_data->>'revision')::bigint then raise exception 'SUGGESTION_CONFLICT';end if;
