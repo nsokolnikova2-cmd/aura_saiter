@@ -63,7 +63,7 @@
         if(String(rawMessage).includes('voc_discussion_delete')&&(response.status===404||data.code==='PGRST202'))throw new Error('Для удаления обсуждений установите cloud/discussion-delete.sql в Supabase.');
         if(String(rawMessage).includes('voc_achievements')&&(response.status===404||data.code==='PGRST202'))throw new Error('Для достижений установите cloud/achievements.sql в Supabase.');
         if(/voc_dm|voc_ratings/.test(String(rawMessage))&&(response.status===404||data.code==='PGRST202'))throw new Error('Установите обновление cloud/social.sql для ЛС и оценок публикаций.');
-        const socialMessages={DM_FORBIDDEN:'Нет доступа к этой переписке.',DM_UNAVAILABLE:'Переписка недоступна: проверьте блокировку собеседника.',DM_INVALID:'Сообщение должно содержать от 1 до 2000 символов.',DM_REQUEST_CONFLICT:'Запрос отправки уже использован. Обновите диалог.',DM_RATE_LIMIT:'Между личными сообщениями нужна пауза 2 секунды.',DM_DAILY_LIMIT:'Не более 200 личных сообщений за 24 часа.',DM_THREAD_LIMIT:'Не более 20 новых диалогов за 24 часа.',POST_NOT_FOUND:'Публикация уже удалена или ещё не сохранена.',RATING_INVALID:'Недопустимая оценка публикации.'};
+        const socialMessages={GROUP_INVALID:'Укажите название группы от 2 до 80 символов и выберите минимум двух участников.',GROUP_MEMBERS:'Выберите разных участников. Нельзя добавить себя или второго персонажа одного игрока.',GROUP_FULL:'В группе может быть не больше 20 участников.',DM_FORBIDDEN:'Нет доступа к этой переписке.',DM_UNAVAILABLE:'Переписка недоступна: проверьте блокировку собеседника.',DM_INVALID:'Сообщение должно содержать от 1 до 2000 символов.',DM_REQUEST_CONFLICT:'Запрос отправки уже использован. Обновите диалог.',DM_RATE_LIMIT:'Между личными сообщениями нужна пауза 2 секунды.',DM_DAILY_LIMIT:'Не более 200 личных сообщений за 24 часа.',DM_THREAD_LIMIT:'Не более 20 новых диалогов за 24 часа.',POST_NOT_FOUND:'Публикация уже удалена или ещё не сохранена.',RATING_INVALID:'Недопустимая оценка публикации.'};
         const socialCode=Object.keys(socialMessages).find(code=>String(rawMessage).includes(code));
         if(socialCode)throw new Error(socialMessages[socialCode]);
         const profileMessages = {
@@ -337,7 +337,10 @@
     async dm(action,data={}) {
       const owner=user?.key,character=user?.characterId||owner,context=generation,version=characterVersion;
       if(!owner)throw Error('Сначала войдите в аккаунт');
-      const result=await rpc('voc_dm',{p_action:action,p_data:{...data,character}},true);
+      let result;try{result=await rpc('voc_dm',{p_action:action,p_data:{...data,character}},true);}catch(error){
+        if(['search','group_create'].includes(action)&&/Нет доступа к этой переписке|Сообщение должно содержать/.test(error.message))throw Error('Для поиска людей и создания групп установите обновление cloud/messenger.sql.');
+        throw error;
+      }
       if(context!==generation||user?.key!==owner||character!==(user?.characterId||user?.key)||version!==characterVersion)throw Error('Аккаунт или персонаж изменился во время операции');
       return result;
     },
