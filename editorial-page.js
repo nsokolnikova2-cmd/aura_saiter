@@ -1,9 +1,9 @@
 (function(){
  'use strict';
- const build='20261204-messenger-50';window.VocBuildGuard?.loaded(build);
+ const build='20261204-golo-51';window.VocBuildGuard?.loaded(build);
  if(window.VocBuildGuard&&window.VocBuildGuard.build!==build)return;
  const $=id=>document.getElementById(id),config=window.VOC_SYNC_CONFIG?.supabase;
- let user=null,client,identity=0,loading=0,busy=false,model=null,dirty=false,revision=0,requestMemo=null,workflowUI,siteLoaded=false,publishedLimit=20;
+ let user=null,client,identity=0,loading=0,busy=false,model=null,dirty=false,revision=0,requestMemo=null,workflowUI,goloUI,siteLoaded=false,publishedLimit=20;
  const labels={pending:'На проверке',ready:'Готово редактору',returned:'На доработке',rejected:'Отклонено',published:'Опубликовано',draft:'Черновик',approved:'Одобрено',paused:'Снято',stale:'Нужна переработка'};
  const errors={AI_PROVIDER_TIMEOUT:'ИИ не успел ответить. Уже опубликованные материалы не затронуты.',AI_PROVIDER_LIMIT:'Достигнута квота ИИ. Платный резерв не подключается.',AI_DAILY_LIMIT:'Достигнут внутренний дневной бюджет.',AI_PROVIDER_ACCESS:'Провайдер отказал в доступе. Проверьте серверные настройки.',AI_JOB_INTERRUPTED:'Прервано фоновое задание. Продолжить можно в ИИ-редакции.',AI_CONTINUITY_FAILED:'Нужна перепроверка хронологии.'};
  const permissions=()=>window.VocAccess.permissions(user),allowed=()=>Boolean(user&&(permissions().edit||permissions().moderate));
@@ -81,11 +81,12 @@
  client=window.VocCloudSync(config,{snapshot(value){site=value?.state||value||{};siteLoaded=true;renderPublications();workflowUI?.update();},user(value){
   identity++;loading++;lock(false);user=value;model=null;dirty=false;revision=0;requestMemo=null;
   ['editorialCounts','editorialProposals','editorialAiItems','editorialOverview','editorialPublications'].forEach(id=>$(id).replaceChildren());['announcementTitle','announcementText','announcementExpiry'].forEach(id=>$(id).value='');
-  $('editorialAiError').textContent='';$('announcementStatus').textContent='';$('editorialIdentity').textContent=value?.username||'Гость';$('editorialWorkspace').hidden=!allowed();$('editorialLocked').hidden=allowed();workflowUI?.update();
+  $('editorialAiError').textContent='';$('announcementStatus').textContent='';$('editorialIdentity').textContent=value?.username||'Гость';$('editorialWorkspace').hidden=!allowed();$('editorialLocked').hidden=allowed();workflowUI?.update();goloUI?.update();
   if(!allowed()){message('Войдите в аккаунт сотрудника редакции.');return;}
   publishedLimit=20;renderPublications();const context=identity;void load().catch(error=>{if(context===identity)message(error.message,true);});
  }});
  workflowUI=window.VocWorkflowUI?.create({getClient:()=>client,getUser:()=>user,getState:()=>site});
+ goloUI=window.VocGolo?.create({getClient:()=>client,getUser:()=>user,editorial:true});
  void client.start().catch(error=>message(error.message,true));
  setInterval(()=>{if(!document.hidden&&!busy)void client.sync().catch(()=>{});},30000);
 })();
