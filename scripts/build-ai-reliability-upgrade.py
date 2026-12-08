@@ -15,8 +15,9 @@ do $$ begin
 end $$;
 """
 out+=s[s.index('-- AI-RELIABILITY-COLUMNS-BEGIN'):s.index('-- AI-RELIABILITY-COLUMNS-END')]
-for n in ['voc_private.ai_failure_ready','public.voc_ai_worker','voc_private.ai_dispatch']:
+for n in ['voc_private.ai_failure_ready','voc_private.ai_text_needed', 'public.voc_ai_worker','voc_private.ai_dispatch']:
  out+='\n'+definition(n)+'\n'
+out+='\n'+Path('cloud/ai-calendar.sql').read_text()+'\n'
 out+='\n'+Path('cloud/ai-background.sql').read_text().replace('begin;\n','',1).split('commit;')[0]
 out+='''
 revoke all on function voc_private.ai_failure_ready(voc_private.ai_items,text),voc_private.ai_dispatch(),public.voc_ai_worker(text,jsonb),public.voc_ai_manual_worker(text,jsonb) from public,anon,authenticated;

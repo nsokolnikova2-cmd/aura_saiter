@@ -13,6 +13,11 @@ def definition(name):
     return source[start:end]
 
 
+# Keep durable calendar stages identical in fresh installs and upgrades.
+a = source.index('-- CALENDAR-STAGES-BEGIN\n')
+b = source.index('-- CALENDAR-STAGES-END', a)
+source = source[:a] + '-- CALENDAR-STAGES-BEGIN\n' + Path('cloud/ai-calendar.sql').read_text() + source[b:]
+
 # Keep staged manual jobs identical in fresh installs and targeted upgrades.
 background = Path('cloud/ai-background.sql').read_text().replace('begin;\n', '', 1).split('commit;')[0]
 a = source.index('-- MANUAL-BACKGROUND-BEGIN\n')
@@ -62,12 +67,13 @@ for name in [
     'voc_private.ai_scheduler_ready',
     'public.voc_ai',
     'voc_private.ai_failure_ready',
-    'public.voc_ai_worker',
+    'voc_private.ai_text_needed', 'public.voc_ai_worker',
     'voc_private.ai_publish_due',
     'voc_private.ai_dispatch',
 ]:
     out += '\n' + definition(name) + '\n'
 
+out += '\n' + Path('cloud/ai-calendar.sql').read_text() + '\n'
 out += '\n' + Path('cloud/ai-background.sql').read_text().replace('begin;\n','',1).split('commit;')[0] + '\n'
 
 out += '\n' + Path('cloud/ai-editor-topics.sql').read_text().replace('begin;\n','',1).replace('commit;\n','',1) + '\n'
@@ -135,7 +141,7 @@ alter table voc_private.ai_config add column if not exists image_provider text n
 """
 storage += '\n' + Path('cloud/ai-cover-cache.sql').read_text() + '\n'
 storage += '\n' + source[source.index('-- AI-RELIABILITY-COLUMNS-BEGIN'):source.index('-- AI-RELIABILITY-COLUMNS-END')] + '\n'
-for name in ['voc_private.ai_starwars_source_ok', 'voc_private.ai_image_needed', 'voc_private.ai_store_image', 'voc_private.ai_publish', 'voc_private.ai_failure_ready', 'public.voc_ai_worker']:
+for name in ['voc_private.ai_starwars_source_ok', 'voc_private.ai_image_needed', 'voc_private.ai_store_image', 'voc_private.ai_publish', 'voc_private.ai_failure_ready', 'voc_private.ai_text_needed', 'public.voc_ai_worker']:
     storage += '\n' + definition(name) + '\n'
 storage += """
 -- STORAGE-BUCKET-BEGIN

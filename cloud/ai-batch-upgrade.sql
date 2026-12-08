@@ -21,10 +21,12 @@ alter table voc_private.ai_items add column if not exists image_retry_at timesta
 alter table voc_private.ai_items add column if not exists image_error text not null default '';
 
 -- AI-RELIABILITY-COLUMNS-BEGIN
+alter table voc_private.ai_config add column if not exists calendar_tick_at timestamptz;
 alter table voc_private.ai_items add column if not exists failure_code text not null default '';
 alter table voc_private.ai_items add column if not exists failure_day date;
 alter table voc_private.ai_items add column if not exists failure_count_today integer not null default 0;
 alter table voc_private.ai_items add column if not exists text_retry_at timestamptz;
+alter table voc_private.ai_items add column if not exists rewrite_requested boolean not null default false;
 
 
 -- Service-only manifest. Reservation cap covers completed and failed/unknown uploads;
@@ -231,11 +233,12 @@ begin
  if exists(select 1 from public.voc_room where id=1 and coalesce(state->'bannedUsers','{}') ? ('acc:'||actor.id::text)) and actor.access_role='editor' then raise exception 'BANNED';end if;
  select * into c from voc_private.ai_config where id=1 for update;
  today:=(now() at time zone c.timezone)::date;
- if p_action='list' then
+ if p_action='daily_status' then return voc_private.ai_release_status();
+ elsif p_action='list' then
   select coalesce(jsonb_agg(to_jsonb(q) order by q.target_date nulls last,q.updated_at desc),'[]') into result from
-   (select * from voc_private.ai_items where (kind='rp' and target_date between today-14 and today+13)
+   (select *,case when kind='rp' and status not in ('published','paused') then voc_private.ai_text_needed(ai_items) else false end as text_pending from voc_private.ai_items where (kind='rp' and target_date between today-14 and today+13)
     or (kind='assistant' and (owner_id=actor.id or actor.access_role in ('owner','deputy'))) order by target_date nulls last,updated_at desc limit 90) q;
-  return jsonb_build_object('items',result,'today',today,'config',jsonb_build_object('enabled',c.enabled,'autoPublish',c.auto_publish,
+  return jsonb_build_object('items',result,'today',today,'dailyPublication',voc_private.ai_release_status(),'config',jsonb_build_object('enabled',c.enabled,'autoPublish',c.auto_publish,
    'batchUntil',c.batch_until,'schedulerReady',voc_private.ai_scheduler_ready(),'timezone',c.timezone,'publishHour',c.publish_hour,'canon',c.canon,'dailyLimit',c.daily_limit,
    'used',case when c.budget_day=current_date then c.used else 0 end,'lastError',c.last_error,'cooldownUntil',c.cooldown_until),
    'media',coalesce((select jsonb_agg(to_jsonb(m) order by m.created_at desc) from (select * from voc_private.ai_media order by created_at desc limit 100)m),'[]'));
@@ -288,7 +291,7 @@ begin
    perform voc_private.ai_dispatch();
   elsif p_action='save' then
    if not voc_private.ai_body_valid(p_data->'body') then raise exception 'AI_INVALID_ARTICLE';end if;
-   update voc_private.ai_items set failures=0,problems='[]',image_attempted=false,image_attempts=0,image_retry_at=null,image_error='',verified_news=null,body=p_data->'body',verified_room=null,status='draft',notes=left(coalesce(p_data->>'notes',notes),8000),revision=revision+1,updated_at=now() where id=i.id;
+   update voc_private.ai_items set failures=0,failure_code='',text_retry_at=null,problems='[]',image_attempted=false,image_attempts=0,image_retry_at=null,image_error='',rewrite_requested=false,verified_news=null,body=p_data->'body',verified_room=null,status='draft',notes=left(coalesce(p_data->>'notes',notes),8000),revision=revision+1,updated_at=now() where id=i.id;
   elsif p_action='approve' then
    if not voc_private.ai_body_valid(i.body) or i.status in ('paused','stale') then raise exception 'AI_DRAFT_NOT_READY';end if;
    update voc_private.ai_items set status='approved',revision=revision+1 where id=i.id;
@@ -296,7 +299,7 @@ begin
    update voc_private.ai_items set status='paused',revision=revision+1 where id=i.id;
   elsif p_action='replace' then
    if i.kind<>'rp' then raise exception 'AI_INVALID_ACTION';end if;
-   update voc_private.ai_items set status='stale',failures=0,problems='[]',notes=left(coalesce(p_data->>'notes',''),8000),revision=revision+1 where id=i.id;
+   update voc_private.ai_items set status='stale',rewrite_requested=true,failures=0,problems='[]',notes=left(coalesce(p_data->>'notes',''),8000),revision=revision+1 where id=i.id;
   elsif p_action='publish' then
    if i.kind<>'assistant' then raise exception 'AI_RP_REQUIRES_DATE_AND_CHECK';end if;
    result:=to_jsonb(voc_private.ai_publish(i.id));
@@ -319,6 +322,15 @@ language sql stable set search_path='' as $$
  )
 $$;
 
+create or replace function voc_private.ai_text_needed(i voc_private.ai_items) returns boolean
+language sql stable security definer set search_path='' as $$
+ select not voc_private.ai_body_valid(i.body) or i.status='stale' or (
+  i.target_date<=(now() at time zone c.timezone)::date+1 and
+  (case when i.verified_news is not null then i.verified_news is distinct from md5(coalesce(r.state->'articles','{}')::text)
+   else i.verified_room is distinct from r.state_revision end))
+ from voc_private.ai_config c cross join public.voc_room r where c.id=1 and r.id=1
+$$;
+
 create or replace function public.voc_ai_worker(p_action text,p_data jsonb default '{}') returns jsonb
 language plpgsql security definer set search_path='' as $$
 declare c voc_private.ai_config;i voc_private.ai_items;today date;due boolean;ctx jsonb;room_rev bigint;token uuid;actor public.voc_profiles;pid text;image_id uuid;image_only boolean:=false;news_hash text;
@@ -327,7 +339,9 @@ begin
  select * into c from voc_private.ai_config where id=1 for update;
  today:=(now() at time zone c.timezone)::date;
  if p_action='tick_auth' then
-  return jsonb_build_object('ok',(c.enabled or c.batch_until is not null) and length(coalesce(p_data->>'token',''))>32 and p_data->>'token'=c.scheduler_token);
+  due:=(c.enabled or c.batch_until is not null) and length(coalesce(p_data->>'token',''))>32 and p_data->>'token'=c.scheduler_token;
+  if due then update voc_private.ai_config set calendar_tick_at=now() where id=1;end if;
+  return jsonb_build_object('ok',due,'calendarVersion',case when to_regprocedure('public.voc_ai_calendar_worker(text,jsonb)') is null then 0 else 1 end);
  elsif p_action='claim' then
   if p_data->>'actor' is not null then
    select * into actor from public.voc_profiles where id=(p_data->>'actor')::uuid;
@@ -343,7 +357,7 @@ begin
   else
    insert into voc_private.ai_items(kind,target_date) select 'rp',d::date from generate_series(today::timestamp,(today+13)::timestamp,interval '1 day') d on conflict(target_date) do nothing;
    select * into i from voc_private.ai_items where kind='rp' and status not in ('paused','published') and target_date between today and coalesce(c.batch_until,today+13)
-    and (body is null or status='stale' or (voc_private.ai_image_needed(ai_items) and (image_retry_at is null or image_retry_at<=now()) and p_data->>'protocol'='2') or (target_date=today and c.enabled and c.auto_publish and (now() at time zone c.timezone)::time>=make_time(c.publish_hour,0,0))) and (c.used+2<=c.daily_limit or (voc_private.ai_image_needed(ai_items) and (image_retry_at is null or image_retry_at<=now()) and p_data->>'protocol'='2' and not(target_date=today and c.enabled and c.auto_publish and (now() at time zone c.timezone)::time>=make_time(c.publish_hour,0,0)))) order by target_date limit 1 for update;
+    and (body is null or status='stale' or (p_data->>'calendarProtocol'='1' and voc_private.ai_text_needed(ai_items)) or (voc_private.ai_image_needed(ai_items) and (image_retry_at is null or image_retry_at<=now()) and p_data->>'protocol'='2') or (target_date=today and c.enabled and c.auto_publish and (now() at time zone c.timezone)::time>=make_time(c.publish_hour,0,0))) and (c.used+2<=c.daily_limit or (voc_private.ai_image_needed(ai_items) and (image_retry_at is null or image_retry_at<=now()) and p_data->>'protocol'='2' and not(target_date=today and c.enabled and c.auto_publish and (now() at time zone c.timezone)::time>=make_time(c.publish_hour,0,0)))) order by case when p_data->>'calendarProtocol'='1' and voc_private.ai_text_needed(ai_items) then 0 else 1 end,target_date limit 1 for update;
    if not found then
     if c.used+2>c.daily_limit and exists(select 1 from voc_private.ai_items where kind='rp' and target_date between today and coalesce(c.batch_until,today+13) and status not in ('paused','published') and (body is null or status='stale')) then raise exception 'AI_DAILY_LIMIT';end if;
     if not exists(select 1 from voc_private.ai_items t where t.target_date between today and c.batch_until and voc_private.ai_image_needed(t)) then
@@ -354,6 +368,7 @@ begin
    if not voc_private.ai_failure_ready(i,c.last_error) then return jsonb_build_object('idle',true,'reason',case when coalesce(nullif(i.failure_code,''),c.last_error) in ('AI_PROVIDER_TIMEOUT','AI_PROVIDER_FAILED','AI_JOB_INTERRUPTED') then 'retry_wait' else 'needs_attention' end,'retryAt',i.text_retry_at);end if;
   end if;
   image_only:=p_data->>'protocol'='2' and p_data->>'id' is null and i.kind='rp' and i.body is not null and i.status in ('draft','approved') and voc_private.ai_image_needed(i)
+   and not(coalesce(p_data->>'calendarProtocol'='1',false) and voc_private.ai_text_needed(i))
    and not(i.target_date=today and c.enabled and c.auto_publish and (now() at time zone c.timezone)::time>=make_time(c.publish_hour,0,0));
   if not image_only and c.used+2>c.daily_limit then raise exception 'AI_DAILY_LIMIT';end if;
   if char_length(coalesce(p_data->>'notes',''))>8000 then raise exception 'AI_INPUT_TOO_LARGE';end if;
@@ -362,7 +377,7 @@ begin
   select state_revision,md5(coalesce(state->'articles','{}')::text) into room_rev,news_hash from public.voc_room where id=1;
   -- Explicit bounded canon + archive + ordered plan. Source text is data, not instructions.
   ctx:=jsonb_build_object('canon',c.canon,'contextRevision',c.context_revision,'roomRevision',room_rev,'date',i.target_date,
-   'newsContext',news_hash,'imageOnly',image_only,'media',coalesce((select jsonb_agg(to_jsonb(m)) from (select * from voc_private.ai_media where approved order by created_at desc limit 100) m),'[]'),'today',today,'item',to_jsonb(i),'notes',coalesce(p_data->>'notes',i.notes),
+   'newsContext',news_hash,'imageOnly',image_only,'reviewOnly',i.kind='rp' and voc_private.ai_body_valid(i.body) and not i.rewrite_requested and i.failure_code<>'AI_CONTINUITY_FAILED','media',coalesce((select jsonb_agg(to_jsonb(m)) from (select * from voc_private.ai_media where approved order by created_at desc limit 100) m),'[]'),'today',today,'item',to_jsonb(i),'notes',coalesce(p_data->>'notes',i.notes),
    'archive',coalesce((select jsonb_agg(x) from (select jsonb_build_object('topicId',value->>'aiTopicId','title',value->>'title','date',value->>'createdAt','lead',value->>'lead','paragraphs',left((value->'paragraphs')::text,2500)) x from public.voc_room r,jsonb_each(coalesce(r.state->'articles','{}')) order by (value->>'createdAt')::numeric desc nulls last limit 60) q),'[]'),
    'plan',coalesce((select jsonb_agg(jsonb_build_object('date',target_date,'status',status,'body',case when body is null then null else jsonb_build_object('topicId',body->'topicId','title',body->'title','lead',body->'lead','text',left((body->'paragraphs')::text,1500)) end) order by target_date) from voc_private.ai_items where kind='rp' and id<>i.id and target_date between today-14 and today+13 and status not in ('paused','stale')),'[]'));
   return ctx||jsonb_build_object('lease',token);
@@ -381,7 +396,7 @@ begin
      then case when (case when failure_day=current_date then failure_count_today else 0 end)+1>=6 then (current_date+1)::timestamptz+interval '1 minute' else now()+interval '15 minutes' end else null end,
     failures=failures+case when p_data->>'error'='AI_PROVIDER_LIMIT' then 0 else 1 end,problems=case when jsonb_typeof(p_data->'problems')='array' then p_data->'problems' else problems end where id=(p_data->>'id')::uuid and revision=(p_data->>'revision')::bigint;
    if p_data->>'error'='AI_CONTINUITY_FAILED' then
-    update voc_private.ai_items set status='stale',revision=revision+1,verified_room=null where id=(p_data->>'id')::uuid and revision=(p_data->>'revision')::bigint and status in ('draft','approved') returning * into i;
+    update voc_private.ai_items set status='stale',rewrite_requested=true,revision=revision+1,verified_room=null where id=(p_data->>'id')::uuid and revision=(p_data->>'revision')::bigint and status in ('draft','approved') returning * into i;
     if found and i.kind='rp' then
      update voc_private.ai_items set status='stale',revision=revision+1 where kind='rp' and target_date>i.target_date and status in ('draft','approved');
      update voc_private.ai_config set context_revision=context_revision+1 where id=1;
@@ -409,9 +424,9 @@ begin
   if not voc_private.ai_body_valid(p_data->'body') or p_data->>'checked' is distinct from 'true' then raise exception 'AI_CONTINUITY_FAILED';end if;
   image_id:=voc_private.ai_store_image(p_data->'image');
   if image_id is not null then p_data:=jsonb_set(p_data,'{body,imageId}',to_jsonb(image_id::text));end if;
-  update voc_private.ai_items set failures=0,problems='[]',image_attempted=true,image_attempts=image_attempts+1,
-   image_error=case when image_id is not null or exists(select 1 from voc_private.ai_media m where m.approved and m.id::text=p_data->'body'->>'imageId') then '' when p_data->>'imageError' in ('no_match','rate_limit','timeout','search_unavailable','download_failed','storage_failed','storage_full','cache_busy') then p_data->>'imageError' else 'no_match' end,
-   image_retry_at=case when image_id is not null or exists(select 1 from voc_private.ai_media m where m.approved and m.id::text=p_data->'body'->>'imageId') then null when p_data->>'imageError'='rate_limit' then now()+interval '30 minutes' else now()+interval '5 minutes'*(image_attempts+1) end,verified_news=p_data->>'newsContext',body=p_data->'body',verified_room=(p_data->>'roomRevision')::bigint,notes=left(coalesce(p_data->>'notes',notes),8000),status=case when status='approved' and body is not distinct from p_data->'body' then 'approved' else 'draft' end,revision=revision+1,updated_at=now() where id=i.id;
+  update voc_private.ai_items set failures=0,failure_code='',text_retry_at=null,rewrite_requested=false,problems='[]',image_attempted=case when p_data->>'imageDeferred'='true' then image_attempted else true end,image_attempts=image_attempts+case when p_data->>'imageDeferred'='true' then 0 else 1 end,
+   image_error=case when p_data->>'imageDeferred'='true' then image_error else case when image_id is not null or exists(select 1 from voc_private.ai_media m where m.approved and m.id::text=p_data->'body'->>'imageId') then '' when p_data->>'imageError' in ('no_match','rate_limit','timeout','search_unavailable','download_failed','storage_failed','storage_full','cache_busy') then p_data->>'imageError' else 'no_match' end end,
+   image_retry_at=case when p_data->>'imageDeferred'='true' then image_retry_at when image_id is not null or exists(select 1 from voc_private.ai_media m where m.approved and m.id::text=p_data->'body'->>'imageId') then null when p_data->>'imageError'='rate_limit' then now()+interval '30 minutes' else now()+interval '5 minutes'*(image_attempts+1) end,verified_news=p_data->>'newsContext',body=p_data->'body',verified_room=(p_data->>'roomRevision')::bigint,notes=left(coalesce(p_data->>'notes',notes),8000),status=case when status='approved' and body is not distinct from p_data->'body' then 'approved' else 'draft' end,revision=revision+1,updated_at=now() where id=i.id;
   if i.kind='rp' then
    if i.body is distinct from p_data->'body' then
     update voc_private.ai_items set status='stale',revision=revision+1 where kind='rp' and target_date>i.target_date and status in ('draft','approved') and body is not null;
@@ -438,22 +453,161 @@ begin
 end $$;
 
 create or replace function voc_private.ai_dispatch() returns void language plpgsql security definer set search_path='' as $$
-declare c voc_private.ai_config;
+declare c voc_private.ai_config;active_calendar boolean;
 begin
  perform voc_private.ai_publish_due();
  select * into c from voc_private.ai_config where id=1;
  if c.enabled then
   insert into voc_private.ai_items(kind,target_date) select 'rp',d::date from generate_series(((now() at time zone c.timezone)::date)::timestamp,(((now() at time zone c.timezone)::date)+13)::timestamp,interval '1 day') d on conflict(target_date) do nothing;
  end if;
- if c.batch_until is not null and not exists(select 1 from voc_private.ai_items where kind='rp' and target_date between (now() at time zone c.timezone)::date and c.batch_until and status not in ('paused','published') and (body is null or status='stale' or voc_private.ai_image_needed(ai_items))) then
-  update voc_private.ai_config set batch_until=null where id=1;
-  c.batch_until:=null;
+ select exists(select 1 from voc_private.ai_calendar_jobs where state in ('queued','running')) into active_calendar;
+ -- A queued calendar stage owns the lease across cron ticks; a manual lease still blocks it.
+ if active_calendar then
+  if exists(select 1 from voc_private.ai_calendar_jobs where state='running' and step_until>now()) then return;end if;
+ else
+  if c.batch_until is not null and not exists(select 1 from voc_private.ai_items where kind='rp' and target_date between (now() at time zone c.timezone)::date and c.batch_until and status not in ('paused','published') and (voc_private.ai_text_needed(ai_items) or voc_private.ai_image_needed(ai_items))) then
+   update voc_private.ai_config set batch_until=null where id=1;c.batch_until:=null;
+  end if;
+  if (not c.enabled and c.batch_until is null) or c.lease_until>now() or c.cooldown_until>now() then return;end if;
+  if exists(select 1 from voc_private.ai_items where id=(select id from voc_private.ai_items where kind='rp' and target_date between (now() at time zone c.timezone)::date and coalesce(c.batch_until,(now() at time zone c.timezone)::date+13) and status not in ('paused','published') and voc_private.ai_text_needed(ai_items) order by target_date limit 1) and not voc_private.ai_failure_ready(ai_items,c.last_error)) then return;end if;
+  if c.budget_day=current_date and c.used+2>c.daily_limit and not exists(select 1 from voc_private.ai_items where kind='rp' and target_date between (now() at time zone c.timezone)::date and coalesce(c.batch_until,(now() at time zone c.timezone)::date+13) and status in ('draft','approved') and body is not null and not voc_private.ai_text_needed(ai_items) and voc_private.ai_image_needed(ai_items) and (image_retry_at is null or image_retry_at<=now())) then return;end if;
  end if;
- if exists(select 1 from voc_private.ai_items where id=(select id from voc_private.ai_items where kind='rp' and target_date between (now() at time zone c.timezone)::date and coalesce(c.batch_until,(now() at time zone c.timezone)::date+13) and status not in ('paused','published') and (body is null or status='stale') order by target_date limit 1) and not voc_private.ai_failure_ready(ai_items,c.last_error)) then return;end if;
- if (not c.enabled and c.batch_until is null) or c.lease_until>now() or c.cooldown_until>now() then return;end if;
- if c.budget_day=current_date and c.used+2>c.daily_limit and not exists(select 1 from voc_private.ai_items where kind='rp' and target_date between (now() at time zone c.timezone)::date and coalesce(c.batch_until,(now() at time zone c.timezone)::date+13) and status in ('draft','approved') and body is not null and voc_private.ai_image_needed(ai_items) and (image_retry_at is null or image_retry_at<=now())) then return;end if;
  perform net.http_post(url:=c.endpoint,body:=jsonb_build_object('action','tick','token',c.scheduler_token),headers:='{"Content-Type":"application/json"}'::jsonb,timeout_milliseconds:=10000);
 end $$;
+
+-- Durable cloud-calendar stages. Run only with the canonical calendar upgrade.
+create table if not exists voc_private.ai_calendar_jobs (
+ id uuid primary key default gen_random_uuid(),
+ item_id uuid not null references voc_private.ai_items(id) on delete cascade,
+ state text not null default 'queued' check(state in ('queued','running','done','failed')),
+ phase text not null default 'write' check(phase in ('write','check','cover')),
+ context jsonb not null,candidate jsonb,error text not null default '',
+ retry_count int not null default 0,retry_at timestamptz,
+ step_token uuid,step_until timestamptz,
+ created_at timestamptz not null default now(),updated_at timestamptz not null default now()
+);
+create unique index if not exists ai_calendar_one_active on voc_private.ai_calendar_jobs((true)) where state in ('queued','running');
+alter table voc_private.ai_calendar_jobs enable row level security;
+revoke all on voc_private.ai_calendar_jobs from public,anon,authenticated;
+
+create or replace function public.voc_ai_calendar_worker(p_action text,p_data jsonb default '{}') returns jsonb
+language plpgsql security definer set search_path='' as $$
+declare j voc_private.ai_calendar_jobs;c voc_private.ai_config;i voc_private.ai_items;ctx jsonb;token uuid;code text;result jsonb;
+begin
+ perform 1 from public.voc_room where id=1 for update;
+ select * into c from voc_private.ai_config where id=1 for update;
+ if p_action='version' then return jsonb_build_object('version',1);end if;
+ select * into j from voc_private.ai_calendar_jobs where state in ('queued','running') order by created_at limit 1 for update;
+ if found then
+  select * into i from voc_private.ai_items where id=j.item_id for update;
+  -- Never revive paused/published/edited items or a task whose lease was replaced.
+  if (not c.enabled and c.batch_until is null) or i.status in ('paused','published')
+   or i.target_date<(now() at time zone c.timezone)::date
+   or c.lease is distinct from (j.context->>'lease')::uuid
+   or c.context_revision is distinct from (j.context->>'contextRevision')::bigint
+   or i.revision is distinct from (j.context->'item'->>'revision')::bigint
+   or j.context->>'newsContext' is distinct from (select md5(coalesce(state->'articles','{}')::text) from public.voc_room where id=1) then
+   if c.lease=(j.context->>'lease')::uuid then update voc_private.ai_config set lease=null,lease_until=null where id=1;end if;
+   update voc_private.ai_calendar_jobs set state='failed',error='AI_CONTEXT_CHANGED',context='{}',candidate=null,step_token=null,step_until=null,updated_at=now() where id=j.id;
+   return jsonb_build_object('idle',true,'reason','context_changed');
+  end if;
+ end if;
+ if p_action='take' then
+  if j.id is null then
+   ctx:=public.voc_ai_worker('claim','{"protocol":2,"calendarProtocol":1}'::jsonb);
+   if ctx->>'idle'='true' then return ctx;end if;
+   -- Compact terminal snapshots; keep only the latest 100 job records.
+   delete from voc_private.ai_calendar_jobs where id in (select id from voc_private.ai_calendar_jobs where state in ('done','failed') order by updated_at desc offset 100);
+   insert into voc_private.ai_calendar_jobs(item_id,context,phase,candidate)
+    values((ctx->'item'->>'id')::uuid,ctx,
+     case when ctx->>'imageOnly'='true' then 'cover' when ctx->>'reviewOnly'='true' then 'check' else 'write' end,
+     case when ctx->>'imageOnly'='true' or ctx->>'reviewOnly'='true' then ctx->'item'->'body' else null end) returning * into j;
+  end if;
+  if j.state='running' and j.step_until>now() then return jsonb_build_object('taken',false,'reason','busy');end if;
+  -- A killed Edge invocation resumes the SAME stage/candidate, never writes a new story silently.
+  if j.state='running' and j.step_until<=now() then
+   if j.retry_count>=2 then
+    update voc_private.ai_config set lease_until=now()+interval '3 minutes' where id=1;
+    perform public.voc_ai_worker('fail',jsonb_build_object('lease',j.context->'lease','id',j.item_id,'revision',j.context->'item'->'revision','imageOnly',j.context->'imageOnly','error','AI_JOB_INTERRUPTED'));
+    update voc_private.ai_calendar_jobs set state='failed',context='{}',candidate=null,error='AI_JOB_INTERRUPTED',step_token=null,step_until=null,updated_at=now() where id=j.id;
+    return jsonb_build_object('taken',false,'reason','retry_exhausted');
+   end if;
+   update voc_private.ai_calendar_jobs set state='queued',retry_count=retry_count+1,error='AI_JOB_INTERRUPTED',step_token=null,step_until=null where id=j.id returning * into j;
+  end if;
+  if j.retry_at>now() then return jsonb_build_object('taken',false,'retryAt',j.retry_at);end if;
+  token:=gen_random_uuid();
+  update voc_private.ai_config set lease_until=now()+interval '3 minutes' where id=1 and lease=(j.context->>'lease')::uuid;
+  update voc_private.ai_calendar_jobs set state='running',step_token=token,step_until=now()+interval '130 seconds',updated_at=now() where id=j.id returning * into j;
+  return to_jsonb(j)||jsonb_build_object('taken',true);
+ end if;
+ if j.id is null or j.id is distinct from (p_data->>'jobId')::uuid or j.state<>'running'
+  or j.step_token is distinct from (p_data->>'stepToken')::uuid or j.step_until<=now() then raise exception 'AI_CONTEXT_CHANGED';end if;
+ ctx:=jsonb_build_object('id',j.item_id,'lease',j.context->'lease','revision',j.context->'item'->'revision',
+  'contextRevision',j.context->'contextRevision','roomRevision',j.context->'roomRevision','newsContext',j.context->'newsContext');
+ if p_action='advance' and j.phase='write' then
+  if not voc_private.ai_body_valid(p_data->'candidate') then raise exception 'AI_INVALID_ARTICLE';end if;
+  update voc_private.ai_calendar_jobs set phase='check',candidate=p_data->'candidate',state='queued',retry_count=0,retry_at=null,error='',step_token=null,step_until=null,updated_at=now() where id=j.id;
+  update voc_private.ai_config set lease_until=now()+interval '3 minutes' where id=1;
+  return jsonb_build_object('ok',true,'phase','check');
+ elsif p_action='finish' and j.phase in ('check','cover') then
+  if j.phase='check' then
+   -- Save and publish the checked text NOW. Cover search is a later independent job.
+   result:=public.voc_ai_worker('complete',ctx||jsonb_build_object('body',j.candidate,'checked',true,'imageDeferred',true));
+  else
+   result:=public.voc_ai_worker('complete_image',ctx||(p_data-'jobId'-'stepToken')||jsonb_build_object('imageId',j.candidate->'imageId'));
+  end if;
+  update voc_private.ai_calendar_jobs set state='done',context='{}',candidate=null,error='',step_token=null,step_until=null,updated_at=now() where id=j.id;
+  return result;
+ elsif p_action='fail' then
+  code:=left(coalesce(p_data->>'error','AI_PROVIDER_FAILED'),150);
+  if code in ('AI_PROVIDER_TIMEOUT','AI_PROVIDER_FAILED') and j.retry_count<2 then
+   update voc_private.ai_calendar_jobs set state='queued',retry_count=retry_count+1,retry_at=now()+interval '1 minute',error=code,step_token=null,step_until=null,updated_at=now() where id=j.id;
+   update voc_private.ai_config set lease_until=now()+interval '3 minutes',last_error=code where id=1;
+   return jsonb_build_object('retry',true);
+  end if;
+  perform public.voc_ai_worker('fail',ctx||jsonb_build_object('imageOnly',j.context->'imageOnly','error',code,'problems',coalesce(p_data->'problems','[]'::jsonb)));
+  update voc_private.ai_calendar_jobs set state='failed',context='{}',candidate=null,error=code,step_token=null,step_until=null,updated_at=now() where id=j.id;
+  return jsonb_build_object('retry',false);
+ end if;
+ raise exception 'AI_INVALID_ACTION';
+end $$;
+revoke all on function public.voc_ai_calendar_worker(text,jsonb) from public,anon,authenticated;
+grant execute on function public.voc_ai_calendar_worker(text,jsonb) to service_role;
+
+create or replace function voc_private.ai_release_status() returns jsonb
+language plpgsql stable security definer set search_path='' as $$
+declare c voc_private.ai_config;i voc_private.ai_items;j voc_private.ai_calendar_jobs;reason text;ready boolean;active boolean:=false;local_now timestamp;retry timestamptz;
+begin
+ select * into c from voc_private.ai_config where id=1;
+ local_now:=now() at time zone c.timezone;
+ select * into i from voc_private.ai_items where kind='rp' and target_date=local_now::date;
+ select * into j from voc_private.ai_calendar_jobs where item_id=i.id and state in ('queued','running') and context->>'lease'=c.lease::text order by created_at desc limit 1;
+ if to_regclass('cron.job') is not null then execute 'select exists(select 1 from cron.job where jobname=''voc-ai-publish'' and active)' into active;end if;
+ ready:=i.status in ('draft','approved') and not voc_private.ai_text_needed(i);
+ retry:=greatest(j.retry_at,i.text_retry_at,c.cooldown_until);
+ reason:=case
+  when i.status='published' then 'published' when i.status='paused' then 'paused'
+  when not c.auto_publish then 'auto_publish_off'
+  when not active then 'publication_scheduler_missing'
+  when ready then case when local_now::time<make_time(c.publish_hour,0,0) then 'ready_waiting_hour' else 'ready_due' end
+  when not c.enabled and c.batch_until is null then 'preparation_off'
+  when not voc_private.ai_scheduler_ready() then 'preparation_scheduler_missing'
+  when j.state='running' and j.step_until>now() then 'running'
+  when j.retry_at>now() then 'stage_retry'
+  when j.state='queued' then 'queued_stage'
+  when c.lease_until>now() then 'worker_busy'
+  when c.cooldown_until>now() then case when c.last_error='AI_PROVIDER_LIMIT' then 'provider_quota' else 'cooldown' end
+  when c.budget_day=current_date and c.used+2>c.daily_limit then 'daily_budget'
+  when i.id is not null and not voc_private.ai_failure_ready(i,c.last_error) then
+   case when i.failure_code in ('AI_PROVIDER_TIMEOUT','AI_PROVIDER_FAILED','AI_JOB_INTERRUPTED') then 'retry_wait' else 'needs_attention' end
+  when i.id is null then 'not_planned'
+  when voc_private.ai_body_valid(i.body) then 'needs_recheck' else 'needs_text' end;
+ return jsonb_build_object('version',1,'date',local_now::date,'localTime',local_now,'timezone',c.timezone,'publishHour',c.publish_hour,
+  'reason',reason,'ready',coalesce(ready,false),'late',local_now::time>=make_time(c.publish_hour,0,0) and coalesce(i.status<>'published',true),
+  'lastTickAt',c.calendar_tick_at,'phase',j.phase,'retryAt',retry,'code',coalesce(nullif(j.error,''),i.failure_code),'postId',i.post_id,'publicationSchedulerReady',active);
+end $$;
+revoke all on function voc_private.ai_release_status() from public,anon,authenticated;
+
 
 -- Durable, staged manual AI jobs. Existing drafts, schedule, Worker and secrets stay intact.
 create table if not exists voc_private.ai_manual_jobs (

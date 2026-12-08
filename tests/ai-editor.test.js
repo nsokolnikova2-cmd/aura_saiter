@@ -323,7 +323,7 @@ test('AI batch dispatch: persists over local quota, finishes once, respects leas
   assert.equal((await db.query('select count(*)::int as n from public.dispatched')).rows[0].n,2,'resumes after daily reset');
   await db.exec("update voc_private.ai_config set lease_until=now()+interval '3 minutes'; select voc_private.ai_dispatch()");
   assert.equal((await db.query('select count(*)::int as n from public.dispatched')).rows[0].n,2);
-  await db.query("update voc_private.ai_items set body=$1::jsonb,status='draft',image_attempted=true,image_attempts=4",[JSON.stringify(body)]);
+  await db.query("update voc_private.ai_items set body=$1::jsonb,status='draft',image_attempted=true,image_attempts=4,verified_news=(select md5(coalesce(state->'articles','{}')::text) from public.voc_room where id=1)",[JSON.stringify(body)]);
   await db.exec('update voc_private.ai_config set lease_until=null; select voc_private.ai_dispatch()');
   assert.equal((await call(db,2,'list')).config.batchUntil,null);
   assert.equal((await db.query('select count(*)::int as n from public.dispatched')).rows[0].n,2,'completed queue does not generate duplicates');
@@ -1281,4 +1281,187 @@ test('AI settings UI: autopublish remains visible and can be saved with preparat
    if(schedulerReady)assert.deepEqual(JSON.parse(JSON.stringify(settings[0])),{canon:'Республика',timezone:'Europe/Moscow',publishHour:7,enabled:false,autoPublish:true});
   }finally{w.close();}
  }
+});
+
+async function calendar(db,action,data={}){
+ await db.exec('set role service_role');
+ try{return (await db.query('select public.voc_ai_calendar_worker($1,$2::jsonb) r',[action,JSON.stringify(data)])).rows[0].r;}finally{await db.exec('reset role');}
+}
+const calendarStepData=task=>({jobId:task.id,stepToken:task.step_token});
+async function calendarCron(db){
+ await db.exec("create schema cron;create table cron.job(jobname text primary key,active boolean default true,schedule text,command text);insert into cron.job(jobname) values('voc-ai-editor'),('voc-ai-publish');");
+}
+
+test('Calendar stages: private exclusive steps, preserved candidate on timeout, checked save before cover, text prioritized',async()=>{
+ const db=await setup();try{
+  await configure(db);await call(db,0,'seed');
+  for(const role of ['anon','authenticated']){
+   await db.exec('set role '+role);await assert.rejects(db.query("select public.voc_ai_calendar_worker('take')"),/permission denied/);await assert.rejects(db.query('select * from voc_private.ai_calendar_jobs'),/permission denied/);await db.exec('reset role');
+  }
+  const write=await calendar(db,'take');assert.equal(write.phase,'write');assert.equal(write.taken,true);
+  assert.equal((await calendar(db,'take')).taken,false,'duplicate tick cannot run same stage');
+  await assert.rejects(calendar(db,'finish',calendarStepData(write)),/AI_INVALID_ACTION/);
+  await calendar(db,'advance',{...calendarStepData(write),candidate:body});
+  assert.equal((await call(db,0,'list')).items[0].body,null,'unreviewed candidate is not exposed as ready');
+  const check=await calendar(db,'take');assert.equal(check.phase,'check');assert.deepEqual(check.candidate,body);
+  await assert.rejects(calendar(db,'finish',calendarStepData(write)),/AI_CONTEXT_CHANGED/);
+  await calendar(db,'fail',{...calendarStepData(check),error:'AI_PROVIDER_TIMEOUT'});
+  const stored=(await db.query('select * from voc_private.ai_calendar_jobs')).rows[0];assert.equal(stored.state,'queued');assert.equal(stored.retry_count,1);assert.deepEqual(stored.candidate,body);
+  assert.equal((await calendar(db,'take')).taken,false,'retry delay respected');
+  await db.exec("update voc_private.ai_calendar_jobs set retry_at=now()-interval '1 second'");
+  const retry=await calendar(db,'take');assert.equal(retry.id,check.id);assert.equal(retry.phase,'check');assert.deepEqual(retry.candidate,body);
+  await calendar(db,'finish',calendarStepData(retry));
+  const list=await call(db,0,'list');assert.equal(list.config.used,2);assert.deepEqual(list.items[0].body,body);assert.equal(list.items[0].image_attempts,0);assert.equal(list.items[0].image_attempted,false);
+  assert.equal(list.items[0].failure_code,'');
+  const compact=(await db.query('select context,candidate,state from voc_private.ai_calendar_jobs')).rows[0];assert.deepEqual(compact,{context:{},candidate:null,state:'done'});
+  const tomorrow=await calendar(db,'take');assert.notEqual(tomorrow.item_id,write.item_id,'missing next-day text takes priority over today cover');assert.equal(tomorrow.phase,'write');
+ }finally{await db.close();}
+});
+
+test('Calendar stages: an unapproved checked release publishes on its day before image search with no browser poll',async()=>{
+ const db=await setup();try{
+  await configure(db,{autoPublish:true,publishHour:0});
+  const write=await calendar(db,'take');await calendar(db,'advance',{...calendarStepData(write),candidate:body});
+  const check=await calendar(db,'take');const result=await calendar(db,'finish',calendarStepData(check));
+  assert.equal(result.postId,'ai-'+write.item_id);
+  const info=await call(db,2,'daily_status');assert.equal(info.reason,'published');assert.equal(info.postId,result.postId);
+  assert.equal((await call(db,2,'list')).items.find(i=>i.id===write.item_id).text_pending,false,'published articles never request rechecking');
+  assert.ok(!JSON.stringify(info).includes('candidate')&&!JSON.stringify(info).includes('lease'));
+  assert.equal((await db.query('select voc_private.ai_publish_due() p')).rows[0].p,null);
+  const article=(await db.query('select state from public.voc_room where id=1')).rows[0].state.articles[result.postId];assert.equal(article.bannerImage,'');assert.equal(article.title,body.title);
+ }finally{await db.close();}
+});
+
+test('Calendar stages: killed check invocation resumes same candidate and bounded retries do not reset provider quota',async()=>{
+ const db=await setup();try{
+  await configure(db);const write=await calendar(db,'take');await calendar(db,'advance',{...calendarStepData(write),candidate:body});
+  let check=await calendar(db,'take');
+  for(let n=1;n<=2;n++){
+   await db.exec("update voc_private.ai_calendar_jobs set step_until=now()-interval '1 second';update voc_private.ai_config set lease_until=now()-interval '1 second'");
+   const again=await calendar(db,'take');assert.equal(again.id,check.id);assert.equal(again.phase,'check');assert.deepEqual(again.candidate,body);assert.equal(again.retry_count,n);check=again;
+  }
+  await db.exec("update voc_private.ai_calendar_jobs set step_until=now()-interval '1 second';update voc_private.ai_config set lease_until=now()-interval '1 second'");
+  assert.equal((await calendar(db,'take')).reason,'retry_exhausted');
+  const row=(await db.query('select * from voc_private.ai_items where id=$1',[write.item_id])).rows[0];assert.equal(row.failure_code,'AI_JOB_INTERRUPTED');assert.equal(row.failures,1);
+  assert.equal((await call(db,0,'list')).config.used,0);
+  await db.exec('update voc_private.ai_config set cooldown_until=null');
+  const next=await calendar(db,'take');await calendar(db,'fail',{...calendarStepData(next),error:'AI_PROVIDER_LIMIT'});
+  const cfg=(await db.query('select * from voc_private.ai_config')).rows[0];assert.ok(new Date(cfg.cooldown_until)>new Date(Date.now()+60000));
+  assert.equal((await db.query("select count(*)::int n from voc_private.ai_calendar_jobs where state in ('queued','running')")).rows[0].n,0,'quota does not hot loop');
+ }finally{await db.close();}
+});
+
+test('Calendar stages: stale text gets a review, explicit replacement and continuity failure request a rewrite',async()=>{
+ const db=await setup();try{
+  await configure(db);await calendarCron(db);
+  const w=await calendar(db,'take');await calendar(db,'advance',{...calendarStepData(w),candidate:body});await calendar(db,'finish',calendarStepData(await calendar(db,'take')));
+  await db.exec("update voc_private.ai_items set status='paused' where id<>'"+w.item_id+"'");
+  await db.exec(`update public.voc_room set state=jsonb_set(state,'{articles,new}', '{"title":"Изменение архива"}'::jsonb)`);
+  await db.exec('update voc_private.ai_config set auto_publish=true');
+  const info=await call(db,0,'daily_status');assert.equal(info.reason,'needs_recheck');
+  await db.exec('update voc_private.ai_config set auto_publish=false');
+  const review=await calendar(db,'take');assert.equal(review.phase,'check');assert.deepEqual(review.candidate,body);
+  await calendar(db,'fail',{...calendarStepData(review),error:'AI_CONTINUITY_FAILED',problems:['Неверная дата турнира']});
+  const row=(await db.query('select * from voc_private.ai_items where id=$1',[w.item_id])).rows[0];assert.equal(row.rewrite_requested,true);assert.equal(row.status,'stale');
+  await db.exec('update voc_private.ai_config set cooldown_until=null');
+  const rewrite=await calendar(db,'take');assert.equal(rewrite.phase,'write');
+  await calendar(db,'advance',{...calendarStepData(rewrite),candidate:body});await calendar(db,'finish',calendarStepData(await calendar(db,'take')));
+  let today=(await call(db,0,'list')).items.find(i=>i.id===w.item_id);assert.equal(today.rewrite_requested,false);
+  await call(db,2,'replace',{id:today.id,revision:today.revision,notes:'Новое событие'});
+  assert.equal((await calendar(db,'take')).phase,'write','explicit editor replacement never reuses old body');
+ }finally{await db.close();}
+});
+
+test('Calendar stages: context changes, pause, manual takeover and disabled automation cannot save an old candidate',async()=>{
+ for(const scenario of ['archive','pause','takeover','disabled']){
+  const db=await setup();try{
+   await configure(db,{autoPublish:true,publishHour:0});
+   const w=await calendar(db,'take');await calendar(db,'advance',{...calendarStepData(w),candidate:body});
+   const check=await calendar(db,'take');
+   if(scenario==='archive')await db.exec(`update public.voc_room set state=jsonb_set(state,'{articles,new}', '{"title":"New archive fact"}'::jsonb)`);
+   if(scenario==='pause'){const row=(await call(db,0,'list')).items[0];await call(db,0,'pause',{id:row.id,revision:row.revision});}
+   if(scenario==='takeover')await db.exec("update voc_private.ai_config set lease=gen_random_uuid(),lease_until=now()+interval '3 minutes'");
+   if(scenario==='disabled')await configure(db,{enabled:false,autoPublish:true});
+   const result=await calendar(db,'finish',calendarStepData(check));assert.equal(result.reason,'context_changed');
+   assert.equal((await call(db,0,'list')).items[0].body,null);assert.equal((await call(db,0,'list')).config.used,0);
+   if(scenario==='takeover')assert.ok((await db.query('select lease from voc_private.ai_config')).rows[0].lease,'foreign lease preserved');
+  }finally{await db.close();}
+ }
+});
+
+test('Calendar dispatch: queued stages continue despite their own lease; running stage is never duplicated',async()=>{
+ const db=await setup();try{
+  await configure(db);await db.exec("create schema net;create table public.calendar_ticks(body jsonb);create function net.http_post(url text,body jsonb,headers jsonb,timeout_milliseconds int) returns bigint language plpgsql as $$begin insert into public.calendar_ticks values(body);return 1;end$$;");
+  await db.exec(aiDefinition(fs.readFileSync('cloud/ai-editor.sql','utf8'),'voc_private.ai_dispatch'));
+  const w=await calendar(db,'take');await db.exec('select voc_private.ai_dispatch()');assert.equal((await db.query('select count(*)::int n from public.calendar_ticks')).rows[0].n,0);
+  await calendar(db,'advance',{...calendarStepData(w),candidate:body});await db.exec('select voc_private.ai_dispatch()');assert.equal((await db.query('select count(*)::int n from public.calendar_ticks')).rows[0].n,1);
+  await calendar(db,'take');await db.exec('select voc_private.ai_dispatch()');assert.equal((await db.query('select count(*)::int n from public.calendar_ticks')).rows[0].n,1);
+ }finally{await db.close();}
+});
+
+test('Calendar Edge + SQL: autonomous ticks write once, retry the saved check, publish without searching for a cover',async()=>{
+ const db=await setup();try{
+  await configure(db,{autoPublish:true,publishHour:0});
+  const {createHandler}=await handlerModule();let writes=0,checks=0;const promises=[];
+  const network=async(url,opts={})=>{
+   const data=opts.body?JSON.parse(opts.body):{};
+   if(String(url).endsWith('/voc_ai_worker'))return Response.json(await worker(db,data.p_action,data.p_data));
+   if(String(url).endsWith('/voc_ai_calendar_worker'))return Response.json(await calendar(db,data.p_action,data.p_data));
+   if(String(url).startsWith('https://generativelanguage.googleapis.com/')){
+    const check=data.systemInstruction.parts[0].text.includes('независимый проверяющий');
+    if(check){checks++;if(checks===1)throw Object.assign(Error('timeout'),{name:'TimeoutError'});}else writes++;
+    return Response.json({candidates:[{finishReason:'STOP',content:{parts:[{text:JSON.stringify(check?{consistent:true,problems:[]}:body)}]}}]});
+   }
+   throw Error('Unexpected network access '+url);
+  };
+  const handler=createHandler(settings,{network}),token=(await db.query('select scheduler_token from voc_private.ai_config')).rows[0].scheduler_token;
+  async function tick(){const response=await handler(post({action:'tick',token}),{waitUntil:p=>promises.push(p)});assert.equal(response.status,202);await Promise.all(promises.splice(0));}
+  await tick();assert.equal(writes,1);assert.equal(checks,0);
+  await tick();assert.equal(checks,1);assert.equal((await db.query('select phase,state from voc_private.ai_calendar_jobs')).rows[0].state,'queued');
+  await db.exec("update voc_private.ai_calendar_jobs set retry_at=now()-interval '1 second'");
+  await tick();assert.equal(writes,1,'does not regenerate text after review timeout');assert.equal(checks,2);
+  const info=await call(db,0,'daily_status');assert.equal(info.reason,'published');assert.ok(info.postId);
+ }finally{await db.close();}
+});
+
+test('Calendar upgrade: exact staged SQL, repeatable safe install, old plans/config preserved and private heartbeat',async()=>{
+ const db=await setup();try{
+  await configure(db,{autoPublish:true});await call(db,0,'seed');await calendarCron(db);
+  await db.exec(`create function cron.schedule(n text,s text,c text) returns bigint language plpgsql as $$begin insert into cron.job(jobname,schedule,command) values(n,s,c) on conflict(jobname) do update set schedule=excluded.schedule,command=excluded.command,active=true;return 1;end$$;`);
+  const upgrade=fs.readFileSync('cloud/ai-calendar-upgrade.sql','utf8'),source=fs.readFileSync('cloud/ai-editor.sql','utf8');
+  assert.ok(upgrade.includes(fs.readFileSync('cloud/ai-calendar.sql','utf8')));
+  for(const name of ['voc_private.ai_failure_ready','voc_private.ai_text_needed','public.voc_ai_worker','public.voc_ai','voc_private.ai_dispatch'])assert.equal(aiDefinition(upgrade,name),aiDefinition(source,name));
+  const before=(await db.query('select to_jsonb(c) c from voc_private.ai_config c')).rows,items=(await db.query('select to_jsonb(i) i from voc_private.ai_items i order by target_date')).rows;
+  await db.exec(upgrade);await db.exec(upgrade);
+  assert.deepEqual((await db.query('select to_jsonb(c) c from voc_private.ai_config c')).rows,before);assert.deepEqual((await db.query('select to_jsonb(i) i from voc_private.ai_items i order by target_date')).rows,items);
+  assert.equal((await db.query('select count(*)::int n from cron.job')).rows[0].n,2);
+  await worker(db,'tick_auth',{token:'invalid'});assert.equal((await db.query('select calendar_tick_at from voc_private.ai_config')).rows[0].calendar_tick_at,null);
+  const token=(await db.query('select scheduler_token from voc_private.ai_config')).rows[0].scheduler_token;
+  assert.equal((await worker(db,'tick_auth',{token})).calendarVersion,1);assert.ok((await call(db,0,'daily_status')).lastTickAt);
+  await calendar(db,'take');await assert.rejects(db.exec(upgrade),/AI_BUSY/);await db.exec('rollback');
+ }finally{await db.close();}
+});
+
+test('Calendar today UI: published status wins over historical timeout and automatic status refresh preserves typed settings',async()=>{
+ const dom=new JSDOM(fs.readFileSync('ai.html','utf8'),{url:'https://site.test/ai.html',runScripts:'outside-only'}),w=dom.window;const intervals=[];let dailyCalls=0;
+ const info={version:1,date:'2026-12-04',publishHour:7,timezone:'Europe/Moscow',reason:'published',ready:false,late:false,postId:'ai-post'};
+ Object.defineProperty(w.document,'hidden',{value:false});
+ w.setInterval=fn=>{intervals.push(fn);return intervals.length;};
+ w.VocAccess=require('../vendor/access-model');w.VOC_SYNC_CONFIG={supabase:{url:'https://project.supabase.co',publishableKey:'public'}};w.AbortSignal=AbortSignal;w.HTMLElement.prototype.scrollIntoView=function(){};
+ w.VocCloudSync=(_c,h)=>({accessToken:async()=> 'owner-token',start:async()=>h.user({key:ids[0],username:'Owner',accessRole:'owner'}),sync:async()=>{}});
+ w.fetch=async(url,opts)=>{
+  const data=JSON.parse(opts.body);
+  if(data.action==='status')return Response.json({configured:true,calendarVersion:1});
+  if(data.p_action==='daily_status'){dailyCalls++;return Response.json({...info,reason:'stage_retry',postId:null,phase:'check',retryAt:'2026-12-05T04:00:00Z',code:'AI_PROVIDER_TIMEOUT'});}
+  if(data.p_action==='list')return Response.json({dailyPublication:info,items:[],media:[],today:'2026-12-04',config:{enabled:true,autoPublish:true,canon:'Правила',timezone:'Europe/Moscow',publishHour:7,schedulerReady:true,lastError:'AI_PROVIDER_TIMEOUT'}});
+  throw Error('Unexpected '+url);
+ };
+ try{
+  w.eval(fs.readFileSync('ai-page.js','utf8'));for(let n=0;n<8;n++)await new Promise(setImmediate);
+  const d=w.document;assert.match(d.getElementById('aiTodayStatus').textContent,/Опубликован/);assert.ok(!d.getElementById('aiTodayStatus').textContent.includes('Модель'));assert.equal(d.getElementById('aiTodayLink').hidden,false);
+  const form=d.getElementById('aiSettingsForm');form.elements.canon.value='Несохранённая правка';form.elements.publishHour.value='8';
+  intervals.at(-1)();for(let n=0;n<8;n++)await new Promise(setImmediate);
+  assert.equal(dailyCalls,1);assert.match(d.getElementById('aiTodayStatus').textContent,/повтор этапа.*проверка хронологии/);assert.equal(d.getElementById('aiTodayLink').hidden,true);
+  assert.equal(form.elements.canon.value,'Несохранённая правка');assert.equal(form.elements.publishHour.value,'8');
+ }finally{w.close();}
 });
