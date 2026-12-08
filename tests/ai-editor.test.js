@@ -1465,3 +1465,80 @@ test('Calendar today UI: published status wins over historical timeout and autom
   assert.equal(form.elements.canon.value,'Несохранённая правка');assert.equal(form.elements.publishHour.value,'8');
  }finally{w.close();}
 });
+
+async function draft(db,index,action,data={}){
+ await db.query("select set_config('request.jwt.claim.sub',$1,false)",[index===null?'':ids[index]]);await db.exec('set role '+(index===null?'anon':'authenticated'));
+ try{return (await db.query('select public.voc_ai_draft($1,$2::jsonb) r',[action,JSON.stringify(data)])).rows[0].r;}finally{await db.exec('reset role');}
+}
+const privatePhoto='data:image/jpeg;base64,YQ==';
+test('Editorial AI drafts: private photos/format/section, safe publication in ordinary article shape, no image content sent to models',async()=>{
+ const db=await setup();try{
+  const item=await call(db,2,'new');
+  const formatted={...body,paragraphs:['Выделенный текст <script>alert(1)</script>']};
+  const presentation={sectionId:'army',priority:'important',bannerImage:privatePhoto,inlineImages:[{url:privatePhoto,caption:'Командование <img onerror=bad>',layout:'side',width:55}],richParagraphs:[[{text:'Выделенный',bold:true,tone:'gold'},{text:' текст <script>alert(1)</script>',italic:true}]]};
+  await draft(db,2,'save',{id:item.id,revision:item.revision,notes:'Материал редактора',body:formatted,presentation});
+  const full=await draft(db,2,'get',{id:item.id});assert.deepEqual(full.presentation,presentation);
+  const list=await call(db,2,'list');assert.equal(list.config.draftEditorVersion,1);assert.ok(!JSON.stringify(list).includes(privatePhoto),'large photos are fetched only for selected draft');
+  const job=await worker(db,'claim',{actor:ids[2],id:item.id});assert.ok(!JSON.stringify(job).includes(privatePhoto),'model context never contains editorial photos');
+  await worker(db,'fail',{lease:job.lease,error:'AI_PROVIDER_FAILED'});
+  const pub=await call(db,2,'publish',{id:full.id,revision:full.revision});
+  const article=(await db.query('select state from public.voc_room where id=1')).rows[0].state.articles[pub.result];
+  assert.equal(article.sectionId,'army');assert.equal(article.newsPriority,'important');assert.equal(article.bannerImage,privatePhoto);assert.equal(article.inlineImages[0].layout,'side');assert.equal(article.inlineImages[0].width,55);
+  assert.match(article.paragraphs[0],/<span class="hl-gold"><strong>Выделенный<\/strong><\/span>/);assert.ok(!article.paragraphs[0].includes('<script>'));assert.ok(article.paragraphs[0].includes('&lt;script&gt;'));
+  await assert.rejects(draft(db,2,'delete',{id:item.id,revision:full.revision}),/AI_ALREADY_PUBLISHED/);
+ }finally{await db.close();}
+});
+
+test('Editorial AI drafts: ACL, CAS and hostile presentation fail closed without changing the draft',async()=>{
+ const db=await setup();try{
+  const item=await call(db,0,'new');
+  for(const index of [null,3,4])await assert.rejects(draft(db,index,'get',{id:item.id}),/permission denied|EDITOR_REQUIRED/);
+  await assert.rejects(draft(db,2,'delete',{id:item.id,revision:item.revision}),/AI_DRAFT_NOT_FOUND/);
+  for(const presentation of [{sectionId:'main'},{sectionId:'missing'},{bannerImage:'javascript:alert(1)'},{bannerImage:'data:image/svg+xml;base64,YQ=='},{inlineImages:[{url:privatePhoto,layout:'evil',width:55}]},{richParagraphs:[[{text:'Не совпадает'}]]},{richParagraphs:[[{text:body.paragraphs[0],bold:'false'}]]}]){
+   await assert.rejects(draft(db,0,'save',{id:item.id,revision:item.revision,body,presentation}),/AI_INVALID_PRESENTATION/);
+  }
+  assert.equal((await draft(db,0,'get',{id:item.id})).body,null);
+  await draft(db,0,'save',{id:item.id,revision:item.revision,body,presentation:{sectionId:'politics'}});
+  await assert.rejects(draft(db,0,'save',{id:item.id,revision:item.revision,body,presentation:{}}),/AI_REVISION_CONFLICT/);
+ }finally{await db.close();}
+});
+
+test('Editorial AI drafts: deletion is idempotent, cancels jobs, never recreates calendar dates or alters published posts/quota',async()=>{
+ const db=await setup();try{
+  await configure(db);const work=await calendar(db,'take');
+  const before=(await db.query('select state from public.voc_room where id=1')).rows[0].state;
+  const row=(await call(db,0,'list')).items.find(i=>i.id===work.item_id);
+  await draft(db,2,'delete',{id:row.id,revision:row.revision});await draft(db,2,'delete',{id:row.id,revision:row.revision});
+  assert.ok(!(await call(db,0,'list')).items.some(i=>i.id===row.id));
+  await call(db,0,'seed');assert.equal((await db.query('select count(*)::int n from voc_private.ai_items where target_date=$1',[row.target_date])).rows[0].n,1);
+  assert.equal((await db.query('select status from voc_private.ai_items where id=$1',[row.id])).rows[0].status,'paused');
+  const tombstone=(await db.query('select revision from voc_private.ai_items where id=$1',[row.id])).rows[0];
+  await assert.rejects(call(db,2,'save',{id:row.id,revision:tombstone.revision,body}),/AI_DRAFT_NOT_FOUND/);
+  await assert.rejects(worker(db,'claim',{actor:ids[2],id:row.id}),/AI_DRAFT_NOT_READY/);
+  assert.equal((await db.query('select state from voc_private.ai_calendar_jobs where id=$1',[work.id])).rows[0].state,'failed');
+  await assert.rejects(calendar(db,'advance',{...calendarStepData(work),candidate:body}),/AI_CONTEXT_CHANGED/);
+  assert.deepEqual((await db.query('select state from public.voc_room where id=1')).rows[0].state,before);assert.equal((await call(db,0,'list')).config.used,0);
+  const mine=await call(db,2,'new');await draft(db,2,'delete',{id:mine.id,revision:mine.revision});await assert.rejects(draft(db,2,'get',{id:mine.id}),/AI_DRAFT_NOT_FOUND/);
+ }finally{await db.close();}
+});
+
+test('Editorial AI drafts: presentation-only changes retain chronology verification; regenerated text cannot inherit obsolete formatting',async()=>{
+ const db=await setup();try{
+  await configure(db);const job=await worker(db,'claim');await worker(db,'complete',complete(job,{newsContext:job.newsContext}));
+  let row=await draft(db,0,'get',{id:job.item.id});const verified=row.verified_news;
+  await draft(db,0,'save',{id:row.id,revision:row.revision,notes:row.notes,body:row.body,presentation:{sectionId:'army',bannerImage:privatePhoto}});
+  row=await draft(db,0,'get',{id:row.id});assert.equal(row.verified_news,verified);assert.equal(row.status,'draft');
+  assert.deepEqual((await db.query('select voc_private.ai_draft_paragraphs($1::jsonb,$2::jsonb) p',[JSON.stringify({...body,paragraphs:['Новый текст']}),JSON.stringify({richParagraphs:[[{text:'Старый текст',bold:true}]]})])).rows[0].p,['Новый текст']);
+ }finally{await db.close();}
+});
+
+test('Editorial AI draft upgrade: complete functions, no cron/settings/quota reset, repeatable and private worker snapshot',async()=>{
+ const db=await setup();try{
+  const item=await call(db,2,'new');const snapshot=async()=>JSON.stringify({items:(await db.query('select * from voc_private.ai_items order by id')).rows,cfg:(await db.query('select * from voc_private.ai_config')).rows,room:(await db.query('select * from public.voc_room')).rows});
+  const before=await snapshot(),sql=fs.readFileSync('cloud/ai-drafts-upgrade.sql','utf8'),source=fs.readFileSync('cloud/ai-editor.sql','utf8');
+  for(const name of ['voc_private.ai_publish','public.voc_ai','public.voc_ai_worker'])assert.equal(aiDefinition(sql,name),aiDefinition(source,name));
+  await db.exec(sql);await db.exec(sql);assert.equal(await snapshot(),before);
+  assert.ok(!/cron\.(schedule|unschedule)|daily_limit\s*=|scheduler_token\s*=/i.test(sql.replace(/create or replace function[\s\S]*?\$\$;/g,'')));assert.ok(sql.includes(fs.readFileSync('cloud/ai-drafts.sql','utf8')));
+  assert.equal((await draft(db,2,'version')).version,1);
+ }finally{await db.close();}
+});

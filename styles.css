@@ -2601,3 +2601,11 @@ body:not(.is-editing) .editorial-reading .voc-paragraph-wrap:first-child:not(.ed
 }
 
 .cloud-pending-item{padding:14px;border:1px solid #77623d;margin:12px 0;border-radius:8px;overflow-wrap:anywhere}.cloud-pending-item p{white-space:pre-wrap}.cloud-pending-item select{max-width:100%;margin:6px 12px 6px 0;background:#172235;color:#e3ebff;padding:8px;border:1px solid #536483}
+
+/* Contextual article recommendations. */
+.recommend-group + .recommend-group{border-top:1px solid #263e60;margin-top:14px;padding-top:12px}
+.recommend-heading{margin:0 0 10px;color:#8fabc9;font-size:10px;line-height:1.5;letter-spacing:.07em}
+.recommend-item{width:100%;text-align:left;font:inherit;color:inherit;background:none;border:0;cursor:pointer;padding:8px 0}
+.recommend-item .voc-sidebar-item-title{display:block}.recommend-item .voc-sidebar-item-desc{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-size:11px;line-height:1.5;margin-top:5px}
+.recommend-item:focus-visible{outline:2px solid #8eb6ff;outline-offset:3px}.recommend-settings{white-space:normal;margin:0 0 14px;width:100%}
+.recommend-topics{display:flex;flex-wrap:wrap;gap:10px;margin:16px 0;border:1px solid #36506e;padding:12px}.recommend-topics label{font-size:12px}

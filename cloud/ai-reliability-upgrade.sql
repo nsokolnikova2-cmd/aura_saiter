@@ -13,6 +13,8 @@ alter table voc_private.ai_items add column if not exists failure_day date;
 alter table voc_private.ai_items add column if not exists failure_count_today integer not null default 0;
 alter table voc_private.ai_items add column if not exists text_retry_at timestamptz;
 alter table voc_private.ai_items add column if not exists rewrite_requested boolean not null default false;
+alter table voc_private.ai_items add column if not exists presentation jsonb not null default '{}';
+alter table voc_private.ai_items add column if not exists deleted_at timestamptz;
 
 create or replace function voc_private.ai_failure_ready(i voc_private.ai_items,last_error text default '') returns boolean
 language sql stable set search_path='' as $$
@@ -53,11 +55,11 @@ begin
   if c.cooldown_until>now() then raise exception 'AI_COOLDOWN';end if;
   if c.budget_day<>current_date then c.used:=0;end if;
   if p_data->>'id' is not null then
-   select * into i from voc_private.ai_items where id=(p_data->>'id')::uuid for update;
+   select * into i from voc_private.ai_items where id=(p_data->>'id')::uuid and deleted_at is null for update;
    if not found or i.status in ('paused','published') or (i.kind='assistant' and (actor.id is null or (actor.access_role='editor' and i.owner_id<>actor.id))) then raise exception 'AI_DRAFT_NOT_READY';end if;
   else
    insert into voc_private.ai_items(kind,target_date) select 'rp',d::date from generate_series(today::timestamp,(today+13)::timestamp,interval '1 day') d on conflict(target_date) do nothing;
-   select * into i from voc_private.ai_items where kind='rp' and status not in ('paused','published') and target_date between today and coalesce(c.batch_until,today+13)
+   select * into i from voc_private.ai_items where kind='rp' and deleted_at is null and status not in ('paused','published') and target_date between today and coalesce(c.batch_until,today+13)
     and (body is null or status='stale' or (p_data->>'calendarProtocol'='1' and voc_private.ai_text_needed(ai_items)) or (voc_private.ai_image_needed(ai_items) and (image_retry_at is null or image_retry_at<=now()) and p_data->>'protocol'='2') or (target_date=today and c.enabled and c.auto_publish and (now() at time zone c.timezone)::time>=make_time(c.publish_hour,0,0))) and (c.used+2<=c.daily_limit or (voc_private.ai_image_needed(ai_items) and (image_retry_at is null or image_retry_at<=now()) and p_data->>'protocol'='2' and not(target_date=today and c.enabled and c.auto_publish and (now() at time zone c.timezone)::time>=make_time(c.publish_hour,0,0)))) order by case when p_data->>'calendarProtocol'='1' and voc_private.ai_text_needed(ai_items) then 0 else 1 end,target_date limit 1 for update;
    if not found then
     if c.used+2>c.daily_limit and exists(select 1 from voc_private.ai_items where kind='rp' and target_date between today and coalesce(c.batch_until,today+13) and status not in ('paused','published') and (body is null or status='stale')) then raise exception 'AI_DAILY_LIMIT';end if;
@@ -78,7 +80,7 @@ begin
   select state_revision,md5(coalesce(state->'articles','{}')::text) into room_rev,news_hash from public.voc_room where id=1;
   -- Explicit bounded canon + archive + ordered plan. Source text is data, not instructions.
   ctx:=jsonb_build_object('canon',c.canon,'contextRevision',c.context_revision,'roomRevision',room_rev,'date',i.target_date,
-   'newsContext',news_hash,'imageOnly',image_only,'reviewOnly',i.kind='rp' and voc_private.ai_body_valid(i.body) and not i.rewrite_requested and i.failure_code<>'AI_CONTINUITY_FAILED','media',coalesce((select jsonb_agg(to_jsonb(m)) from (select * from voc_private.ai_media where approved order by created_at desc limit 100) m),'[]'),'today',today,'item',to_jsonb(i),'notes',coalesce(p_data->>'notes',i.notes),
+   'newsContext',news_hash,'imageOnly',image_only,'reviewOnly',i.kind='rp' and voc_private.ai_body_valid(i.body) and not i.rewrite_requested and i.failure_code<>'AI_CONTINUITY_FAILED','media',coalesce((select jsonb_agg(to_jsonb(m)) from (select * from voc_private.ai_media where approved order by created_at desc limit 100) m),'[]'),'today',today,'item',to_jsonb(i)-'presentation','notes',coalesce(p_data->>'notes',i.notes),
    'archive',coalesce((select jsonb_agg(x) from (select jsonb_build_object('topicId',value->>'aiTopicId','title',value->>'title','date',value->>'createdAt','lead',value->>'lead','paragraphs',left((value->'paragraphs')::text,2500)) x from public.voc_room r,jsonb_each(coalesce(r.state->'articles','{}')) order by (value->>'createdAt')::numeric desc nulls last limit 60) q),'[]'),
    'plan',coalesce((select jsonb_agg(jsonb_build_object('date',target_date,'status',status,'body',case when body is null then null else jsonb_build_object('topicId',body->'topicId','title',body->'title','lead',body->'lead','text',left((body->'paragraphs')::text,1500)) end) order by target_date) from voc_private.ai_items where kind='rp' and id<>i.id and target_date between today-14 and today+13 and status not in ('paused','stale')),'[]'));
   return ctx||jsonb_build_object('lease',token);
@@ -106,7 +108,7 @@ begin
    update voc_private.ai_config set lease=null,lease_until=null,last_error=left(coalesce(p_data->>'error','AI_FAILED'),150),cooldown_until=case when p_data->>'error'='AI_PROVIDER_LIMIT' then ((date_trunc('day',now() at time zone 'UTC')+interval '1 day 1 minute') at time zone 'UTC') else now()+interval '30 seconds' end where id=1;
    return jsonb_build_object('ok',true);
   end if;
-  select * into i from voc_private.ai_items where id=(p_data->>'id')::uuid for update;
+  select * into i from voc_private.ai_items where id=(p_data->>'id')::uuid and deleted_at is null for update;
   if not found or i.status in ('paused','published') or (p_data->>'revision')::bigint is distinct from i.revision
    or (p_data->>'contextRevision')::bigint is distinct from c.context_revision
    or (case when p_data->>'newsContext' is not null then p_data->>'newsContext' is distinct from (select md5(coalesce(state->'articles','{}')::text) from public.voc_room where id=1) else (p_data->>'roomRevision')::bigint is distinct from (select state_revision from public.voc_room where id=1) end) then raise exception 'AI_CONTEXT_CHANGED';end if;

@@ -29,10 +29,11 @@ revoke all on function public.voc_ai_topic(jsonb) from public,anon;
 grant execute on function public.voc_ai_topic(jsonb) to authenticated;
 -- TOPIC-PUBLICATION-BEGIN
 create or replace function voc_private.ai_publish(p_id uuid) returns text language plpgsql security definer set search_path='' as $$
-declare i voc_private.ai_items;c voc_private.ai_config;rv bigint;s jsonb;article jsonb;pid text;stamp bigint;media voc_private.ai_media;paras jsonb;section_id text;
+declare i voc_private.ai_items;c voc_private.ai_config;rv bigint;s jsonb;article jsonb;pid text;stamp bigint;media voc_private.ai_media;paras jsonb;section_id text;presentation jsonb;manual_banner text;inline_pics jsonb;
 begin
  select state,state_revision into s,rv from public.voc_room where id=1 for update;
  select * into i from voc_private.ai_items where id=p_id for update;
+ if coalesce(to_jsonb(i)->>'deleted_at','')<>'' then raise exception 'AI_DRAFT_NOT_FOUND';end if;
  if i.status='published' then return i.post_id; end if;
  select * into c from voc_private.ai_config where id=1;
  if i.kind='rp' then
@@ -46,17 +47,25 @@ begin
   select 1 from regexp_split_to_table(lower(tags),'[,;]') t where char_length(trim(t))>=3 and
   strpos(lower(coalesce(i.body->>'planet','')||' '||coalesce(i.body->>'tags','')||' '||(i.body->>'title')),trim(t))>0
  ))) order by case when id::text=i.body->>'imageId' then 0 else 1 end,created_at desc,id limit 1;
- select coalesce(jsonb_agg(to_jsonb(voc_private.ai_escape(value#>>'{}'))),'[]') into paras from jsonb_array_elements(i.body->'paragraphs');
- if media.id is not null then paras:=paras||jsonb_build_array(
+ presentation:=coalesce(to_jsonb(i)->'presentation','{}');
+ manual_banner:=nullif(presentation->>'bannerImage','');
+ if to_regprocedure('voc_private.ai_draft_paragraphs(jsonb,jsonb)') is not null then
+  paras:=voc_private.ai_draft_paragraphs(i.body,presentation);
+ else
+  select coalesce(jsonb_agg(to_jsonb(voc_private.ai_escape(value#>>'{}'))),'[]') into paras from jsonb_array_elements(i.body->'paragraphs');
+ end if;
+ if media.id is not null and manual_banner is null then paras:=paras||jsonb_build_array(
   'Иллюстрация: <a href="'||voc_private.ai_escape(media.source)||'" target="_blank" rel="noopener noreferrer">Источник изображения</a> · '||voc_private.ai_escape(media.credit||' · '||media.license)
  );end if;
  select x->>'id' into section_id from jsonb_array_elements(coalesce(s->'navItems','[]')) x
   where x->>'id' not in ('main','archive') order by case when x->>'id'='holonet' then 0 else 1 end limit 1;
+ if exists(select 1 from jsonb_array_elements(coalesce(s->'navItems','[]')) x where x->>'id'=presentation->>'sectionId' and x->>'id' not in ('main','archive')) then section_id:=presentation->>'sectionId';end if;
+ select coalesce(jsonb_agg(jsonb_build_object('id','img-'||i.id::text||'-'||ord,'url',x->>'url','caption',left(coalesce(x->>'caption',''),800),'layout',coalesce(x->>'layout','center'),'width',coalesce((x->>'width')::int,100))),'[]') into inline_pics from jsonb_array_elements(coalesce(presentation->'inlineImages','[]')) with ordinality as pics(x,ord);
  article:=jsonb_build_object('id',pid,'title',i.body->>'title','lead',i.body->>'lead','paragraphs',paras,
- 'createdAt',stamp,'sectionId',coalesce(section_id,'holonet'),'badge','РЕДАКЦИЯ','newsPriority','bulletin',
+ 'createdAt',stamp,'sectionId',coalesce(section_id,'holonet'),'badge','РЕДАКЦИЯ','newsPriority',case when i.kind='assistant' and presentation->>'priority' in ('urgent','important','normal','bulletin') then presentation->>'priority' else 'bulletin' end,
  'categoryLine','НОВОСТИ ГАЛАКТИКИ',
- 'bannerImage',coalesce(media.url,''),'aiGenerated',true,'aiKind',i.kind,'aiTargetDate',i.target_date,'aiTopicId',i.body->>'topicId',
- 'inlineImages','[]'::jsonb,'videos','[]'::jsonb,'docs','[]'::jsonb,
+ 'bannerImage',coalesce(manual_banner,media.url,''),'aiGenerated',true,'aiKind',i.kind,'aiTargetDate',i.target_date,'aiTopicId',i.body->>'topicId',
+ 'inlineImages',inline_pics,'videos','[]'::jsonb,'docs','[]'::jsonb,
  'issuePoll',jsonb_build_object('id','poll-'||pid,'question','Какие новости вы хотели бы увидеть дальше?','leftLabel','События планет','rightLabel','Спорт и культура','baseLeft',0,'baseRight',0));
  s:=jsonb_set(s,'{articles}',s->'articles'||jsonb_build_object(pid,article));
  s:=jsonb_set(s,'{postOrder}',jsonb_build_array(pid)||coalesce(s->'postOrder','[]'));

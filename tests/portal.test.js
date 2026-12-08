@@ -850,3 +850,34 @@ test('Homepage summary carousel: no overflow disables both arrows and normal new
   assert.equal(p.errors.length,0);
  }finally{p.close();}
 });
+
+test('Recommendations: freshest main, two matching stories and two bulletins, no current article, duplicates or unrelated filler',()=>{
+ const art=(id,sectionId,newsPriority,createdAt)=>({id,title:id,sectionId,newsPriority,createdAt});
+ const state={navItems:initial.navItems,articles:{current:art('current','politics','normal',100),oldMain:art('oldMain','army','urgent',50),newMain:art('newMain','society','urgent',60),p1:art('p1','politics','normal',90),p2:art('p2','politics','normal',80),unrelated:art('unrelated','army','normal',500),b1:art('b1','holonet','bulletin',70),b2:art('b2','holonet','bulletin',60),b3:art('b3','holonet','bulletin',40)}};
+ const before=JSON.stringify(state),groups=Portal.recommendations(state,'current');assert.deepEqual(groups,{main:['newMain'],related:['p1','p2'],bulletins:['b1','b2']});
+ assert.equal(new Set(Object.values(groups).flat()).size,5);assert.equal(JSON.stringify(state),before);
+ state.articles.current.newsPriority='bulletin';state.articles.current.recommendations={relatedIds:['b1']};assert.deepEqual(Portal.recommendations(state,'current').bulletins,[]);assert.ok(!Portal.recommendations(state,'current').related.includes('b1'));
+ state.articles={current:art('current','politics','normal',100)};assert.deepEqual(Portal.recommendations(state,'current'),{main:[],related:[],bulletins:[]});
+});
+
+test('Recommendations: per-article manual topics/pins, missing/deleted choices, descendants and no mutation',()=>{
+ const state=clone(initial);state.sectionsVersion=1;state.navItems=[{id:'main'},{id:'army',label:'Армия'},{id:'fleet',label:'Флот',parentId:'army'},{id:'politics',label:'Политика'}];
+ state.articles={current:{id:'current',sectionId:'politics',recommendations:{mainId:'manual',sectionIds:['army','removed'],relatedIds:['missing','current'],bulletinCount:1}},manual:{id:'manual',sectionId:'politics',createdAt:1},fleet:{id:'fleet',sectionId:'fleet',createdAt:5},army:{id:'army',sectionId:'army',createdAt:4},other:{id:'other',sectionId:'politics',createdAt:100},bulletin:{id:'bulletin',newsPriority:'bulletin',createdAt:10}};
+ const before=JSON.stringify(state);assert.deepEqual(Portal.recommendations(state,'current'),{main:['manual'],related:['fleet','army'],bulletins:['bulletin']});assert.equal(JSON.stringify(state),before);
+});
+
+test('DOM article recommendations: contextual navigation and editorial per-article settings persist independently',async()=>{
+ const state=clone(initial);state.articles['post-1'].sectionId='politics';
+ const p=await page(true,state);try{
+  p.doc.querySelector('[data-portal-post="post-1"]').click();
+  assert.ok(!p.doc.querySelector('[data-recommend-post="post-1"]'));
+  assert.ok(p.doc.querySelectorAll('[data-recommend-group="main"] [data-recommend-post]').length<=1);
+  p.doc.getElementById('editorToggleBtn').click();p.doc.querySelector('[data-recommendations-settings]').click();
+  p.doc.querySelector('[name="recommendTopic"][value="army"]').checked=true;
+  p.doc.getElementById('recommendBulletins').value='1';p.doc.getElementById('saveRecommendations').click();
+  const saved=p.packets.filter(packet=>packet.type==='state_commit').at(-1).state;
+  assert.deepEqual(saved.articles['post-1'].recommendations.sectionIds,['army']);assert.equal(saved.articles['post-1'].recommendations.bulletinCount,1);
+  assert.equal(saved.articles['post-2'].recommendations,undefined);
+  assert.equal(p.errors.length,0,p.errors.join('\n'));
+ }finally{p.close();}
+});
