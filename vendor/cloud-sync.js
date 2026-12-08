@@ -70,6 +70,7 @@
         const roleMessages={ROLE_MANAGER_REQUIRED:'Нет права управлять ролями.',OWNER_PROTECTED:'Аккаунт владельца и собственную роль менять нельзя.',OWNER_REQUIRED:'Только владелец назначает и снимает помощников.',ROLE_CONFLICT:'Роль уже изменена другим руководителем. Обновите список.',SETTINGS_FORBIDDEN:'Редактор может менять публикации, но не настройки сайта.',EDITOR_REQUIRED:'Для публикации нужна роль редактора.',MODERATOR_REQUIRED:'Нет права модерировать участников.',PROTECTED_MEMBER:'Этого участника нельзя заблокировать с вашими правами.',BANNED:'Действие запрещено: аккаунт заблокирован.'};
         const suggestionMessages={SUGGESTION_DRAFT_LIMIT:'Можно хранить не более 10 личных черновиков. Удалите ненужные.',SUGGESTION_INVALID:'Проверьте заголовок (3–180 символов), лид (до 800) и текст (1–12 абзацев, до 2500 символов каждый).',SUGGESTION_SECTION_INVALID:'Раздел удалён или недоступен. Выберите существующий раздел.',SUGGESTION_REVIEW_REQUIRED:'Нет права просматривать очередь модерации.',SUGGESTION_CONFLICT:'Предложение уже изменилось. Обновите список; введённый текст оставлен в форме.',SUGGESTION_NOT_FOUND:'Предложение не найдено или недоступно.',SUGGESTION_COOLDOWN:'Между новыми предложениями нужна пауза 30 секунд.',SUGGESTION_LIMIT:'Не более 5 предложений за 24 часа и 3 ожидающих проверки.',SUGGESTION_FINAL:'Материал уже опубликован, отклонён или возвращён автору. Обновите список.',SUGGESTION_REASON_REQUIRED:'Укажите замечания или причину отклонения для автора.',SUGGESTION_SITE_NOT_READY:'Облачное состояние сайта ещё не готово к публикации.'};
         const suggestionCode=Object.keys(suggestionMessages).find(key=>String(rawMessage).includes(key));
+        if(String(rawMessage).includes('voc_suggestion_lifecycle')&&(response.status===404||data.code==='PGRST202'))throw new Error('Для отзыва и удаления предложений установите suggestion-lifecycle.sql в Supabase.');
         if(String(rawMessage).includes('voc_post_suggestions')&&(response.status===404||data.code==='PGRST202'))throw new Error('Предложения постов ещё не подключены. Владельцу нужно установить SQL post-suggestions.sql.');
         if(suggestionCode)throw new Error(suggestionMessages[suggestionCode]);
         if(String(rawMessage).includes('voc_notification_delete')&&(response.status===404||data.code==='PGRST202'))throw new Error('Для удаления уведомлений установите notification-delete.sql в Supabase.');
@@ -272,7 +273,16 @@
     async suggestions(action,data={}) {
       const owner=user?.key,activeGeneration=generation;
       if(!owner)throw new Error('Сначала войдите в аккаунт');
-      const result=await rpc('voc_post_suggestions',{p_action:action,p_data:data},true);
+      let result;
+      try{result=await rpc(['list','get','withdraw','delete'].includes(action)?'voc_suggestion_lifecycle':'voc_post_suggestions',{p_action:action,p_data:data},true);}
+      catch(error){
+        // Before the small upgrade is installed, preserve existing reading/review.
+        // Never retry mutations through another endpoint.
+        if(['list','get'].includes(action)&&error.message.includes('suggestion-lifecycle.sql')){
+          if(generation!==activeGeneration||user?.key!==owner)throw new Error('Аккаунт изменился во время операции');
+          result=await rpc('voc_post_suggestions',{p_action:action,p_data:data},true);
+        }else throw error;
+      }
       if(generation!==activeGeneration||user?.key!==owner)throw new Error('Аккаунт изменился во время операции');
       if(action==='publish'&&result?.status==='published') {
         if(hooks.committed)hooks.committed();

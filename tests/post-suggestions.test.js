@@ -10,7 +10,7 @@ async function setup(){
 }
 async function call(db,index,action,data={}){
  await db.query("select set_config('request.jwt.claim.sub',$1,false)",[index===null?'':ids[index]]);await db.exec('set role '+(index===null?'anon':'authenticated'));
- try{return (await db.query('select public.voc_post_suggestions($1,$2::jsonb) r',[action,JSON.stringify(data)])).rows[0].r;}finally{await db.exec('reset role');}
+ try{return (await db.query('select public.'+(['list','get','withdraw','delete'].includes(action)?'voc_suggestion_lifecycle':'voc_post_suggestions')+'($1,$2::jsonb) r',[action,JSON.stringify(data)])).rows[0].r;}finally{await db.exec('reset role');}
 }
 test('Suggestions SQL: authenticated private queue, idempotent submit, own list only, staff list, limits, no public write',async()=>{
  const db=await setup();try{
@@ -61,7 +61,7 @@ async function page(role='member',options={}){
  w.VocCloudSync=(_config,h)=>(hooks=h,{async start(){h.snapshot({state:require('../state.json')});h.user(currentUser);},async sync(){},async suggestions(action,data){
   calls.push({action,data});if(fail==='missing')throw Error('Предложения постов ещё не подключены. Владельцу нужно установить SQL post-suggestions.sql.');
   if(action==='version')return {version:2};
-  if(action==='list')return {items:items.filter(i=>!data.status||i.status===data.status)};
+  if(action==='list')return {items:items.filter(i=>i.status!=='deleted'&&(!data.status||i.status===data.status))};
   if(action==='get')return items.find(i=>i.id===data.id);
   if(action==='draft_save'){
    const old=items.find(i=>i.id===data.id);const item={...old,id:data.id,payload:{},draft:data.draft,byline_mode:data.byline_mode,status:'draft',author_id:ids[4],author_name:'Автор',revision:(old?.revision||0)+1,created_at:new Date().toISOString()};items=items.filter(i=>i.id!==data.id);items.push(item);return item;
@@ -73,7 +73,7 @@ async function page(role='member',options={}){
    const item=items.find(i=>i.id===data.id)||{id:data.id,payload:data.payload,status:'pending',author_name:'Автор',revision:1,created_at:new Date().toISOString()};if(!items.includes(item))items.push(item);return item;
   }
   if(fail==='conflict')throw Error('Предложение уже изменилось. Обновите список; введённый текст оставлен в форме.');
-  const i=items.find(i=>i.id===data.id),next={...i,payload:data.payload||i.payload,revision:i.revision+1,status:action==='publish'?'published':action==='reject'?'rejected':action==='ready'?'ready':action==='return'?'returned':action==='resubmit'?'pending':i.status,comment:data.comment||'',post_id:action==='publish'?'suggested-'+i.id:null};items=items.map(item=>item.id===next.id?next:item);return next;
+  const i=items.find(i=>i.id===data.id),next={...i,payload:data.payload||i.payload,revision:i.revision+1,status:action==='delete'?'deleted':action==='withdraw'?'withdrawn':action==='publish'?'published':action==='reject'?'rejected':action==='ready'?'ready':action==='return'?'returned':action==='resubmit'?'pending':i.status,comment:data.comment||'',post_id:action==='publish'?'suggested-'+i.id:null};items=items.map(item=>item.id===next.id?next:item);return next;
  }});
  w.eval(fs.readFileSync('suggest-page.js','utf8'));await flush();
  return {w,d:w.document,calls,items:()=>items,hooks:()=>hooks,fail:v=>{fail=v;},close:()=>w.close(),fill(){w.document.getElementById('suggestTitle').value=payload.title;w.document.getElementById('suggestBody').value=payload.paragraphs.join('\n\n');w.document.getElementById('suggestSection').value='society';},submit(){w.document.getElementById('suggestForm').dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));}};
@@ -129,9 +129,9 @@ test('Suggestions transport: authenticated RPC, missing-install message, no publ
   if(url.includes('/auth/v1/token'))result={access_token:'session-token',expires_at:9999999999,user:{id:ids[4]}};
   else if(url.endsWith('voc_me'))result={key:ids[4],username:'Автор',accessRole:'member'};
   else if(url.endsWith('voc_snapshot'))result={cloudRevision:1,stateRevision:1,state:require('../state.json')};
-  else if(url.endsWith('voc_post_suggestions')||url.endsWith('voc_editorial')||url.endsWith('voc_notification_delete')){
+  else if(url.endsWith('voc_suggestion_lifecycle')||url.endsWith('voc_post_suggestions')||url.endsWith('voc_editorial')||url.endsWith('voc_notification_delete')){
    assert.equal(options.headers.Authorization,'Bearer session-token');
-   if(missing)return {ok:false,status:404,json:async()=>({code:'PGRST202',message:'Could not find function public.'+(url.endsWith('voc_notification_delete')?'voc_notification_delete':url.endsWith('voc_editorial')?'voc_editorial':'voc_post_suggestions')})};
+   if(missing)return {ok:false,status:404,json:async()=>({code:'PGRST202',message:'Could not find function public.'+(url.endsWith('voc_suggestion_lifecycle')?'voc_suggestion_lifecycle':url.endsWith('voc_notification_delete')?'voc_notification_delete':url.endsWith('voc_editorial')?'voc_editorial':'voc_post_suggestions')})};
    if(hold)await new Promise(resolve=>{release=resolve;});result={id:requestId,status:'pending'};
   }else if(url.includes('/auth/v1/logout'))return {ok:true,status:204};else throw Error('Unexpected endpoint '+url);
   return {ok:true,json:async()=>result};
@@ -140,7 +140,7 @@ test('Suggestions transport: authenticated RPC, missing-install message, no publ
  await api.suggestions('submit',{id:requestId,payload});assert.ok(!calls.some(c=>c.url.endsWith('voc_apply')));
  await api.editorial('notification_delete',{id:requestId});assert.deepEqual(calls.find(c=>c.url.endsWith('voc_notification_delete')).b,{p_id:requestId,p_all:false});
  await api.editorial('notifications',{preview:true});assert.ok(calls.some(c=>c.url.endsWith('voc_editorial')));
- missing=true;await assert.rejects(api.suggestions('list'),/post-suggestions.sql/);await assert.rejects(api.editorial('dashboard'),/editorial-workflow.sql/);await assert.rejects(api.editorial('notification_delete',{all:true}),/notification-delete.sql/);missing=false;
+ missing=true;await assert.rejects(api.suggestions('withdraw',{id:requestId,revision:1}),/suggestion-lifecycle.sql/);await assert.rejects(api.editorial('dashboard'),/editorial-workflow.sql/);await assert.rejects(api.editorial('notification_delete',{all:true}),/notification-delete.sql/);missing=false;
  hold=true;const pending=api.editorial('notifications');await flush();await api.logout();release();await assert.rejects(pending,/Аккаунт изменился/);
 });
 
@@ -248,4 +248,58 @@ test('Notification deletion SQL: private recipient-only, one/all, replay safe; l
   assert.equal((await call(db,4,'get',{id:requestId})).status,'pending');assert.deepEqual((await db.query('select state from public.voc_room')).rows[0].state,before);
   await db.exec(fs.readFileSync('cloud/notification-delete.sql','utf8'));assert.equal((await query(4,null,true)).removed,0);assert.equal(staffBefore.items.length,1);
  }finally{await db.close();}
+});
+
+test('Proposal lifecycle SQL: author withdraws own pending proposal; final status blocks staff publish and notifications/replays do not duplicate',async()=>{
+ const db=await setup();try{
+  const item=await call(db,4,'submit',{id:requestId,payload});await assert.rejects(call(db,5,'withdraw',{id:item.id,revision:1}),/SUGGESTION_NOT_FOUND/);await assert.rejects(call(db,3,'withdraw',{id:item.id,revision:1}),/SUGGESTION_NOT_FOUND/);
+  const before=(await db.query('select state,state_revision from public.voc_room')).rows[0];const result=await call(db,4,'withdraw',{id:item.id,revision:1});assert.equal(result.status,'withdrawn');assert.equal(result.revision,2);
+  assert.equal((await call(db,4,'list',{status:'withdrawn'})).items.length,1);assert.equal((await call(db,3,'list',{scope:'all',status:'withdrawn'})).items.length,1);
+  const count=(await db.query("select count(*)::int n from voc_private.editorial_notifications where kind='withdrawn'")).rows[0].n;assert.equal(count,5);
+  await call(db,4,'withdraw',{id:item.id,revision:1});assert.equal((await db.query("select count(*)::int n from voc_private.editorial_notifications where kind='withdrawn'")).rows[0].n,count);
+  for(const action of ['publish','save','ready','reject','return'])await assert.rejects(call(db,2,action,{id:item.id,revision:2,payload,comment:'Комментарий'}),/SUGGESTION_FINAL/);
+  assert.deepEqual((await db.query('select state,state_revision from public.voc_room')).rows[0],before);
+ }finally{await db.close();}
+});
+test('Proposal lifecycle SQL: delete is author/staff-only, private drafts remain private; tombstones preserve rate limits, audit and published articles',async()=>{
+ const db=await setup();try{
+  const item=await call(db,4,'submit',{id:requestId,payload});await assert.rejects(call(db,5,'delete',{id:item.id,revision:1}),/SUGGESTION_NOT_FOUND/);await assert.rejects(call(db,3,'delete',{id:item.id,revision:0}),/SUGGESTION_CONFLICT/);
+  const published=await call(db,2,'publish',{id:item.id,revision:1,payload});await assert.rejects(call(db,4,'withdraw',{id:item.id,revision:published.revision}),/SUGGESTION_FINAL/);
+  const before=(await db.query('select state,state_revision from public.voc_room')).rows[0];
+  await call(db,4,'delete',{id:item.id,revision:published.revision});await call(db,4,'delete',{id:item.id,revision:published.revision});
+  assert.equal((await call(db,4,'list')).items.length,0);assert.equal((await call(db,3,'list',{scope:'all'})).items.length,0);await assert.rejects(call(db,4,'get',{id:item.id}),/SUGGESTION_NOT_FOUND/);assert.equal((await editorial(db,4,'notifications')).unread,0);
+  assert.deepEqual((await db.query('select state,state_revision from public.voc_room')).rows[0],before);assert.ok(before.state.articles[published.post_id]);assert.equal((await db.query("select count(*)::int n from voc_private.post_suggestion_audit where action='delete'")).rows[0].n,1);
+  await assert.rejects(call(db,4,'submit',{id:ids[0],payload}),/SUGGESTION_COOLDOWN/);
+  const draft=await call(db,5,'draft_save',{id:ids[1],draft:{title:'Личный'}});await assert.rejects(call(db,0,'delete',{id:draft.id,revision:1}),/SUGGESTION_NOT_FOUND/);await call(db,5,'delete',{id:draft.id,revision:1});
+  await db.exec(fs.readFileSync('cloud/suggestion-lifecycle.sql','utf8'));assert.equal((await call(db,4,'list')).items.length,0);
+  await db.query("update public.voc_profiles set access_role='member' where id=$1",[ids[3]]);await assert.rejects(call(db,3,'delete',{id:item.id,revision:2}),/SUGGESTION_NOT_FOUND/);
+ }finally{await db.close();}
+});
+test('Proposal lifecycle SQL: staff can remove submitted proposals; withdrawal loses race to newer revisions without overwriting and deleted submissions still consume daily quota',async()=>{
+ const db=await setup();try{
+  for(let i=0;i<5;i++){
+   const item=await call(db,4,'submit',{id:ids[i],payload});
+   if(i===0){const ready=await call(db,3,'ready',{id:item.id,revision:1});await assert.rejects(call(db,4,'withdraw',{id:item.id,revision:1}),/SUGGESTION_CONFLICT/);await call(db,3,'delete',{id:item.id,revision:ready.revision});}
+   else await call(db,4,'delete',{id:item.id,revision:1});
+   await db.exec("update voc_private.post_suggestions set last_submitted_at=now()-interval '31 seconds'");
+  }
+  await assert.rejects(call(db,4,'submit',{id:ids[5],payload}),/SUGGESTION_LIMIT/);assert.equal((await call(db,4,'list')).items.length,0);
+ }finally{await db.close();}
+});
+
+test('Proposal lifecycle UI: own proposals have withdraw/delete, foreign ones only staff delete, confirmations and stale errors preserve form',async()=>{
+ const item={id:requestId,payload,status:'pending',author_id:ids[4],author_name:'Автор',byline_mode:'editorial',revision:1,created_at:new Date().toISOString()};
+ const f=await page('member',{items:[item],confirm:false});try{
+  f.d.querySelector('.suggest-item').click();await flush();assert.equal(f.d.getElementById('reviewWithdraw').hidden,false);assert.equal(f.d.getElementById('reviewDelete').hidden,false);f.d.getElementById('reviewDelete').click();await flush();assert.ok(!f.calls.some(c=>c.action==='delete'));
+ }finally{f.close();}
+ const g=await page('editor',{items:[{...item,author_id:ids[5]}],fail:'conflict'});try{
+  g.d.querySelector('.suggest-item').click();await flush();assert.equal(g.d.getElementById('reviewWithdraw').hidden,true);assert.equal(g.d.getElementById('reviewDelete').hidden,false);g.d.getElementById('reviewTitle').value='Сохранить правки';g.d.getElementById('reviewDelete').click();await flush();assert.equal(g.d.getElementById('reviewTitle').value,'Сохранить правки');assert.match(g.d.getElementById('suggestStatus').textContent,/уже изменилось/);
+ }finally{g.close();}
+});
+test('Proposal lifecycle UI: successful withdrawal and deletion clear detail, refresh lists and retain the same request target',async()=>{
+ const item={id:requestId,payload,status:'pending',author_id:ids[4],author_name:'Автор',revision:1,created_at:new Date().toISOString()};
+ const f=await page('member',{items:[item]});try{
+  f.d.querySelector('.suggest-item').click();await flush();f.d.getElementById('reviewWithdraw').click();await flush();assert.equal(f.items()[0].status,'withdrawn');assert.equal(f.d.getElementById('suggestDetail').hidden,true);assert.match(f.d.getElementById('suggestStatus').textContent,/отозвано/);
+  f.d.querySelector('.suggest-item').click();await flush();assert.equal(f.d.getElementById('reviewWithdraw').hidden,true);f.d.getElementById('reviewDelete').click();await flush();assert.equal(f.d.querySelector('.suggest-item'),null);assert.equal(f.d.getElementById('suggestDetail').hidden,true);assert.equal(f.calls.find(c=>c.action==='delete').data.id,item.id);
+ }finally{f.close();}
 });

@@ -1,7 +1,7 @@
 /* Shared notifications and time-limited public announcement. No private data in local storage. */
 (function(root){
  'use strict';
- const labels={submitted:'Предложение принято на проверку',review_needed:'Новый материал на проверку',ready:'Материал проверен модератором',returned:'Материал возвращён на доработку',rejected:'Предложение отклонено',published:'Ваш материал опубликован'};
+ const labels={withdrawn:'Автор отозвал предложение',submitted:'Предложение принято на проверку',review_needed:'Новый материал на проверку',ready:'Материал проверен модератором',returned:'Материал возвращён на доработку',rejected:'Предложение отклонено',published:'Ваш материал опубликован'};
  const uuid=value=>/^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(value||'');
  function create({getClient,getUser,getState}){
   const host=document.querySelector('.voc-header-right')||document.querySelector('.ai-header > div');

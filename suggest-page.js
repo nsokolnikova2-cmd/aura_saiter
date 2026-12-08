@@ -1,10 +1,10 @@
 /* Private proposals use a dedicated authenticated RPC, never the shared public room. */
 (function(){
  'use strict';
- const build='20261204-notification-controls-33';window.VocBuildGuard?.loaded(build);
+ const build='20261204-suggestion-lifecycle-34';window.VocBuildGuard?.loaded(build);
  if(window.VocBuildGuard&&window.VocBuildGuard.build!==build)return;
  const $=id=>document.getElementById(id),config=window.VOC_SYNC_CONFIG?.supabase;
- const labels={draft:'Личный черновик',returned:'На доработке',pending:'На проверке',ready:'Проверено модератором',rejected:'Отклонено',published:'Опубликовано'};
+ const labels={withdrawn:'Отозвано автором',deleted:'Удалено',draft:'Личный черновик',returned:'На доработке',pending:'На проверке',ready:'Проверено модератором',rejected:'Отклонено',published:'Опубликовано'};
  let client,user=null,site={},selected=null,scope='mine',offset=0,items=[],busy=false,identity=0,loading=0,requestId=null,workflowReady=false,workflowError='',draftMeta=null,draftPromise=null,draftSerial=0,formEpoch=0,autosaveTimer=null,resubmitId=null,workflowUI=null,savedDraftSignature='';
  const rights=()=>window.VocAccess.permissions(user),staff=()=>Boolean(user&&(rights().edit||rights().moderate));
  const message=(text,error=false)=>{$('suggestStatus').textContent=text;$('suggestStatus').classList.toggle('error',error);};
@@ -49,6 +49,8 @@
   $('reviewTitle').value=item.payload.title;$('reviewLead').value=item.payload.lead||'';$('reviewBody').value=item.payload.paragraphs.join('\n\n');$('reviewComment').value=item.comment||'';sections($('reviewSection'),item.payload.sectionId);
   ['reviewTitle','reviewLead','reviewBody'].forEach(id=>$(id).readOnly=!editable);$('reviewSection').disabled=!editable;$('reviewComment').readOnly=!reviewable;
   $('reviewSave').hidden=!editable||authorFix;$('reviewPublish').hidden=!editable||authorFix;
+  $('reviewWithdraw').hidden=!(item.author_id===user?.key&&['pending','ready','returned'].includes(item.status));
+  $('reviewDelete').hidden=!(item.author_id===user?.key||staff());
   $('reviewReturn').hidden=!reviewable;$('reviewResubmit').hidden=!authorFix;resubmitId=null;
   $('reviewByline').value=item.byline_mode||'editorial';$('reviewByline').disabled=!authorFix;
   $('reviewReady').hidden=!reviewable||item.status==='ready';$('reviewReject').hidden=!reviewable||item.status==='rejected';
@@ -139,6 +141,20 @@
    message(actionName==='return'?'Материал возвращён автору на доработку.':actionName==='resubmit'?'Исправления отправлены на повторную проверку без новой заявки.':actionName==='publish'?'Пост опубликован на основном сайте.':actionName==='reject'?'Предложение отклонено. Автор увидит причину.':actionName==='ready'?'Предложение передано редактору. Публикации пока нет.':'Правки сохранены. Публикации пока нет.');
   });
  }
+ function lifecycle(actionName){
+  if(busy||!selected)return;
+  void action(async()=>{
+   const item=selected;
+   const prompt=actionName==='withdraw'?'Отозвать своё предложение? Оно останется в списке, но редакция больше не сможет его опубликовать.':'Удалить предложение из списков автора и редакции? Это действие нельзя отменить. Если статья уже опубликована, она останется на сайте.';
+   if(!confirm(prompt))return;
+   const result=await call(actionName,{id:item.id,revision:item.revision});
+   if(result.id!==item.id||result.status!==(actionName==='withdraw'?'withdrawn':'deleted'))throw Error('Сервер не подтвердил действие. Обновите список.');
+   clearDetail();offset=0;workflowUI?.refresh();
+   try{await load();}catch(_){message('Действие сохранено. Обновите список, чтобы увидеть изменения.');return;}
+   message(actionName==='withdraw'?'Предложение отозвано. Оно больше не находится на проверке.':'Предложение удалено из очереди. Опубликованные статьи не изменены.');
+  });
+ }
+ $('reviewWithdraw').onclick=()=>lifecycle('withdraw');$('reviewDelete').onclick=()=>lifecycle('delete');
  $('reviewReturn').onclick=()=>review('return');$('reviewResubmit').onclick=()=>review('resubmit');
  $('reviewSave').onclick=()=>review('save');$('reviewReady').onclick=()=>review('ready');$('reviewReject').onclick=()=>review('reject');$('reviewPublish').onclick=()=>review('publish');
  $('suggestMineTab').onclick=()=>switchScope('mine');$('suggestReviewTab').onclick=()=>switchScope('all');
