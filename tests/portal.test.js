@@ -918,3 +918,13 @@ test('DOM bulletin recommendations: today’s articles remain visible under thei
   assert.equal(p.errors.length,0);
  }finally{p.close();}
 });
+
+test('Publication dates: article displays explicit Moscow publication time, sidebar also dates each recommendation',async()=>{
+ const state=clone(initial);state.articles['post-1'].createdAt=Date.parse('2026-12-04T21:05:00Z');
+ const p=await page(false,state);try{
+  p.doc.querySelector('[data-portal-post="post-1"]').click();
+  const stamp=p.doc.getElementById('articleDateStamp');assert.equal(stamp.tagName,'TIME');assert.match(stamp.textContent,/Опубликовано: 05\.12\.2026 00:05:00 МСК/);assert.equal(stamp.dateTime,'2026-12-04T21:05:00.000Z');
+  const recommendations=p.doc.querySelectorAll('[data-recommend-post]');assert.ok(recommendations.length);
+  recommendations.forEach(card=>assert.ok(card.querySelector('time').textContent));assert.equal(p.errors.length,0);
+ }finally{p.close();}
+});

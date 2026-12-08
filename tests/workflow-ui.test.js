@@ -74,3 +74,30 @@ test('Notification delete failure preserves list and install guidance; account c
   await flush();g.d.getElementById('profileNotificationsBtn').click();await flush();g.hold();g.d.querySelector('.notification-delete').click();await flush();g.user(null);g.release();await flush();assert.equal(g.d.querySelectorAll('.notification-card').length,0);assert.equal(g.d.getElementById('notificationPanel').hidden,true);assert.equal(g.d.getElementById('notificationDeleteAll').disabled,false);
  }finally{g.close();}
 });
+
+test('Editorial dashboard: publication totals use live site articles, not proposal counters; dates, links, pagination and safe text',async()=>{
+ const f=await newsroom();try{
+  const articles={};for(let i=0;i<23;i++)articles['story-'+i]={title:i===22?'<img src=x onerror=alert(1)>':'Статья '+i,createdAt:Date.now()-i*1000};
+  f.hooks().snapshot({state:{articles}});
+  assert.equal(f.d.querySelector('[data-editorial-count="site"] strong').textContent,'23');
+  assert.equal(f.d.querySelector('[data-editorial-count="today"] strong').textContent,'23');
+  assert.equal(f.d.querySelectorAll('#editorialPublications a').length,20);assert.equal(f.d.getElementById('editorialMorePublications').hidden,false);
+  assert.match(f.d.getElementById('editorialCounts').textContent,/Заявки: опубликовано/);
+  assert.equal(f.d.querySelector('#editorialPublications a').getAttribute('href'),'index.html?post=story-0');
+  const time=f.d.querySelector('#editorialPublications time');assert.match(time.textContent,/Опубликовано: .*МСК/);assert.equal(Date.parse(time.dateTime),articles['story-0'].createdAt);
+  f.d.getElementById('editorialMorePublications').click();assert.equal(f.d.querySelectorAll('#editorialPublications a').length,23);assert.equal(f.d.getElementById('editorialMorePublications').hidden,true);assert.equal(f.d.querySelector('#editorialPublications img'),null);
+  f.hooks().snapshot({state:{articles:{'old-post':{title:'Без даты'}}}});assert.equal(f.d.querySelector('[data-editorial-count="site"] strong').textContent,'1');assert.equal(f.d.querySelector('[data-editorial-count="today"] strong').textContent,'0');assert.match(f.d.querySelector('#editorialPublications time').textContent,/не указана/);
+  assert.ok(!f.calls.some(c=>/publish|seed|settings|batch/.test(c.action)));
+  f.hooks().user(null);assert.equal(f.d.getElementById('editorialPublications').children.length,0);assert.equal(f.d.getElementById('editorialOverview').children.length,0);
+ }finally{f.close();}
+});
+test('Editorial dashboard: published today follows Moscow midnight, independent of target dates and proposal counts',async()=>{
+ const f=await newsroom();try{
+  const now=Date.parse('2026-12-04T21:01:00Z');f.w.Date.now=()=>now;
+  // Constructors also need a fixed clock for the dashboard’s current-day comparison.
+  const NativeDate=f.w.Date;f.w.Date=class extends NativeDate{constructor(...args){super(...(args.length?args:[now]));}static now(){return now;}};
+  f.hooks().snapshot({state:{articles:{yesterday:{title:'Вчера',createdAt:Date.parse('2026-12-04T20:59:59Z')},today:{title:'Сегодня',createdAt:Date.parse('2026-12-04T21:00:00Z')},future:{title:'Завтра',createdAt:Date.parse('2026-12-05T21:00:00Z')}}}});
+  assert.equal(f.d.querySelector('[data-editorial-count="site"] strong').textContent,'3');assert.equal(f.d.querySelector('[data-editorial-count="today"] strong').textContent,'1');
+  assert.match(f.d.querySelectorAll('#editorialPublications time')[1].textContent,/05\.12\.2026/);
+ }finally{f.close();}
+});
