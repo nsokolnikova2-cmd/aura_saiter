@@ -20,6 +20,8 @@ async function fixture({ready=true,background=true,staged=false,fail='',idle=fal
   if(data.action==='generate_resume')return Response.json(job||{idle:true});
   if(data.action==='generate_poll'){
    assert.equal(data.jobId,id);polls++;
+   if(failMode==='poll_transient'&&polls<=2){if(polls===1)throw new w.TypeError('Network lost');return Response.json({error:'Temporary gateway'},{status:502});}
+   if(failMode==='retry_wait'&&polls===1)return Response.json({...job,state:'queued',retryCount:1,retryAt:new Date(Date.now()+30000).toISOString(),error:'AI_PROVIDER_TIMEOUT'});
    if(failMode==='revoke_poll'){hooks.user({key:id,username:'Editor',accessRole:'member'});return Response.json({...job,state:'done'});}
    if(failMode==='timeout')return Response.json({...job,state:'failed',error:'AI_PROVIDER_TIMEOUT'});
    job={...job,state:polls>=3?'done':'queued',phase:polls===1?'check':'cover'};
@@ -103,4 +105,12 @@ test('Background resume: explicit resume never carries over the publish intent',
   f.d.getElementById('aiResume').click();for(let i=0;i<12;i++)await flush();
   assert.equal(f.counts().generates,1);assert.equal(f.counts().publishes,0);assert.match(f.d.getElementById('aiStatus').textContent,/не запускает публикацию/);
  }finally{f.close();}
+});
+
+test('AI recovery UI: temporary polling failures retry same job without another draft/generation; server delay remains queued',async()=>{
+ for(const fail of ['poll_transient','retry_wait']){
+  const f=await fixture({staged:true,fail});try{
+   f.fill();f.submit();for(let i=0;i<15;i++)await flush();assert.deepEqual(f.counts(),{creates:1,generates:1,publishes:0});assert.ok(f.calls.filter(c=>c.data.action==='generate_poll').length>=3);assert.ok(f.calls.filter(c=>c.data.action==='generate_poll').every(c=>c.data.jobId===id));assert.equal(f.d.getElementById('aiTitle').value,'Ночной фестиваль');
+  }finally{f.close();}
+ }
 });

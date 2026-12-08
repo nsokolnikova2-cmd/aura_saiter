@@ -42,6 +42,8 @@ create table if not exists voc_private.ai_manual_jobs (
  created_at timestamptz not null default now(),updated_at timestamptz not null default now(),
  unique(actor,request_id)
 );
+alter table voc_private.ai_manual_jobs add column if not exists retry_count integer not null default 0;
+alter table voc_private.ai_manual_jobs add column if not exists retry_at timestamptz;
 alter table voc_private.ai_manual_jobs enable row level security;
 revoke all on voc_private.ai_manual_jobs from public,anon,authenticated;
 
@@ -55,7 +57,7 @@ begin
  select * into a from public.voc_profiles where id=(p_data->>'actor')::uuid;
  if not found or a.access_role not in ('owner','deputy','editor') then raise exception 'EDITOR_REQUIRED';end if;
  if a.access_role='editor' and exists(select 1 from public.voc_room where id=1 and coalesce(state->'bannedUsers','{}') ? ('acc:'||a.id::text)) then raise exception 'BANNED';end if;
- if p_action='version' then return jsonb_build_object('version',1);end if;
+ if p_action='version' then return jsonb_build_object('version',1,'recoveryVersion',1);end if;
  if p_action='resume' then
   select * into j from voc_private.ai_manual_jobs where actor=a.id and state in ('queued','running') order by created_at desc limit 1 for update;
   if not found then return jsonb_build_object('idle',true);end if;
@@ -95,6 +97,9 @@ begin
   end if;
   update voc_private.ai_manual_jobs set context=jsonb_build_object('request',context->'request'),state='failed',error=code,updated_at=now() where id=j.id returning * into j;
  end if;
+ if p_action='take' and j.state='queued' and j.retry_at>now() then
+  return jsonb_build_object('taken',false,'retryAt',j.retry_at);
+ end if;
  if p_action='take' and j.state='queued' then
   token:=gen_random_uuid();
   update voc_private.ai_config set lease_until=now()+interval '3 minutes' where id=1 and lease=(j.context->>'lease')::uuid;
@@ -105,9 +110,9 @@ begin
   if p_action='advance' then
    if j.phase='write' then
     if not voc_private.ai_body_valid(p_data->'candidate') then raise exception 'AI_INVALID_ARTICLE';end if;
-    update voc_private.ai_manual_jobs set candidate=p_data->'candidate',phase='check',state='queued',step_token=null,step_until=null,updated_at=now() where id=j.id returning * into j;
+    update voc_private.ai_manual_jobs set candidate=p_data->'candidate',retry_count=0,retry_at=null,error='',phase='check',state='queued',step_token=null,step_until=null,updated_at=now() where id=j.id returning * into j;
    elsif j.phase='check' then
-    update voc_private.ai_manual_jobs set phase='cover',state='queued',step_token=null,step_until=null,updated_at=now() where id=j.id returning * into j;
+    update voc_private.ai_manual_jobs set phase='cover',retry_count=0,retry_at=null,error='',state='queued',step_token=null,step_until=null,updated_at=now() where id=j.id returning * into j;
    else raise exception 'AI_INVALID_ACTION';end if;
   else
    ctx:=jsonb_build_object('id',j.item_id,'lease',j.context->'lease','revision',j.context->'item'->'revision','contextRevision',j.context->'contextRevision','roomRevision',j.context->'roomRevision','actor',j.actor);
@@ -115,6 +120,11 @@ begin
    if j.context->'request' ? 'notes' then ctx:=ctx||jsonb_build_object('notes',j.context->'request'->'notes');end if;
    if p_action='fail' then
     code:=left(coalesce(p_data->>'error','AI_PROVIDER_FAILED'),150);
+    if code in ('AI_PROVIDER_TIMEOUT','AI_PROVIDER_FAILED') and j.retry_count<2 then
+     update voc_private.ai_config set lease_until=now()+interval '3 minutes' where id=1 and lease=(j.context->>'lease')::uuid;
+     update voc_private.ai_manual_jobs set state='queued',retry_count=retry_count+1,retry_at=now()+interval '30 seconds',error=code,step_token=null,step_until=null,updated_at=now() where id=j.id returning * into j;
+     return jsonb_build_object('jobId',j.id,'itemId',j.item_id,'state',j.state,'phase',j.phase,'retryAt',j.retry_at,'retryCount',j.retry_count,'error',j.error);
+    end if;
     perform public.voc_ai_worker('fail',ctx||jsonb_build_object('error',code,'imageOnly',j.context->'imageOnly','problems',coalesce(p_data->'problems','[]'::jsonb)));
     update voc_private.ai_manual_jobs set context=jsonb_build_object('request',context->'request'),state='failed',error=code,step_token=null,step_until=null,updated_at=now() where id=j.id returning * into j;
    else
@@ -127,7 +137,7 @@ begin
    end if;
   end if;
  elsif p_action not in ('start','status','take','resume') then raise exception 'AI_INVALID_ACTION';end if;
- return jsonb_build_object('jobId',j.id,'itemId',j.item_id,'state',j.state,'phase',j.phase,'error',j.error,'result',j.result);
+ return jsonb_build_object('jobId',j.id,'itemId',j.item_id,'state',j.state,'phase',j.phase,'retryAt',j.retry_at,'retryCount',j.retry_count,'error',j.error,'result',j.result);
 end $$;
 revoke all on function public.voc_ai_manual_worker(text,jsonb) from public,anon,authenticated;
 grant execute on function public.voc_ai_manual_worker(text,jsonb) to service_role;
@@ -873,9 +883,9 @@ function createHandler(config, { network = fetch, random = randomUnit } = {}) {
         const result2 = await illustrate(job.item.body, job.media || [], imageHistory);
         return await rpc("complete_image", { ...completion, ...result2, ...job.item.body.imageId ? { imageId: job.item.body.imageId } : {} });
       }
-      const body = await writeBody(job, input);
+      const body = await writeBody(job, input, 45e3);
       try {
-        await checkBody(job, body);
+        await checkBody(job, body, 45e3);
       } catch (error) {
         problems = error.problems || [];
         throw error;
@@ -884,7 +894,7 @@ function createHandler(config, { network = fetch, random = randomUnit } = {}) {
       return await rpc("complete", { ...completion, body, checked: true, ...result, ...input.notes !== void 0 ? { notes: input.notes } : {} });
     } catch (error) {
       if (job?.lease) try {
-        await rpc("fail", { lease: job.lease, id: job.item.id, revision: job.item.revision, ...job.imageOnly ? { imageOnly: true } : {}, ...problems.length ? { problems } : {}, error: Object.hasOwn(errors, error.message) ? error.message : "AI_PROVIDER_FAILED" });
+        await rpc("fail", { lease: job.lease, id: job.item.id, revision: job.item.revision, ...job.imageOnly ? { imageOnly: true } : {}, ...problems.length ? { problems } : {}, error: error.name === "TimeoutError" ? "AI_PROVIDER_TIMEOUT" : Object.hasOwn(errors, error.message) ? error.message : "AI_PROVIDER_FAILED" });
       } catch (_) {
       }
       throw error;
@@ -930,6 +940,13 @@ function createHandler(config, { network = fetch, random = randomUnit } = {}) {
     const allowed = new Map(candidates.map((m) => [supabase + "/storage/v1/object/public/voc-ai-covers/" + m.cachePath, m.source]));
     if (approved.some((m) => m.id === body.imageId && allowed.get(m.url) === m.source)) return { imageError: "" };
     delete body.imageId;
+    for (const image of candidates) {
+      const cached = approved.find((m) => m.url === supabase + "/storage/v1/object/public/voc-ai-covers/" + image.cachePath && m.source === image.source);
+      if (cached) {
+        body.imageId = cached.id;
+        return { imageError: "" };
+      }
+    }
     let imageError = "no_match";
     const started = Date.now();
     for (const image of candidates.slice(0, 3)) {
@@ -1042,12 +1059,14 @@ function createHandler(config, { network = fetch, random = randomUnit } = {}) {
       }
       const user = await actor(request);
       if (input.action === "status") {
-        let backgroundJobs = false;
+        let backgroundJobs = false, recoveryVersion = 0;
         try {
-          backgroundJobs = (await manual("version", { actor: user })).version === 1;
+          const capabilities = await manual("version", { actor: user });
+          backgroundJobs = capabilities.version === 1;
+          recoveryVersion = capabilities.recoveryVersion || 0;
         } catch (_) {
         }
-        return json({ configured: configured(), provider: cloudflare ? "Cloudflare Workers AI" : "Gemini", editorialTopics: true, backgroundJobs, images: starwars ? official ? "starwars-databank-variety-v4" : mirror ? "starwars-storage-v2" : "starwars-wookieepedia-v1" : "commons-url-v3", topics: TOPICS.map(({ id, label, seed }) => ({ id, label, seed })), freeTierConfirmed: config.freeTierConfirmed === "true" });
+        return json({ configured: configured(), provider: cloudflare ? "Cloudflare Workers AI" : "Gemini", editorialTopics: true, backgroundJobs, recoveryVersion, images: starwars ? official ? "starwars-databank-variety-v4" : mirror ? "starwars-storage-v2" : "starwars-wookieepedia-v1" : "commons-url-v3", topics: TOPICS.map(({ id, label, seed }) => ({ id, label, seed })), freeTierConfirmed: config.freeTierConfirmed === "true" });
       }
       if (["generate_start", "generate_poll", "generate_resume"].includes(input.action)) {
         if (!configured()) throw Error("AI_NOT_CONFIGURED");

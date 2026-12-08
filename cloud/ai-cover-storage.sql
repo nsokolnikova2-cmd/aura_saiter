@@ -50,6 +50,13 @@ revoke all on function public.voc_ai_cover_cache(text,jsonb) from public,anon,au
 grant execute on function public.voc_ai_cover_cache(text,jsonb) to service_role;
 
 
+-- AI-RELIABILITY-COLUMNS-BEGIN
+alter table voc_private.ai_items add column if not exists failure_code text not null default '';
+alter table voc_private.ai_items add column if not exists failure_day date;
+alter table voc_private.ai_items add column if not exists failure_count_today integer not null default 0;
+alter table voc_private.ai_items add column if not exists text_retry_at timestamptz;
+
+
 create or replace function voc_private.ai_starwars_source_ok(p_source text) returns boolean
 language sql stable security definer set search_path='' as $$
  select coalesce((select case image_provider
@@ -157,6 +164,15 @@ begin
  return pid;
 end $$;
 
+create or replace function voc_private.ai_failure_ready(i voc_private.ai_items,last_error text default '') returns boolean
+language sql stable set search_path='' as $$
+ select i.failures<3 or (
+  coalesce(nullif(i.failure_code,''),last_error) in ('AI_PROVIDER_TIMEOUT','AI_PROVIDER_FAILED','AI_JOB_INTERRUPTED')
+  and (i.text_retry_at is null or i.text_retry_at<=now())
+  and (i.failure_day is distinct from current_date or i.failure_count_today<6)
+ )
+$$;
+
 create or replace function public.voc_ai_worker(p_action text,p_data jsonb default '{}') returns jsonb
 language plpgsql security definer set search_path='' as $$
 declare c voc_private.ai_config;i voc_private.ai_items;today date;due boolean;ctx jsonb;room_rev bigint;token uuid;actor public.voc_profiles;pid text;image_id uuid;image_only boolean:=false;news_hash text;
@@ -189,7 +205,7 @@ begin
     end if;
     return jsonb_build_object('idle',true);
    end if;
-   if i.failures>=3 then return jsonb_build_object('idle',true,'reason','needs_attention');end if;
+   if not voc_private.ai_failure_ready(i,c.last_error) then return jsonb_build_object('idle',true,'reason',case when coalesce(nullif(i.failure_code,''),c.last_error) in ('AI_PROVIDER_TIMEOUT','AI_PROVIDER_FAILED','AI_JOB_INTERRUPTED') then 'retry_wait' else 'needs_attention' end,'retryAt',i.text_retry_at);end if;
   end if;
   image_only:=p_data->>'protocol'='2' and p_data->>'id' is null and i.kind='rp' and i.body is not null and i.status in ('draft','approved') and voc_private.ai_image_needed(i)
    and not(i.target_date=today and c.enabled and c.auto_publish and (now() at time zone c.timezone)::time>=make_time(c.publish_hour,0,0));
@@ -213,7 +229,11 @@ begin
     update voc_private.ai_config set lease=null,lease_until=null where id=1;
     return jsonb_build_object('ok',true);
    end if;
-   update voc_private.ai_items set failures=failures+case when p_data->>'error'='AI_PROVIDER_LIMIT' then 0 else 1 end,problems=case when jsonb_typeof(p_data->'problems')='array' then p_data->'problems' else problems end where id=(p_data->>'id')::uuid and revision=(p_data->>'revision')::bigint;
+   update voc_private.ai_items set failure_code=left(coalesce(p_data->>'error','AI_FAILED'),150),
+    failure_day=current_date,failure_count_today=case when failure_day=current_date then failure_count_today else 0 end+1,
+    text_retry_at=case when p_data->>'error' in ('AI_PROVIDER_TIMEOUT','AI_PROVIDER_FAILED','AI_JOB_INTERRUPTED') and failures>=2
+     then case when (case when failure_day=current_date then failure_count_today else 0 end)+1>=6 then (current_date+1)::timestamptz+interval '1 minute' else now()+interval '15 minutes' end else null end,
+    failures=failures+case when p_data->>'error'='AI_PROVIDER_LIMIT' then 0 else 1 end,problems=case when jsonb_typeof(p_data->'problems')='array' then p_data->'problems' else problems end where id=(p_data->>'id')::uuid and revision=(p_data->>'revision')::bigint;
    if p_data->>'error'='AI_CONTINUITY_FAILED' then
     update voc_private.ai_items set status='stale',revision=revision+1,verified_room=null where id=(p_data->>'id')::uuid and revision=(p_data->>'revision')::bigint and status in ('draft','approved') returning * into i;
     if found and i.kind='rp' then
@@ -278,7 +298,7 @@ begin
  end if;
 end $activate$;
 revoke all on function voc_private.ai_image_needed(voc_private.ai_items),voc_private.ai_store_image(jsonb),voc_private.ai_publish(uuid) from public,anon,authenticated;
-revoke all on function public.voc_ai_worker(text,jsonb) from public,anon,authenticated;
+revoke all on function voc_private.ai_failure_ready(voc_private.ai_items,text),public.voc_ai_worker(text,jsonb) from public,anon,authenticated;
 grant execute on function public.voc_ai_worker(text,jsonb) to service_role;
 commit;
 select image_source,image_delivery from voc_private.ai_config where id=1;

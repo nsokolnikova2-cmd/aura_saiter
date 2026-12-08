@@ -51,6 +51,7 @@ alter table voc_private.ai_items add column if not exists image_attempts int not
 alter table voc_private.ai_items add column if not exists image_retry_at timestamptz;
 alter table voc_private.ai_items add column if not exists image_error text not null default '';
 """
+out += '\n' + source[source.index('-- AI-RELIABILITY-COLUMNS-BEGIN'):source.index('-- AI-RELIABILITY-COLUMNS-END')] + '\n'
 out += '\n' + Path('cloud/ai-cover-cache.sql').read_text() + '\n' + Path('cloud/ai-cover-usage.sql').read_text() + '\n'
 for name in [
     'voc_private.ai_starwars_source_ok',
@@ -60,6 +61,7 @@ for name in [
     'voc_private.ai_publish',
     'voc_private.ai_scheduler_ready',
     'public.voc_ai',
+    'voc_private.ai_failure_ready',
     'public.voc_ai_worker',
     'voc_private.ai_publish_due',
     'voc_private.ai_dispatch',
@@ -131,7 +133,8 @@ alter table voc_private.ai_config add column if not exists image_delivery text n
 alter table voc_private.ai_config add column if not exists image_provider text not null default 'wookieepedia';
 """
 storage += '\n' + Path('cloud/ai-cover-cache.sql').read_text() + '\n'
-for name in ['voc_private.ai_starwars_source_ok', 'voc_private.ai_image_needed', 'voc_private.ai_store_image', 'voc_private.ai_publish', 'public.voc_ai_worker']:
+storage += '\n' + source[source.index('-- AI-RELIABILITY-COLUMNS-BEGIN'):source.index('-- AI-RELIABILITY-COLUMNS-END')] + '\n'
+for name in ['voc_private.ai_starwars_source_ok', 'voc_private.ai_image_needed', 'voc_private.ai_store_image', 'voc_private.ai_publish', 'voc_private.ai_failure_ready', 'public.voc_ai_worker']:
     storage += '\n' + definition(name) + '\n'
 storage += """
 -- STORAGE-BUCKET-BEGIN
@@ -153,7 +156,7 @@ begin
  end if;
 end $activate$;
 revoke all on function voc_private.ai_image_needed(voc_private.ai_items),voc_private.ai_store_image(jsonb),voc_private.ai_publish(uuid) from public,anon,authenticated;
-revoke all on function public.voc_ai_worker(text,jsonb) from public,anon,authenticated;
+revoke all on function voc_private.ai_failure_ready(voc_private.ai_items,text),public.voc_ai_worker(text,jsonb) from public,anon,authenticated;
 grant execute on function public.voc_ai_worker(text,jsonb) to service_role;
 commit;
 select image_source,image_delivery from voc_private.ai_config where id=1;

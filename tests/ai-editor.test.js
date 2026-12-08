@@ -904,6 +904,7 @@ test('Variety Edge: failed download tries next distinct candidate now, reuses le
  const b=await run({failAll:true});assert.equal(b.downloads.length,3);assert.equal(new Set(b.downloads).size,3);assert.equal(b.uploads,0);assert.equal(b.result.imageError,'download_failed');
  const cached=candidates.map((m,i)=>({...m,url:local(m),id:ids[i],approved:true}));
  const c=await run({media:cached,history:[local(candidates[0])]});assert.equal(c.downloads.length,0);assert.equal(c.result.imageId,cached[1].id);
+ const partial=await run({media:[cached[2]]});assert.equal(partial.downloads.length,0,'cached relevant candidate avoids slow earlier CDN attempts');assert.equal(partial.result.imageId,cached[2].id);
  const d=await run({media:cached,history:[local(candidates[0])],imageId:cached[0].id});assert.equal(d.downloads.length,0);assert.equal(d.result.imageId,cached[0].id,'do not reroll an attached cover');
 });
 
@@ -1119,4 +1120,51 @@ test('Background Edge: provider timeout is explicit and saved, missing migration
  const missing=await handler(post({action:'generate_poll',jobId:ids[0]}),{waitUntil:()=>{}});assert.equal((await missing.json()).code,'AI_BACKGROUND_REQUIRED');
  const status=await (await handler(post({action:'status'}))).json();assert.equal(status.backgroundJobs,false);
  const noRuntime=await handler(post({action:'generate_start',id:ids[2],requestId:manualRequest}));assert.equal((await noRuntime.json()).code,'AI_BACKGROUND_REQUIRED');
+});
+
+test('AI reliability: transient calendar failures retry after delay, cap at six failed requests per day and resume next day; continuity never bypassed',async()=>{
+ const db=await setup();try{
+  await configure(db,{autoPublish:false});let firstId;
+  for(let attempt=1;attempt<=6;attempt++){
+   const job=await worker(db,'claim');assert.ok(job.item,'attempt '+attempt);firstId=firstId||job.item.id;assert.equal(job.item.id,firstId);
+   await worker(db,'fail',{id:job.item.id,lease:job.lease,revision:job.item.revision,error:'AI_PROVIDER_TIMEOUT'});await db.exec('update voc_private.ai_config set cooldown_until=null');
+   if(attempt>=3){const waiting=await worker(db,'claim');assert.equal(waiting.reason,'retry_wait');assert.ok(waiting.retryAt);}
+   if(attempt<6)await db.exec("update voc_private.ai_items set text_retry_at=now()-interval '1 second'");
+  }
+  await db.exec("update voc_private.ai_items set text_retry_at=now()-interval '1 second'");assert.equal((await worker(db,'claim')).reason,'retry_wait','daily failure cap still applies');
+  await db.exec("update voc_private.ai_items set failure_day=current_date-1");const next=await worker(db,'claim');assert.equal(next.item.id,firstId);
+  await worker(db,'fail',{id:next.item.id,lease:next.lease,revision:next.item.revision,error:'AI_CONTINUITY_FAILED',problems:['Противоречие']});await db.exec('update voc_private.ai_config set cooldown_until=null');assert.equal((await worker(db,'claim')).reason,'needs_attention');
+  assert.equal((await call(db,2,'list')).config.used,0);assert.equal((await db.query('select state from public.voc_room')).rows[0].state.articles['ai-'+firstId],undefined);
+ }finally{await db.close();}
+});
+test('AI reliability manual: retry preserves check candidate and phase, observes backoff, caps retries and never retries quota or continuity',async()=>{
+ for(const error of ['AI_PROVIDER_TIMEOUT','AI_PROVIDER_FAILED','AI_PROVIDER_LIMIT','AI_CONTINUITY_FAILED']){
+  const {db,item,start}=await manualFixture();try{
+   const first=await start();const write=await manual(db,2,'take',{jobId:first.jobId});await manual(db,2,'advance',{jobId:first.jobId,stepToken:write.step_token,candidate:body});
+   const check=await manual(db,2,'take',{jobId:first.jobId});let failed=await manual(db,2,'fail',{jobId:first.jobId,stepToken:check.step_token,error});
+   if(['AI_PROVIDER_TIMEOUT','AI_PROVIDER_FAILED'].includes(error)){
+    assert.equal(failed.state,'queued');assert.equal(failed.phase,'check');assert.equal(failed.retryCount,1);assert.equal((await manual(db,2,'take',{jobId:first.jobId})).taken,false);
+    assert.deepEqual((await db.query('select candidate from voc_private.ai_manual_jobs')).rows[0].candidate,body);
+    for(let retry=1;retry<=2;retry++){
+     await db.exec("update voc_private.ai_manual_jobs set retry_at=now()-interval '1 second'");const task=await manual(db,2,'take',{jobId:first.jobId});assert.equal(task.phase,'check');failed=await manual(db,2,'fail',{jobId:first.jobId,stepToken:task.step_token,error});
+    }
+    assert.equal(failed.state,'failed');assert.equal((await db.query('select lease from voc_private.ai_config')).rows[0].lease,null);
+   }else assert.equal(failed.state,'failed','must not auto retry quota/continuity');
+   assert.equal((await call(db,2,'list')).config.used,0);assert.equal((await call(db,2,'list')).items.find(i=>i.id===item.id).body,null);
+  }finally{await db.close();}
+ }
+});
+test('AI reliability manual: a changed canon cancels a delayed retry instead of saving stale checked text',async()=>{
+ const {db,start}=await manualFixture();try{
+  const first=await start(),task=await manual(db,2,'take',{jobId:first.jobId});await manual(db,2,'fail',{jobId:first.jobId,stepToken:task.step_token,error:'AI_PROVIDER_TIMEOUT'});
+  await db.exec("update voc_private.ai_manual_jobs set retry_at=now()-interval '1 second';update voc_private.ai_config set context_revision=context_revision+1");
+  const retry=await manual(db,2,'take',{jobId:first.jobId});assert.equal(retry.state,'failed');assert.equal(retry.error,'AI_CONTEXT_CHANGED');assert.ok(!retry.taken);
+ }finally{await db.close();}
+});
+test('AI reliability upgrade: preserves queue/config/posts and reinstalls without resetting failures, cron or roles',async()=>{
+ const db=await setup();try{
+  await db.exec('create schema net;create function net.http_post(url text,body jsonb,headers jsonb,timeout_milliseconds int) returns bigint language sql as $$select 1::bigint$$');await configure(db,{autoPublish:false});const job=await worker(db,'claim');await worker(db,'fail',{id:job.item.id,lease:job.lease,revision:job.item.revision,error:'AI_PROVIDER_TIMEOUT'});
+  const snapshot=async()=>JSON.stringify({items:(await db.query('select * from voc_private.ai_items order by id')).rows,config:(await db.query('select * from voc_private.ai_config')).rows,room:(await db.query('select * from public.voc_room')).rows});const before=await snapshot();const sql=fs.readFileSync('cloud/ai-reliability-upgrade.sql','utf8');await db.exec(sql);await db.exec(sql);assert.equal(await snapshot(),before);assert.ok(!/cron\.(?:schedule|unschedule)|update public.voc_profiles|scheduler_token\s*=/i.test(sql));
+  const active=await worker(db,'claim',{actor:ids[2],id:job.item.id}).catch(()=>null);if(active?.lease)await assert.rejects(db.exec(sql),/AI_BUSY/);
+ }finally{await db.close();}
 });
