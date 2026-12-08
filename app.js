@@ -7,7 +7,7 @@
 (function () {
   "use strict";
 
-  const APP_BUILD = "20261204-golo-51";
+  const APP_BUILD = "20261204-golo-guide-52";
   window.VocBuildGuard?.loaded(APP_BUILD);
   if (window.VocBuildGuard && window.VocBuildGuard.build !== APP_BUILD) return;
   const Portal = window.VocPortal;
@@ -5952,12 +5952,12 @@
     ensureInitialRevision();
     workflowUI=window.VocWorkflowUI?.create({getClient:()=>cloudClient,getUser:()=>currentUser,getState:()=>state});
     if(CLOUD_ENABLED)socialUI=window.VocSocialUI?.create({getClient:()=>cloudClient,getUser:()=>currentUser,getArticle:()=>viewMode==='article'&&!isEditing?currentArticleId:null,onLogin:()=>openUserAuthModal('login')});
-    goloUI=window.VocGolo?.create({getClient:()=>cloudClient,getUser:()=>currentUser,onLogin:()=>openUserAuthModal('login'),onNavigate:action=>{
+    goloUI=window.VocGolo?.create({onNavigate:action=>{
       if(action==='register')openUserAuthModal('register');
       else if(action==='account')openUserAuthModal('login');
       else if(action==='messages')document.getElementById('createChatBtn')?.click();
     }});
-    window.addEventListener('voc-open-golo',()=>{socialUI?.close();goloUI?.open('chat');});
+    window.addEventListener('voc-open-golo',()=>{socialUI?.close();goloUI?.open();});
     bindEvents();
     renderAll();
     broadcastMyVisitEntry();

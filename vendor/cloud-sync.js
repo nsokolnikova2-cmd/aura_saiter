@@ -55,8 +55,6 @@
           weak_password: 'Пароль не соответствует требованиям проекта. Используйте более длинный и сложный пароль.'
         };
         const rawMessage = data.msg || data.message || data.error_description || data.error || 'Ошибка облачного сервиса';
-        const goloErrors={GOLO_NOT_CONFIGURED:'Голо ещё не подключён администратором. Справка по сайту работает без ИИ.',GOLO_SETUP_REQUIRED:'Для Голо нужно установить cloud/golo.sql и отдельную функцию golo-assistant.',GOLO_LOGIN_REQUIRED:'Войдите в аккаунт, чтобы беседовать с Голо.',GOLO_EDITOR_REQUIRED:'Помощь редактору доступна только по редакторской роли.',GOLO_BANNED:'Доступ к беседе ограничен.',GOLO_SITE_LIMIT:'Бесплатная квота Голо на весь сайт исчерпана на сегодня. Справка по сайту продолжает работать.',GOLO_USER_LIMIT:'Вы использовали 10 запросов Голо за сегодня. Попробуйте завтра.',GOLO_PROVIDER_LIMIT:'Бесплатная модель временно достигла квоты. Платный резерв не используется.',GOLO_PROVIDER_UNAVAILABLE:'Бесплатная модель сейчас недоступна. Попробуйте позже; платная замена не включается.',GOLO_COOLDOWN:'Небольшая пауза между запросами. Повторите позже.',GOLO_BUSY:'Этот запрос ещё обрабатывается. Подождите и повторите с тем же текстом.',GOLO_PREVIOUS_FAILED:'Предыдущая попытка завершилась без ответа. Теперь можно отправить запрос ещё раз.',GOLO_TIMEOUT:'Модель не успела ответить. Попробуйте позже.',GOLO_ACCESS_CHANGED:'Права доступа изменились. Ответ не показан.',GOLO_REQUEST_CONFLICT:'Обновите беседу: запрос уже использован для другого текста.',GOLO_INVALID:'Проверьте длину текста: до 2000 символов в беседе и 8000 в редакторском режиме.',GOLO_ORIGIN_DENIED:'Адрес сайта не разрешён в настройках Голо.'};
-        if(Object.hasOwn(goloErrors,data.error||''))throw Object.assign(new Error(goloErrors[data.error]),{code:data.error,status:response.status});
         if(/voc_characters|voc_character_update/.test(String(rawMessage))&&(response.status===404||data.code==='PGRST202'))throw new Error('Персонажи ещё не подключены. Владельцу нужно установить cloud/characters.sql в Supabase.');
         const characterMessages={CHARACTER_LIMIT:'Можно создать не более трёх персонажей, включая первого.',CHARACTER_NOT_FOUND:'Персонаж не найден или принадлежит другому игроку.',INVALID_CHARACTER:'Некорректные данные персонажа.'};
         const characterCode=Object.keys(characterMessages).find(code=>String(rawMessage).includes(code));
@@ -334,19 +332,6 @@
         // masquerade as a rejected publish, or encourage a duplicate submission.
         try{await sync();}catch(_){}
       }
-      return result;
-    },
-    async goloStatus() {
-      try{return await request('/functions/v1/golo-assistant',undefined,null,'GET');}
-      catch(error){if(error.status===404)return {configured:false};throw error;}
-    },
-    async golo(packet) {
-      const owner=user?.key,context=generation,character=characterVersion;
-      if(!owner)throw Error('Сначала войдите в аккаунт');
-      const access=await token();
-      if(!access||context!==generation||owner!==user?.key||character!==characterVersion)throw Error('Аккаунт или персонаж изменился');
-      const result=await request('/functions/v1/golo-assistant',packet,access,'POST',65000);
-      if(context!==generation||owner!==user?.key||character!==characterVersion)throw Error('Аккаунт или персонаж изменился');
       return result;
     },
     async dm(action,data={}) {

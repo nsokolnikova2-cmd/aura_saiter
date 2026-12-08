@@ -1,6 +1,6 @@
 (function(){
  'use strict';
- const build='20261204-golo-51';window.VocBuildGuard?.loaded(build);
+ const build='20261204-golo-guide-52';window.VocBuildGuard?.loaded(build);
  if(window.VocBuildGuard&&window.VocBuildGuard.build!==build)return;
  const $=id=>document.getElementById(id),config=window.VOC_SYNC_CONFIG?.supabase;
  let user=null,client,identity=0,loading=0,busy=false,model=null,dirty=false,revision=0,requestMemo=null,workflowUI,goloUI,siteLoaded=false,publishedLimit=20;
@@ -86,7 +86,7 @@
   publishedLimit=20;renderPublications();const context=identity;void load().catch(error=>{if(context===identity)message(error.message,true);});
  }});
  workflowUI=window.VocWorkflowUI?.create({getClient:()=>client,getUser:()=>user,getState:()=>site});
- goloUI=window.VocGolo?.create({getClient:()=>client,getUser:()=>user,editorial:true});
+ goloUI=window.VocGolo?.create();
  void client.start().catch(error=>message(error.message,true));
  setInterval(()=>{if(!document.hidden&&!busy)void client.sync().catch(()=>{});},30000);
 })();
