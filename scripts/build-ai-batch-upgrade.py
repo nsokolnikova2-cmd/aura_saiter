@@ -79,6 +79,7 @@ grant execute on function public.voc_ai(text,jsonb) to authenticated;
 grant execute on function public.voc_ai_worker(text,jsonb) to service_role;
 select cron.unschedule(jobid) from cron.job where jobname='voc-ai-editor';
 select cron.schedule('voc-ai-editor','* * * * *','select voc_private.ai_dispatch();');
+select cron.schedule('voc-ai-publish','* * * * *','select voc_private.ai_publish_due();');
 commit;
 """
 Path('cloud/ai-batch-upgrade.sql').write_text(out)
