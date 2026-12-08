@@ -2631,3 +2631,22 @@ body:not(.is-editing) .editorial-reading .voc-paragraph-wrap:first-child:not(.ed
 
 .discussion-topic-actions { display:flex;flex-wrap:wrap;justify-content:flex-end;gap:6px; }
 .discussion-topic-actions .ed-btn { padding:3px 9px;font-size:10.5px; }
+
+/* Achievements are decorative; unlocked state is issued by the server. */
+.achievement-heading { display:flex;align-items:center;justify-content:space-between;gap:12px; }
+.achievement-heading h4 { margin:0; }
+#profileAchievementCount { font-size:12px;color:#e0bd72;white-space:nowrap; }
+.achievement-grid { display:grid;gap:8px;margin:12px 0; }
+.achievement-card { display:flex;align-items:flex-start;gap:12px;padding:12px;border:1px solid #344459;border-radius:6px;background:#0e192b;min-width:0; }
+.achievement-card.is-earned { border-color:#8b713c;background:linear-gradient(115deg,#252230,#102035); }
+.achievement-card.is-locked { color:#8895aa; }
+.achievement-icon { display:grid;place-items:center;flex:0 0 34px;width:34px;height:34px;border:1px solid #45546b;border-radius:50%;color:#8495ae;font-size:23px; }
+.is-earned .achievement-icon { color:#f5d185;border-color:#997943;background:#493b24; }
+.achievement-copy { min-width:0;overflow-wrap:anywhere; }
+.achievement-copy h5 { margin:0 0 5px;font-size:13px;color:#aab6c9; }
+.is-earned .achievement-copy h5 { color:#f1d69a; }
+.achievement-copy p { margin:0 0 7px;font-size:12px;line-height:1.45; }
+.achievement-copy small { font-size:11px;color:#879ebf; }
+.is-earned .achievement-date { color:#b8cbdb; }
+.member-achievements { margin-top:18px;padding-top:14px;border-top:1px solid #2b4263; }
+.member-achievements > h4 { color:#d7bf89;font-size:12px;letter-spacing:.05em; }

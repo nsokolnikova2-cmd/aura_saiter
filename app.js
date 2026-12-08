@@ -7,7 +7,7 @@
 (function () {
   "use strict";
 
-  const APP_BUILD = "20261204-discussion-delete-47";
+  const APP_BUILD = "20261204-achievements-48";
   window.VocBuildGuard?.loaded(APP_BUILD);
   if (window.VocBuildGuard && window.VocBuildGuard.build !== APP_BUILD) return;
   const Portal = window.VocPortal;
@@ -353,6 +353,7 @@
   const publicProfiles = Object.create(null);
   let profileDirectoryVersion=0, lastProfilesRevision=-1, profileRetryAt=0;
   let profileRefreshRunning=false, profileRefreshAgain=false;
+  let achievementsOwnTask=0,achievementsPublicTask=0;
   let characterRows=[],characterBusy=false,characterUiTask=0;
   let profileDraftAvatar='', profileAvatarTask=0, profileSaving=false, profilePreparing=false, profileSaveTask=0;
   let lastCloudRevision = null;
@@ -1261,7 +1262,7 @@
           user(user) {
             const identityChanged = currentUser?.key !== user?.key;
             const characterChanged = (currentUser?.characterId||currentUser?.key)!==(user?.characterId||user?.key);
-            if(identityChanged){characterUiTask++;characterRows=[];characterBusy=false;discussionDeleteTask++;discussionDeleteBusy=false;}
+            if(identityChanged){achievementsOwnTask++;achievementsPublicTask++;document.getElementById('profileAchievementsList').replaceChildren();document.getElementById('profileAchievementCount').textContent='';characterUiTask++;characterRows=[];characterBusy=false;discussionDeleteTask++;discussionDeleteBusy=false;}
             if (identityChanged) { pendingPollVotes = {}; fillProfileEditor(null); }
             if(user) cachePublicProfile(user);
             const previousAccess = access();
@@ -1310,6 +1311,11 @@
             const profilesChanged = typeof packet.profilesRevision === 'number' && packet.profilesRevision !== lastProfilesRevision;
             lastProfilesRevision = packet.profilesRevision ?? lastProfilesRevision;
             void refreshVisibleProfiles(profilesChanged);
+            if(profilesChanged){
+              if(!document.getElementById('userAuthModal').hidden)void loadOwnAchievements();
+              const profileModal=document.getElementById('memberProfileModal');
+              if(!profileModal.hidden&&profileModal.dataset.profileKey)void loadPublicAchievements(profileModal.dataset.profileKey);
+            }
             return !deferState;
           }
         });
@@ -2094,6 +2100,36 @@
     }
   }
 
+  async function loadOwnAchievements() {
+    const section=document.getElementById('profileAchievementsSection');
+    section.hidden=!CLOUD_ENABLED||!currentUser||!cloudClient?.achievements||!window.VocAchievements;
+    if(section.hidden)return;
+    const owner=currentUser.key,task=++achievementsOwnTask;
+    const host=document.getElementById('profileAchievementsList'),status=document.getElementById('profileAchievementsStatus'),button=document.getElementById('profileAchievementsRefresh');
+    status.textContent='Загружаем достижения…';button.disabled=true;
+    try{
+      const data=await cloudClient.achievements();
+      if(task!==achievementsOwnTask||currentUser?.key!==owner)return;
+      const count=window.VocAchievements.render(host,data,{own:true});
+      document.getElementById('profileAchievementCount').textContent=count+' / '+window.VocAchievements.catalog.length;
+      status.textContent='Награды сохраняются после получения. Смена персонажа их не сбрасывает.';
+    }catch(error){if(task===achievementsOwnTask&&currentUser?.key===owner){host.replaceChildren();document.getElementById('profileAchievementCount').textContent='';status.textContent=error.message;}}
+    finally{if(task===achievementsOwnTask&&currentUser?.key===owner)button.disabled=false;}
+  }
+
+  async function loadPublicAchievements(key) {
+    const section=document.getElementById('memberAchievementsSection'),host=document.getElementById('memberAchievementsList'),status=document.getElementById('memberAchievementsStatus');
+    const task=++achievementsPublicTask;host.replaceChildren();status.textContent='';
+    section.hidden=!CLOUD_ENABLED||!cloudClient?.achievements||!window.VocAchievements;
+    if(section.hidden)return;
+    status.textContent='Загружаем достижения…';
+    try{
+      const data=await cloudClient.achievements(key);
+      if(task!==achievementsPublicTask||document.getElementById('memberProfileModal').dataset.profileKey!==key)return;
+      window.VocAchievements.render(host,data);status.textContent='Общие награды игрока для всех его персонажей.';
+    }catch(_){if(task===achievementsPublicTask&&document.getElementById('memberProfileModal').dataset.profileKey===key)status.textContent='Достижения пока недоступны.';}
+  }
+
   function characterProfileDirty() {
     if(!currentUser)return false;
     return [['profileUsername','username'],['profileRole','role'],['profileBio','bio'],['profileLocation','location']]
@@ -2154,6 +2190,7 @@
       fillProfileEditor(saved);
       document.getElementById('characterNewName').value='';
       status.textContent=(createName===undefined?'Выбран: ':'Создан и выбран: ')+saved.username+'. Сообщения будут от его имени.';
+      void loadOwnAchievements();
       showToast('Персонаж: '+saved.username);
     }catch(error){if(task===characterUiTask&&currentUser?.key===owner)status.textContent=error.message;}
     finally{if(task===characterUiTask&&currentUser?.key===owner){characterBusy=false;setProfileFormBusy(false);renderCharacterList();}}
@@ -2214,6 +2251,7 @@
       characterRows=characterRows.map(value=>value.key===profileKey?{...saved,key:profileKey}:value);renderCharacterList();
       document.getElementById('loggedUsernameDisplay').textContent=saved.username;
       document.getElementById('loggedRoleDisplay').textContent='Статус: '+saved.role;
+      void loadOwnAchievements();
       status.textContent='Профиль сохранён в облаке.';
       showToast('Профиль сохранён');
     } catch(err) { if(currentUser?.key===owner && task===profileSaveTask) {status.textContent=err.message;status.classList.add('is-error');} }
@@ -2258,6 +2296,7 @@
     document.getElementById('memberProfilePublications').replaceChildren();document.getElementById('memberProfilePublications').hidden=true;
     document.getElementById('memberProfileEditBtn').hidden=true;
     renderPublicProfileCard();openModal('memberProfileModal');
+    void loadPublicAchievements(key);
     try {
       const profiles=await cloudClient.publicProfiles([key]);
       for(const value of profiles)if(value.key===key)cachePublicProfile(value);
@@ -3581,6 +3620,7 @@
       document.getElementById('personalProfileForm').hidden=!CLOUD_ENABLED;
       fillProfileEditor(currentUser);
       void loadCharacterList();
+      void loadOwnAchievements();
       document.getElementById("loggedUsernameDisplay").textContent = currentUser.username;
       document.getElementById("loggedRoleDisplay").textContent = "Статус: " + (currentUser.role || "Гражданин Республики");
     } else {
@@ -4287,6 +4327,8 @@
   }
 
   function closeModal(id) {
+    if(id==='userAuthModal')achievementsOwnTask++;
+    if(id==='memberProfileModal')achievementsPublicTask++;
     const el = document.getElementById(id);
     if (el) el.hidden = true;
     if (id === "utilityModal") {
@@ -5353,6 +5395,7 @@
       event.preventDefault();if(!event.currentTarget.reportValidity())return;
       void changeCharacter(null,document.getElementById('characterNewName').value.trim());
     });
+    document.getElementById('profileAchievementsRefresh').onclick=()=>void loadOwnAchievements();
     document.getElementById('characterRetryBtn').onclick=()=>void loadCharacterList();
     document.getElementById('profilePhotoInput').addEventListener('change',event=>void selectProfilePhoto(event.target.files?.[0]));
     document.getElementById('profileChoosePhoto').onclick=()=>{const input=document.getElementById('profilePhotoInput');input.value='';input.click();};
