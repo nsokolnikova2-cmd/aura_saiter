@@ -61,6 +61,7 @@
         if(characterCode)throw new Error(characterMessages[characterCode]);
         if(String(rawMessage).includes('voc_character_username_unique'))throw new Error('Позывной уже занят. Выберите другой.');
         if(String(rawMessage).includes('voc_discussion_delete')&&(response.status===404||data.code==='PGRST202'))throw new Error('Для удаления обсуждений установите cloud/discussion-delete.sql в Supabase.');
+        if(String(rawMessage).includes('voc_achievements')&&(response.status===404||data.code==='PGRST202'))throw new Error('Для достижений установите cloud/achievements.sql в Supabase.');
         const profileMessages = {
           INVALID_USERNAME:'Позывной должен содержать от 2 до 24 символов без переносов строк.',
           INVALID_STATUS:'Статус должен содержать от 1 до 80 символов без переносов строк.',
@@ -327,6 +328,14 @@
         // masquerade as a rejected publish, or encourage a duplicate submission.
         try{await sync();}catch(_){}
       }
+      return result;
+    },
+    async achievements(profileId) {
+      const owner=user?.key,context=generation,own=profileId===undefined;
+      if(own&&!owner)throw Error('Сначала войдите в аккаунт');
+      const result=await rpc('voc_achievements',{p_profile:profileId||null},own);
+      if(own&&(context!==generation||user?.key!==owner))throw Error('Аккаунт изменился во время загрузки достижений');
+      if(!Array.isArray(result?.earned))throw Error('Облако не подтвердило достижения');
       return result;
     },
     async publicProfiles(ids, known = {}) {

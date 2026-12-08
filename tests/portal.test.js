@@ -60,6 +60,7 @@ async function page(isAdmin=false, state=clone(initial), options={}) {
   w.VocPortal=Portal;
   w.VocAccess=require('../vendor/access-model');
   w.eval(fs.readFileSync('vendor/staff-manager.js','utf8'));
+  w.VocAchievements=require('../vendor/achievements');
   w.VocProfile=options.profileModel || require('../vendor/profile-model');
   w.VocSyncWire=require("../vendor/sync-wire");
   w.VocCloudSync=(_config,h)=>{
@@ -68,6 +69,7 @@ async function page(isAdmin=false, state=clone(initial), options={}) {
       hooks.snapshot({state:clone(state),votes:{},chat:[],discussions:[]});
       hooks.user(options.user || {key:'user-1',username:'Редактор',isAdmin});
     },
+    achievements:options.achievements,
     deleteDiscussionTopic:options.deleteDiscussionTopic,
     characters:options.characters,
     selectCharacter:options.selectCharacter ? async id=>{const value=await options.selectCharacter(id);hooks.user(value);return value;} : undefined,
@@ -1025,5 +1027,32 @@ test('DOM topic deletion: members, editors and moderators cannot delete topics o
    assert.equal(button.hidden,true);button.click();await tick();
   }
   assert.equal(calls,0);assert.deepEqual(p.errors,[]);
+ }finally{p.close();}
+});
+
+test('DOM achievements: own locked progress and public earned badges, no client awards or content mutations',async()=>{
+ const key='22222222-2222-4222-8222-222222222222',other='33333333-3333-4333-8333-333333333333';
+ const p=await page(false,clone(initial),{user:{key,username:'Игрок',accessRole:'member'},profiles:{[other]:{key:other,username:'Другой',updatedAt:1}},achievements:async profile=>({earned:[{id:'citizen',earnedAt:Date.now()}],...(profile?{}:{progress:{citizen:1,three_faces:2,publications:0,dossier:0}})})});
+ try{
+  p.doc.getElementById('userAccountBtn').click();await tick();
+  const own=p.doc.getElementById('profileAchievementsList');assert.equal(own.querySelectorAll('.achievement-card').length,6);assert.equal(own.querySelectorAll('.is-earned').length,1);assert.equal(p.doc.getElementById('profileAchievementCount').textContent,'1 / 6');assert.match(own.textContent,/2 \/ 3/);
+  p.doc.querySelector('#userAuthModal [data-close-modal]').click();
+  p.hooks.snapshot({state:clone(initial),chat:[{id:'one',accountKey:other,author:'Другой',text:'Привет',ts:Date.now()}],discussions:[],votes:{}});await tick();
+  p.doc.querySelector(`[data-open-profile="${other}"]`).click();await tick();
+  const pub=p.doc.getElementById('memberAchievementsList');assert.equal(pub.querySelectorAll('.achievement-card').length,1);assert.equal(pub.querySelector('.is-locked'),null);
+  assert.equal(p.packets.length,0);assert.deepEqual(p.errors,[]);
+ }finally{p.close();}
+});
+
+test('DOM achievements: missing migration is recoverable; late own responses cannot populate a logged-out profile',async()=>{
+ const key='22222222-2222-4222-8222-222222222222',other='33333333-3333-4333-8333-333333333333';let missing=true;const releases=[];
+ const p=await page(false,clone(initial),{user:{key,username:'Игрок',accessRole:'member'},achievements:async()=>{if(missing)throw Error('Установите cloud/achievements.sql');return new Promise(r=>releases.push(r));}});
+ try{
+  p.doc.getElementById('userAccountBtn').click();await tick();
+  assert.match(p.doc.getElementById('profileAchievementsStatus').textContent,/achievements.sql/);assert.equal(p.doc.getElementById('profileAchievementsRefresh').disabled,false);
+  missing=false;p.doc.getElementById('profileAchievementsRefresh').click();await tick();
+  p.hooks.user({key:other,username:'Другой',accessRole:'member'});await tick();
+  p.hooks.user(null);for(const release of releases)release({earned:[{id:'chronicler',earnedAt:Date.now()}]});await tick();
+  assert.equal(p.doc.getElementById('profileAchievementsList').children.length,0);assert.equal(p.doc.getElementById('profileAchievementCount').textContent,'');assert.deepEqual(p.errors,[]);
  }finally{p.close();}
 });

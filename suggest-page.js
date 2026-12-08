@@ -1,7 +1,7 @@
 /* Private proposals use a dedicated authenticated RPC, never the shared public room. */
 (function(){
  'use strict';
- const build='20261204-discussion-delete-47';window.VocBuildGuard?.loaded(build);
+ const build='20261204-achievements-48';window.VocBuildGuard?.loaded(build);
  if(window.VocBuildGuard&&window.VocBuildGuard.build!==build)return;
  const $=id=>document.getElementById(id),config=window.VOC_SYNC_CONFIG?.supabase;
  const labels={withdrawn:'Отозвано автором',deleted:'Удалено',draft:'Личный черновик',returned:'На доработке',pending:'На проверке',ready:'Проверено модератором',rejected:'Отклонено',published:'Опубликовано'};
