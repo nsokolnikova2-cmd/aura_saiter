@@ -7,7 +7,7 @@
 (function () {
   "use strict";
 
-  const APP_BUILD = "20261204-achievements-48";
+  const APP_BUILD = "20261204-social-49";
   window.VocBuildGuard?.loaded(APP_BUILD);
   if (window.VocBuildGuard && window.VocBuildGuard.build !== APP_BUILD) return;
   const Portal = window.VocPortal;
@@ -415,7 +415,7 @@
   let bcChannel = null;
 
   let cloudClient = null;
-  let workflowUI = null;
+  let workflowUI = null,socialUI=null;
   let cloudLive = null;
   let cloudPresenceReady = false;
   let cloudStateSignature = "";
@@ -1964,6 +1964,7 @@
   function renderAll(preserveActiveFocus) {
     if (!state) return;
     workflowUI?.update();
+    socialUI?.update();
     document.body.classList.toggle("is-editing", isEditing);
 
     const toolbar = document.getElementById("editorToolbar");
@@ -2269,6 +2270,7 @@
     document.getElementById('memberProfileBio').textContent=user.bio || 'Участник пока не добавил описание.';
     document.getElementById('memberProfileLocation').textContent=user.location ? 'Местоположение: '+user.location : '';
     document.getElementById('memberProfileEditBtn').hidden=key!==(currentUser?.characterId||currentUser?.key);
+    const dmButton=document.getElementById('memberProfileMessageBtn');dmButton.hidden=!CLOUD_ENABLED||!socialUI||key===(currentUser?.characterId||currentUser?.key);dmButton.disabled=false;
     const publications=document.getElementById('memberProfilePublications');
     publications.replaceChildren();
     const authored=Object.entries(state.articles||{}).filter(([,a])=>a.bylineMode==='named'&&a.suggestionAuthorId===key);
@@ -2294,7 +2296,7 @@
     document.getElementById('memberProfileLocation').textContent='';
     document.getElementById('memberProfileStatus').textContent='';
     document.getElementById('memberProfilePublications').replaceChildren();document.getElementById('memberProfilePublications').hidden=true;
-    document.getElementById('memberProfileEditBtn').hidden=true;
+    document.getElementById('memberProfileEditBtn').hidden=true;document.getElementById('memberProfileMessageBtn').hidden=true;
     renderPublicProfileCard();openModal('memberProfileModal');
     void loadPublicAchievements(key);
     try {
@@ -5409,6 +5411,7 @@
     document.getElementById('profileUsername').addEventListener('input',()=>{
       if(!profileDraftAvatar)document.getElementById('profileAvatarPreview').innerHTML=avatarMarkup({username:document.getElementById('profileUsername').value},true);
     });
+    document.getElementById('memberProfileMessageBtn').onclick=()=>{const key=document.getElementById('memberProfileModal').dataset.profileKey;closeModal('memberProfileModal');void socialUI?.openPeer(key);};
     document.getElementById('memberProfileEditBtn').onclick=()=>{closeModal('memberProfileModal');openUserAuthModal('login');};
     document.getElementById("uaResendConfirmation").addEventListener("click", async (event) => {
       if (!cloudClient) return;
@@ -5947,6 +5950,7 @@
     discussionComments = filterOutTombstones(discussionComments, deletedDiscIds);
     ensureInitialRevision();
     workflowUI=window.VocWorkflowUI?.create({getClient:()=>cloudClient,getUser:()=>currentUser,getState:()=>state});
+    if(CLOUD_ENABLED)socialUI=window.VocSocialUI?.create({getClient:()=>cloudClient,getUser:()=>currentUser,getArticle:()=>viewMode==='article'&&!isEditing?currentArticleId:null,onLogin:()=>openUserAuthModal('login')});
     bindEvents();
     renderAll();
     broadcastMyVisitEntry();

@@ -1035,7 +1035,7 @@ test('DOM achievements: own locked progress and public earned badges, no client 
  const p=await page(false,clone(initial),{user:{key,username:'Игрок',accessRole:'member'},profiles:{[other]:{key:other,username:'Другой',updatedAt:1}},achievements:async profile=>({earned:[{id:'citizen',earnedAt:Date.now()}],...(profile?{}:{progress:{citizen:1,three_faces:2,publications:0,dossier:0}})})});
  try{
   p.doc.getElementById('userAccountBtn').click();await tick();
-  const own=p.doc.getElementById('profileAchievementsList');assert.equal(own.querySelectorAll('.achievement-card').length,6);assert.equal(own.querySelectorAll('.is-earned').length,1);assert.equal(p.doc.getElementById('profileAchievementCount').textContent,'1 / 6');assert.match(own.textContent,/2 \/ 3/);
+  const own=p.doc.getElementById('profileAchievementsList');assert.equal(own.querySelectorAll('.achievement-card').length,12);assert.equal(own.querySelectorAll('.is-earned').length,1);assert.equal(p.doc.getElementById('profileAchievementCount').textContent,'1 / 12');assert.match(own.textContent,/2 \/ 3/);
   p.doc.querySelector('#userAuthModal [data-close-modal]').click();
   p.hooks.snapshot({state:clone(initial),chat:[{id:'one',accountKey:other,author:'Другой',text:'Привет',ts:Date.now()}],discussions:[],votes:{}});await tick();
   p.doc.querySelector(`[data-open-profile="${other}"]`).click();await tick();

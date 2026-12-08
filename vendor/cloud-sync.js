@@ -62,6 +62,10 @@
         if(String(rawMessage).includes('voc_character_username_unique'))throw new Error('Позывной уже занят. Выберите другой.');
         if(String(rawMessage).includes('voc_discussion_delete')&&(response.status===404||data.code==='PGRST202'))throw new Error('Для удаления обсуждений установите cloud/discussion-delete.sql в Supabase.');
         if(String(rawMessage).includes('voc_achievements')&&(response.status===404||data.code==='PGRST202'))throw new Error('Для достижений установите cloud/achievements.sql в Supabase.');
+        if(/voc_dm|voc_ratings/.test(String(rawMessage))&&(response.status===404||data.code==='PGRST202'))throw new Error('Установите обновление cloud/social.sql для ЛС и оценок публикаций.');
+        const socialMessages={DM_FORBIDDEN:'Нет доступа к этой переписке.',DM_UNAVAILABLE:'Переписка недоступна: проверьте блокировку собеседника.',DM_INVALID:'Сообщение должно содержать от 1 до 2000 символов.',DM_REQUEST_CONFLICT:'Запрос отправки уже использован. Обновите диалог.',DM_RATE_LIMIT:'Между личными сообщениями нужна пауза 2 секунды.',DM_DAILY_LIMIT:'Не более 200 личных сообщений за 24 часа.',DM_THREAD_LIMIT:'Не более 20 новых диалогов за 24 часа.',POST_NOT_FOUND:'Публикация уже удалена или ещё не сохранена.',RATING_INVALID:'Недопустимая оценка публикации.'};
+        const socialCode=Object.keys(socialMessages).find(code=>String(rawMessage).includes(code));
+        if(socialCode)throw new Error(socialMessages[socialCode]);
         const profileMessages = {
           INVALID_USERNAME:'Позывной должен содержать от 2 до 24 символов без переносов строк.',
           INVALID_STATUS:'Статус должен содержать от 1 до 80 символов без переносов строк.',
@@ -328,6 +332,21 @@
         // masquerade as a rejected publish, or encourage a duplicate submission.
         try{await sync();}catch(_){}
       }
+      return result;
+    },
+    async dm(action,data={}) {
+      const owner=user?.key,character=user?.characterId||owner,context=generation,version=characterVersion;
+      if(!owner)throw Error('Сначала войдите в аккаунт');
+      const result=await rpc('voc_dm',{p_action:action,p_data:{...data,character}},true);
+      if(context!==generation||user?.key!==owner||character!==(user?.characterId||user?.key)||version!==characterVersion)throw Error('Аккаунт или персонаж изменился во время операции');
+      return result;
+    },
+    async ratings(post,value) {
+      const owner=user?.key,context=generation;
+      if(value!==undefined&&!owner)throw Error('Сначала войдите в аккаунт');
+      const result=await rpc('voc_ratings',{p_action:value===undefined?'get':'set',p_data:{post,...(value===undefined?{}:{value})}},Boolean(owner));
+      if(context!==generation||user?.key!==owner)throw Error('Аккаунт изменился во время оценки');
+      if(result?.post!==post||![result.likes,result.dislikes].every(v=>Number.isSafeInteger(v)&&v>=0)||![-1,0,1].includes(result.mine))throw Error('Облако не подтвердило оценку');
       return result;
     },
     async achievements(profileId) {

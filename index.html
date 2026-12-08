@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="ru" data-build="20261204-achievements-48">
+<html lang="ru" data-build="20261204-social-49">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -11,8 +11,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Exo+2:ital,wght@0,400;0,500;0,600;0,700;0,800;1,400;1,500&family=Inter:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Orbitron:wght@700;800;900&family=Share+Tech+Mono&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=20261204-achievements-48" />
-<link rel="stylesheet" href="workflow.css?v=20261204-achievements-48">
+  <link rel="stylesheet" href="styles.css?v=20261204-social-49" />
+<link rel="stylesheet" href="workflow.css?v=20261204-social-49">
 </head>
 <body>
   <input type="file" id="imageFileInput" accept="image/*" hidden />
@@ -178,6 +178,8 @@
 
           <!-- GOOGLE ДОКУМЕНТЫ ВНУТРИ ПОСТА -->
           <div id="articleDocs" class="voc-media-section" hidden></div>
+
+          <section id="articleRatings" class="article-ratings" aria-label="Оценка публикации" hidden></section>
 
           <!-- НАВИГАЦИЯ ПО ВЫПУСКАМ (НОВЫЕ ↔ СТАРЫЕ ПУБЛИКАЦИИ) -->
           <div id="postPagerBar" class="voc-pager-bar">
@@ -433,7 +435,8 @@
             </form>
             <section class="modal-block" id="profileAchievementsSection" aria-labelledby="profileAchievementsHeading" hidden>
               <div class="achievement-heading"><h4 id="profileAchievementsHeading">ДОСТИЖЕНИЯ ИГРОКА</h4><span id="profileAchievementCount"></span></div>
-              <p class="modal-hint">Общие для всех ваших персонажей. Открытые значки видны в публичном профиле. Не дают прав редактора. За сообщения и голоса награды не начисляются.</p>
+              <p class="modal-hint">Общие для всех ваших персонажей. Открытые значки видны в публичном профиле. Не дают прав редактора. Активность в общем чате и комментариях учитывается с защитой от накрутки; ЛС и голоса не засчитываются.</p>
+              <p class="modal-hint">В прогресс активности идут сообщения от 20 символов: не чаще одного в минуту и до 20 в сутки отдельно для чата и комментариев. Повторы в течение дня не учитываются. Прогресс считается с установки обновления.</p>
               <div id="profileAchievementsList"></div>
               <p id="profileAchievementsStatus" class="profile-save-status" role="status" aria-live="polite"></p>
               <button type="button" id="profileAchievementsRefresh" class="ed-btn">Обновить достижения</button>
@@ -463,6 +466,7 @@
           <p id="memberAchievementsStatus" class="portal-muted" role="status"></p>
         </section>
         <p id="memberProfileStatus" class="profile-save-status" role="status"></p>
+        <button type="button" id="memberProfileMessageBtn" class="ed-btn ed-btn-primary" hidden>Написать в ЛС</button>
         <button type="button" id="memberProfileEditBtn" class="ed-btn ed-btn-primary" hidden>Редактировать мой профиль</button>
       </div>
     </div>
@@ -681,21 +685,22 @@
     <button type="button" id="cloudDiscardPending" class="ed-btn">Сбросить очередь и загрузить облако</button>
   </details>
   <p id="siteBuildLabel" class="site-build-label"></p>
-  <script src="vendor/build-guard.js?v=20261204-achievements-48"></script>
-  <script src="vendor/media-storage.js?v=20261204-achievements-48"></script>
-  <script src="vendor/mqtt.min.js?v=20261204-achievements-48"></script>
-  <script src="sync-config.js?v=20261204-achievements-48"></script>
-  <script src="vendor/sync-wire.js?v=20261204-achievements-48"></script>
-  <script src="vendor/supabase-realtime.js?v=20261204-achievements-48"></script>
-  <script src="vendor/cloud-live.js?v=20261204-achievements-48"></script>
-  <script src="vendor/cloud-sync.js?v=20261204-achievements-48"></script>
-  <script src="vendor/access-model.js?v=20261204-achievements-48"></script>
-  <script src="vendor/staff-manager.js?v=20261204-achievements-48"></script>
-  <script src="vendor/achievements.js?v=20261204-achievements-48"></script>
-  <script src="vendor/profile-model.js?v=20261204-achievements-48"></script>
-  <script src="vendor/portal-model.js?v=20261204-achievements-48"></script>
-<script src="vendor/workflow-ui.js?v=20261204-achievements-48"></script>
-  <script src="vendor/image-tools.js?v=20261204-achievements-48"></script>
-  <script src="app.js?v=20261204-achievements-48"></script>
+  <script src="vendor/build-guard.js?v=20261204-social-49"></script>
+  <script src="vendor/media-storage.js?v=20261204-social-49"></script>
+  <script src="vendor/mqtt.min.js?v=20261204-social-49"></script>
+  <script src="sync-config.js?v=20261204-social-49"></script>
+  <script src="vendor/sync-wire.js?v=20261204-social-49"></script>
+  <script src="vendor/supabase-realtime.js?v=20261204-social-49"></script>
+  <script src="vendor/cloud-live.js?v=20261204-social-49"></script>
+  <script src="vendor/cloud-sync.js?v=20261204-social-49"></script>
+  <script src="vendor/access-model.js?v=20261204-social-49"></script>
+  <script src="vendor/staff-manager.js?v=20261204-social-49"></script>
+  <script src="vendor/social-ui.js?v=20261204-social-49"></script>
+  <script src="vendor/achievements.js?v=20261204-social-49"></script>
+  <script src="vendor/profile-model.js?v=20261204-social-49"></script>
+  <script src="vendor/portal-model.js?v=20261204-social-49"></script>
+<script src="vendor/workflow-ui.js?v=20261204-social-49"></script>
+  <script src="vendor/image-tools.js?v=20261204-social-49"></script>
+  <script src="app.js?v=20261204-social-49"></script>
 </body>
 </html>
