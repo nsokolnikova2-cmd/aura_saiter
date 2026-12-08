@@ -2,3 +2,13 @@
 
 .profile-author-link{border:0;background:none;color:var(--gold,#dfbc7d);text-decoration:underline;cursor:pointer;font:inherit;padding:0}.editorial-layout .ai-box{min-width:0}.editorial-layout input,.editorial-layout textarea{box-sizing:border-box;max-width:100%}@media(min-width:761px) and (max-width:1100px){body .voc-header{padding-top:118px}}
 .notification-item small{white-space:pre-wrap;line-height:1.5;color:#c9b996}.editorial-intro .voc-section-kicker{letter-spacing:2px;color:#d9b875;font-size:10px}
+
+/* Distinct left-side reader contribution entry, away from account controls. */
+.voc-header-left{position:absolute;left:24px;top:10px;display:flex;align-items:center}
+#suggestPostBtn{display:inline-flex;align-items:center;justify-content:center;min-height:46px;padding:12px 22px;font-size:15px;font-weight:800;letter-spacing:.4px;color:#101d32;background:linear-gradient(135deg,#f4d18b,#d6a653);border:1px solid #ffe4ae;border-radius:9px;box-shadow:0 4px 20px #d8b16c30;text-decoration:none;transition:transform .15s,box-shadow .15s}
+#suggestPostBtn:hover{transform:translateY(-1px);box-shadow:0 5px 24px #e6bc6b60}#suggestPostBtn:focus-visible{outline:3px solid #a4d5ff;outline-offset:4px}
+.notification-card{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:center}.notification-delete{font-size:11px;padding:8px}.notification-panel-inline{position:static;width:100%;max-height:460px;box-sizing:border-box;margin-top:16px;box-shadow:none;padding:14px}.notification-panel-inline .notification-heading{flex-wrap:wrap}.notification-panel-inline .notification-item{padding:12px}
+#notificationDeleteAll{margin-left:8px}.notification-panel button:disabled{opacity:.5;cursor:wait}
+@media(min-width:761px){body .voc-header{padding-top:76px}.voc-header-right{left:270px;max-width:none;flex-wrap:wrap}}
+@media(min-width:761px) and (max-width:1100px){body .voc-header{padding-top:125px}}
+@media(max-width:760px){.voc-header-left{position:static;align-self:stretch;justify-content:flex-start;order:-1;margin-bottom:8px}#suggestPostBtn{min-height:48px;font-size:16px;padding:13px 24px}.notification-card{grid-template-columns:1fr}.notification-delete{justify-self:end}#notificationDeleteAll{margin:8px 0 0 8px}}

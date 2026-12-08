@@ -2,12 +2,12 @@ const {test}=require('node:test');const assert=require('node:assert/strict');con
 const id='11111111-1111-4111-8111-111111111111',other='22222222-2222-4222-8222-222222222222';
 const flush=async()=>{for(let i=0;i<8;i++)await new Promise(setImmediate);};
 function ui(){
- const dom=new JSDOM('<header><div class="voc-header-right"></div></header><main></main>',{url:'https://site.test/',runScripts:'outside-only'}),w=dom.window;
- let user={key:id,accessRole:'editor'},state={},release,hold=false;const calls=[];
- w.VocAccess=require('../vendor/access-model');w.eval(fs.readFileSync('vendor/workflow-ui.js','utf8'));
- const client={async editorial(action,data){calls.push({action,data});if(hold)await new Promise(r=>{release=r;});return {unread:2,items:[{id:other,suggestion_id:id,kind:'returned',title:'<img src=x onerror=alert(1)>',read_at:null}]};}};
+ const dom=new JSDOM('<header><div class="voc-header-right"></div></header><main><button id="profileNotificationsBtn">Уведомления</button><div id="profileNotificationsHost"></div></main>',{url:'https://site.test/',runScripts:'outside-only'}),w=dom.window;
+ let user={key:id,accessRole:'editor'},state={},release,hold=false,deleted=false,deleteFailure=false;const calls=[];
+ w.confirm=()=>true;w.VocAccess=require('../vendor/access-model');w.eval(fs.readFileSync('vendor/workflow-ui.js','utf8'));
+ const client={async editorial(action,data){calls.push({action,data});if(hold)await new Promise(r=>{release=r;});if(action==='notification_delete'){if(deleteFailure)throw Error('Установите notification-delete.sql');deleted=true;return {ok:true};}if(deleted)return {unread:0,items:[]};return {unread:2,items:[{id:other,suggestion_id:id,kind:'returned',title:'<img src=x onerror=alert(1)>',read_at:null}]};}};
  const controller=w.VocWorkflowUI.create({getClient:()=>client,getUser:()=>user,getState:()=>state});
- return {w,d:w.document,controller,calls,user(value){user=value;controller.update();},state(value){state=value;controller.update();},hold(){hold=true;},release(){hold=false;release();},close(){controller.destroy();w.close();}};
+ return {w,d:w.document,controller,calls,user(value){user=value;controller.update();},state(value){state=value;controller.update();},failDelete(){deleteFailure=true;},hold(){hold=true;},release(){hold=false;release();},close(){controller.destroy();w.close();}};
 }
 test('Workflow bell: safe previews, account/role changes discard stale private responses, guests get a login link',async()=>{
  const f=ui();try{
@@ -53,4 +53,24 @@ test('Workflow assets use one build and generated upgrade is atomic/additive wit
  const build=JSON.parse(fs.readFileSync('build.json')).build;
  for(const name of ['index','ai','suggest','editorial']){const html=fs.readFileSync(name+'.html','utf8');assert.ok(html.includes('data-build="'+build+'"'));assert.ok(html.includes('vendor/workflow-ui.js?v='+build));assert.ok(html.includes('workflow.css?v='+build));for(const match of html.matchAll(/(?:src|href)="([^"?]+\.(?:css|js))\?v=([^"]+)"/g))assert.equal(match[2],build);}
  const sql=fs.readFileSync('cloud/editorial-workflow.sql','utf8').replace(/^--.*$/gm,'');assert.match(sql,/begin;/);assert.match(sql,/commit;/);assert.ok(!/(?:update|delete from|insert into|alter table)\s+(?:public\.voc_profiles|voc_private\.ai_|cron\.)/i.test(sql));assert.match(sql,/revoke all on voc_private.editorial_notifications/);assert.ok(!/scheduler_token/.test(sql));
+});
+
+test('Notifications in own profile: delete one or all updates list/bell; cancel never sends mutation',async()=>{
+ for(const all of [false,true]){
+  const f=ui();try{
+   await flush();f.d.getElementById('profileNotificationsBtn').click();await flush();assert.equal(f.d.getElementById('notificationPanel').parentElement.id,'profileNotificationsHost');assert.ok(f.d.getElementById('notificationPanel').classList.contains('notification-panel-inline'));
+   if(all){f.w.confirm=()=>false;f.d.getElementById('notificationDeleteAll').click();await flush();assert.ok(!f.calls.some(c=>c.action==='notification_delete'));f.w.confirm=()=>true;}
+   (all?f.d.getElementById('notificationDeleteAll'):f.d.querySelector('.notification-delete')).click();await flush();
+   const mutation=f.calls.find(c=>c.action==='notification_delete');assert.deepEqual(JSON.parse(JSON.stringify(mutation.data)),all?{all:true}:{id:other});assert.equal(f.d.querySelectorAll('.notification-card').length,0);assert.equal(f.d.querySelector('.notification-count').hidden,true);
+   f.d.getElementById('notificationBell').click();assert.equal(f.d.getElementById('notificationPanel').parentElement,f.d.body);
+  }finally{f.close();}
+ }
+});
+test('Notification delete failure preserves list and install guidance; account change during deletion does not leak old list or leave disabled controls',async()=>{
+ const f=ui();try{
+  await flush();f.d.getElementById('notificationBell').click();await flush();f.failDelete();f.d.querySelector('.notification-delete').click();await flush();assert.equal(f.d.querySelectorAll('.notification-card').length,1);assert.match(f.d.querySelector('#notificationPanel [role=status]').textContent,/notification-delete.sql/);assert.equal(f.d.getElementById('notificationDeleteAll').disabled,false);
+ }finally{f.close();}
+ const g=ui();try{
+  await flush();g.d.getElementById('profileNotificationsBtn').click();await flush();g.hold();g.d.querySelector('.notification-delete').click();await flush();g.user(null);g.release();await flush();assert.equal(g.d.querySelectorAll('.notification-card').length,0);assert.equal(g.d.getElementById('notificationPanel').hidden,true);assert.equal(g.d.getElementById('notificationDeleteAll').disabled,false);
+ }finally{g.close();}
 });

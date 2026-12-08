@@ -72,6 +72,7 @@
         const suggestionCode=Object.keys(suggestionMessages).find(key=>String(rawMessage).includes(key));
         if(String(rawMessage).includes('voc_post_suggestions')&&(response.status===404||data.code==='PGRST202'))throw new Error('Предложения постов ещё не подключены. Владельцу нужно установить SQL post-suggestions.sql.');
         if(suggestionCode)throw new Error(suggestionMessages[suggestionCode]);
+        if(String(rawMessage).includes('voc_notification_delete')&&(response.status===404||data.code==='PGRST202'))throw new Error('Для удаления уведомлений установите notification-delete.sql в Supabase.');
         if(String(rawMessage).includes('voc_editorial')&&(response.status===404||data.code==='PGRST202'))throw new Error('Установите обновление editorial-workflow.sql в Supabase.');
         const workflowMessages={ANNOUNCEMENT_CONFLICT:'Объявление уже изменили. Обновите кабинет; ваш текст оставлен в форме.',ANNOUNCEMENT_INVALID:'Укажите заголовок 3–120 символов, текст до 1200 и дату снятия в ближайшие 90 дней.',EDITORIAL_REQUIRED:'Для кабинета нужна роль сотрудника редакции.',EDITORIAL_INVALID:'Некорректное действие кабинета редакции.'};
         const workflowCode=Object.keys(workflowMessages).find(key=>String(rawMessage).includes(key));if(workflowCode)throw new Error(workflowMessages[workflowCode]);
@@ -263,7 +264,7 @@
     accessToken: token,
     async editorial(action,data={}) {
       const owner=user?.key,activeGeneration=generation;if(!owner)throw new Error('Сначала войдите в аккаунт');
-      const result=await rpc('voc_editorial',{p_action:action,p_data:data},true);
+      const result=action==='notification_delete'?await rpc('voc_notification_delete',{p_id:data.id||null,p_all:data.all===true},true):await rpc('voc_editorial',{p_action:action,p_data:data},true);
       if(generation!==activeGeneration||user?.key!==owner)throw new Error('Аккаунт изменился во время операции');
       if(action==='announcement_save'||action==='announcement_clear'){if(hooks.committed)hooks.committed();try{await sync();}catch(_){}}
       return result;

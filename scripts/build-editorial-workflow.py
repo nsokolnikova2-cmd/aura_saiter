@@ -17,5 +17,7 @@ end $$;
 '''
 payload += source[a:b] + '\n' + source[c:d] + '\n'
 payload += Path('cloud/editorial-workflow-functions.sql').read_text()
+delete_source=Path('cloud/notification-delete.sql').read_text()
+payload += '\n' + delete_source[delete_source.index('create or replace function'):delete_source.index('commit;')]
 payload += "\ncommit;\nselect 'editorial-workflow-ready' as result;\n"
 Path('cloud/editorial-workflow.sql').write_text(payload)
