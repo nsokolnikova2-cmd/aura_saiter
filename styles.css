@@ -2628,3 +2628,6 @@ body:not(.is-editing) .editorial-reading .voc-paragraph-wrap:first-child:not(.ed
 .character-create-row { display:flex;flex-wrap:wrap;gap:8px; }
 .character-create-row .voc-input { min-width:0;flex:1 1 150px;margin:0; }
 .character-create-row .ed-btn { flex:0 0 auto; }
+
+.discussion-topic-actions { display:flex;flex-wrap:wrap;justify-content:flex-end;gap:6px; }
+.discussion-topic-actions .ed-btn { padding:3px 9px;font-size:10.5px; }
