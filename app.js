@@ -7,7 +7,7 @@
 (function () {
   "use strict";
 
-  const APP_BUILD = "20261204-characters-45";
+  const APP_BUILD = "20261204-events-carousel-46";
   window.VocBuildGuard?.loaded(APP_BUILD);
   if (window.VocBuildGuard && window.VocBuildGuard.build !== APP_BUILD) return;
   const Portal = window.VocPortal;
@@ -372,7 +372,7 @@
   let hasReceivedLiveState = false;
   let archivePage = 1;
   let sectionPage = 1;
-  let summaryScrollLeft = 0;
+  const summaryScrollPositions = {bulletin:0,normal:0};
   let summaryCarouselCleanup = () => {};
   let currentTopicId = "topic-main";
   let selectedRevisionId = null;
@@ -3043,53 +3043,56 @@
   }
 
   function bindSummaryCarousel(container) {
-    const summary = container.querySelector(".portal-summary");
-    if (!summary) return;
-    const viewport = summary.querySelector(".portal-summary-viewport");
-    const prev = summary.querySelector('[data-summary-direction="-1"]');
-    const next = summary.querySelector('[data-summary-direction="1"]');
-    const cards = [...viewport.querySelectorAll(".portal-story")];
-    const status = summary.querySelector(".portal-summary-status");
-    viewport.scrollLeft = summaryScrollLeft;
-    const update = () => {
-      const max = Math.max(0, viewport.scrollWidth - viewport.clientWidth);
-      summaryScrollLeft = viewport.scrollLeft;
-      prev.disabled = viewport.scrollLeft <= 1;
-      next.disabled = viewport.scrollLeft >= max - 1;
-      const visible = cards.map((card, index) => ({card, index})).filter(({card}) =>
-        card.offsetLeft + card.offsetWidth > viewport.scrollLeft + 1 &&
-        card.offsetLeft < viewport.scrollLeft + viewport.clientWidth - 1);
-      status.textContent = visible.length
-        ? `${visible[0].index + 1}–${visible.at(-1).index + 1} из ${cards.length}`
-        : `Всего новостей: ${cards.length}`;
-    };
-    const move = direction => {
-      // A complete row per click, aligned with the next card (including the gap).
-      const step = cards.length > 1 ? cards[1].offsetLeft - cards[0].offsetLeft : viewport.clientWidth;
-      const count = step > 0 ? Math.max(1, Math.round(viewport.clientWidth / step)) : 1;
-      const distance = step > 0 ? step * count : viewport.clientWidth;
-      const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-      viewport.scrollBy({left: direction * distance, behavior: reducedMotion ? "instant" : "smooth"});
-    };
-    prev.addEventListener("click", () => move(-1));
-    next.addEventListener("click", () => move(1));
-    viewport.addEventListener("scroll", update, {passive: true});
-    viewport.addEventListener("keydown", event => {
-      if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-      if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
-      event.preventDefault();
-      move(event.key === "ArrowRight" ? 1 : -1);
+    const cleanups=[];
+    container.querySelectorAll(".portal-summary").forEach(summary=>{
+      const key=summary.dataset.newsGroup;
+      const viewport = summary.querySelector(".portal-summary-viewport");
+      const prev = summary.querySelector('[data-summary-direction="-1"]');
+      const next = summary.querySelector('[data-summary-direction="1"]');
+      const cards = [...viewport.querySelectorAll(".portal-story")];
+      const status = summary.querySelector(".portal-summary-status");
+      viewport.scrollLeft = summaryScrollPositions[key]||0;
+      const update = () => {
+        const max = Math.max(0, viewport.scrollWidth - viewport.clientWidth);
+        summaryScrollPositions[key] = viewport.scrollLeft;
+        prev.disabled = viewport.scrollLeft <= 1;
+        next.disabled = viewport.scrollLeft >= max - 1;
+        const visible = cards.map((card, index) => ({card, index})).filter(({card}) =>
+          card.offsetLeft + card.offsetWidth > viewport.scrollLeft + 1 &&
+          card.offsetLeft < viewport.scrollLeft + viewport.clientWidth - 1);
+        status.textContent = visible.length
+          ? `${visible[0].index + 1}–${visible.at(-1).index + 1} из ${cards.length}`
+          : `Всего новостей: ${cards.length}`;
+      };
+      const move = direction => {
+        // A complete row per click, aligned with the next card (including the gap).
+        const step = cards.length > 1 ? cards[1].offsetLeft - cards[0].offsetLeft : viewport.clientWidth;
+        const count = step > 0 ? Math.max(1, Math.round(viewport.clientWidth / step)) : 1;
+        const distance = step > 0 ? step * count : viewport.clientWidth;
+        const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+        viewport.scrollBy({left: direction * distance, behavior: reducedMotion ? "instant" : "smooth"});
+      };
+      prev.addEventListener("click", () => move(-1));
+      next.addEventListener("click", () => move(1));
+      viewport.addEventListener("scroll", update, {passive: true});
+      viewport.addEventListener("keydown", event => {
+        if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+        if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+        event.preventDefault();
+        move(event.key === "ArrowRight" ? 1 : -1);
+      });
+      // ResizeObserver also handles changes of the central column, not only the window.
+      if (window.ResizeObserver) {
+        const observer = new ResizeObserver(update);
+        observer.observe(viewport);
+        cleanups.push(() => observer.disconnect());
+      } else {
+        window.addEventListener("resize", update);
+        cleanups.push(() => window.removeEventListener("resize", update));
+      }
+      update();
     });
-    // ResizeObserver also handles changes of the central column, not only the window.
-    if (window.ResizeObserver) {
-      const observer = new ResizeObserver(update);
-      observer.observe(viewport);
-      summaryCarouselCleanup = () => observer.disconnect();
-    } else {
-      window.addEventListener("resize", update);
-      summaryCarouselCleanup = () => window.removeEventListener("resize", update);
-    }
-    update();
+    summaryCarouselCleanup=()=>cleanups.forEach(cleanup=>cleanup());
   }
 
   function renderPortal() {
@@ -3120,15 +3123,19 @@
       ${homeGroups.map(priority=>{
         const posts=ids.filter(id=>id!==ids[0] && Portal.priority(state.articles[id]).id===priority.id);
         if(!posts.length)return '';
-        if(priority.id === "bulletin") return `<section class="portal-latest portal-summary" data-news-group="bulletin" aria-labelledby="portalSummaryTitle" aria-roledescription="карусель">
-          <h2 id="portalSummaryTitle" class="portal-block-title">${priority.heading}</h2>
+        if(["bulletin","normal"].includes(priority.id)) {
+          const events=priority.id==='normal',prefix=events?'portalEvents':'portalSummary';
+          const label=events?'ленты событий':'сводки';
+          return `<section class="portal-latest portal-summary${events?' portal-events':''}" data-news-group="${priority.id}" aria-labelledby="${prefix}Title" aria-roledescription="карусель">
+          <h2 id="${prefix}Title" class="portal-block-title">${priority.heading}</h2>
           <div class="portal-summary-shell">
-            <button type="button" class="portal-summary-arrow" data-summary-direction="-1" aria-label="Предыдущие новости сводки" aria-controls="portalSummaryViewport" disabled><span aria-hidden="true">‹</span></button>
-            <div id="portalSummaryViewport" class="portal-summary-viewport" tabindex="0" role="group" aria-label="Новости сводки редакций. Используйте стрелки для перелистывания.">${posts.map(id=>portalPostCard(id)).join('')}</div>
-            <button type="button" class="portal-summary-arrow" data-summary-direction="1" aria-label="Следующие новости сводки" aria-controls="portalSummaryViewport"><span aria-hidden="true">›</span></button>
+            <button type="button" class="portal-summary-arrow" data-summary-direction="-1" aria-label="Предыдущие новости ${label}" aria-controls="${prefix}Viewport" disabled><span aria-hidden="true">‹</span></button>
+            <div id="${prefix}Viewport" class="portal-summary-viewport" tabindex="0" role="group" aria-label="${events?'Лента событий':'Новости сводки редакций'}. Используйте стрелки для перелистывания.">${posts.map(id=>portalPostCard(id)).join('')}</div>
+            <button type="button" class="portal-summary-arrow" data-summary-direction="1" aria-label="Следующие новости ${label}" aria-controls="${prefix}Viewport"><span aria-hidden="true">›</span></button>
           </div>
           <p class="portal-summary-status" role="status" aria-live="polite" aria-atomic="true"></p>
         </section>`;
+        }
         return `<section class="portal-latest" data-news-group="${priority.id}"><h2 class="portal-block-title">${priority.heading}</h2><div class="portal-story-grid">${posts.slice(0,6).map(id=>portalPostCard(id)).join('')}</div></section>`;
       }).join('')}
       <button type="button" class="ed-btn" data-portal-archive>Все публикации →</button>
