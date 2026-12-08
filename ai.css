@@ -7,3 +7,5 @@
 .ai-cover-report{max-width:100%;white-space:pre-wrap;overflow-wrap:anywhere;border:1px solid #38516f;border-radius:8px;padding:16px;background:#0b1524;color:#d6e3f7;font-size:13px;line-height:1.6}
 
 .ai-topic-form{border-top:3px solid #c4a367;margin-bottom:28px}.ai-topic-form h3{margin:12px 0;color:#f1e0be}.ai-topic-form>p{max-width:850px}.ai-optional{color:#8ca6c6;font-weight:normal}
+
+.ai-today h2{margin:0;color:#ebf2ff;font-size:21px}.ai-today #aiTodayStatus{font-size:16px;font-weight:700;color:#d4e8ff}.ai-today .ed-btn{display:inline-block}.ai-today #aiTodayDetails{margin-bottom:0}

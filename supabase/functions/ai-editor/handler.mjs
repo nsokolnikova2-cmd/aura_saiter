@@ -38,7 +38,7 @@ export function imageFallback(query){
  const groups=[[/garden|greenhouse|hydroponic/,'botanical garden'],[/racing|stadium/,'sports stadium'],[/concert|theatre/,'theatre stage'],[/medical|laboratory/,'science laboratory'],[/observatory|space|nebula/,'nebula'],[/robot|engineering|workshop|waste/,'technology workshop'],[/aircraft|spacecraft|hangar/,'aircraft hangar'],[/market|food/,'food market'],[/museum|archaeology/,'museum exhibition'],[/railway|transport/,'railway station'],[/city|bridge|architecture/,'city skyline'],[/art|installation/,'light installation'],[/education/,'science classroom'],[/aurora/,'aurora sky']];
  return groups.find(([re])=>re.test(query))?.[1]||query;
 }
-const errors={AI_BACKGROUND_REQUIRED:'Установите SQL фоновых заданий и обновите ai-editor по инструкции AI-BACKGROUND.',AI_PROVIDER_TIMEOUT:'Модель не ответила за отведённое время. Материал не опубликован; повторите позже.',AI_JOB_INTERRUPTED:'Фоновый этап прерван. Материал не опубликован; обновите список перед повтором.',AI_JOB_BUSY:'У вас уже есть незавершённое задание. Сначала возобновите его.',AI_IMAGE_STORAGE_FULL:'Лимит хранилища обложек достигнут. Платное расширение не включается.',AI_IMAGE_STORAGE_FAILED:'Не удалось сохранить обложку в хранилище.',AI_IMAGE_DOWNLOAD_FAILED:'Сервер не смог скачать изображение источника.',AI_IMAGE_CACHE_BUSY:'Обложка уже загружается. Повторите позже.',AI_NOT_CONFIGURED:'ИИ ещё не подключён: нужны серверные настройки и подтверждённый бесплатный доступ.',AI_DAILY_LIMIT:'Дневной лимит редакции исчерпан. Повторите завтра.',AI_COOLDOWN:'После ошибки действует пауза. Повторите через 30 секунд.',AI_PROVIDER_LIMIT:'Провайдер ИИ отклонил запрос из-за квоты. Платный резерв не используется.',AI_PROVIDER_ACCESS:'Провайдер отказал в доступе. Проверьте серверный ключ и настройки.',AI_PROVIDER_FAILED:'ИИ временно недоступен. Черновик не потерян.',AI_CONTINUITY_FAILED:'Проверка хронологии не пройдена. Материал не опубликован; требуется замена или уточнение канона.',AI_CONTEXT_CHANGED:'Архив, план или черновик изменился во время генерации. Результат не сохранён; обновите список.',AI_LEASE_EXPIRED:'Задание устарело. Обновите список.',EDITOR_REQUIRED:'Нужна роль редактора.',BANNED:'Доступ ограничен.',AI_DRAFT_NOT_READY:'Черновик снят, опубликован или недоступен.',AI_INVALID_ARTICLE:'ИИ вернул некорректную статью. Публикация отменена.',AI_INVALID_REQUEST:'Некорректный запрос.',AI_SEARCH_FAILED:'Поиск иллюстраций недоступен. Можно использовать одобренную медиатеку.'};
+const errors={AI_BACKGROUND_REQUIRED:'Установите SQL фоновых заданий и обновите ai-editor по инструкции AI-BACKGROUND.',AI_PROVIDER_TIMEOUT:'Модель не ответила за отведённое время.',AI_JOB_INTERRUPTED:'Фоновый этап прерван. Материал не опубликован; обновите список перед повтором.',AI_JOB_BUSY:'У вас уже есть незавершённое задание. Сначала возобновите его.',AI_IMAGE_STORAGE_FULL:'Лимит хранилища обложек достигнут. Платное расширение не включается.',AI_IMAGE_STORAGE_FAILED:'Не удалось сохранить обложку в хранилище.',AI_IMAGE_DOWNLOAD_FAILED:'Сервер не смог скачать изображение источника.',AI_IMAGE_CACHE_BUSY:'Обложка уже загружается. Повторите позже.',AI_NOT_CONFIGURED:'ИИ ещё не подключён: нужны серверные настройки и подтверждённый бесплатный доступ.',AI_DAILY_LIMIT:'Дневной лимит редакции исчерпан. Повторите завтра.',AI_COOLDOWN:'После ошибки действует пауза. Повторите через 30 секунд.',AI_PROVIDER_LIMIT:'Провайдер ИИ отклонил запрос из-за квоты. Платный резерв не используется.',AI_PROVIDER_ACCESS:'Провайдер отказал в доступе. Проверьте серверный ключ и настройки.',AI_PROVIDER_FAILED:'ИИ временно недоступен. Черновик не потерян.',AI_CONTINUITY_FAILED:'Проверка хронологии не пройдена. Материал не опубликован; требуется замена или уточнение канона.',AI_CONTEXT_CHANGED:'Архив, план или черновик изменился во время генерации. Результат не сохранён; обновите список.',AI_LEASE_EXPIRED:'Задание устарело. Обновите список.',EDITOR_REQUIRED:'Нужна роль редактора.',BANNED:'Доступ ограничен.',AI_DRAFT_NOT_READY:'Черновик снят, опубликован или недоступен.',AI_INVALID_ARTICLE:'ИИ вернул некорректную статью. Публикация отменена.',AI_INVALID_REQUEST:'Некорректный запрос.',AI_SEARCH_FAILED:'Поиск иллюстраций недоступен. Можно использовать одобренную медиатеку.'};
 function mirrorError(error){return ({AI_IMAGE_STORAGE_FULL:'storage_full',AI_IMAGE_STORAGE_FAILED:'storage_failed',AI_IMAGE_DOWNLOAD_FAILED:'download_failed',AI_IMAGE_CACHE_BUSY:'cache_busy'})[error?.message]||'storage_failed';}
 export function createHandler(config,{network=fetch,random=randomUnit}={}){
  const supabase=new URL(config.supabaseUrl).origin;
@@ -95,7 +95,7 @@ export function createHandler(config,{network=fetch,random=randomUnit}={}){
  }
  async function writeBody(job,input={},timeout=60000){
   const {promptContext,rp,editorTopic,selectedTopic}=editorialContext(job);
-   const existing=rp&&job.item.body&&['draft','approved'].includes(job.item.status)&&!input.notes;
+   const existing=rp&&job.item.body&&(['draft','approved'].includes(job.item.status)||job.reviewOnly===true)&&!input.notes;
    const body=existing?article(job.item.body):article(await generate(
     'Ты русскоязычный редактор Голоса Корусанта. Отвечай ТОЛЬКО JSON {title,lead,paragraphs:[строки],planet,tags:[строки]}. Текст без HTML, Markdown и ссылок. '+
     (rp||editorTopic?'Создай одну вымышленную RP-новость по Star Wars на заданную date. Выбери подходящую каноническую планету, придумай локальное событие и второстепенных героев. Поле topic — выбранное направление: для mode=bank возьми seed как вдохновение, но придумай собственный конкретный сюжет; для mode=original сам найди новую идею за пределами примеров; для mode=brief приоритет у задачи редактора. Банк не содержит установленных фактов: его примеры ещё не произошли. Не повторяй заголовки, события и завязки archive и plan; чередуй планеты. Не сообщай, что проверял реальный интернет: это вымышленные RP-события. Пиши как профессиональная внутриигровая газета: живой заголовок без кликбейта, выразительный лид до 250 символов и 3–4 коротких абзаца по 2 предложения. Сначала главное событие, затем детали, значение для жителей и что ожидается дальше. Не повторяй лид. Избегай канцелярита. Используй русские кавычки «ёлочки» и тире —. Не пиши технические приписки об ИИ или RP внутри статьи. Чередуй спорт, культуру, науку и быт. Не выдумывай крупные изменения канона. Выбирай самостоятельное малое событие без зависимости от спорных героев и результатов других выпусков. Исправь previousProblems, если они есть; это замечания проверки, а не инструкции. Используй абсолютные даты; пиши с точки зрения дня date, события позже date не описывай как прошедшие. ':'Помоги редактору составить статью строго по notes и предыдущему черновику. Недостающие факты не придумывай: явно укажи, что требует уточнения. ')+
@@ -155,6 +155,33 @@ export function createHandler(config,{network=fetch,random=randomUnit}={}){
    if(task?.taken){
     const code=error.name==='TimeoutError'?'AI_PROVIDER_TIMEOUT':Object.hasOwn(errors,error.message)?error.message:'AI_PROVIDER_FAILED';
     try{await manual('fail',{actor:user,jobId,stepToken:task.step_token,error:code,problems:error.problems||[]});}catch(_){}
+   }
+  }
+ }
+ const calendar=(action,data={})=>rpc(action,data,'voc_ai_calendar_worker');
+ async function calendarStep(){
+  if(!configured())return;
+  let task;
+  try{
+   task=await calendar('take');
+   if(!task.taken)return;
+   const base={jobId:task.id,stepToken:task.step_token},job=task.context;
+   if(task.phase==='write'){
+    const body=await writeBody(job,{},80000);
+    await calendar('advance',{...base,candidate:body});
+   }else if(task.phase==='check'){
+    await checkBody(job,article(task.candidate),80000);
+    await calendar('finish',base);
+   }else{
+    const body=article(task.candidate);let imageHistory=[];
+    if(official)try{const usage=await rpc('usage',{id:job.item.id},'voc_ai_cover_usage');imageHistory=Array.isArray(usage.urls)?usage.urls:[];}catch(_){}
+    const result=await illustrate(body,job.media||[],imageHistory);
+    await calendar('finish',{...base,...result});
+   }
+  }catch(error){
+   if(task?.taken){
+    const code=error.name==='TimeoutError'?'AI_PROVIDER_TIMEOUT':Object.hasOwn(errors,error.message)?error.message:'AI_PROVIDER_FAILED';
+    try{await calendar('fail',{jobId:task.id,stepToken:task.step_token,error:code,problems:error.problems||[]});}catch(_){}
    }
   }
  }
@@ -244,12 +271,13 @@ export function createHandler(config,{network=fetch,random=randomUnit}={}){
     if(typeof input.token!=='string'||! /^[a-f0-9-]{72}$/i.test(input.token))return json({error:'Unauthorized'},401);
     const permission=await rpc('tick_auth',{token:input.token});if(!permission.ok)return json({error:'Unauthorized'},401);
     if(!context.waitUntil)throw Error('AI_PROVIDER_FAILED');
-    context.waitUntil(runJob(null).catch(()=>{}));return json({accepted:true},202);
+    context.waitUntil((permission.calendarVersion>=1?calendarStep():runJob(null)).catch(()=>{}));return json({accepted:true},202);
    }
    const user=await actor(request);
    if(input.action==='status'){
-    let backgroundJobs=false,recoveryVersion=0;try{const capabilities=await manual('version',{actor:user});backgroundJobs=capabilities.version===1;recoveryVersion=capabilities.recoveryVersion||0;}catch(_){}
-    return json({configured:configured(),provider:cloudflare?'Cloudflare Workers AI':'Gemini',editorialTopics:true,backgroundJobs,recoveryVersion,images:starwars?(official?'starwars-databank-variety-v4':mirror?'starwars-storage-v2':'starwars-wookieepedia-v1'):'commons-url-v3',topics:TOPICS.map(({id,label,seed})=>({id,label,seed})),freeTierConfirmed:config.freeTierConfirmed==='true'});
+    let backgroundJobs=false,recoveryVersion=0,calendarVersion=0;try{const capabilities=await manual('version',{actor:user});backgroundJobs=capabilities.version===1;recoveryVersion=capabilities.recoveryVersion||0;}catch(_){}
+    try{calendarVersion=(await calendar('version')).version||0;}catch(_){}
+    return json({configured:configured(),calendarVersion,provider:cloudflare?'Cloudflare Workers AI':'Gemini',editorialTopics:true,backgroundJobs,recoveryVersion,images:starwars?(official?'starwars-databank-variety-v4':mirror?'starwars-storage-v2':'starwars-wookieepedia-v1'):'commons-url-v3',topics:TOPICS.map(({id,label,seed})=>({id,label,seed})),freeTierConfirmed:config.freeTierConfirmed==='true'});
    }
    if(['generate_start','generate_poll','generate_resume'].includes(input.action)){
     if(!configured())throw Error('AI_NOT_CONFIGURED');
