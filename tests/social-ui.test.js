@@ -81,3 +81,50 @@ test('DM UI: a delayed peer-open result cannot replace a newer chosen conversati
   assert.equal(p.doc.getElementById('dmPeer').textContent,'second');
  }finally{p.close();}
 });
+
+test('Messenger UI: prominent create button, find a person and start writing without a public profile',async()=>{
+ const p=await setup({async dm(action,data){
+  if(action==='inbox')return {threads:[]};if(action==='search')return {people:[{id:'rex',username:'Рекс <script>x</script>',role:'Капитан'}]};
+  if(action==='open')return {id:'personal-rex',peer:{id:'rex',username:'Рекс'}};
+  if(action==='history')return {peer:{id:'rex',username:'Рекс'},messages:[],canSend:true};
+ }});try{
+  p.doc.getElementById('createChatBtn').click();assert.equal(p.doc.getElementById('dmCreatePanel').hidden,false);
+  p.doc.getElementById('dmPeopleQuery').value='Ре';p.doc.querySelector('.dm-search-form').dispatchEvent(new p.w.Event('submit',{cancelable:true}));await tick();
+  assert.match(p.doc.getElementById('dmPeopleResults').textContent,/Рекс/);assert.equal(p.doc.querySelector('#dmPeopleResults script'),null);
+  p.doc.querySelector('#dmPeopleResults button').click();await tick();await tick();
+  assert.equal(p.doc.getElementById('dmCreatePanel').hidden,true);assert.equal(p.doc.querySelector('.dm-compose').hidden,false);assert.equal(p.doc.getElementById('dmSend').textContent,'Отправить');
+ }finally{p.close();}
+});
+
+test('Messenger UI: choose multiple people, create a group with replay-safe request, group authors/send/invite/leave',async()=>{
+ let groupExists=false,fail=true,created=[],sendPacket,added=[];const group={id:'group-one',kind:'group',peer:{username:'Наш Сенат'}};
+ const people=[{id:'one',username:'Бейл',role:'Сенатор'},{id:'two',username:'Рекс',role:'Капитан'},{id:'three',username:'Падме',role:'Сенатор'}];
+ const p=await setup({async dm(action,data){
+  if(action==='inbox')return {threads:groupExists?[group]:[]};if(action==='search')return {people};
+  if(action==='group_create'){created.push(data);if(fail)throw Error('Нет связи');groupExists=true;return group;}
+  if(action==='group_history')return {peer:group.peer,messages:[{seq:'1',text:'Обсудим новости',mine:false,sender:{username:'Бейл <img src=x>'},createdAt:Date.now()}],members:people.slice(0,2),isOwner:true,canSend:true};
+  if(action==='group_send'){sendPacket=data;return {ok:true,id:data.requestId};}
+  if(action==='group_add'){added.push(data);return group;}if(action==='group_leave')return {ok:true};
+ }});try{
+  const find=async()=>{p.doc.getElementById('dmPeopleQuery').value='ер';p.doc.querySelector('.dm-search-form').dispatchEvent(new p.w.Event('submit',{cancelable:true}));await tick();};
+  p.doc.getElementById('createChatBtn').click();p.doc.getElementById('dmModeGroup').click();await find();
+  p.doc.querySelectorAll('#dmPeopleResults button')[0].click();p.doc.querySelectorAll('#dmPeopleResults button')[1].click();
+  const name=p.doc.getElementById('dmGroupName');name.value='Наш Сенат';name.dispatchEvent(new p.w.Event('input'));
+  const create=p.doc.getElementById('dmCreateGroup');assert.equal(create.disabled,false);create.click();await tick();assert.match(p.doc.getElementById('dmStatus').textContent,/Нет связи/);assert.equal(name.value,'Наш Сенат');
+  fail=false;create.click();await tick();await tick();assert.equal(created[0].requestId,created[1].requestId);assert.deepEqual(Array.from(created[0].members),['one','two']);
+  assert.equal(p.doc.querySelector('.dm-compose').hidden,false);assert.equal(p.doc.getElementById('dmBlock').hidden,true);assert.equal(p.doc.getElementById('dmInvite').hidden,false);assert.match(p.doc.getElementById('dmMessages').textContent,/Бейл <img/);assert.equal(p.doc.querySelector('#dmMessages img'),null);
+  p.doc.getElementById('dmText').value='Сообщение всем участникам';p.doc.querySelector('.dm-compose').dispatchEvent(new p.w.Event('submit',{cancelable:true}));await tick();assert.equal(sendPacket.thread,'group-one');
+  p.doc.getElementById('dmInvite').click();await find();assert.equal(p.doc.querySelectorAll('#dmPeopleResults button').length,1);p.doc.querySelector('#dmPeopleResults button').click();p.doc.getElementById('dmCreateGroup').click();await tick();await tick();assert.deepEqual(Array.from(added[0].members),['three']);
+  p.doc.getElementById('dmLeave').click();await tick();assert.equal(p.doc.querySelector('.dm-compose').hidden,true);assert.equal(p.doc.getElementById('dmMessages').children.length,0);
+ }finally{p.close();}
+});
+
+test('Messenger UI: delayed search results cannot repopulate a logged-out or newer search',async()=>{
+ const pending=new Map();const p=await setup({async dm(action,data){if(action==='inbox')return {threads:[]};if(action==='search')return new Promise(r=>pending.set(data.query,r));}});
+ try{
+  p.doc.getElementById('createChatBtn').click();const input=p.doc.getElementById('dmPeopleQuery'),form=p.doc.querySelector('.dm-search-form');
+  input.value='Ре';form.dispatchEvent(new p.w.Event('submit',{cancelable:true}));input.value='Ба';form.dispatchEvent(new p.w.Event('submit',{cancelable:true}));
+  pending.get('Ба')({people:[{id:'b',username:'База'}]});await tick();pending.get('Ре')({people:[{id:'r',username:'Рекс'}]});await tick();assert.match(p.doc.getElementById('dmPeopleResults').textContent,/База/);assert.ok(!p.doc.getElementById('dmPeopleResults').textContent.includes('Рекс'));
+  input.value='Па';form.dispatchEvent(new p.w.Event('submit',{cancelable:true}));p.setUser(null);p.ui.update();pending.get('Па')({people:[{id:'p',username:'Падме'}]});await tick();assert.equal(p.doc.getElementById('dmPeopleResults').children.length,0);assert.equal(input.value,'');
+ }finally{p.close();}
+});

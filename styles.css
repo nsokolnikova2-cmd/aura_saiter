@@ -2676,3 +2676,26 @@ body:not(.is-editing) .editorial-reading .voc-paragraph-wrap:first-child:not(.ed
 .article-ratings .portal-muted { flex-basis:100%;margin:0;font-size:11px; }
 .article-ratings button[aria-pressed="true"] { border-color:#8ebfff;background:#234775;color:#fff; }
 @media(max-width:600px){.dm-layout { grid-template-columns:minmax(0,1fr); }.dm-inbox { max-height:130px; }.dm-messages { height:240px; }.dm-modal { width:96vw; }}
+
+/* Messenger entry and people/group creation. */
+.dm-tools { display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin:12px 16px; }
+.dm-tools .modal-hint { margin:0; }
+.dm-wizard { padding:0 16px 16px;display:grid;gap:10px; }
+.dm-wizard h4 { margin:0 0 4px;color:#cfdef4; }
+.dm-wizard label,.dm-compose label { color:#b5cdef;font-size:12px; }
+.dm-search-form { display:flex;gap:8px; }
+.dm-wizard input { min-width:0;box-sizing:border-box;width:100%;padding:10px;border:1px solid #345378;background:#080f1b;color:#e0edff;border-radius:4px;font:inherit; }
+.dm-search-results { display:grid;gap:8px;max-height:300px;overflow:auto; }
+.dm-person { display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px;border:1px solid #304967;background:#101f34;border-radius:5px; }
+.dm-person div { min-width:0;display:grid;gap:4px;overflow-wrap:anywhere; }
+.dm-person small { color:#8fa9cd; }
+.dm-person button { flex-shrink:0; }
+.dm-chosen { display:flex;flex-wrap:wrap;gap:6px; }
+.dm-chip { white-space:normal;overflow-wrap:anywhere;max-width:100%; }
+.dm-member-list { font-size:11px;line-height:1.6;color:#9cb2d2;margin:0 0 10px;overflow-wrap:anywhere; }
+.dm-wizard button[aria-pressed="true"] { background:#214975;border-color:#83b8f7;color:#fff; }
+.dm-chat { display:flex;flex-direction:column; }
+.dm-compose { flex-shrink:0; }
+.dm-messages { flex:1 1 240px;min-height:140px;max-height:340px; }
+@media(max-width:600px){.dm-toggle { padding:7px 8px;font-size:10px; }.dm-tools .modal-hint { font-size:11px; }.dm-wizard { padding:0 12px 12px; }.dm-messages { max-height:260px; }.dm-person { gap:6px; }}
+.dm-modal .voc-modal-header { position:sticky;top:0;z-index:2; }
