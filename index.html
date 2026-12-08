@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="ru" data-build="20261204-community-sync-32">
+<html lang="ru" data-build="20261204-notification-controls-33">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -11,8 +11,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Exo+2:ital,wght@0,400;0,500;0,600;0,700;0,800;1,400;1,500&family=Inter:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Orbitron:wght@700;800;900&family=Share+Tech+Mono&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=20261204-community-sync-32" />
-<link rel="stylesheet" href="workflow.css?v=20261204-community-sync-32">
+  <link rel="stylesheet" href="styles.css?v=20261204-notification-controls-33" />
+<link rel="stylesheet" href="workflow.css?v=20261204-notification-controls-33">
 </head>
 <body>
   <p id="discordActivityStatus" class="discord-activity-status" role="status" hidden></p>
@@ -30,8 +30,10 @@
       </div>
     </div>
 
-    <div class="voc-header-right">
+    <div class="voc-header-left">
       <a href="suggest.html" id="suggestPostBtn" class="holonet-pill suggest-post-link">＋ Предложить пост</a>
+    </div>
+    <div class="voc-header-right">
       <button type="button" id="userAccountBtn" class="holonet-pill" title="Профиль пользователя / Регистрация">
         <span id="headerAvatar">👤</span>
         <span id="headerUserLabel">Вход</span>
@@ -418,6 +420,12 @@
               <p id="profileSaveStatus" class="profile-save-status" role="status" aria-live="polite"></p>
               <button type="submit" id="profileSaveBtn" class="ed-btn ed-btn-primary">Сохранить профиль</button>
             </form>
+            <section class="modal-block" id="profileNotificationsSection">
+              <h4>МОИ УВЕДОМЛЕНИЯ</h4>
+              <p class="modal-hint">Статусы предложенных постов и решения редакции. Удаление уведомления не удаляет заявку или публикацию.</p>
+              <button type="button" id="profileNotificationsBtn" class="ed-btn">Открыть мои уведомления</button>
+              <div id="profileNotificationsHost"></div>
+            </section>
             <section id="discordAccountLink" class="modal-block" aria-labelledby="discordLinkHeading">
               <h4 id="discordLinkHeading">АККАУНТ ДЛЯ DISCORD-БОТА</h4>
               <p class="modal-hint">Создайте одноразовый код и в Discord выполните <code>/holonet link code:КОД</code>. Код действует 10 минут. Никому его не передавайте: он разрешает боту писать от вашего профиля. Пароль сайта боту не нужен.</p>
@@ -658,21 +666,21 @@
     <button type="button" id="cloudDiscardPending" class="ed-btn">Сбросить очередь и загрузить облако</button>
   </details>
   <p id="siteBuildLabel" class="site-build-label"></p>
-  <script src="vendor/build-guard.js?v=20261204-community-sync-32"></script>
-  <script src="vendor/media-storage.js?v=20261204-community-sync-32"></script>
-  <script src="vendor/mqtt.min.js?v=20261204-community-sync-32"></script>
-  <script src="sync-config.js?v=20261204-community-sync-32"></script>
-  <script src="vendor/sync-wire.js?v=20261204-community-sync-32"></script>
-  <script src="vendor/supabase-realtime.js?v=20261204-community-sync-32"></script>
-  <script src="vendor/cloud-live.js?v=20261204-community-sync-32"></script>
-  <script src="vendor/cloud-sync.js?v=20261204-community-sync-32"></script>
-  <script src="vendor/access-model.js?v=20261204-community-sync-32"></script>
-  <script src="vendor/staff-manager.js?v=20261204-community-sync-32"></script>
-  <script src="vendor/profile-model.js?v=20261204-community-sync-32"></script>
-  <script src="vendor/portal-model.js?v=20261204-community-sync-32"></script>
-  <script src="discord-config.js?v=20261204-community-sync-32"></script>
-  <script src="vendor/discord-activity.js?v=20261204-community-sync-32"></script>
-<script src="vendor/workflow-ui.js?v=20261204-community-sync-32"></script>
-  <script src="app.js?v=20261204-community-sync-32"></script>
+  <script src="vendor/build-guard.js?v=20261204-notification-controls-33"></script>
+  <script src="vendor/media-storage.js?v=20261204-notification-controls-33"></script>
+  <script src="vendor/mqtt.min.js?v=20261204-notification-controls-33"></script>
+  <script src="sync-config.js?v=20261204-notification-controls-33"></script>
+  <script src="vendor/sync-wire.js?v=20261204-notification-controls-33"></script>
+  <script src="vendor/supabase-realtime.js?v=20261204-notification-controls-33"></script>
+  <script src="vendor/cloud-live.js?v=20261204-notification-controls-33"></script>
+  <script src="vendor/cloud-sync.js?v=20261204-notification-controls-33"></script>
+  <script src="vendor/access-model.js?v=20261204-notification-controls-33"></script>
+  <script src="vendor/staff-manager.js?v=20261204-notification-controls-33"></script>
+  <script src="vendor/profile-model.js?v=20261204-notification-controls-33"></script>
+  <script src="vendor/portal-model.js?v=20261204-notification-controls-33"></script>
+  <script src="discord-config.js?v=20261204-notification-controls-33"></script>
+  <script src="vendor/discord-activity.js?v=20261204-notification-controls-33"></script>
+<script src="vendor/workflow-ui.js?v=20261204-notification-controls-33"></script>
+  <script src="app.js?v=20261204-notification-controls-33"></script>
 </body>
 </html>

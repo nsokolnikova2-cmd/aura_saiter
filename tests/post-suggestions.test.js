@@ -79,7 +79,7 @@ async function page(role='member',options={}){
  return {w,d:w.document,calls,items:()=>items,hooks:()=>hooks,fail:v=>{fail=v;},close:()=>w.close(),fill(){w.document.getElementById('suggestTitle').value=payload.title;w.document.getElementById('suggestBody').value=payload.paragraphs.join('\n\n');w.document.getElementById('suggestSection').value='society';},submit(){w.document.getElementById('suggestForm').dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));}};
 }
 test('Suggestions UI: top-right entry, guest login, private submit, loss retry keeps UUID and no duplicate, safe display',async()=>{
- const html=fs.readFileSync('index.html','utf8');assert.match(html,/<div class="voc-header-right">\s*<a href="suggest.html" id="suggestPostBtn"/);
+ const html=fs.readFileSync('index.html','utf8');assert.match(html,/<div class="voc-header-left">\s*<a href="suggest.html" id="suggestPostBtn"/);
  const guest=await page(null);try{assert.equal(guest.d.getElementById('suggestLocked').hidden,false);assert.equal(guest.d.getElementById('suggestWorkspace').hidden,true);assert.equal(guest.calls.length,0);}finally{guest.close();}
  const f=await page('member',{fail:'network'});try{
   f.fill();f.submit();f.submit();await flush();assert.equal(f.calls.filter(c=>c.action==='submit').length,1);assert.ok(f.d.getElementById('suggestBody').value);assert.equal(f.items().length,1);
@@ -129,17 +129,18 @@ test('Suggestions transport: authenticated RPC, missing-install message, no publ
   if(url.includes('/auth/v1/token'))result={access_token:'session-token',expires_at:9999999999,user:{id:ids[4]}};
   else if(url.endsWith('voc_me'))result={key:ids[4],username:'Автор',accessRole:'member'};
   else if(url.endsWith('voc_snapshot'))result={cloudRevision:1,stateRevision:1,state:require('../state.json')};
-  else if(url.endsWith('voc_post_suggestions')||url.endsWith('voc_editorial')){
+  else if(url.endsWith('voc_post_suggestions')||url.endsWith('voc_editorial')||url.endsWith('voc_notification_delete')){
    assert.equal(options.headers.Authorization,'Bearer session-token');
-   if(missing)return {ok:false,status:404,json:async()=>({code:'PGRST202',message:'Could not find function public.'+(url.endsWith('voc_editorial')?'voc_editorial':'voc_post_suggestions')})};
+   if(missing)return {ok:false,status:404,json:async()=>({code:'PGRST202',message:'Could not find function public.'+(url.endsWith('voc_notification_delete')?'voc_notification_delete':url.endsWith('voc_editorial')?'voc_editorial':'voc_post_suggestions')})};
    if(hold)await new Promise(resolve=>{release=resolve;});result={id:requestId,status:'pending'};
   }else if(url.includes('/auth/v1/logout'))return {ok:true,status:204};else throw Error('Unexpected endpoint '+url);
   return {ok:true,json:async()=>result};
  }});
  await api.auth({email:'reader@example.test',password:'example'});
  await api.suggestions('submit',{id:requestId,payload});assert.ok(!calls.some(c=>c.url.endsWith('voc_apply')));
+ await api.editorial('notification_delete',{id:requestId});assert.deepEqual(calls.find(c=>c.url.endsWith('voc_notification_delete')).b,{p_id:requestId,p_all:false});
  await api.editorial('notifications',{preview:true});assert.ok(calls.some(c=>c.url.endsWith('voc_editorial')));
- missing=true;await assert.rejects(api.suggestions('list'),/post-suggestions.sql/);await assert.rejects(api.editorial('dashboard'),/editorial-workflow.sql/);missing=false;
+ missing=true;await assert.rejects(api.suggestions('list'),/post-suggestions.sql/);await assert.rejects(api.editorial('dashboard'),/editorial-workflow.sql/);await assert.rejects(api.editorial('notification_delete',{all:true}),/notification-delete.sql/);missing=false;
  hold=true;const pending=api.editorial('notifications');await flush();await api.logout();release();await assert.rejects(pending,/Аккаунт изменился/);
 });
 
@@ -230,5 +231,21 @@ test('Workflow upgrade preserves installed real AI queue/config/leases and reads
   await db.exec(fs.readFileSync('cloud/editorial-workflow.sql','utf8'));
   assert.deepEqual((await db.query('select * from voc_private.ai_items order by id')).rows,beforeAI);assert.deepEqual((await db.query('select * from voc_private.ai_config')).rows,beforeConfig);
   const dash=await editorial(db,2,'dashboard');assert.equal(dash.ai[0].title,'Существующий выпуск');assert.equal(dash.aiConfig.dailyLimit,20);assert.ok(!JSON.stringify(dash).includes('scheduler_token'));assert.equal((await editorial(db,3,'dashboard')).ai.length,0);
+ }finally{await db.close();}
+});
+
+test('Notification deletion SQL: private recipient-only, one/all, replay safe; leaves proposals/articles and others notifications untouched',async()=>{
+ const db=await setup();try{
+  await call(db,4,'submit',{id:requestId,payload});
+  const query=async(index,id=null,all=false)=>{
+   await db.query("select set_config('request.jwt.claim.sub',$1,false)",[index===null?'':ids[index]]);await db.exec('set role '+(index===null?'anon':'authenticated'));
+   try{return (await db.query('select public.voc_notification_delete($1,$2) r',[id,all])).rows[0].r;}finally{await db.exec('reset role');}
+  };
+  await assert.rejects(query(null),/permission denied/);await assert.rejects(query(4),/EDITORIAL_INVALID/);
+  const notices=await editorial(db,4,'notifications',{preview:true});const staffBefore=await editorial(db,3,'notifications',{preview:true});const before=(await db.query('select state from public.voc_room')).rows[0].state;
+  assert.equal((await query(5,notices.items[0].id)).removed,0);assert.equal((await query(0,notices.items[0].id)).removed,0,'even owner cannot delete another recipients notice');
+  assert.equal((await query(4,notices.items[0].id)).removed,1);assert.equal((await query(4,notices.items[0].id)).removed,0);assert.equal((await editorial(db,4,'notifications')).unread,0);assert.equal((await query(3,null,true)).removed,1);
+  assert.equal((await call(db,4,'get',{id:requestId})).status,'pending');assert.deepEqual((await db.query('select state from public.voc_room')).rows[0].state,before);
+  await db.exec(fs.readFileSync('cloud/notification-delete.sql','utf8'));assert.equal((await query(4,null,true)).removed,0);assert.equal(staffBefore.items.length,1);
  }finally{await db.close();}
 });
