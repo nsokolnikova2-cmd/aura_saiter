@@ -69,7 +69,6 @@ async function page(isAdmin=false, state=clone(initial), options={}) {
       hooks.user(options.user || {key:'user-1',username:'Редактор',isAdmin});
     },
     staffMembers:options.staffMembers,setAccessRole:options.setAccessRole,moderateMember:options.moderateMember,
-    discordLinkCode:options.discordLinkCode,discordUnlink:options.discordUnlink,
     publicProfiles:options.profiles ? async(ids,known={})=>ids.map(id=>options.profiles[id]).filter(value=>value&&String(known[value.key])!==String(value.updatedAt)).map(clone) : undefined,
     saveProfile:options.profileSave ? async draft=>{const result=await options.profileSave(draft);hooks.user(result);return result;} : undefined,
     pendingIssues:options.pendingIssues||[],discussionTopics:clone(state.discussionTopics||[]),recoverDiscussion:options.recoverDiscussion,
@@ -305,25 +304,6 @@ test('DOM: pending vote cannot invent confirmed counts, vote remains disabled un
   } finally {p.close();}
 });
 
-test('DOM: Discord public settings reject secrets/arbitrary URLs and widget loads only on demand',async()=>{
-  const p=await page(true);
-  try {
-    p.doc.getElementById('editorToggleBtn').click();
-    p.doc.getElementById('discordSettingsBtn').click();
-    p.doc.getElementById('discordInvite').value='https://discord.com/api/webhooks/123/secret';
-    p.doc.getElementById('saveDiscordSettings').click();
-    assert.equal(p.doc.getElementById('discordSettingsError').hidden,false);
-    assert.equal(p.packets.filter(packet=>packet.type==='state_commit').length,0);
-    p.doc.getElementById('discordInvite').value='https://discord.gg/public-code';
-    p.doc.getElementById('discordServerId').value='123456789012345678';
-    p.doc.getElementById('saveDiscordSettings').click();
-    assert.equal(p.doc.querySelector('.discord-join').href,'https://discord.gg/public-code');
-    assert.equal(p.doc.querySelector('#discordCard iframe'),null);
-    p.doc.getElementById('discordWidgetBtn').click();
-    assert.equal(p.doc.querySelector('#discordCard iframe').src,'https://discord.com/widget?id=123456789012345678&theme=dark');
-    assert.ok(!JSON.stringify(p.packets).includes('webhooks'));
-  } finally {p.close();}
-});
 
 test('DOM: cloud video upload error is visible, retry attaches public URL without reading video as base64',async()=>{
   const p=await page(true);
@@ -515,25 +495,6 @@ test('DOM: home links and articles reveal ancestor folders; remote reparent reve
   }finally{p.close();}
 });
 
-
-test('DOM: Discord one-time code is private UI, cleared on close/logout; late responses cannot expose another account code',async()=>{
-  let resolveCode;
-  const p=await page(false,clone(initial),{discordLinkCode:()=>new Promise(resolve=>resolveCode=resolve),discordUnlink:async()=>({ok:true})});
-  try {
-    p.doc.getElementById('userAccountBtn').click();
-    p.doc.getElementById('discordCreateCode').click();
-    resolveCode({code:'a'.repeat(32)});await tick();
-    assert.equal(p.doc.getElementById('discordLinkCode').textContent,'a'.repeat(32));
-    p.doc.querySelector('#userAuthModal [data-close-modal]').click();
-    assert.equal(p.doc.getElementById('discordLinkCode').textContent,'');
-    p.doc.getElementById('userAccountBtn').click();
-    p.doc.getElementById('discordCreateCode').click();
-    p.hooks.user(null);resolveCode({code:'b'.repeat(32)});await tick();
-    assert.equal(p.doc.getElementById('discordLinkCode').textContent,'');
-    assert.equal(p.packets.length,0);
-    assert.deepEqual(p.errors,[]);
-  }finally{p.close();}
-});
 
 
 test('DOM RBAC: editor publishes without settings/moderation, live demotion closes editor; moderator manages participants outside editor',async()=>{
@@ -927,4 +888,20 @@ test('Publication dates: article displays explicit Moscow publication time, side
   const recommendations=p.doc.querySelectorAll('[data-recommend-post]');assert.ok(recommendations.length);
   recommendations.forEach(card=>assert.ok(card.querySelector('time').textContent));assert.equal(p.errors.length,0);
  }finally{p.close();}
+});
+
+test('DOM: retired Discord stays absent even with old saved settings, profile and editor still work',async()=>{
+  const state=clone(initial);state.discord={inviteUrl:'https://discord.gg/old',serverId:'123456789012345678'};
+  const p=await page(true,state);
+  try {
+    assert.equal(p.doc.querySelector('[id^="discord"]'),null);
+    assert.ok([...p.doc.scripts].every(script=>!script.src.split('?')[0].includes('discord')));
+    p.doc.getElementById('userAccountBtn').click();
+    assert.equal(p.doc.getElementById('discordAccountLink'),null);
+    p.doc.querySelector('#userAuthModal [data-close-modal]').click();
+    p.doc.getElementById('editorToggleBtn').click();
+    assert.equal(p.doc.getElementById('editorToolbar').hidden,false);
+    assert.equal(p.doc.getElementById('discordSettingsBtn'),null);
+    assert.deepEqual(p.errors,[]);
+  }finally{p.close();}
 });

@@ -8,9 +8,6 @@
     "dev": "node server.js",
     "test": "node --test tests/*.test.js",
     "build:realtime": "esbuild scripts/realtime-entry.mjs --bundle --minify --format=iife --global-name=VocRealtime --target=es2020 --outfile=vendor/supabase-realtime.js",
-    "build:discord": "esbuild scripts/discord-activity-entry.mjs --bundle --minify --format=iife --target=es2020 --outfile=vendor/discord-activity.js && esbuild scripts/discord-model-entry.mjs --bundle --format=esm --platform=neutral --outfile=supabase/functions/discord-interactions/portal.mjs",
-    "discord:commands": "node scripts/register-discord-commands.mjs",
-    "build:discord-function": "esbuild supabase/functions/discord-interactions/index.ts --bundle --format=esm --platform=neutral --target=es2022 --charset=utf8 --banner:js=\"// GENERATED: paste this entire file into Supabase Edge Functions index.ts. No secrets belong here.\" --outfile=cloud/discord-interactions.ts",
     "build:ai-function": "esbuild supabase/functions/ai-editor/index.ts --bundle --format=esm --platform=neutral --target=es2022 --charset=utf8 --banner:js=\"// GENERATED. Paste into ai-editor/index.ts. Keys belong ONLY in Edge Secrets.\" --outfile=cloud/ai-editor.ts"
   },
   "repository": {
@@ -23,7 +20,6 @@
     "ws": "^8.23.1"
   },
   "devDependencies": {
-    "@discord/embedded-app-sdk": "^2.5.0",
     "@electric-sql/pglite": "^0.6.1",
     "@supabase/realtime-js": "^2.120.0",
     "esbuild": "^0.28.2",

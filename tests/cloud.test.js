@@ -311,49 +311,6 @@ test('Storage SQL: public bucket limits, authenticated editor-only uploads and i
   } finally {await db.close();}
 });
 
-test('Discord SQL: private secrets, atomic new-post outbox, no edit duplicates, worker retry/429/confirmation', async () => {
-  const db=await database();
-  try {
-    await db.exec(`create schema net;
-      create table net.requests(id bigserial primary key,url text,body jsonb,headers jsonb);
-      create table net._http_response(id bigint primary key,status_code integer,timed_out boolean default false,error_msg text,content text);
-      create function net.http_post(url text,body jsonb,headers jsonb,timeout_milliseconds integer) returns bigint language plpgsql as $$declare result bigint;begin insert into net.requests(url,body,headers) values(url,body,headers) returning id into result;return result;end$$;`);
-    await as(db,admin,"select public.voc_me('Редакция','Сенат')");
-    await db.query('update public.voc_profiles set is_admin=true where id=$1',[admin]);
-    const apply=async(state,expected,msgId)=>(await as(db,admin,'select public.voc_apply($1::jsonb,$2) as result',[JSON.stringify({type:'state_commit',msgId,state}),expected]))[0].result;
-    await apply(initial,0,'initial-discord');
-    const sql=fs.readFileSync(path.join(root,'cloud/discord.sql'),'utf8').replace(/-- EXTENSIONS-BEGIN[\s\S]*?-- EXTENSIONS-END/,'').replace(/-- SCHEDULER-BEGIN[\s\S]*?-- SCHEDULER-END/,'');
-    await db.exec(sql);
-    assert.equal((await db.query('select count(*)::int as n from voc_private.discord_outbox')).rows[0].n,0);
-    await assert.rejects(as(db,admin,'select * from voc_private.discord_config'),/permission denied/);
-    await assert.rejects(as(db,reader,'select voc_private.dispatch_discord()'),/permission denied/);
-    const state=structuredClone(initial);
-    state.articles['post-new']={id:'post-new',title:'Новости @everyone',createdAt:Date.now()};state.postOrder.unshift('post-new');
-    await apply(state,1,'new-discord');
-    await apply(state,2,'edit-discord');
-    assert.equal((await db.query('select count(*)::int as n from voc_private.discord_outbox')).rows[0].n,1);
-    assert.equal((await db.query('select voc_private.dispatch_discord() as n')).rows[0].n,0,'no configured webhook = no delivery');
-    await assert.rejects(db.query('select voc_private.configure_discord($1,$2)',['https://example.test/leak','https://example.test/']),/INVALID_DISCORD_WEBHOOK/);
-    await db.query('select voc_private.configure_discord($1,$2)',['https://discord.com/api/webhooks/123456789012345678/fake-test-token','https://example.test/portal/']);
-    assert.equal((await db.query('select voc_private.dispatch_discord() as n')).rows[0].n,1);
-    let request=(await db.query('select * from net.requests order by id desc limit 1')).rows[0];
-    assert.deepEqual(request.body.allowed_mentions,{parse:[]});
-    assert.match(request.body.content,/https:\/\/example.test\/portal\/\?post=post-new/);
-    await db.query('insert into net._http_response(id,status_code,content) values($1,429,$2)',[request.id,'{"retry_after":2}']);
-    await db.query('select voc_private.dispatch_discord()');
-    assert.equal((await db.query("select status from voc_private.discord_outbox")).rows[0].status,'pending');
-    await db.query('update voc_private.discord_outbox set next_attempt=now()');
-    await db.query('select voc_private.dispatch_discord()');
-    request=(await db.query('select * from net.requests order by id desc limit 1')).rows[0];
-    await db.query('insert into net._http_response(id,status_code,content) values($1,204,$2)',[request.id,'']);
-    await db.query('select voc_private.dispatch_discord()');
-    const job=(await db.query('select * from voc_private.discord_outbox')).rows[0];
-    assert.equal(job.status,'sent');assert.equal(job.attempts,2);
-    assert.ok(job.sent_at);
-    const snap=(await as(db,null,'select public.voc_snapshot() as result'))[0].result;
-    assert.ok(!JSON.stringify(snap).includes('fake-test-token'));
-  } finally {await db.close();}
-});
 
 test('Cloud: installed SQL accepts recovered persisted comment-before-topic outbox exactly once, preserving snapshots and other messages',async()=>{
  const db=await database();try{

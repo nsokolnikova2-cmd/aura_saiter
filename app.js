@@ -7,7 +7,7 @@
 (function () {
   "use strict";
 
-  const APP_BUILD = "20261204-photo-publish-43";
+  const APP_BUILD = "20261204-no-discord-44";
   window.VocBuildGuard?.loaded(APP_BUILD);
   if (window.VocBuildGuard && window.VocBuildGuard.build !== APP_BUILD) return;
   const Portal = window.VocPortal;
@@ -2009,7 +2009,6 @@
     }
 
     renderSidebar(preserveActiveFocus);
-    renderDiscord();
     renderBottomCards(preserveActiveFocus);
     renderPoll(preserveActiveFocus);
     renderTicker();
@@ -2029,60 +2028,6 @@
   function renderHeaderBranding(preserveFocus) {
     setEditableText(document.getElementById("siteTitle"), state.siteTitle, preserveFocus);
     setEditableText(document.getElementById("siteSubtitle"), state.siteSubtitle, preserveFocus);
-  }
-
-  function discordConfig(raw) {
-    const value = raw || {};
-    const serverId = /^\d{17,20}$/.test(value.serverId || "") ? value.serverId : "";
-    let inviteUrl = "";
-    try {
-      const url = new URL(value.inviteUrl);
-      if (url.protocol === 'https:' && !url.username && !url.password && !url.port && ((url.hostname === 'discord.gg' && /^\/[A-Za-z0-9-]+\/?$/.test(url.pathname)) || (url.hostname === 'discord.com' && /^\/invite\/[A-Za-z0-9-]+\/?$/.test(url.pathname)))) inviteUrl = url.origin + url.pathname;
-    } catch (_) {}
-    return {serverId, inviteUrl};
-  }
-
-  function renderDiscord() {
-    const card = document.getElementById('discordCard');
-    const config = discordConfig(state.discord);
-    const signature = JSON.stringify([config,canChangeSettings()]);
-    if (card.dataset.signature === signature) return;
-    card.dataset.signature = signature;
-    card.hidden = !config.serverId && !config.inviteUrl && !canChangeSettings();
-    card.innerHTML = `<div class="voc-subcard-header"><h2 class="voc-section-heading">СООБЩЕСТВО · DISCORD</h2>${canChangeSettings() ? '<button type="button" id="discordSettingsBtn" class="ed-btn">⚙</button>' : ''}</div>
-      ${config.inviteUrl ? `<a href="${escapeHtml(config.inviteUrl)}" class="ed-btn discord-join" target="_blank" rel="noopener noreferrer">Присоединиться к серверу ↗</a>` : '<p class="portal-muted">Ссылка на сервер пока не добавлена.</p>'}
-      ${config.serverId ? '<button type="button" id="discordWidgetBtn" class="ed-btn">Показать участников Discord</button><p class="portal-muted">Виджет загружается с Discord только по нажатию. Если недоступен, используйте приглашение.</p><div id="discordWidgetSlot"></div>' : ''}`;
-    card.querySelector('#discordSettingsBtn')?.addEventListener('click', openDiscordSettings);
-    card.querySelector('#discordWidgetBtn')?.addEventListener('click', event => {
-      const frame = document.createElement('iframe');
-      frame.src = `https://discord.com/widget?id=${config.serverId}&theme=dark`;
-      frame.title = 'Участники сервера Discord';
-      frame.loading = 'lazy';
-      frame.setAttribute('sandbox','allow-popups allow-popups-to-escape-sandbox allow-same-origin allow-scripts');
-      frame.className = 'discord-widget';
-      card.querySelector('#discordWidgetSlot').replaceChildren(frame);
-      event.currentTarget.hidden = true;
-    });
-  }
-
-  function openDiscordSettings() {
-    if (!canChangeSettings()) return;
-    const config = discordConfig(state.discord);
-    openUtilityModal('ПОДКЛЮЧЕНИЕ DISCORD', `<label class="modal-label" for="discordInvite">ПРИГЛАШЕНИЕ НА СЕРВЕР</label><input class="voc-input" id="discordInvite" placeholder="https://discord.gg/…" value="${escapeHtml(config.inviteUrl)}" />
-      <label class="modal-label" for="discordServerId">ID СЕРВЕРА ДЛЯ ВИДЖЕТА</label><input class="voc-input" id="discordServerId" inputmode="numeric" placeholder="17–20 цифр" value="${escapeHtml(config.serverId)}" />
-      <p class="modal-hint">В Discord: Настройки сервера → Виджет → Включить виджет. ID — публичный, не токен.</p>
-      <p class="modal-hint">Автопубликация новостей настраивается отдельно по инструкции cloud/COMMUNITY.md: серверный SQL, приватный webhook и очередь отправки. Секрет webhook сюда не вставляйте — настройки этой формы публичны. <a href="cloud/discord.sql" target="_blank" rel="noopener">SQL для автопубликации</a></p>
-      <p id="discordSettingsError" class="form-error" role="alert" hidden></p><button type="button" class="ed-btn ed-btn-primary" id="saveDiscordSettings">Сохранить</button>`, body => {
-        body.querySelector('#saveDiscordSettings').onclick = () => {
-          const inviteUrl = body.querySelector('#discordInvite').value.trim(), serverId = body.querySelector('#discordServerId').value.trim();
-          const clean = discordConfig({inviteUrl,serverId});
-          if ((inviteUrl && !clean.inviteUrl) || (serverId && !clean.serverId)) {
-            const error = body.querySelector('#discordSettingsError'); error.hidden=false;error.textContent='Нужны HTTPS-приглашение discord.gg/код или discord.com/invite/код и ID сервера из 17–20 цифр. Не вводите webhook или токен.';return;
-          }
-          pushUndoBeforeMutation();state.discord=clean;
-          commitStateImmediate('Изменены публичные настройки Discord');renderAll();closeModal('utilityModal');
-        };
-      });
   }
 
   function cachePublicProfile(raw) {
@@ -2143,37 +2088,7 @@
     document.querySelectorAll('#personalProfileForm input, #personalProfileForm textarea, #personalProfileForm button').forEach(element => element.disabled=value);
   }
 
-  let discordLinkTask=0,discordLinkBusy=false;
-  function clearDiscordCode() {
-    discordLinkTask++;
-    document.getElementById('discordLinkCode').textContent='';
-    document.getElementById('discordLinkStatus').textContent='';
-  }
-  async function changeDiscordLink(unlink) {
-    if(discordLinkBusy || !currentUser || !cloudClient || !CLOUD_ENABLED)return;
-    const owner=currentUser.key,task=++discordLinkTask;
-    const status=document.getElementById('discordLinkStatus');
-    document.getElementById('discordLinkCode').textContent='';
-    discordLinkBusy=true;
-    document.getElementById('discordCreateCode').disabled=true;
-    document.getElementById('discordUnlink').disabled=true;
-    status.textContent=unlink?'Удаляем привязку…':'Получаем код…';
-    try {
-      const result=await (unlink?cloudClient.discordUnlink():cloudClient.discordLinkCode());
-      if(task!==discordLinkTask||currentUser?.key!==owner)return;
-      if(unlink && result?.ok!==true)throw Error('Облако не подтвердило удаление привязки.');
-      if(!unlink && !/^[0-9a-f]{32}$/.test(result?.code||''))throw Error('Облако не подтвердило код привязки.');
-      status.textContent=unlink?'Привязка и неиспользованные коды удалены.':'Код действует 10 минут. Введите его в /holonet link в Discord. Не передавайте другим.';
-      if(!unlink) {
-        document.getElementById('discordLinkCode').textContent=result.code;
-        setTimeout(()=>{if(task===discordLinkTask) {clearDiscordCode();status.textContent='Код скрыт: срок действия истёк. При необходимости создайте новый.';}},600000);
-      }
-    }catch(error){if(task===discordLinkTask&&currentUser?.key===owner)status.textContent=error.message;}
-    finally {discordLinkBusy=false;document.getElementById('discordCreateCode').disabled=false;document.getElementById('discordUnlink').disabled=false;}
-  }
-
   function fillProfileEditor(user) {
-    clearDiscordCode();
     profileAvatarTask++;profileSaveTask++;
     profileDraftAvatar = user?.avatarData && Profile?.validAvatar(user.avatarData) ? user.avatarData : '';
     document.getElementById('profileUsername').value = user?.username || '';
@@ -3580,7 +3495,6 @@
       guestView.hidden = true;
       loggedView.hidden = false;
       document.getElementById('personalProfileForm').hidden=!CLOUD_ENABLED;
-      document.getElementById('discordAccountLink').hidden=!CLOUD_ENABLED;
       fillProfileEditor(currentUser);
       document.getElementById("loggedUsernameDisplay").textContent = currentUser.username;
       document.getElementById("loggedRoleDisplay").textContent = "Статус: " + (currentUser.role || "Гражданин Республики");
@@ -4069,12 +3983,6 @@
 
   function getInvitationUrl() {
     let url=new URL(window.location.origin+window.location.pathname);
-    if(new URLSearchParams(window.location.search).has('frame_id')) {
-      try {
-        const publicUrl=new URL(window.VOC_DISCORD_CONFIG?.siteUrl);
-        if(publicUrl.protocol==='https:'&&!publicUrl.username&&!publicUrl.password)url=publicUrl;
-      }catch(_) { /* ordinary link remains available if configuration is absent */ }
-    }
     url.search='?join=1';url.hash='';return url.href;
   }
 
@@ -4271,7 +4179,6 @@
   }
 
   function closeModal(id) {
-    if(id==='userAuthModal')clearDiscordCode();
     const el = document.getElementById(id);
     if (el) el.hidden = true;
     if (id === "utilityModal") {
@@ -5333,8 +5240,6 @@
     });
     document.getElementById("userAuthForm").addEventListener("submit", handleUserAuthSubmit);
     document.getElementById("userLogoutBtn").addEventListener("click", handleUserLogout);
-    document.getElementById('discordCreateCode').addEventListener('click',()=>changeDiscordLink(false));
-    document.getElementById('discordUnlink').addEventListener('click',()=>changeDiscordLink(true));
     document.getElementById('personalProfileForm').addEventListener('submit',savePersonalProfile);
     document.getElementById('profilePhotoInput').addEventListener('change',event=>void selectProfilePhoto(event.target.files?.[0]));
     document.getElementById('profileChoosePhoto').onclick=()=>{const input=document.getElementById('profilePhotoInput');input.value='';input.click();};
