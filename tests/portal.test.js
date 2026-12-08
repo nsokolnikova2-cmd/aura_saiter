@@ -68,6 +68,7 @@ async function page(isAdmin=false, state=clone(initial), options={}) {
       hooks.snapshot({state:clone(state),votes:{},chat:[],discussions:[]});
       hooks.user(options.user || {key:'user-1',username:'Редактор',isAdmin});
     },
+    deleteDiscussionTopic:options.deleteDiscussionTopic,
     characters:options.characters,
     selectCharacter:options.selectCharacter ? async id=>{const value=await options.selectCharacter(id);hooks.user(value);return value;} : undefined,
     createCharacter:options.createCharacter ? async name=>{const value=await options.createCharacter(name);hooks.user(value);return value;} : undefined,
@@ -989,5 +990,40 @@ test('Homepage events carousel: all events newest first, five per desktop row, i
   assert.equal(JSON.stringify(state),before);assert.equal(p.packets.length,0);
   p.doc.querySelector('[data-portal-post="event-1"]').click();assert.equal(p.doc.getElementById('articleTitle').textContent,'Событие 1');
   assert.deepEqual(p.errors,[]);
+ }finally{p.close();}
+});
+
+test('DOM topic deletion: owner confirmation, server-only removal, current-topic fallback, empty state and no state commits',async()=>{
+ const state=clone(initial);state.discussionTopics=[{id:'one',title:'Первая <тема>'},{id:'two',title:'Вторая'}];
+ let release,requested=[],fail=false;
+ const p=await page(false,state,{user:{key:'user-1',username:'Owner',accessRole:'owner',isAdmin:true},deleteDiscussionTopic:async id=>{
+  requested.push(id);if(fail)throw Error('Установите cloud/discussion-delete.sql');return new Promise(r=>release=r);
+ }});
+ try{
+  const button=p.doc.getElementById('deleteDiscussionTopicBtn'),select=p.doc.getElementById('discussionTopicSelect');
+  assert.equal(button.hidden,false);p.w.confirm=()=>false;button.click();await tick();assert.equal(requested.length,0);
+  let prompt;p.w.confirm=text=>{prompt=text;return true;};button.click();await tick();
+  assert.match(prompt,/Первая <тема>/);assert.match(prompt,/комментариями/);assert.deepEqual(requested,['one']);assert.equal(button.disabled,true);
+  assert.equal(select.options.length,2,'no optimistic topic deletion');
+  const next=clone(state);next.discussionTopics=[{id:'two',title:'Вторая'}];next.discussionTopicsInitialized=true;
+  p.hooks.snapshot({state:next,votes:{},chat:[],discussions:[]});release({ok:true,id:'one'});await tick();
+  assert.equal(select.value,'two');assert.equal(select.options.length,1);assert.equal(button.disabled,false);
+  fail=true;button.click();await tick();assert.equal(select.options.length,1,'failed deletion preserves topic');assert.equal(button.disabled,false);
+  next.discussionTopics=[];p.hooks.snapshot({state:next,votes:{},chat:[],discussions:[]});await tick();
+  assert.equal(button.hidden,true);assert.equal(select.options.length,0);assert.match(p.doc.getElementById('discussionTopicNotice').textContent,/Тем пока нет/);
+  assert.ok(!p.packets.some(packet=>packet.type==='state_commit'));assert.deepEqual(p.errors,[]);
+ }finally{p.close();}
+});
+
+test('DOM topic deletion: members, editors and moderators cannot delete topics or reuse an owner button after demotion',async()=>{
+ const state=clone(initial);state.discussionTopics=[{id:'one',title:'Тема'}];let calls=0;
+ const p=await page(false,state,{user:{key:'user-1',username:'Owner',accessRole:'owner',isAdmin:true},deleteDiscussionTopic:async()=>calls++});
+ try{
+  const button=p.doc.getElementById('deleteDiscussionTopicBtn');assert.equal(button.hidden,false);
+  for(const role of ['editor','moderator','member']){
+   p.hooks.user({key:'user-1',username:'Other',accessRole:role,isAdmin:false});
+   assert.equal(button.hidden,true);button.click();await tick();
+  }
+  assert.equal(calls,0);assert.deepEqual(p.errors,[]);
  }finally{p.close();}
 });

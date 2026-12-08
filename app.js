@@ -7,7 +7,7 @@
 (function () {
   "use strict";
 
-  const APP_BUILD = "20261204-events-carousel-46";
+  const APP_BUILD = "20261204-discussion-delete-47";
   window.VocBuildGuard?.loaded(APP_BUILD);
   if (window.VocBuildGuard && window.VocBuildGuard.build !== APP_BUILD) return;
   const Portal = window.VocPortal;
@@ -375,6 +375,7 @@
   const summaryScrollPositions = {bulletin:0,normal:0};
   let summaryCarouselCleanup = () => {};
   let currentTopicId = "topic-main";
+  let discussionDeleteBusy=false,discussionDeleteTask=0;
   let selectedRevisionId = null;
   let savedSelectionRange = null;
 
@@ -1260,7 +1261,7 @@
           user(user) {
             const identityChanged = currentUser?.key !== user?.key;
             const characterChanged = (currentUser?.characterId||currentUser?.key)!==(user?.characterId||user?.key);
-            if(identityChanged){characterUiTask++;characterRows=[];characterBusy=false;}
+            if(identityChanged){characterUiTask++;characterRows=[];characterBusy=false;discussionDeleteTask++;discussionDeleteBusy=false;}
             if (identityChanged) { pendingPollVotes = {}; fillProfileEditor(null); }
             if(user) cachePublicProfile(user);
             const previousAccess = access();
@@ -3911,6 +3912,24 @@
     renderChatContainer(fullBox, visible, myAccountKey, canMod);
   }
 
+  async function deleteSelectedDiscussion() {
+    if(discussionDeleteBusy||!CLOUD_ENABLED||!access().settings)return;
+    const topic=state.discussionTopics?.find(value=>value.id===currentTopicId);
+    if(!topic)return;
+    if(isEditing){showToast('Сначала завершите редактирование сайта и дождитесь сохранения.');return;}
+    if(window.VocBuildGuard?.outdated){showToast('Обновите сайт перед удалением обсуждения.');return;}
+    if(!window.confirm(`Удалить обсуждение «${topic.title}» вместе со всеми его комментариями? Это действие нельзя отменить.`))return;
+    if(!access().settings||!cloudClient?.deleteDiscussionTopic)return;
+    const owner=currentUser?.key,task=++discussionDeleteTask;
+    discussionDeleteBusy=true;renderDiscussions();
+    try{
+      await cloudClient.deleteDiscussionTopic(topic.id);
+      if(task!==discussionDeleteTask||currentUser?.key!==owner)return;
+      showToast('Обсуждение удалено.');
+    }catch(error){if(task===discussionDeleteTask&&currentUser?.key===owner)showToast(error.message);}
+    finally{if(task===discussionDeleteTask&&currentUser?.key===owner){discussionDeleteBusy=false;renderDiscussions();}}
+  }
+
   function renderDiscussions() {
     const select = document.getElementById("discussionTopicSelect");
     const countEl = document.getElementById("discussionCount");
@@ -3934,8 +3953,12 @@
     }
 
     const topicNotice=document.getElementById('discussionTopicNotice');
-    if(topicNotice){topicNotice.hidden=Boolean(topics.length);topicNotice.textContent='В облаке пока нет тем. Владельцу или помощнику нужно открыть сайт для восстановления общей темы либо создать новую.';}
-    const submit=form?.querySelector('button[type="submit"]');if(submit)submit.disabled=!topics.length;
+    if(topicNotice){topicNotice.hidden=Boolean(topics.length);topicNotice.textContent=state.discussionTopicsInitialized?'Тем пока нет. Владелец или помощник может создать новое обсуждение.':'В облаке пока нет тем. Владельцу или помощнику нужно открыть сайт для восстановления общей темы либо создать новую.';}
+    const submit=form?.querySelector('button[type="submit"]');if(submit)submit.disabled=!topics.length||discussionDeleteBusy;
+    const deleteTopic=document.getElementById('deleteDiscussionTopicBtn');
+    if(deleteTopic){deleteTopic.hidden=!CLOUD_ENABLED||!access().settings||!topics.length;deleteTopic.disabled=discussionDeleteBusy;deleteTopic.textContent=discussionDeleteBusy?'Удаляем…':'Удалить обсуждение';}
+    select.disabled=discussionDeleteBusy||!topics.length;
+    document.getElementById('newDiscussionTopicBtn').disabled=discussionDeleteBusy;
     const banned = isCurrentUserBanned();
     const logged = Boolean((currentUser && currentUser.username) || isAdminUnlocked);
 
@@ -5719,6 +5742,8 @@
         }
       });
     }
+
+    document.getElementById("deleteDiscussionTopicBtn").onclick=()=>void deleteSelectedDiscussion();
 
     // Обсуждения и создание новой темы
     document.getElementById("discussionTopicSelect").addEventListener("change", (e) => {

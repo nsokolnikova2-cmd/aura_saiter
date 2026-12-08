@@ -60,6 +60,7 @@
         const characterCode=Object.keys(characterMessages).find(code=>String(rawMessage).includes(code));
         if(characterCode)throw new Error(characterMessages[characterCode]);
         if(String(rawMessage).includes('voc_character_username_unique'))throw new Error('Позывной уже занят. Выберите другой.');
+        if(String(rawMessage).includes('voc_discussion_delete')&&(response.status===404||data.code==='PGRST202'))throw new Error('Для удаления обсуждений установите cloud/discussion-delete.sql в Supabase.');
         const profileMessages = {
           INVALID_USERNAME:'Позывной должен содержать от 2 до 24 символов без переносов строк.',
           INVALID_STATUS:'Статус должен содержать от 1 до 80 символов без переносов строк.',
@@ -202,13 +203,13 @@
   async function ensureDefaultDiscussion() {
     // A local UI fallback is not a server topic. Repair only an empty topic list,
     // using the exact current server snapshot and its CAS revision, never a local draft.
-    if(!['owner','deputy'].includes(user?.accessRole)||!canonicalState||
+    if(!['owner','deputy'].includes(user?.accessRole)||!canonicalState||canonicalState.discussionTopicsInitialized===true||
       !canonicalState.articles||typeof canonicalState.articles!=='object'||
       (Array.isArray(canonicalState.discussionTopics)&&canonicalState.discussionTopics.length))return;
     const owner=user.key,context=generation;
     const fresh=await rpc('voc_snapshot',{p_since:-1},false);
     if(context!==generation||owner!==user?.key)return;
-    if(!fresh?.state?.articles||(Array.isArray(fresh.state.discussionTopics)&&fresh.state.discussionTopics.length)){await pull();return;}
+    if(!fresh?.state?.articles||fresh.state.discussionTopicsInitialized===true||(Array.isArray(fresh.state.discussionTopics)&&fresh.state.discussionTopics.length)){await pull();return;}
     const packet={type:'state_commit',msgId:'repair-default-topic-'+fresh.stateRevision,state:{...fresh.state,discussionTopics:[{id:'topic-main',title:'Общее обсуждение новостей',author:'Редакция',isEditor:true,createdAt:env.now()}]}};
     try{
       const result=await rpc('voc_apply',{p_event:packet,p_expected:fresh.stateRevision},true);
@@ -345,6 +346,27 @@
       if(result?.ok!==true)throw Error('Облако не подтвердило смену роли');
       if(hooks.committed)hooks.committed();
       await sync();return result;
+    },
+    async deleteDiscussionTopic(id) {
+      const owner=user?.key,context=generation;
+      if(!owner)throw Error('Сначала войдите в аккаунт');
+      if(working||queue.length||deferredState||!initialized)throw Error('Дождитесь синхронизации и сохраните изменения редактора перед удалением темы.');
+      let result;
+      try{result=await rpc('voc_discussion_delete',{p_id:id,p_expected:stateRevision},true);}
+      catch(error){
+        if(context!==generation||user?.key!==owner)throw Error('Аккаунт изменился во время удаления');
+        if(error.message.includes('STATE_CONFLICT')){
+          try{await pull(true);}catch(_){}
+          throw Error('Сайт уже изменился. Проверьте обновлённый список и повторите удаление нужной темы.');
+        }
+        throw error;
+      }
+      if(context!==generation||user?.key!==owner)throw Error('Аккаунт изменился во время удаления');
+      if(result?.ok!==true||result.id!==id)throw Error('Облако не подтвердило удаление обсуждения');
+      if(hooks.committed)hooks.committed();
+      // A refresh failure must not make a completed deletion look rejected.
+      try{await pull(true);}catch(_){status('Обсуждение удалено. Ожидаем обновление списка из облака.',false);}
+      return result;
     },
     async moderateMember(target,banned) {
       const owner=user?.key, activeGeneration=generation;
