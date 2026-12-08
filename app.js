@@ -7,7 +7,7 @@
 (function () {
   "use strict";
 
-  const APP_BUILD = "20261204-publication-dates-42";
+  const APP_BUILD = "20261204-photo-publish-43";
   window.VocBuildGuard?.loaded(APP_BUILD);
   if (window.VocBuildGuard && window.VocBuildGuard.build !== APP_BUILD) return;
   const Portal = window.VocPortal;

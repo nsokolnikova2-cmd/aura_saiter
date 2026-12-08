@@ -1542,3 +1542,18 @@ test('Editorial AI draft upgrade: complete functions, no cron/settings/quota res
   assert.equal((await draft(db,2,'version')).version,1);
  }finally{await db.close();}
 });
+
+test('Editorial AI drafts: large real-size photo plus changed topic text never hits the 40 KB ordinary text RPC limit',async()=>{
+ const db=await setup();try{
+  const item=await topicCall(db,2,{topic:'Открытие медицинской станции на Корусанте'});
+  const photo='data:image/jpeg;base64,'+'YWFh'.repeat(22000);
+  const presentation={sectionId:'holonet',priority:'normal',bannerImage:photo,richParagraphs:body.paragraphs.map(text=>[{text}])};
+  const data={id:item.id,revision:item.revision,notes:item.notes,body,presentation};
+  assert.ok(Buffer.byteLength(JSON.stringify(data))>40000);
+  await assert.rejects(call(db,2,'save',data),/AI_INPUT_TOO_LARGE/);
+  await draft(db,2,'save',data);
+  const saved=await draft(db,2,'get',{id:item.id});assert.equal(saved.presentation.bannerImage,photo);assert.deepEqual(saved.body,body);
+  const pub=await call(db,2,'publish',{id:item.id,revision:saved.revision});
+  const article=(await db.query('select state from public.voc_room where id=1')).rows[0].state.articles[pub.result];assert.equal(article.bannerImage,photo);assert.equal(article.title,body.title);assert.equal(article.sectionId,'holonet');
+ }finally{await db.close();}
+});
