@@ -2500,12 +2500,8 @@ body.is-editing [contenteditable="true"]:focus {
 .section-manager-row { padding:10px 0;border-top:1px solid #253957;overflow-wrap:anywhere; }
 .section-manager-row strong { font-size:12px;color:#c8dbfa; }
 .section-manager-row .ed-btn { font-size:11px; }
-#sectionName, #sectionParent, #sectionMoveTarget, #discordInvite, #discordServerId { width:100%;margin-bottom:12px; }
+#sectionName, #sectionParent, #sectionMoveTarget { width:100%;margin-bottom:12px; }
 .form-error { color:#ff8b88;font-size:12px;line-height:1.5;margin:8px 0; }
-.discord-card { margin-bottom:16px; }
-.discord-card .ed-btn { margin:5px 0; }
-.discord-join { display:inline-block;text-decoration:none; }
-.discord-widget { width:100%;height:420px;border:0;border-radius:5px;margin-top:10px; }
 .poll-sync-details { font-size:10px;color:#91a6c6;margin:10px 0;overflow-wrap:anywhere;line-height:1.5; }
 .poll-sync-details summary { cursor:pointer; }
 
@@ -2543,9 +2539,6 @@ body.is-editing [contenteditable="true"]:focus {
 @media (prefers-reduced-motion:reduce) { .voc-nav-item { transition:none; } }
 
 /* Activity reuses the real portal and cloud account, not a second chat database. */
-.discord-activity-status { margin:0; padding:10px 16px; background:#112d4c; color:#cee4ff; border-bottom:1px solid #426795; font-size:13px; }
-.discord-activity .voc-page { max-width:100%; padding:10px; }
-.discord-link-code { display:block; max-width:100%; overflow-wrap:anywhere; user-select:all; font:15px monospace; color:#bcd9ff; margin:8px 0; }
 
 /* Staff controls remain accessible to moderators outside the article editor. */
 .staff-panel {max-width:1440px;margin:10px auto; padding:10px 18px;display:flex;align-items:center;justify-content:space-between;gap:12px;background:#102139;border:1px solid #315477;border-radius:8px;color:#b9d5f6;font-size:12px;}
