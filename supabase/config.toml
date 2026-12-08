@@ -1,3 +1,7 @@
 # Handler checks Supabase user JWTs itself; cron uses a private DB-generated token.
 [functions.ai-editor]
 verify_jwt = false
+
+# Golo validates the caller JWT against Auth; the built-in guide uses no AI.
+[functions.golo-assistant]
+verify_jwt = false

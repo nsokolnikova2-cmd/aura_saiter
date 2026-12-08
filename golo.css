@@ -1,0 +1,35 @@
+/* Isolated helper styles: no changes to human chats or the publication AI. */
+.golo-launch { position:fixed;right:20px;bottom:22px;z-index:45;display:flex;align-items:center;gap:9px;padding:7px 14px 7px 7px;border:1px solid #497fb7;border-radius:36px;background:#0b1a2deb;color:#e2efff;box-shadow:0 6px 30px #0009;cursor:pointer;font:600 12px 'Inter',sans-serif; }
+.golo-launch img { width:42px;height:42px;border-radius:50%;object-fit:cover;border:1px solid #65b8e3; }
+.golo-launch:hover { background:#173650;border-color:#86dbff; }
+.golo-launch:focus-visible,.golo-panel button:focus-visible,.golo-panel a:focus-visible { outline:2px solid #a5e4ff;outline-offset:3px; }
+.golo-backdrop { position:fixed;inset:0;z-index:85;display:flex;align-items:center;justify-content:flex-end;background:#020915b8;padding:16px;box-sizing:border-box; }
+.golo-panel { width:min(510px,100%);max-height:92dvh;overflow:auto;overscroll-behavior:contain;background:#0b1525;border:1px solid #3f73a4;border-radius:12px;box-shadow:0 16px 70px #000b;color:#d8e7fc;font-family:'Inter',sans-serif; }
+.golo-header { position:sticky;top:0;z-index:1;display:flex;align-items:center;gap:12px;padding:14px;background:#0d1d32;border-bottom:1px solid #315273; }
+.golo-header img { width:48px;height:48px;border-radius:50%;object-fit:cover; }
+.golo-header h2 { margin:0;font-size:17px;letter-spacing:.04em;color:#cdeaff; }
+.golo-header p { margin:4px 0 0;font-size:11px;color:#8fa8c8; }
+.golo-header .voc-modal-close { margin-left:auto; }
+.golo-tabs { display:flex;gap:6px;flex-wrap:wrap;padding:12px 14px 0; }
+.golo-tabs button { flex:1 1 auto; }
+.golo-tabs button[aria-pressed="true"] { background:#244c70;border-color:#79cbe8;color:#fff; }
+.golo-context,.golo-status,.golo-footer { margin:10px 14px;font-size:11px;line-height:1.6;color:#9eb9d4;overflow-wrap:anywhere; }
+.golo-status { color:#d8c994; }
+.golo-footer { color:#8294af;font-size:10px; }
+.golo-consent { display:flex;align-items:flex-start;gap:9px;padding:10px;margin:10px 14px;background:#14263b;border:1px solid #2a4767;border-radius:6px;font-size:11px;line-height:1.6;color:#c4d3e7; }
+.golo-consent input { margin-top:4px;flex-shrink:0; }
+#goloLogin { margin:0 14px 10px; }
+.golo-topics { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;padding:0 14px; }
+.golo-topics button { white-space:normal;text-align:left;line-height:1.5; }
+.golo-log { max-height:280px;min-height:110px;overflow:auto;overscroll-behavior:contain;padding:0 14px; }
+.golo-message { padding:11px;margin:8px 0;border-radius:7px;background:#14263c;overflow-wrap:anywhere; }
+.golo-message.is-user { background:#183d50;margin-left:22px; }
+.golo-message small { color:#80b6dc;font-size:10px; }
+.golo-message p { white-space:pre-wrap;margin:7px 0 0;font-size:13px;line-height:1.65; }
+.golo-message .ed-btn { display:inline-block;margin:9px 6px 0 0; }
+.golo-form { display:grid;gap:7px;padding:0 14px; }
+.golo-form label { font-size:11px;color:#b2c8e3; }
+.golo-form textarea { width:100%;min-width:0;box-sizing:border-box;resize:vertical;max-height:230px;min-height:78px;padding:10px;border:1px solid #355a7e;border-radius:5px;background:#060e1b;color:#e5f0ff;font:13px/1.5 'Inter',sans-serif; }
+.golo-controls { display:flex;justify-content:space-between;gap:10px; }
+.golo-panel button:disabled { opacity:.5;cursor:default; }
+@media(max-width:600px){.golo-launch { bottom:16px;right:12px;padding:5px 10px 5px 5px; }.golo-launch img { width:35px;height:35px; }.golo-launch span { font-size:10px; }.golo-backdrop { padding:9px;justify-content:center; }.golo-panel { max-height:94dvh; }.golo-log { max-height:230px; }.golo-topics { gap:5px; }.golo-topics button { font-size:10px;padding:7px; }}
