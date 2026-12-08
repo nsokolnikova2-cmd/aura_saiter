@@ -635,7 +635,9 @@ begin
   p:=coalesce(p_data->'presentation','{}');
   if not voc_private.ai_body_valid(p_data->'body') or not voc_private.ai_draft_presentation_valid(p,p_data->'body',s) then raise exception 'AI_INVALID_PRESENTATION';end if;
   if i.body is distinct from p_data->'body' or i.notes is distinct from coalesce(p_data->>'notes',i.notes) then
-   perform public.voc_ai('save',p_data);
+   -- The ordinary text RPC is bounded to 40 KB. Private photos must never
+   -- be forwarded to it: presentation is validated and stored separately here.
+   perform public.voc_ai('save',p_data-'presentation');
   else
    -- A cover or typography change alone does not invalidate already checked facts.
    update voc_private.ai_items set revision=revision+1,updated_at=now() where id=i.id;

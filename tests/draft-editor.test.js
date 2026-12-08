@@ -41,10 +41,11 @@ test('Image tool: unsafe formats and oversized input are rejected before reading
  }finally{dom.window.close();}
 });
 
-async function fullFixture({saveFails=false}={}){
+async function fullFixture({saveFails=false,legacyPhotoLimit=false,photoFailure=false}={}){
  const dom=new JSDOM(fs.readFileSync('ai.html','utf8'),{url:'https://site.test/ai.html',runScripts:'outside-only'}),w=dom.window,calls=[];
  let item={id:'31111111-1111-4111-8111-111111111111',kind:'assistant',owner_id:'11111111-1111-4111-8111-111111111111',generation_mode:'topic',revision:2,status:'draft',notes:'Тема редактора',body:{topicId:'preserved-topic',title:'Матч на Чандриле',lead:'Команда победила в товарищеской встрече.',paragraphs:['Первый абзац.'],planet:'Чандрила',tags:'спорт'},presentation:{sectionId:'army',bannerImage:photo}};
- w.VocAccess=require('../vendor/access-model');w.VOC_SYNC_CONFIG={supabase:{url:'https://project.supabase.co',publishableKey:'public'}};w.AbortSignal=AbortSignal;w.confirm=()=>true;w.HTMLElement.prototype.scrollIntoView=function(){};
+ w.TextEncoder=TextEncoder;w.VocAccess=require('../vendor/access-model');w.VOC_SYNC_CONFIG={supabase:{url:'https://project.supabase.co',publishableKey:'public'}};w.AbortSignal=AbortSignal;w.confirm=()=>true;w.HTMLElement.prototype.scrollIntoView=function(){};
+ if(legacyPhotoLimit)item.presentation.bannerImage='data:image/jpeg;base64,'+'YWFh'.repeat(22000);
  w.VocCloudSync=(_c,h)=>({accessToken:async()=> 'owner-token-valid',start:async()=>{h.snapshot({state:{navItems:[{id:'army',label:'Армия'},{id:'politics',label:'Политика'}]}});h.user({key:'11111111-1111-4111-8111-111111111111',username:'Owner',accessRole:'owner'});},sync:async()=>{}});
  w.VocImageTools={read:async()=>photo};w.eval(fs.readFileSync('vendor/draft-editor.js','utf8'));
  w.fetch=async(url,opts)=>{
@@ -55,9 +56,12 @@ async function fullFixture({saveFails=false}={}){
    if(data.p_action==='delete'){item=null;return Response.json({ok:true});}
    if(data.p_action==='save'){
     if(saveFails)return Response.json({message:'AI_REVISION_CONFLICT'},{status:409});
+    if(legacyPhotoLimit&&item.body.title!==data.p_data.body.title&&Buffer.byteLength(JSON.stringify(data.p_data))>40000)return Response.json({code:'P0001',message:'AI_INPUT_TOO_LARGE'},{status:400});
+    if(photoFailure&&item.body.title===data.p_data.body.title)return Response.json({message:'AI_REVISION_CONFLICT'},{status:409});
     assert.equal(data.p_data.revision,item.revision);item={...item,body:data.p_data.body,presentation:data.p_data.presentation,revision:item.revision+1};return Response.json({ok:true});
    }
   }
+  if(data.p_action==='save'){assert.equal(data.p_data.presentation,undefined);assert.ok(Buffer.byteLength(JSON.stringify(data.p_data))<40000);assert.equal(data.p_data.revision,item.revision);item={...item,body:data.p_data.body,notes:data.p_data.notes,revision:item.revision+1};return Response.json({ok:true});}
   if(data.p_action==='publish'){assert.equal(data.p_data.revision,item.revision);item={...item,status:'published',post_id:'ai-post',revision:item.revision+1};return Response.json({ok:true,result:'ai-post'});}
   if(data.p_action==='list')return Response.json({items:item?[{...item,revision:1,body:{...item.body,title:'Старая версия из списка'},presentation:undefined}]:[],media:[],today:'2026-12-04',config:{draftEditorVersion:1,enabled:false,autoPublish:false}});
   throw Error('Unexpected '+url);
@@ -83,5 +87,25 @@ test('AI page integration: save conflict prevents publication and draft deletion
   f.d.getElementById('aiPublish').click();await f.flush();assert.equal(f.calls.filter(c=>c.data.p_action==='publish').length,0);
   assert.match(f.d.getElementById('aiStatus').textContent,/изменён другим редактором/);
   f.d.getElementById('aiDeleteDraft').click();await f.flush();assert.equal(f.calls.filter(c=>c.data.p_action==='delete').length,1);assert.equal(f.d.getElementById('aiDraftEditor').hidden,true);assert.equal(f.d.querySelectorAll('#aiAssistantList .ai-day').length,0);
+ }finally{f.close();}
+});
+
+test('AI page legacy SQL: size rejection with changed text and large photo safely saves text separately, then publishes full photo',async()=>{
+ const f=await fullFixture({legacyPhotoLimit:true});try{
+  [...f.d.querySelectorAll('#aiAssistantList button')].find(b=>b.textContent==='Открыть материал').click();await f.flush();
+  f.d.getElementById('aiTitle').value='Открытие новой медицинской станции';f.d.getElementById('aiPublish').click();await f.flush();
+  const writes=f.calls.filter(c=>c.data.p_action==='save');assert.equal(writes.length,3);
+  assert.ok(writes[0].url.endsWith('/voc_ai_draft'));assert.ok(writes[1].url.endsWith('/voc_ai'));assert.ok(writes[2].url.endsWith('/voc_ai_draft'));
+  assert.equal(writes[2].data.p_data.revision,writes[1].data.p_data.revision+1);assert.equal(writes[1].data.p_data.presentation,undefined);
+  assert.ok(writes[2].data.p_data.presentation.bannerImage.length>40000);assert.equal(writes[2].data.p_data.body.title,'Открытие новой медицинской станции');
+  assert.equal(f.calls.filter(c=>c.data.p_action==='publish').length,1);assert.match(f.d.getElementById('aiStatus').textContent,/Материал опубликован/);
+ }finally{f.close();}
+});
+test('AI page legacy SQL: photo save conflict after text-only save never publishes and preserves form for retry',async()=>{
+ const f=await fullFixture({legacyPhotoLimit:true,photoFailure:true});try{
+  [...f.d.querySelectorAll('#aiAssistantList button')].find(b=>b.textContent==='Открыть материал').click();await f.flush();
+  f.d.getElementById('aiTitle').value='Открытие новой медицинской станции';f.d.getElementById('aiPublish').click();await f.flush();
+  assert.equal(f.calls.filter(c=>c.data.p_action==='publish').length,0);assert.match(f.d.getElementById('aiStatus').textContent,/Текст сохранён, но фото и оформление не подтверждены/);
+  assert.equal(f.d.getElementById('aiTitle').value,'Открытие новой медицинской станции');assert.ok(f.d.querySelector('.draft-photo-card img').getAttribute('src').length>40000);
  }finally{f.close();}
 });
