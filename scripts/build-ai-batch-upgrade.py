@@ -13,6 +13,11 @@ def definition(name):
     return source[start:end]
 
 
+# Keep editorial presentation helpers and RPC in sync.
+a = source.index('-- DRAFT-EDITOR-BEGIN\n')
+b = source.index('-- DRAFT-EDITOR-END', a)
+source = source[:a] + '-- DRAFT-EDITOR-BEGIN\n' + Path('cloud/ai-drafts.sql').read_text() + source[b:]
+
 # Keep durable calendar stages identical in fresh installs and upgrades.
 a = source.index('-- CALENDAR-STAGES-BEGIN\n')
 b = source.index('-- CALENDAR-STAGES-END', a)
@@ -73,6 +78,7 @@ for name in [
 ]:
     out += '\n' + definition(name) + '\n'
 
+out += '\n' + Path('cloud/ai-drafts.sql').read_text() + '\n'
 out += '\n' + Path('cloud/ai-calendar.sql').read_text() + '\n'
 out += '\n' + Path('cloud/ai-background.sql').read_text().replace('begin;\n','',1).split('commit;')[0] + '\n'
 

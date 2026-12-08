@@ -119,6 +119,29 @@
     // Expired daily overrides must never reappear through an article's issueTicker.
     return Array.isArray(custom)?custom.filter(s=>typeof s==='string'&&s.trim()):[];
   }
+  // Reader sidebar: one fresh headline, two related stories, then editorial bulletins.
+  // Per-article selections are optional; legacy issueSidebar data is never mutated.
+  function recommendations(state,currentId) {
+    const articles=state.articles||{},current=articles[currentId];
+    const config=current?.recommendations||{},used=new Set([currentId]);
+    const ordered=latest(state),isBulletin=id=>priority(articles[id]).id==='bulletin';
+    const available=id=>typeof id==='string'&&Boolean(articles[id])&&!used.has(id);
+    const take=(ids,count)=>{
+      const result=[];
+      for(const id of ids)if(available(id)&&result.length<count){result.push(id);used.add(id);}
+      return result;
+    };
+    const headlines=ordered.filter(id=>!isBulletin(id)&&['urgent','important'].includes(priority(articles[id]).id));
+    const main=take([config.mainId,...headlines,...ordered.filter(id=>!isBulletin(id))].filter(id=>articles[id]&&!isBulletin(id)),1);
+    const configured=Array.isArray(config.sectionIds)?config.sectionIds.filter(id=>sections(state).some(s=>s.id===id)):[];
+    const topics=configured.length?configured:current?[sectionOf(state,current)]:[];
+    const included=new Set(topics.flatMap(id=>[...descendants(state,id)]));
+    const pinned=Array.isArray(config.relatedIds)?config.relatedIds.slice(0,2):[];
+    const related=take([...pinned.filter(id=>articles[id]&&!isBulletin(id)),...ordered.filter(id=>!isBulletin(id)&&included.has(sectionOf(state,articles[id])))],2);
+    const count=[0,1,2].includes(config.bulletinCount)?config.bulletinCount:2;
+    const bulletins=current&&isBulletin(currentId)?[]:take(ordered.filter(isBulletin),count);
+    return {main,related,bulletins};
+  }
   function isLegacyAiNotice(article,text) {
     return article?.aiGenerated===true && String(text).trim()==='Вымышленная RP-новость. Подготовлено с помощью ИИ; это не сообщение о реальном событии.';
   }
@@ -141,5 +164,5 @@
     const leftPct=total?Math.round(left/total*100):0;
     return {left,right,total,leftPct,rightPct:total?100-leftPct:0,mine:votes?.[voter]||null};
   }
-  return {sections,descendants,saveSection,removeSection,sectionOf,latest,feed,priorities,priority,displayArticle,isLegacyAiNotice,tickerDay,tickerPosts,tickerLines,poll,results};
+  return {recommendations,sections,descendants,saveSection,removeSection,sectionOf,latest,feed,priorities,priority,displayArticle,isLegacyAiNotice,tickerDay,tickerPosts,tickerLines,poll,results};
 });

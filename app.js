@@ -7,7 +7,7 @@
 (function () {
   "use strict";
 
-  const APP_BUILD = "20261204-cloud-calendar-38";
+  const APP_BUILD = "20261204-editorial-tools-39";
   window.VocBuildGuard?.loaded(APP_BUILD);
   if (window.VocBuildGuard && window.VocBuildGuard.build !== APP_BUILD) return;
   const Portal = window.VocPortal;
@@ -3341,87 +3341,49 @@
     return Portal.tickerLines(state);
   }
 
+  function openRecommendationsSettings() {
+    if (!isEditing) return;
+    const id=viewMode==='article'?currentArticleId:Portal.feed(state,viewMode==='section'?currentNavId:null)[0];
+    const art=state.articles[id];if(!art)return;
+    const config=art.recommendations||{},sections=Portal.sections(state);
+    const options=(selected)=>'<option value="">Автоматически</option>'+Portal.latest(state).filter(key=>key!==id).map(key=>`<option value="${escapeHtml(key)}" ${key===selected?'selected':''}>${escapeHtml(state.articles[key].title||'Без заголовка')}</option>`).join('');
+    openUtilityModal('РЕКОМЕНДАЦИИ К ЭТОЙ СТАТЬЕ',`
+      <p class="portal-muted">Настройки относятся только к «${escapeHtml(art.title)}». Пустой выбор — автоматический подбор, без повторов текущей статьи.</p>
+      <label>Главная новость<select id="recommendMain" class="voc-input">${options(config.mainId)}</select></label>
+      <fieldset class="recommend-topics"><legend>Темы похожих новостей</legend>${sections.map(section=>`<label><input type="checkbox" name="recommendTopic" value="${escapeHtml(section.id)}" ${(config.sectionIds||[]).includes(section.id)?'checked':''}> ${escapeHtml(sectionOptionLabel(section))}</label>`).join('')}</fieldset>
+      <p class="portal-muted">Если темы не выбраны — используется раздел открытой статьи и его подразделы.</p>
+      <label>Похожая новость 1<select id="recommendRelated1" class="voc-input">${options(config.relatedIds?.[0])}</select></label>
+      <label>Похожая новость 2<select id="recommendRelated2" class="voc-input">${options(config.relatedIds?.[1])}</select></label>
+      <label>Сводок редакции<select id="recommendBulletins" class="voc-input">${[0,1,2].map(n=>`<option value="${n}" ${(config.bulletinCount??2)===n?'selected':''}>${n}</option>`).join('')}</select></label>
+      <p class="portal-muted">Внутри сводки редакции дополнительные сводки не показываются. Если подходящих статей мало, нерелевантные новости не подставляются.</p>
+      <div class="ai-actions"><button id="saveRecommendations" class="ed-btn ed-btn-primary">Сохранить для статьи</button><button id="resetRecommendations" class="ed-btn">Автоматический подбор</button></div>`,body=>{
+      body.querySelector('#saveRecommendations').onclick=()=>{
+        if(!isEditing||state.articles[id]!==art)return;
+        pushUndoBeforeMutation();
+        art.recommendations={mainId:body.querySelector('#recommendMain').value,sectionIds:[...body.querySelectorAll('[name="recommendTopic"]:checked')].map(e=>e.value),relatedIds:[body.querySelector('#recommendRelated1').value,body.querySelector('#recommendRelated2').value].filter(Boolean),bulletinCount:Number(body.querySelector('#recommendBulletins').value)};
+        commitStateImmediate('Настроены рекомендации к статье');closeModal('utilityModal');renderSidebar();
+      };
+      body.querySelector('#resetRecommendations').onclick=()=>{
+        if(!isEditing||state.articles[id]!==art)return;
+        pushUndoBeforeMutation();delete art.recommendations;commitStateImmediate('Включены автоматические рекомендации');closeModal('utilityModal');renderSidebar();
+      };
+    });
+  }
+
   function renderSidebar(preserveFocus) {
     setEditableText(document.getElementById("sidebarTitle"), state.sidebarTitle || "ГЛАВНЫЕ ЗАГОЛОВКИ", preserveFocus);
     const box = document.getElementById("sidebarList");
     if (!box || (preserveFocus && box.contains(document.activeElement))) return;
-
-    const items = getActiveSidebarList();
-    box.innerHTML = items
-      .map(
-        (it, idx) => `
-        <div class="voc-sidebar-item" data-sb-idx="${idx}" data-sb-target="${escapeHtml(it.articleId || "")}">
-          <div class="voc-sidebar-thumb-wrap" style="position:relative;">
-            <img class="voc-sidebar-thumb" src="${escapeHtml(it.image || "assets/thumb-gendai.jpg")}" alt="" loading="lazy" />
-            ${
-              isEditing
-                ? `<button type="button" class="mod-mini-btn" data-sb-img="${idx}" title="Сменить миниатюру (Ctrl+V)" style="position:absolute;inset:2px auto auto 2px;font-size:9px;padding:1px 4px;">🖼</button>`
-                : ""
-            }
-          </div>
-          <div class="voc-sidebar-text">
-            <h3 class="voc-sidebar-item-title" data-sb-field="title" data-idx="${idx}" contenteditable="${isEditing ? "true" : "false"}">${escapeHtml(it.title)}</h3>
-            <p class="voc-sidebar-item-desc" data-sb-field="excerpt" data-idx="${idx}" contenteditable="${isEditing ? "true" : "false"}">${escapeHtml(it.excerpt)}</p>
-            ${
-              isEditing
-                ? `<button type="button" class="mod-mini-btn danger" data-sb-del="${idx}" style="margin-top:4px;">✕ Удалить</button>`
-                : ""
-            }
-          </div>
-        </div>
-      `
-      )
-      .join("");
-
-    box.querySelectorAll(".voc-sidebar-item").forEach((el) => {
-      el.addEventListener("click", (e) => {
-        if (isEditing) return;
-        if (e.target.closest("button")) return;
-        const targetId = el.getAttribute("data-sb-target");
-        if (targetId && state.articles[targetId]) {
-          currentArticleId = targetId;
-          viewMode = "article";
-          currentNavId = "";
-          renderAll();
-          window.scrollTo({ top: 0, behavior: "smooth" });
-        }
-      });
-    });
-
-    box.querySelectorAll("[data-sb-field]").forEach((el) => {
-      el.addEventListener("focus", () => {
-        if (!undoCaptureBase) undoCaptureBase = deepClone(state);
-      });
-      el.addEventListener("input", () => {
-        const idx = Number(el.getAttribute("data-idx"));
-        const field = el.getAttribute("data-sb-field");
-        if (undoCaptureBase) {
-          pushUndoSnapshotDirect(undoCaptureBase);
-          undoCaptureBase = null;
-        }
-        items[idx][field] = el.textContent.trim();
-        scheduleStateCommit("Обновлены «Главные заголовки»");
-      });
-    });
-
-    box.querySelectorAll("[data-sb-img]").forEach((btn) => {
-      btn.addEventListener("click", (e) => {
-        e.stopPropagation();
-        const idx = Number(btn.getAttribute("data-sb-img"));
-        openSidebarThumbModal(idx);
-      });
-    });
-
-    box.querySelectorAll("[data-sb-del]").forEach((btn) => {
-      btn.addEventListener("click", (e) => {
-        e.stopPropagation();
-        const idx = Number(btn.getAttribute("data-sb-del"));
-        pushUndoBeforeMutation();
-        items.splice(idx, 1);
-        commitStateImmediate("Удалён пункт в «Главных заголовках»");
-        renderSidebar();
-      });
-    });
+    const id=viewMode==='article'?currentArticleId:Portal.feed(state,viewMode==='section'?currentNavId:null)[0];
+    const groups=Portal.recommendations(state,id);
+    const titles={main:'САМОЕ СВЕЖЕЕ · ГЛАВНОЕ',related:'ПО ТЕМЕ СТАТЬИ',bulletins:'СВОДКИ РЕДАКЦИИ'};
+    box.innerHTML=(isEditing&&id?'<button type="button" class="ed-btn recommend-settings" data-recommendations-settings>⚙ Настроить рекомендации</button>':'')+Object.entries(groups).map(([group,ids])=>ids.length?`<section class="recommend-group" data-recommend-group="${group}"><h3 class="recommend-heading">${titles[group]}</h3>${ids.map(key=>{
+      const art=Portal.displayArticle(state.articles[key]);
+      return `<button type="button" class="voc-sidebar-item recommend-item" data-recommend-post="${escapeHtml(key)}"><img class="voc-sidebar-thumb" src="${escapeHtml(art.bannerImage||'assets/banner-coruscant.jpg')}" alt="" loading="lazy"><span class="voc-sidebar-text"><span class="voc-sidebar-item-title">${escapeHtml(art.title||'Без заголовка')}</span><span class="voc-sidebar-item-desc">${escapeHtml(art.lead||'')}</span></span></button>`;
+    }).join('')}</section>`:'').join('');
+    if(!Object.values(groups).some(ids=>ids.length))box.insertAdjacentHTML('beforeend','<p class="portal-muted">Других подходящих публикаций пока нет.</p>');
+    box.querySelector('[data-recommendations-settings]')?.addEventListener('click',openRecommendationsSettings);
+    box.querySelectorAll('[data-recommend-post]').forEach(button=>button.addEventListener('click',()=>openPortalArticle(button.dataset.recommendPost)));
   }
 
   function renderBottomCards(preserveFocus) {
@@ -4275,6 +4237,7 @@
   }
 
   async function uploadMediaBlobOrFile(file, isVideo) {
+    if(CLOUD_ENABLED&&!isVideo&&window.VocImageTools&&['image/jpeg','image/png','image/webp'].includes(file?.type)&&file.size<=8*1024*1024)return window.VocImageTools.read(file);
     if (CLOUD_ENABLED && isVideo) {
       if (!cloudClient?.ready || !window.VocMediaStorage) throw new Error("Дождитесь подключения к облачному хранилищу");
       const media = window.VocMediaStorage({...CLOUD_CONFIG, bucket:"voc-videos", maximumBytes:50*1024*1024}, {user:()=>currentUser, token:()=>cloudClient.accessToken()});
@@ -5648,18 +5611,7 @@
     });
 
     // Добавление пунктов в колонки
-    document.getElementById("addSidebarItemBtn").addEventListener("click", () => {
-      pushUndoBeforeMutation();
-      getActiveSidebarList().push({
-        id: uid("sb"),
-        articleId: state.postOrder[0] || "post-1",
-        image: "assets/thumb-gendai.jpg",
-        title: "Новый сюжет Голонета",
-        excerpt: "Краткое описание материала..."
-      });
-      commitStateImmediate("Добавлен сюжет в «Главные заголовки»");
-      renderSidebar();
-    });
+    document.getElementById("addSidebarItemBtn").addEventListener("click", openRecommendationsSettings);
 
     document.getElementById("addOtherHeadlineBtn").addEventListener("click", () => {
       pushUndoBeforeMutation();
