@@ -1,7 +1,7 @@
 const {test}=require('node:test');const assert=require('node:assert/strict');const fs=require('node:fs');const {JSDOM}=require('jsdom');
 const id='31111111-1111-4111-8111-111111111111';
 const flush=async()=>{for(let i=0;i<8;i++)await new Promise(setImmediate);};
-async function fixture({ready=true,background=true,staged=false,fail='',idle=false,confirm=true}={}){
+async function fixture({ready=true,background=true,staged=false,fail='',idle=false,idleReason='busy',confirm=true}={}){
  const dom=new JSDOM(fs.readFileSync('ai.html','utf8'),{url:'https://site.test/ai.html',runScripts:'outside-only'}),w=dom.window;let hooks,item=null,creates=0,generates=0,publishes=0,failMode=fail,confirmResult=confirm;const calls=[];let job=null,polls=0;w.setTimeout=(fn)=>setImmediate(fn);
  w.VocAccess=require('../vendor/access-model');w.VOC_SYNC_CONFIG={supabase:{url:'https://project.supabase.co',publishableKey:'public'}};w.AbortSignal=AbortSignal;w.HTMLElement.prototype.scrollIntoView=function(){};w.confirm=()=>confirmResult;
  w.VocCloudSync=(_cfg,h)=>(hooks=h,{accessToken:async()=> 'user-token-valid',start:async()=>h.user({key:id,username:'Editor',accessRole:'editor'}),sync:async()=>{}});
@@ -13,7 +13,7 @@ async function fixture({ready=true,background=true,staged=false,fail='',idle=fal
    generates++;assert.equal(data.id,id);assert.equal(data.notes,item.notes);
    if(failMode==='continuity'){item={...item,status:'stale',revision:item.revision+1};return Response.json({jobId:id,itemId:id,state:'failed',error:'AI_CONTINUITY_FAILED'});}
    if(failMode==='generate')return Response.json({jobId:id,itemId:id,state:'failed',error:'AI_PROVIDER_LIMIT'});
-   if(idle)return Response.json({idle:true,reason:'busy'});
+   if(idle===true||(typeof idle==='number'&&generates<=idle))return Response.json({idle:true,reason:idleReason});
    if(failMode==='revoke')hooks.user({key:id,username:'Editor',accessRole:'member'});
    item={...item,revision:item.revision+1,body:{title:'Ночной фестиваль',lead:'Жители собрались на музыкальный вечер.',paragraphs:['Во дворе прошёл концерт.'],planet:'Корусант',tags:'музыка'}};job={jobId:id,itemId:id,state:staged?'queued':'done',phase:'write',result:{ok:true,postId:null}};return Response.json(job);
   }
@@ -55,7 +55,7 @@ test('Editor topic form: explicit confirmation publishes latest saved revision o
 });
 test('Editor topic form: old Edge, empty input, busy lease and provider failure never publish; retry reuses saved request',async()=>{
  const old=await fixture({ready:false});try{old.fill();old.submit(true);await flush();assert.deepEqual(old.counts(),{creates:0,generates:0,publishes:0});assert.match(old.d.getElementById('aiStatus').textContent,/обновление/);}finally{old.close();}
- const busy=await fixture({idle:true});try{busy.fill();busy.submit(true);await flush();assert.deepEqual(busy.counts(),{creates:1,generates:1,publishes:0});assert.ok(busy.d.getElementById('aiTopic').value);assert.match(busy.d.getElementById('aiTopicStatus').textContent,/другая генерация/);}finally{busy.close();}
+ const busy=await fixture({idle:true});try{busy.fill();busy.submit(true);for(let i=0;i<30;i++)await flush();assert.deepEqual(busy.counts(),{creates:1,generates:25,publishes:0});assert.ok(busy.d.getElementById('aiTopic').value);assert.match(busy.d.getElementById('aiTopicStatus').textContent,/очередь всё ещё занята/);assert.equal(new Set(busy.calls.filter(c=>c.data.action==='generate_start').map(c=>c.data.requestId)).size,1);}finally{busy.close();}
  const fail=await fixture({fail:'generate'});try{
   fail.submit();await flush();assert.deepEqual(fail.counts(),{creates:0,generates:0,publishes:0});fail.fill();fail.submit(true);await flush();assert.deepEqual(fail.counts(),{creates:1,generates:1,publishes:0});assert.ok(fail.d.getElementById('aiTopic').value);assert.match(fail.d.getElementById('aiNotes').value,/Ночной фестиваль/);
   fail.fail('');fail.submit();await flush();assert.deepEqual(fail.counts(),{creates:1,generates:2,publishes:0});assert.equal(fail.d.getElementById('aiTitle').value,'Ночной фестиваль');
@@ -113,4 +113,30 @@ test('AI recovery UI: temporary polling failures retry same job without another 
    f.fill();f.submit();for(let i=0;i<15;i++)await flush();assert.deepEqual(f.counts(),{creates:1,generates:1,publishes:0});assert.ok(f.calls.filter(c=>c.data.action==='generate_poll').length>=3);assert.ok(f.calls.filter(c=>c.data.action==='generate_poll').every(c=>c.data.jobId===id));assert.equal(f.d.getElementById('aiTitle').value,'Ночной фестиваль');
   }finally{f.close();}
  }
+});
+
+test('Editor topic form: busy cloud lease waits and retries the same task, publishes only that task after confirmed completion',async()=>{
+ const f=await fixture({idle:2,staged:true});try{
+  f.fill();f.submit(true);for(let i=0;i<12;i++)await flush();
+  assert.deepEqual(f.counts(),{creates:1,generates:3,publishes:1});
+  const starts=f.calls.filter(c=>c.data.action==='generate_start');
+  assert.equal(new Set(starts.map(c=>c.data.requestId)).size,1);assert.ok(starts.every(c=>c.data.id===id));
+  assert.ok(!f.calls.some(c=>c.data.action==='generate_resume'));
+  assert.match(f.d.getElementById('aiTopicStatus').textContent,/создана на основном сайте/);
+ }finally{f.close();}
+});
+test('Editor topic form: no-task reasons do not masquerade as a busy worker or trigger lease retries',async()=>{
+ for(const [reason,text] of [['retry_wait',/отложена после временной ошибки/],['needs_attention',/приостановлена после ошибок/],['',/не выдал задание/]]){
+  const f=await fixture({idle:true,idleReason:reason});try{
+   f.fill();f.submit(true);await flush();assert.deepEqual(f.counts(),{creates:1,generates:1,publishes:0});
+   assert.match(f.d.getElementById('aiTopicStatus').textContent,text);
+  }finally{f.close();}
+ }
+});
+test('Editor topic form: losing access while waiting for cloud lease stops retries and publication',async()=>{
+ const f=await fixture({idle:true});try{
+  f.fill();f.submit(true);await flush();
+  f.hooks().user({key:id,username:'Editor',accessRole:'member'});const count=f.counts().generates;
+  for(let i=0;i<5;i++)await flush();assert.equal(f.counts().generates,count);assert.equal(f.counts().publishes,0);assert.equal(f.d.getElementById('aiWorkspace').hidden,true);
+ }finally{f.close();}
 });

@@ -1,7 +1,7 @@
 /* Dedicated editorial page. No provider key is accepted or stored in the browser. */
 (function(){
  'use strict';
- const build='20261204-fresh-themes-40';window.VocBuildGuard?.loaded(build);
+ const build='20261204-ai-queue-wait-41';window.VocBuildGuard?.loaded(build);
  if(window.VocBuildGuard&&window.VocBuildGuard.build!==build)return;
  const $=id=>document.getElementById(id),config=window.VOC_SYNC_CONFIG?.supabase;
  let site={},workflowUI=null,calendarSupport=null,draftOpen=0,draftLoading=false;
@@ -37,6 +37,16 @@
    result=await edge({action:'generate_start',...input,requestId:memo.requestId});
   }
   current();
+  // A shared cloud lease can belong to the calendar, another editor, or an
+  // interrupted request. Never clear it or resume a different job to get past it.
+  // Retry only an explicitly selected draft and reuse its idempotency key.
+  const waitingSince=Date.now();let busyRetries=0;
+  while(result.idle&&result.reason==='busy'&&input.id&&!input.resume&&busyRetries<24&&Date.now()-waitingSince<240000){
+   const text='Облачная очередь занята. Ваше задание сохранено; ожидаем свободное место ('+(++busyRetries)+' / 24). Не создавайте второй материал. Можно закрыть страницу и позже открыть этот черновик.';
+   message(text);$('aiTopicStatus').textContent=text;
+   await new Promise(resolve=>setTimeout(resolve,10000));current();
+   result=await edge({action:'generate_start',...input,requestId:memo.requestId});current();
+  }
   const started=Date.now();let pollFailures=0;
   for(;;){
    if(result.idle){generationMemos.delete(key);return result;}
@@ -59,6 +69,12 @@
   }
  }
 
+ function idleMessage(result){
+  if(result.reason==='busy')return 'Облачная очередь всё ещё занята. Ваш черновик сохранён, но генерация не запущена и публикация не выполнена. Откройте его ниже и нажмите «Составить / переработать с ИИ» позже. Если блокировка повторяется, пришлите статус сегодняшнего выпуска; очередь сбрасывать не нужно.';
+  if(result.reason==='retry_wait')return 'Подготовка отложена после временной ошибки.'+(result.retryAt?' Следующая попытка не раньше '+new Date(result.retryAt).toLocaleString('ru-RU')+'.':'')+' Материалы сохранены.';
+  if(result.reason==='needs_attention')return 'Автоматическая подготовка приостановлена после ошибок. Откройте материал и проверьте замечания; новая публикация не выполнена.';
+  return 'Сервер не выдал задание для подготовки. Новая генерация не запущена; публикация не выполнена. Обновите список материалов.';
+ }
  function element(tag,text,cls){const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e;}
  function button(text,fn,cls='ed-btn'){const b=element('button',text,cls);b.type='button';b.addEventListener('click',fn);return b;}
  const draftSections=()=>{
@@ -226,7 +242,7 @@
     if(!item){item=await request('/rest/v1/rpc/voc_ai_topic',{p_data:{topic,brief}},25000);current();topicDraft={id:item.id,signature};}
     selected=item;
     const result=await prepare({id:item.id,notes:item.notes},topicDraft);current();
-    if(result.idle){$('aiTopicStatus').textContent='Задание сохранено, но другая генерация ещё идёт. Повторите подготовку позже или откройте созданный материал ниже. Публикация не выполнена.';return result;}
+    if(result.idle){$('aiTopicStatus').textContent=idleMessage(result);return result;}
     await load();current();
     const saved=model.items.find(i=>i.id===item.id);
     if(!saved?.body||saved.status!=='draft')throw Error('Не удалось подтвердить готовый черновик. Обновите список перед публикацией.');
@@ -247,7 +263,7 @@
     }
     throw error;
    }
-  },result=>result.idle?'Другая генерация ещё идёт. Задание сохранено без публикации.':result.postId?'Материал по вашей теме подготовлен, проверен и опубликован.':'Материал по вашей теме сохранён в черновике и открыт для проверки.');
+  },result=>result.idle?idleMessage(result):result.postId?'Материал по вашей теме подготовлен, проверен и опубликован.':'Материал по вашей теме сохранён в черновике и открыт для проверки.');
  };
  $('aiSeed').onclick=()=>void action(()=>rpc('seed'),'Даты созданы. Существующие материалы не заменены.');
  $('aiBatch').onclick=()=>{
@@ -261,8 +277,8 @@
   await load();const item=model.items.find(i=>i.id===result.itemId);if(item)openDraft(item);
   return result;
  },result=>result.idle?'Незавершённых заданий нет.':'Фоновая подготовка завершена. Проверьте материал; возобновление не запускает публикацию темы.');
- $('aiStep').onclick=()=>void action(()=>prepare(),result=>result.idle?'Нет свободных задач или другая генерация ещё идёт.':result.postId?'RP-выпуск проверен и опубликован на основном сайте.':'Материал подготовлен и проверен.');
- $('aiGenerate').onclick=()=>{if(!selected)return;if(!providerReady){message('Сначала подключите ИИ по инструкции cloud/AI.md.',true);return;}if(selected.body&&!confirm('ИИ заменит текущий текст черновика. Несохранённые изменения формы не используются. Продолжить?'))return;const item=selected,notes=$('aiNotes').value;void action(async()=>{if(item.kind==='rp'){await rpc('replace',{id:item.id,revision:item.revision,notes});await load();}return prepare({id:item.id,notes});},result=>result.idle?'Другая генерация ещё идёт. Нового ответа пока нет.':result.postId?'RP-выпуск проверен и опубликован на основном сайте.':'Ответ ИИ сохранён в черновике.');};
+ $('aiStep').onclick=()=>void action(()=>prepare(),result=>result.idle?idleMessage(result):result.postId?'RP-выпуск проверен и опубликован на основном сайте.':'Материал подготовлен и проверен.');
+ $('aiGenerate').onclick=()=>{if(!selected)return;if(!providerReady){message('Сначала подключите ИИ по инструкции cloud/AI.md.',true);return;}if(selected.body&&!confirm('ИИ заменит текущий текст черновика. Несохранённые изменения формы не используются. Продолжить?'))return;const item=selected,notes=$('aiNotes').value;void action(async()=>{if(item.kind==='rp'){await rpc('replace',{id:item.id,revision:item.revision,notes});await load();}return prepare({id:item.id,notes});},result=>result.idle?idleMessage(result):result.postId?'RP-выпуск проверен и опубликован на основном сайте.':'Ответ ИИ сохранён в черновике.');};
  $('aiDraftForm').onsubmit=event=>{event.preventDefault();void action(saveDraft,'Текст, оформление, фотографии и раздел сохранены. Изменённый RP-текст проверяется перед автовыпуском.');};
  $('aiDeleteDraft').onclick=()=>{if(selected)void deleteDraft(selected);};
  $('aiApprove').onclick=()=>void action(()=>selectedAction('approve'),'Отметка редакции сохранена.');
