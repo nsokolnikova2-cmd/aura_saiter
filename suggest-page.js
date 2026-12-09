@@ -1,7 +1,7 @@
 /* Private proposals use a dedicated authenticated RPC, never the shared public room. */
 (function(){
  'use strict';
- const build='20261204-publication-time-53';window.VocBuildGuard?.loaded(build);
+ const build='20261204-crs-54';window.VocBuildGuard?.loaded(build);
  if(window.VocBuildGuard&&window.VocBuildGuard.build!==build)return;
  const $=id=>document.getElementById(id),config=window.VOC_SYNC_CONFIG?.supabase;
  const labels={withdrawn:'Отозвано автором',deleted:'Удалено',draft:'Личный черновик',returned:'На доработке',pending:'На проверке',ready:'Проверено модератором',rejected:'Отклонено',published:'Опубликовано'};
@@ -70,7 +70,7 @@
   if(!items.length)$('suggestList').append(row('p','Предложений пока нет.'));
   items.forEach(item=>{
    const button=document.createElement('button');button.type='button';button.className='suggest-item';
-   button.append(row('strong',item.payload.title||item.draft?.title||'Без заголовка'),row('span',(labels[item.status]||item.status)+' · '+(item.author_name||'Участник')+' · '+new Date(item.created_at).toLocaleString('ru-RU',{timeZone:'Europe/Moscow'})+' МСК'));
+   button.append(row('strong',item.payload.title||item.draft?.title||'Без заголовка'),row('span',(labels[item.status]||item.status)+' · '+(item.author_name||'Участник')+' · '+new Date(item.created_at).toLocaleString('ru-RU',{timeZone:'Europe/Moscow'})+' CRS'));
    button.onclick=()=>void action(async()=>{clearTimeout(autosaveTimer);if(draftPromise)await draftPromise;detail(await call('get',{id:item.id}));message('Предложение открыто.');$('suggestDetail').scrollIntoView({behavior:'smooth',block:'start'});});$('suggestList').append(button);
   });
   $('suggestPage').textContent='Страница '+(offset/20+1);$('suggestPrev').hidden=offset===0;$('suggestNext').hidden=items.length<20;

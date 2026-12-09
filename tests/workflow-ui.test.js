@@ -84,7 +84,7 @@ test('Editorial dashboard: publication totals use live site articles, not propos
   assert.equal(f.d.querySelectorAll('#editorialPublications a').length,20);assert.equal(f.d.getElementById('editorialMorePublications').hidden,false);
   assert.match(f.d.getElementById('editorialCounts').textContent,/Заявки: опубликовано/);
   assert.equal(f.d.querySelector('#editorialPublications a').getAttribute('href'),'index.html?post=story-0');
-  const time=f.d.querySelector('#editorialPublications time');assert.match(time.textContent,/Опубликовано: .*МСК/);assert.equal(Date.parse(time.dateTime),articles['story-0'].createdAt);
+  const time=f.d.querySelector('#editorialPublications time');assert.match(time.textContent,/Опубликовано: .*CRS/);assert.equal(Date.parse(time.dateTime),articles['story-0'].createdAt);
   f.d.getElementById('editorialMorePublications').click();assert.equal(f.d.querySelectorAll('#editorialPublications a').length,23);assert.equal(f.d.getElementById('editorialMorePublications').hidden,true);assert.equal(f.d.querySelector('#editorialPublications img'),null);
   f.hooks().snapshot({state:{articles:{'old-post':{title:'Без даты'}}}});assert.equal(f.d.querySelector('[data-editorial-count="site"] strong').textContent,'1');assert.equal(f.d.querySelector('[data-editorial-count="today"] strong').textContent,'0');assert.match(f.d.querySelector('#editorialPublications time').textContent,/не указана/);
   assert.ok(!f.calls.some(c=>/publish|seed|settings|batch/.test(c.action)));

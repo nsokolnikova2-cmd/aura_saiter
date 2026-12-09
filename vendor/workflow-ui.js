@@ -22,7 +22,7 @@
    clearTimeout(expiryTimer);banner.replaceChildren();
    const expiry=Number(a.expiresAt),active=typeof a.title==='string'&&typeof a.text==='string'&&a.title.trim()&&a.text.trim()&&Number.isFinite(expiry)&&expiry>Date.now();banner.hidden=!active;
    if(!active)return;
-   banner.append(node('span','ОБЪЯВЛЕНИЕ РЕДАКЦИИ','pinned-eyebrow'),node('strong',a.title),node('p',a.text),node('small','До '+new Date(expiry).toLocaleString('ru-RU',{timeZone:'Europe/Moscow'})+' МСК'));
+   banner.append(node('span','ОБЪЯВЛЕНИЕ РЕДАКЦИИ','pinned-eyebrow'),node('strong',a.title),node('p',a.text),node('small','До '+new Date(expiry).toLocaleString('ru-RU',{timeZone:'Europe/Moscow'})+' CRS'));
    expiryTimer=setTimeout(()=>renderBanner(true),Math.min(86400000,Math.max(1,expiry-Date.now())));
   }
   const profileButton=document.getElementById('profileNotificationsBtn'),profileHost=document.getElementById('profileNotificationsHost');

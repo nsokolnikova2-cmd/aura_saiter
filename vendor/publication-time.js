@@ -5,13 +5,13 @@
   if(!value)return null;
   if(!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$/.test(value))throw Error('Укажите дату и время публикации, включая секунды.');
   const full=value.length===16?value+':00':value,stamp=Date.parse(full+'+03:00');
-  if(!Number.isFinite(stamp)||new Date(stamp+10800000).toISOString().slice(0,19)!==full||stamp<=now||stamp>now+366*86400000)throw Error('Время публикации должно быть в будущем, не дальше 366 дней. Время — московское.');
+  if(!Number.isFinite(stamp)||new Date(stamp+10800000).toISOString().slice(0,19)!==full||stamp<=now||stamp>now+366*86400000)throw Error('Время публикации должно быть в будущем, не дальше 366 дней. Время — корусантское (CRS).');
   return new Date(stamp).toISOString();
  }
- const format=value=>new Date(value).toLocaleString('ru-RU',{timeZone:'Europe/Moscow',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit'})+' МСК';
+ const format=value=>new Date(value).toLocaleString('ru-RU',{timeZone:'Europe/Moscow',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit'})+' CRS';
  function create({container,before=null,id,button,immediateLabel,scheduledLabel='Запланировать публикацию'}){
   const doc=container.ownerDocument,box=doc.createElement('div');box.className='publication-time';
-  const label=doc.createElement('label');label.textContent='Отложенная публикация · дата и время по Москве (необязательно)';label.htmlFor=id;
+  const label=doc.createElement('label');label.textContent='Отложенная публикация · дата и время CRS (необязательно)';label.htmlFor=id;
   const input=doc.createElement('input');input.type='datetime-local';input.step='1';input.id=id;input.className='voc-input';label.append(input);
   const hint=doc.createElement('p');hint.className='ai-note portal-muted';hint.textContent='Пусто — опубликовать сейчас. Можно указать секунды. Пост хранится в закрытой серверной очереди; вкладку можно закрыть после подтверждения. Не раньше указанного времени; при сбоях возможна задержка. Управление — в кабинете редакции.';
   box.append(label,hint);container.insertBefore(box,before);
@@ -26,7 +26,7 @@
   async function update(){const ticket=++version,user=getUser();list.replaceChildren();section.hidden=!['owner','deputy','editor'].includes(user?.accessRole);if(section.hidden)return;
    const current=()=>ticket===version&&getUser()?.key===user.key&&getUser()?.accessRole===user.accessRole;
    status.textContent='Загружаем расписание…';
-   try{const data=await getClient().publications('list');if(!current())return;status.textContent=data.schedulerReady?'Время — московское. Редакторы видят свои записи; руководство — все. Изменение исходного черновика требует нового планирования.':'Серверный планировщик не установлен или выключен. Публикации по времени пока не работают.';
+   try{const data=await getClient().publications('list');if(!current())return;status.textContent=data.schedulerReady?'Время — корусантское (CRS). Редакторы видят свои записи; руководство — все. Изменение исходного черновика требует нового планирования.':'Серверный планировщик не установлен или выключен. Публикации по времени пока не работают.';
     if(!data.items.length){const p=doc.createElement('p');p.textContent='Запланированных публикаций пока нет.';list.append(p);}
     for(const item of data.items){const card=doc.createElement('article'),heading=doc.createElement('strong'),meta=doc.createElement('p');card.className='editorial-item';heading.textContent=item.title;
      const labels={pending:'Ожидает',published:'Опубликовано',cancelled:'Отменено',failed:'Не опубликовано — нужна проверка',processing:'Публикуется'};

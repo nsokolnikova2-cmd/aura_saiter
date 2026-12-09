@@ -1,6 +1,6 @@
 (function(){
  'use strict';
- const build='20261204-publication-time-53';window.VocBuildGuard?.loaded(build);
+ const build='20261204-crs-54';window.VocBuildGuard?.loaded(build);
  if(window.VocBuildGuard&&window.VocBuildGuard.build!==build)return;
  const $=id=>document.getElementById(id),config=window.VOC_SYNC_CONFIG?.supabase;
  let user=null,client,identity=0,loading=0,busy=false,model=null,dirty=false,revision=0,requestMemo=null,workflowUI,goloUI,scheduleUI,siteLoaded=false,publishedLimit=20;
@@ -9,7 +9,7 @@
  const permissions=()=>window.VocAccess.permissions(user),allowed=()=>Boolean(user&&(permissions().edit||permissions().moderate));
  const el=(tag,text,cls)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e;};
  const message=(text,error=false)=>{$('editorialStatus').textContent=text;$('editorialStatus').classList.toggle('error',error);};
- const format=stamp=>new Date(stamp).toLocaleString('ru-RU',{timeZone:'Europe/Moscow'})+' МСК';
+ const format=stamp=>new Date(stamp).toLocaleString('ru-RU',{timeZone:'Europe/Moscow'})+' CRS';
  function localDate(value){const date=new Date(value);return new Date(date.getTime()-date.getTimezoneOffset()*60000).toISOString().slice(0,16);}
  function lock(value){busy=value;document.querySelectorAll('#editorialWorkspace button,#announcementForm input,#announcementForm textarea').forEach(e=>e.disabled=value);}
  function fillAnnouncement(force=false){
@@ -25,7 +25,7 @@
   const valid=stamp=>stamp!=null&&stamp!==''&&Number.isFinite(Number(stamp))&&Number.isFinite(new Date(Number(stamp)).getTime());
   const sameDay=stamp=>valid(stamp)&&today.format(new Date(Number(stamp)))===today.format(new Date());
   const overview=$('editorialOverview');overview.replaceChildren();
-  for(const [key,value,label] of [['site',siteLoaded?posts.length:'…','Опубликовано на сайте'],['today',siteLoaded?posts.filter(([,a])=>sameDay(a.createdAt)).length:'…','Опубликовано сегодня · МСК']]){
+  for(const [key,value,label] of [['site',siteLoaded?posts.length:'…','Опубликовано на сайте'],['today',siteLoaded?posts.filter(([,a])=>sameDay(a.createdAt)).length:'…','Опубликовано сегодня · CRS']]){
    const card=el('div',undefined,'editorial-stat');card.dataset.editorialCount=key;card.append(el('strong',String(value)),el('span',label));overview.append(card);
   }
   const list=$('editorialPublications');list.replaceChildren();

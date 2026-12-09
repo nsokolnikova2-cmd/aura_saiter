@@ -1275,7 +1275,7 @@ test('AI settings UI: autopublish remains visible and can be saved with preparat
   try{
    w.eval(fs.readFileSync('ai-page.js','utf8'));for(let n=0;n<8;n++)await new Promise(setImmediate);
    const d=w.document,form=d.getElementById('aiSettingsForm');
-   assert.match(d.getElementById('aiSchedule').textContent,schedulerReady?/07:00.*Europe\/Moscow.*без одобрения/:/планировщик не установлен/);
+   assert.match(d.getElementById('aiSchedule').textContent,schedulerReady?/07:00.*CRS \(Corusant\).*без одобрения/:/планировщик не установлен/);
    form.dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));for(let n=0;n<8;n++)await new Promise(setImmediate);
    assert.equal(settings.length,schedulerReady?1:0);
    if(schedulerReady)assert.deepEqual(JSON.parse(JSON.stringify(settings[0])),{canon:'Республика',timezone:'Europe/Moscow',publishHour:7,enabled:false,autoPublish:true});

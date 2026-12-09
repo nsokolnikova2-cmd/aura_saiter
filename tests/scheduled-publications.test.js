@@ -79,3 +79,11 @@ test('schedule transport: authenticated RPC only, no shared outbox/storage and s
  const sent=calls.find(c=>c.url.endsWith('voc_publications'));assert.equal(sent.options.headers.Authorization,'Bearer valid-token');assert.equal(api.pendingCount,0);assert.ok(!JSON.stringify([...saved.values()]).includes('PRIVATE SCHEDULE SENTINEL'));
  hold=true;const pending=api.publications('list');await new Promise(setImmediate);await api.logout();release();await assert.rejects(pending,/Аккаунт или персонаж изменился/);
 });
+
+test('CRS branding changes only labels: Moscow UTC+3 parsing, dates and publication instants stay unchanged',()=>{
+ const now=Date.parse('2026-01-01T00:00:00Z');const stamp=Time.parse('2026-01-02T15:04:37',now);
+ assert.equal(stamp,'2026-01-02T12:04:37.000Z');assert.match(Time.format(stamp),/15:04:37 CRS$/);
+ for(const file of ['index.html','editorial.html','ai.html','suggest.html','app.js','ai-page.js','editorial-page.js','suggest-page.js','vendor/publication-time.js','vendor/workflow-ui.js','vendor/cloud-sync.js'])assert.doesNotMatch(fs.readFileSync(file,'utf8'),/МСК|[Мм]осковск|по Москве/,file);
+ assert.match(fs.readFileSync('index.html','utf8'),/aria-label="Корусантское время \(CRS \/ Corusant\)"/);
+ assert.match(fs.readFileSync('ai-page.js','utf8'),/zone==='Europe\/Moscow'\?'CRS \(Corusant\)'/);
+});
