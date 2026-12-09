@@ -14,9 +14,9 @@ const packet=(extra={})=>({requestId:randomUUID(),kind:'manual',article,publishA
 const due=(db,id)=>db.query("update voc_private.scheduled_publications set publish_at=now()-interval '1 second' where id=$1",[id]);
 const run=async db=>(await db.query('select voc_private.publish_scheduled() n')).rows[0].n;
 
-test('sections: dates only, including subsections; homepage and homepage section previews preserve priority ordering',()=>{
+test('sections: dates only, including subsections; expired homepage labels no longer override dates',()=>{
  const s={sectionsVersion:1,navItems:[{id:'army'},{id:'child',parentId:'army'}],postOrder:['old','new','newer'],articles:{old:{id:'old',createdAt:1,newsPriority:'urgent',sectionId:'army'},new:{id:'new',createdAt:2,newsPriority:'normal',sectionId:'army'},newer:{id:'newer',createdAt:3,aiGenerated:true,newsPriority:'bulletin',sectionId:'child'}}};
- assert.deepEqual(Portal.sectionFeed(s,'army'),['newer','new','old']);assert.deepEqual(Portal.feed(s),['old','new','newer']);assert.deepEqual(Portal.feed(s,'army'),['old','new','newer']);assert.deepEqual(Portal.sectionFeed(s,'child'),['newer']);
+ assert.deepEqual(Portal.sectionFeed(s,'army'),['newer','new','old']);assert.deepEqual(Portal.feed(s),['new','old','newer']);assert.deepEqual(Portal.feed(s,'army'),['new','old','newer']);assert.deepEqual(Portal.sectionFeed(s,'child'),['newer']);
 });
 test('publication time: seconds and Moscow timezone independent of browser locale, no invalid or expired dates',()=>{
  const now=Date.parse('2026-01-01T00:00:00Z');assert.equal(Time.parse('2026-01-02T15:04:37',now),'2026-01-02T12:04:37.000Z');assert.equal(Time.parse('',now),null);assert.throws(()=>Time.parse('2026-02-30T15:00:00',now));assert.throws(()=>Time.parse('2025-12-31T23:59:59',now));assert.throws(()=>Time.parse('2026-01-02T15:04:37Z',now));

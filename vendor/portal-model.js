@@ -86,9 +86,17 @@
   function priority(article) {
     return priorities.find(p=>p.id===article?.newsPriority) || priorities[article?.aiGenerated ? 3 : 2];
   }
-  function feed(state,sectionId) {
-    // Homepage and its section previews retain their existing priority rules.
-    return latest(state,sectionId).sort((a,b)=>priorities.indexOf(priority(state.articles[a]))-priorities.indexOf(priority(state.articles[b])));
+  function feed(state,sectionId,now=Date.now()) {
+    const today=tickerDay(now),articles=state.articles||{};
+    const rank=id=>{
+      const article=articles[id],type=priority(article).id,stamp=Number(article.createdAt);
+      if(type==='bulletin')return 3;
+      const current=Number.isFinite(stamp)&&tickerDay(stamp)===today;
+      return current&&type==='important'?0:current&&type==='urgent'?1:2;
+    };
+    // Stable chronology within each tier. Labels survive midnight; their advantage does not.
+    const ordered=latest(state,sectionId),ranks=new Map(ordered.map(id=>[id,rank(id)]));
+    return ordered.sort((a,b)=>ranks.get(a)-ranks.get(b));
   }
   // Same lead as the homepage, then only today's publications (site timezone).
   // The reader's selected article/section and saved issue tickers do not affect it.
@@ -98,7 +106,7 @@
     return parts.year+'-'+parts.month+'-'+parts.day;
   }
   function tickerPosts(state,now=Date.now()) {
-    const lead=feed(state)[0];
+    const lead=feed(state,null,now)[0];
     if(!lead)return [];
     const today=tickerDay(now);
     return [lead,...latest(state).filter(id=>{

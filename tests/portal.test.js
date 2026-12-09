@@ -39,6 +39,8 @@ async function page(isAdmin=false, state=clone(initial), options={}) {
   virtualConsole.on('jsdomError',error=>errors.push(error.message));
   const dom=new JSDOM(fs.readFileSync('index.html','utf8'),{url:'https://example.test/aura_saiter/',runScripts:'outside-only',virtualConsole});
   const w=dom.window;
+  const intervals=[];
+  if(options.clock){w.Date.now=()=>options.clock.now;const interval=w.setInterval.bind(w);w.setInterval=(fn,delay)=>{intervals.push({fn,delay});return interval(fn,delay);};}
   const packets=[];
   let hooks;
   const serverVotes = {};
@@ -57,7 +59,7 @@ async function page(isAdmin=false, state=clone(initial), options={}) {
   w.confirm=()=>true;
   w.fetch=async()=>({ok:true,json:async()=>clone(state)});
   w.VOC_SYNC_CONFIG={supabase:{url:'https://example.supabase.co',publishableKey:'sb_publishable_test'}};
-  w.VocPortal=Portal;
+  w.VocPortal=options.clock?{...Portal,feed:(s,id)=>Portal.feed(s,id,options.clock.now),tickerPosts:s=>Portal.tickerPosts(s,options.clock.now),tickerLines:s=>Portal.tickerLines(s,options.clock.now)}:Portal;
   w.VocAccess=require('../vendor/access-model');
   w.eval(fs.readFileSync('vendor/staff-manager.js','utf8'));
   w.VocAchievements=require('../vendor/achievements');
@@ -85,7 +87,7 @@ async function page(isAdmin=false, state=clone(initial), options={}) {
   w.eval(fs.readFileSync('app.js','utf8'));
   await tick(); await tick();
   assert.equal(errors.length,0,errors.join('\n'));
-  return {w,doc:w.document,packets,hooks,errors,acknowledge:()=>pending.slice().forEach(acknowledge),close:()=>w.close()};
+  return {w,doc:w.document,packets,hooks,errors,clockTick(){const item=intervals.find(x=>x.delay===1000&&x.fn.name==='tick');assert.ok(item,'clock callback registered');item.fn();},acknowledge:()=>pending.slice().forEach(acknowledge),close:()=>w.close()};
 }
 
 test('DOM: home lead, every section, reading article, latest snapshot does not hijack navigation',async()=>{
@@ -565,12 +567,12 @@ test('DOM RBAC content boundary: an editor publication cannot run HTML or javasc
   }finally{p.close();}
 });
 
-test('event feed: urgent, important, normal, automatic; newest within tier, explicit editorial promotion, no state mutation',()=>{
+test('event feed: today focus outranks hot, chronological within tier, no state mutation',()=>{
  const state={articles:{a:{id:'a',createdAt:500,aiGenerated:true},b:{id:'b',createdAt:400},c:{id:'c',createdAt:10,newsPriority:'urgent'},d:{id:'d',createdAt:20,newsPriority:'important'},e:{id:'e',createdAt:30,newsPriority:'urgent'},f:{id:'f',createdAt:600,newsPriority:'<script>'}},postOrder:['a','b','c','d','e','f']};
  const before=JSON.stringify(state);
- assert.deepEqual(Portal.feed(state),['e','c','d','f','b','a']);
+ assert.deepEqual(Portal.feed(state,null,1000),['d','e','c','f','b','a']);
  assert.equal(JSON.stringify(state),before);
- state.articles.a.newsPriority='urgent';assert.equal(Portal.feed(state)[0],'a');
+ state.articles.a.newsPriority='urgent';assert.equal(Portal.feed(state,null,1000)[1],'a');assert.equal(Portal.feed(state,null,1000)[0],'d');
  assert.equal(Portal.latest(state)[0],'f','archive chronology helper remains chronological');
 });
 
@@ -587,7 +589,7 @@ test('public editorial projection hides only legacy generated notices and preser
 
 test('DOM event hierarchy: hot lead stays first, editorial summary is immediately below, legacy AI labels are not shown to reader',async()=>{
  const state=clone(initial);const notice='Вымышленная RP-новость. Подготовлено с помощью ИИ; это не сообщение о реальном событии.';
- state.articles.hot={...clone(state.articles['post-1']),id:'hot',newsPriority:'urgent',title:'Срочная ручная новость',createdAt:10};
+ state.articles.hot={...clone(state.articles['post-1']),id:'hot',newsPriority:'urgent',title:'Срочная ручная новость',createdAt:Date.now()};
  state.articles.auto={...clone(state.articles['post-1']),id:'auto',aiGenerated:true,title:'Сводка',badge:'RP · ИИ',categoryLine:'ВЫМЫШЛЕННЫЕ СОБЫТИЯ ГОЛОНЕТА',paragraphs:[notice,'Текст сводки.'],createdAt:Date.now()+10000};
  state.postOrder.unshift('auto','hot');
  const p=await page(false,state);try{
@@ -619,7 +621,7 @@ test('DOM editor can set event priority at creation and change it on existing po
  }finally{p.close();}
 });
 
-test('Homepage editorial summary precedes other news, latest bulletins first, main is not duplicated and section priority is unchanged',async()=>{
+test('Homepage editorial summary precedes other news, latest bulletins first, main is not duplicated and displaced hot/focus join chronological events',async()=>{
  const state=clone(initial),template=clone(state.articles['post-1']);
  state.articles={
   main:{...template,id:'main',title:'Главная',newsPriority:'urgent',createdAt:10},
@@ -630,14 +632,16 @@ test('Homepage editorial summary precedes other news, latest bulletins first, ma
   fresh:{...template,id:'fresh',title:'Новая сводка',newsPriority:'bulletin',createdAt:200}
  };
  state.postOrder=['old','normal','main','fresh','important','otherHot'];
+ for(const art of Object.values(state.articles))art.createdAt+=Date.parse(Portal.tickerDay()+'T00:00:00+03:00');
  const before=JSON.stringify(state),p=await page(false,state);
  try{
   const container=p.doc.getElementById('portalCard'),featured=container.querySelector('.portal-featured'),groups=[...container.querySelectorAll('[data-news-group]')];
-  assert.equal(featured.dataset.portalPost,'main');assert.equal(featured.nextElementSibling,groups[0]);
-  assert.deepEqual(groups.map(g=>g.dataset.newsGroup),['bulletin','urgent','important','normal']);
+  assert.equal(featured.dataset.portalPost,'important');assert.equal(featured.nextElementSibling,groups[0]);
+  assert.deepEqual(groups.map(g=>g.dataset.newsGroup),['bulletin','normal']);
   assert.deepEqual([...groups[0].querySelectorAll('[data-portal-post]')].map(e=>e.dataset.portalPost),['fresh','old']);
-  assert.equal(container.querySelectorAll('.portal-featured').length,1);assert.ok(!groups.some(g=>g.querySelector('[data-portal-post="main"]')));
-  assert.deepEqual(Portal.feed(state),['main','otherHot','important','normal','fresh','old']);assert.equal(JSON.stringify(state),before);assert.equal(p.errors.length,0);
+  assert.deepEqual([...groups[1].querySelectorAll('[data-portal-post]')].map(e=>e.dataset.portalPost),['normal','main','otherHot']);
+  assert.equal(container.querySelectorAll('.portal-featured').length,1);assert.ok(!groups.some(g=>g.querySelector('[data-portal-post="important"]')));
+  assert.deepEqual(Portal.feed(state),['important','main','otherHot','normal','fresh','old']);assert.equal(JSON.stringify(state),before);assert.equal(p.errors.length,0);
   groups[0].querySelector('[data-portal-post="fresh"]').click();assert.equal(p.doc.getElementById('articleTitle').textContent,'Новая сводка');
  }finally{p.close();}
 });
@@ -652,7 +656,7 @@ test('Homepage without bulletins has no empty summary; bulletin-only lead is nev
 test('Ticker model: homepage lead first, then only today newest first in Moscow, no mutation or repeated lead',()=>{
  const now=Date.parse('2026-12-04T22:00:00Z'),at=s=>Date.parse(s);
  const state={articles:{
-  lead:{title:'Главная',newsPriority:'urgent',createdAt:at('2026-12-01T12:00:00Z')},
+  lead:{title:'Главная',newsPriority:'important',createdAt:now-1000},
   yesterday:{title:'Вчера',createdAt:at('2026-12-04T20:59:59Z')},
   midnight:{title:'Сегодня в полночь',createdAt:at('2026-12-04T21:00:00Z')},
   newest:{title:'Новая',newsPriority:'bulletin',createdAt:at('2026-12-04T21:59:00Z')},
@@ -661,9 +665,9 @@ test('Ticker model: homepage lead first, then only today newest first in Moscow,
  },postOrder:['yesterday','midnight','lead','newest','newest','missing','tomorrow','invalid']};
  const before=JSON.stringify(state);
  assert.deepEqual(Portal.tickerPosts(state,now),['lead','newest','midnight']);
- assert.deepEqual(Portal.tickerPosts(state,at('2026-12-05T21:00:00Z')),['lead','tomorrow']);
+ assert.deepEqual(Portal.tickerPosts(state,at('2026-12-05T21:00:00Z')),['tomorrow']);
  assert.equal(JSON.stringify(state),before);
- assert.deepEqual(Portal.tickerPosts(state,at('2026-12-10T12:00:00Z')),['lead'],'with no news today, only the lead remains');
+ assert.deepEqual(Portal.tickerPosts(state,at('2026-12-10T12:00:00Z')),['tomorrow'],'with no news today, the newest ordinary story remains');
  state.articles.lead.createdAt=now;assert.deepEqual(Portal.tickerPosts(state,now),['lead','newest','midnight']);
  assert.deepEqual(Portal.tickerPosts({articles:{},postOrder:[]},now),[]);
 });
@@ -682,13 +686,13 @@ test('Ticker DOM: global lead and today remain on archive articles/sections; liv
  const p=await page(false,state);
  const headlines=()=>[...p.doc.querySelector('#tickerTrack > div').querySelectorAll('.voc-ticker-segment')].map(el=>el.firstChild.textContent);
  try{
-  assert.deepEqual(headlines(),['Главная старая','Сегодня <script>не HTML</script>','Ранняя сегодня']);
+  assert.deepEqual(headlines(),['Ранняя сегодня','Сегодня <script>не HTML</script>']);
   assert.equal(p.doc.querySelectorAll('#tickerTrack script').length,0);
   assert.equal(p.doc.querySelector('#tickerTrack').children[0].innerHTML,p.doc.querySelector('#tickerTrack').children[1].innerHTML);
-  p.doc.querySelector('[data-portal-post="lead"]').click();assert.deepEqual(headlines(),['Главная старая','Сегодня <script>не HTML</script>','Ранняя сегодня']);
+  p.doc.querySelector('[data-portal-post="lead"]').click();assert.deepEqual(headlines(),['Ранняя сегодня','Сегодня <script>не HTML</script>']);
   const next=clone(state);delete next.articles.fresh;next.articles.new={...template,id:'new',title:'Ещё новее',createdAt:noon+1000};next.updatedAt=Date.now()+10000;
   p.hooks.snapshot({state:next,votes:{},chat:[],discussions:[]});await tick();await tick();
-  assert.deepEqual(headlines(),['Главная старая','Ещё новее','Ранняя сегодня']);assert.equal(p.errors.length,0);
+  assert.deepEqual(headlines(),['Ещё новее','Ранняя сегодня']);assert.equal(p.errors.length,0);
  }finally{p.close();}
 });
 
@@ -966,7 +970,7 @@ test('DOM characters: failed/missing migration shows retry and leaves original p
 
 test('Homepage events carousel: all events newest first, five per desktop row, independent summary position, keyboard and live refresh',async()=>{
  const state=clone(initial),template=clone(state.articles['post-1']);
- state.articles={main:{...template,id:'main',newsPriority:'urgent',createdAt:1}};
+ state.articles={main:{...template,id:'main',newsPriority:'urgent',createdAt:Date.now()}};
  for(let i=1;i<=12;i++)state.articles['event-'+i]={...template,id:'event-'+i,title:'Событие '+i,newsPriority:'normal',createdAt:i+10};
  for(let i=1;i<=4;i++)state.articles['brief-'+i]={...template,id:'brief-'+i,newsPriority:'bulletin',createdAt:i+30};
  state.postOrder=Object.keys(state.articles);const before=JSON.stringify(state),p=await page(false,state);
@@ -1069,5 +1073,18 @@ test('DOM: section ignores priority while homepage stays unchanged; scheduling a
   const when=new Date(Date.now()+86400000);p.doc.getElementById('npPublishAt').value=new Date(Math.floor(when.getTime()/1000)*1000+10800000).toISOString().slice(0,19);p.doc.getElementById('publishNewPostBtn').click();await tick();await tick();
   assert.equal(scheduled.length,1);assert.equal(scheduled[0].action,'schedule');assert.equal(scheduled[0].data.kind,'manual');assert.equal(scheduled[0].data.article.title,'Скрытый до срока пост');assert.equal(scheduled[0].data.article.createdAt,undefined);
   assert.ok(!p.packets.some(packet=>JSON.stringify(packet).includes('Скрытый до срока пост')));p.doc.querySelector('[data-nav-id="main"]').click();assert.equal(p.doc.querySelector('.portal-featured').dataset.portalPost,before);
+ }finally{p.close();}
+});
+
+test('Homepage at CRS midnight: reranks without reload/writes, displaced labels share events, summary remains separate',async()=>{
+ const s=clone(initial),template=clone(s.articles['post-1']),stamp=Date.parse('2026-12-04T20:59:59Z'),clock={now:stamp};
+ s.articles={focus:{...template,id:'focus',newsPriority:'important',title:'Важная вчера',createdAt:stamp-60000},hot:{...template,id:'hot',newsPriority:'urgent',title:'Горячая вчера',createdAt:stamp-30000},normal:{...template,id:'normal',newsPriority:'normal',title:'Обычная свежая',createdAt:stamp-1000},bulletin:{...template,id:'bulletin',newsPriority:'bulletin',createdAt:stamp}};s.postOrder=['focus','hot','normal','bulletin'];
+ const p=await page(false,s,{clock});const lead=()=>p.doc.querySelector('.portal-featured').dataset.portalPost,events=()=>[...p.doc.querySelectorAll('[data-news-group="normal"] [data-portal-post]')].map(e=>e.dataset.portalPost);
+ try{
+  assert.equal(lead(),'focus');assert.deepEqual(events(),['normal','hot']);assert.equal(p.doc.querySelector('[data-news-group="urgent"],[data-news-group="important"]'),null);
+  const before=p.packets.length;clock.now=Date.parse('2026-12-04T21:00:00Z');p.clockTick();assert.equal(lead(),'normal');assert.deepEqual(events(),['hot','focus']);assert.equal(p.packets.length,before);
+  assert.equal(p.doc.querySelector('[data-news-group="bulletin"] [data-portal-post]').dataset.portalPost,'bulletin');
+  const next=clone(s);next.articles.new={...template,id:'new',newsPriority:'normal',title:'Обычная после полуночи',createdAt:clock.now+1000};clock.now+=1000;next.updatedAt=clock.now;p.hooks.snapshot({state:next,votes:{},chat:[],discussions:[]});await tick();await tick();assert.equal(lead(),'new');assert.deepEqual(events(),['normal','hot','focus']);
+  assert.equal(p.errors.length,0,p.errors.join('\n'));
  }finally{p.close();}
 });
