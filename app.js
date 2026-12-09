@@ -7,7 +7,7 @@
 (function () {
   "use strict";
 
-  const APP_BUILD = "20261204-crs-54";
+  const APP_BUILD = "20261204-daily-priority-55";
   window.VocBuildGuard?.loaded(APP_BUILD);
   if (window.VocBuildGuard && window.VocBuildGuard.build !== APP_BUILD) return;
   const Portal = window.VocPortal;
@@ -539,7 +539,10 @@
     const el = document.getElementById("mskClock");
     const tick = () => {
       if (el) el.textContent = formatMskClockHeader(Date.now());
-      if (state && tickerRenderedDay && tickerRenderedDay !== formatMskDateOnly(Date.now())) renderTicker();
+      if (state && tickerRenderedDay && tickerRenderedDay !== formatMskDateOnly(Date.now())) {
+        renderTicker();
+        if(viewMode==='home'){renderPortal();renderSidebar(true);}
+      }
     };
     tick();
     setInterval(tick, 1000);
@@ -3146,12 +3149,10 @@
     const home = viewMode === "home";
     const section = sections.find(item => item.id === currentNavId);
     const ids = home ? Portal.feed(state) : Portal.sectionFeed(state,currentNavId);
-    // Homepage placement is independent of news priority: keep the lead story,
-    // then show fresh editorial bulletins before the remaining news groups.
-    const homeGroups = [
-      ...Portal.priorities.filter(priority => priority.id === "bulletin"),
-      ...Portal.priorities.filter(priority => priority.id !== "bulletin")
-    ];
+    // One lead; all displaced news share the chronological events carousel.
+    // Editorial bulletins retain their separate carousel directly below the lead.
+    const homeGroups = ['bulletin','normal'].map(id=>Portal.priorities.find(priority=>priority.id===id));
+    const chronological=home?Portal.latest(state):ids;
     const pageSize = 9;
     const pages = Math.max(1, Math.ceil(ids.length / pageSize));
     sectionPage = Math.min(Math.max(1, sectionPage), pages);
@@ -3164,9 +3165,8 @@
     ${home ? `
       ${ids.length ? portalPostCard(ids[0], true) : '<p class="portal-empty">Новостей пока нет. Добавьте первую публикацию.</p>'}
       ${homeGroups.map(priority=>{
-        const posts=ids.filter(id=>id!==ids[0] && Portal.priority(state.articles[id]).id===priority.id);
+        const posts=chronological.filter(id=>id!==ids[0] && (priority.id==='bulletin'?Portal.priority(state.articles[id]).id==='bulletin':Portal.priority(state.articles[id]).id!=='bulletin'));
         if(!posts.length)return '';
-        if(["bulletin","normal"].includes(priority.id)) {
           const events=priority.id==='normal',prefix=events?'portalEvents':'portalSummary';
           const label=events?'ленты событий':'сводки';
           return `<section class="portal-latest portal-summary${events?' portal-events':''}" data-news-group="${priority.id}" aria-labelledby="${prefix}Title" aria-roledescription="карусель">
@@ -3178,8 +3178,6 @@
           </div>
           <p class="portal-summary-status" role="status" aria-live="polite" aria-atomic="true"></p>
         </section>`;
-        }
-        return `<section class="portal-latest" data-news-group="${priority.id}"><h2 class="portal-block-title">${priority.heading}</h2><div class="portal-story-grid">${posts.slice(0,6).map(id=>portalPostCard(id)).join('')}</div></section>`;
       }).join('')}
       <button type="button" class="ed-btn" data-portal-archive>Все публикации →</button>
       <div class="portal-section-grid">${sections.map(item => {
@@ -4840,7 +4838,7 @@
       <div>
         <label class="modal-label" for="npSection">РАЗДЕЛ</label>
         <select id="npSection" class="voc-input">${Portal.sections(state).map(item => `<option value="${escapeHtml(item.id)}" ${item.id === selectedSection ? "selected" : ""}>${escapeHtml(sectionOptionLabel(item))}</option>`).join("")}</select>
-        <p class="portal-muted">Метка влияет на главную. В разделах публикации всегда идут по дате: новые сверху.</p>
+        <p class="portal-muted">На главной до полуночи CRS: «В центре внимания» выше «Горячей новости». Затем приоритет снимается. Остальные новости — в общей ленте по дате; сводки отдельно. В разделах всегда новые сверху.</p>
         <label class="modal-label" for="npPriority">МЕТКА СОБЫТИЯ</label>
         <select id="npPriority" class="voc-input">${Portal.priorities.map(p=>`<option value="${p.id}" ${p.id==='normal'?'selected':''}>${p.label}</option>`).join('')}</select>
       </div>
