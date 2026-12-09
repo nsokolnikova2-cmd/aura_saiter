@@ -2,9 +2,9 @@ const {test}=require('node:test');const assert=require('node:assert/strict');con
 const id='31111111-1111-4111-8111-111111111111';
 const flush=async()=>{for(let i=0;i<8;i++)await new Promise(setImmediate);};
 async function fixture({ready=true,background=true,staged=false,fail='',idle=false,idleReason='busy',confirm=true}={}){
- const dom=new JSDOM(fs.readFileSync('ai.html','utf8'),{url:'https://site.test/ai.html',runScripts:'outside-only'}),w=dom.window;let hooks,item=null,creates=0,generates=0,publishes=0,failMode=fail,confirmResult=confirm;const calls=[];let job=null,polls=0;w.setTimeout=(fn)=>setImmediate(fn);
+ const dom=new JSDOM(fs.readFileSync('ai.html','utf8'),{url:'https://site.test/ai.html',runScripts:'outside-only'}),w=dom.window;let hooks,item=null,creates=0,generates=0,publishes=0,failMode=fail,confirmResult=confirm;const calls=[];const scheduled=[];let job=null,polls=0;w.setTimeout=(fn)=>setImmediate(fn);
  w.VocAccess=require('../vendor/access-model');w.VOC_SYNC_CONFIG={supabase:{url:'https://project.supabase.co',publishableKey:'public'}};w.AbortSignal=AbortSignal;w.HTMLElement.prototype.scrollIntoView=function(){};w.confirm=()=>confirmResult;
- w.VocCloudSync=(_cfg,h)=>(hooks=h,{accessToken:async()=> 'user-token-valid',start:async()=>h.user({key:id,username:'Editor',accessRole:'editor'}),sync:async()=>{}});
+ w.VocCloudSync=(_cfg,h)=>(hooks=h,{accessToken:async()=> 'user-token-valid',start:async()=>h.user({key:id,username:'Editor',accessRole:'editor'}),sync:async()=>{},publications:async(action,data)=>{scheduled.push({action,data});return {id:data.requestId,status:'pending',publish_at:data.publishAt};}});
  w.fetch=async(url,opts)=>{
   const data=JSON.parse(opts.body);calls.push({url:String(url),data});
   if(data.action==='status')return Response.json({configured:true,editorialTopics:ready,backgroundJobs:background});
@@ -35,10 +35,11 @@ async function fixture({ready=true,background=true,staged=false,fail='',idle=fal
   if(data.p_action==='list')return Response.json({items:item?[item]:[],media:[],today:'2026-12-04',config:{used:item?.body?2:0,dailyLimit:20}});
   throw Error('Unexpected call '+url+' '+JSON.stringify(data));
  };
+ w.eval(fs.readFileSync('vendor/publication-time.js','utf8'));
  w.eval(fs.readFileSync('ai-page.js','utf8'));await flush();const d=w.document;
  function submit(publish=false){d.getElementById('aiTopicForm').dispatchEvent(new w.SubmitEvent('submit',{bubbles:true,cancelable:true,submitter:d.getElementById(publish?'aiTopicPublish':'aiTopicPrepare')}));}
  function fill(){d.getElementById('aiTopic').value='Ночной фестиваль на Корусанте';d.getElementById('aiTopicBrief').value='<script>не HTML</script> Камерный концерт';}
- return {w,d,calls,submit,fill,hooks:()=>hooks,counts:()=>({creates,generates,publishes}),fail:value=>{failMode=value;},confirm:value=>{confirmResult=value;},close:()=>w.close()};
+ return {w,d,calls,scheduled,submit,fill,hooks:()=>hooks,counts:()=>({creates,generates,publishes}),fail:value=>{failMode=value;},confirm:value=>{confirmResult=value;},close:()=>w.close()};
 }
 test('Editor topic form: one submit creates durable task + checked draft, safe text and no calendar/publish calls',async()=>{
  const f=await fixture();try{
@@ -138,5 +139,11 @@ test('Editor topic form: losing access while waiting for cloud lease stops retri
   f.fill();f.submit(true);await flush();
   f.hooks().user({key:id,username:'Editor',accessRole:'member'});const count=f.counts().generates;
   for(let i=0;i<5;i++)await flush();assert.equal(f.counts().generates,count);assert.equal(f.counts().publishes,0);assert.equal(f.d.getElementById('aiWorkspace').hidden,true);
+ }finally{f.close();}
+});
+
+test('Editor topic: explicit seconds schedule saves checked source revision and never calls immediate publish',async()=>{
+ const f=await fixture();try{f.fill();f.d.getElementById('aiTopicPublishAt').value=new Date(Math.floor((Date.now()+86400000)/1000)*1000+10800000).toISOString().slice(0,19);f.submit(true);await flush();
+ assert.deepEqual(f.counts(),{creates:1,generates:1,publishes:0});assert.equal(f.scheduled.length,1);assert.equal(f.scheduled[0].data.kind,'ai');assert.equal(f.scheduled[0].data.sourceRevision,2);assert.match(f.d.getElementById('aiTopicStatus').textContent,/Запланировано/);
  }finally{f.close();}
 });

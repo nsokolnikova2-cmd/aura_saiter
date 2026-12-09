@@ -55,6 +55,10 @@
           weak_password: 'Пароль не соответствует требованиям проекта. Используйте более длинный и сложный пароль.'
         };
         const rawMessage = data.msg || data.message || data.error_description || data.error || 'Ошибка облачного сервиса';
+        if(path.endsWith('/voc_publications')&&(response.status===404||data.code==='PGRST202'))throw new Error('Отложенная публикация ещё не установлена. Владельцу нужно выполнить cloud/scheduled-publications.sql в Supabase.');
+        const publicationMessages={PUBLICATION_SCHEDULER_REQUIRED:'Серверный планировщик выключен или не установлен. Нужен cloud/scheduled-publications.sql.',PUBLICATION_TIME_INVALID:'Укажите будущее московское время с секундами, не дальше 366 дней.',PUBLICATION_SOURCE_CHANGED:'Черновик изменён, удалён или не готов. Откройте актуальную версию и запланируйте её заново.',PUBLICATION_SCHEDULED:'Для материала уже задано расписание. Управление — в кабинете редакции.',PUBLICATION_CONFLICT:'Запись расписания изменилась. Обновите кабинет перед повтором.',PUBLICATION_NOT_FOUND:'Запись не найдена или недоступна.',PUBLICATION_FINAL:'Запись уже опубликована или отменена.',PUBLICATION_QUEUE_FULL:'Очередь заполнена: до 50 ожидающих записей на редактора и 200 на сайт.',PUBLICATION_SECTION_INVALID:'Раздел удалён или недоступен.',PUBLICATION_INVALID:'Проверьте данные публикации.',PUBLICATION_TOO_LARGE:'Материал слишком большой для отложенной публикации.'};
+        const publicationCode=Object.keys(publicationMessages).find(code=>String(rawMessage).includes(code));if(publicationCode)throw new Error(publicationMessages[publicationCode]);
+
         if(/voc_characters|voc_character_update/.test(String(rawMessage))&&(response.status===404||data.code==='PGRST202'))throw new Error('Персонажи ещё не подключены. Владельцу нужно установить cloud/characters.sql в Supabase.');
         const characterMessages={CHARACTER_LIMIT:'Можно создать не более трёх персонажей, включая первого.',CHARACTER_NOT_FOUND:'Персонаж не найден или принадлежит другому игроку.',INVALID_CHARACTER:'Некорректные данные персонажа.'};
         const characterCode=Object.keys(characterMessages).find(code=>String(rawMessage).includes(code));
@@ -305,6 +309,13 @@
     },
     sync,
     accessToken: token,
+    async publications(action,data={}) {
+      const owner=user?.key,context=generation,character=characterVersion;
+      if(!owner)throw new Error('Сначала войдите в аккаунт');
+      const result=await rpc('voc_publications',{p_action:action,p_data:data},true);
+      if(context!==generation||owner!==user?.key||character!==characterVersion)throw new Error('Аккаунт или персонаж изменился во время операции');
+      return result;
+    },
     async editorial(action,data={}) {
       const owner=user?.key,activeGeneration=generation;if(!owner)throw new Error('Сначала войдите в аккаунт');
       const result=action==='notification_delete'?await rpc('voc_notification_delete',{p_id:data.id||null,p_all:data.all===true},true):await rpc('voc_editorial',{p_action:action,p_data:data},true);

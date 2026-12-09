@@ -69,6 +69,7 @@ async function page(isAdmin=false, state=clone(initial), options={}) {
       hooks.snapshot({state:clone(state),votes:{},chat:[],discussions:[]});
       hooks.user(options.user || {key:'user-1',username:'Редактор',isAdmin});
     },
+    publications:options.publications,
     achievements:options.achievements,
     deleteDiscussionTopic:options.deleteDiscussionTopic,
     characters:options.characters,
@@ -80,6 +81,7 @@ async function page(isAdmin=false, state=clone(initial), options={}) {
     pendingIssues:options.pendingIssues||[],discussionTopics:clone(state.discussionTopics||[]),recoverDiscussion:options.recoverDiscussion,
     async sync(){}, get pendingVotes(){return pending;}, get pendingCount(){return pending.length;}, send(packet){packets.push(clone(packet));if(packet.type === 'vote'){pending.push(packet);if(!options.delayVotes) queueMicrotask(()=>acknowledge(packet));}}, registrationInfo:async()=>({mailer_autoconfirm:true})};
   };
+  w.eval(fs.readFileSync('vendor/publication-time.js','utf8'));
   w.eval(fs.readFileSync('app.js','utf8'));
   await tick(); await tick();
   assert.equal(errors.length,0,errors.join('\n'));
@@ -1054,5 +1056,18 @@ test('DOM achievements: missing migration is recoverable; late own responses can
   p.hooks.user({key:other,username:'Другой',accessRole:'member'});await tick();
   p.hooks.user(null);for(const release of releases)release({earned:[{id:'chronicler',earnedAt:Date.now()}]});await tick();
   assert.equal(p.doc.getElementById('profileAchievementsList').children.length,0);assert.equal(p.doc.getElementById('profileAchievementCount').textContent,'');assert.deepEqual(p.errors,[]);
+ }finally{p.close();}
+});
+
+test('DOM: section ignores priority while homepage stays unchanged; scheduling a new article never puts it in public state',async()=>{
+ const s=clone(initial);s.articles.oldUrgent={id:'oldUrgent',createdAt:1,title:'Старая срочная',sectionId:'army',newsPriority:'urgent'};s.articles.freshNormal={id:'freshNormal',createdAt:Date.now(),title:'Свежая обычная',sectionId:'army',newsPriority:'normal'};
+ const scheduled=[];const p=await page(true,s,{publications:async(action,data)=>{scheduled.push({action,data});return {id:data.requestId,status:'pending',publish_at:data.publishAt};}});
+ try{
+  const before=p.doc.querySelector('.portal-featured').dataset.portalPost;p.doc.getElementById('editorToggleBtn').click();p.doc.querySelector('[data-nav-id="army"]').click();
+  assert.equal(p.doc.querySelector('#portalCard [data-portal-post]').dataset.portalPost,'freshNormal');assert.match(p.doc.querySelector('#portalCard').textContent,/По дате публикации/);
+  p.doc.querySelector('[data-create-section="army"]').click();p.doc.getElementById('npTitle').value='Скрытый до срока пост';p.doc.getElementById('npBody').value='Не показывать до срока';
+  const when=new Date(Date.now()+86400000);p.doc.getElementById('npPublishAt').value=new Date(Math.floor(when.getTime()/1000)*1000+10800000).toISOString().slice(0,19);p.doc.getElementById('publishNewPostBtn').click();await tick();await tick();
+  assert.equal(scheduled.length,1);assert.equal(scheduled[0].action,'schedule');assert.equal(scheduled[0].data.kind,'manual');assert.equal(scheduled[0].data.article.title,'Скрытый до срока пост');assert.equal(scheduled[0].data.article.createdAt,undefined);
+  assert.ok(!p.packets.some(packet=>JSON.stringify(packet).includes('Скрытый до срока пост')));p.doc.querySelector('[data-nav-id="main"]').click();assert.equal(p.doc.querySelector('.portal-featured').dataset.portalPost,before);
  }finally{p.close();}
 });

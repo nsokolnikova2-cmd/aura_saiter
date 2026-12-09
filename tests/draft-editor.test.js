@@ -41,12 +41,12 @@ test('Image tool: unsafe formats and oversized input are rejected before reading
  }finally{dom.window.close();}
 });
 
-async function fullFixture({saveFails=false,legacyPhotoLimit=false,photoFailure=false}={}){
+async function fullFixture({saveFails=false,legacyPhotoLimit=false,photoFailure=false,kind='assistant'}={}){
  const dom=new JSDOM(fs.readFileSync('ai.html','utf8'),{url:'https://site.test/ai.html',runScripts:'outside-only'}),w=dom.window,calls=[];
- let item={id:'31111111-1111-4111-8111-111111111111',kind:'assistant',owner_id:'11111111-1111-4111-8111-111111111111',generation_mode:'topic',revision:2,status:'draft',notes:'Тема редактора',body:{topicId:'preserved-topic',title:'Матч на Чандриле',lead:'Команда победила в товарищеской встрече.',paragraphs:['Первый абзац.'],planet:'Чандрила',tags:'спорт'},presentation:{sectionId:'army',bannerImage:photo}};
+ let item={id:'31111111-1111-4111-8111-111111111111',kind,target_date:kind==='rp'?'2026-12-05':null,owner_id:'11111111-1111-4111-8111-111111111111',generation_mode:'topic',revision:2,status:'draft',notes:'Тема редактора',body:{topicId:'preserved-topic',title:'Матч на Чандриле',lead:'Команда победила в товарищеской встрече.',paragraphs:['Первый абзац.'],planet:'Чандрила',tags:'спорт'},presentation:{sectionId:'army',bannerImage:photo}};
  w.TextEncoder=TextEncoder;w.VocAccess=require('../vendor/access-model');w.VOC_SYNC_CONFIG={supabase:{url:'https://project.supabase.co',publishableKey:'public'}};w.AbortSignal=AbortSignal;w.confirm=()=>true;w.HTMLElement.prototype.scrollIntoView=function(){};
  if(legacyPhotoLimit)item.presentation.bannerImage='data:image/jpeg;base64,'+'YWFh'.repeat(22000);
- w.VocCloudSync=(_c,h)=>({accessToken:async()=> 'owner-token-valid',start:async()=>{h.snapshot({state:{navItems:[{id:'army',label:'Армия'},{id:'politics',label:'Политика'}]}});h.user({key:'11111111-1111-4111-8111-111111111111',username:'Owner',accessRole:'owner'});},sync:async()=>{}});
+ w.VocCloudSync=(_c,h)=>({accessToken:async()=> 'owner-token-valid',start:async()=>{h.snapshot({state:{navItems:[{id:'army',label:'Армия'},{id:'politics',label:'Политика'}]}});h.user({key:'11111111-1111-4111-8111-111111111111',username:'Owner',accessRole:'owner'});},sync:async()=>{},publications:async(action,data)=>{calls.push({url:'voc_publications',data:{p_action:action,p_data:data}});return {id:data.requestId,status:'pending',publish_at:data.publishAt};}});
  w.VocImageTools={read:async()=>photo};w.eval(fs.readFileSync('vendor/draft-editor.js','utf8'));
  w.fetch=async(url,opts)=>{
   const data=JSON.parse(opts.body);calls.push({url:String(url),data});
@@ -66,6 +66,7 @@ async function fullFixture({saveFails=false,legacyPhotoLimit=false,photoFailure=
   if(data.p_action==='list')return Response.json({items:item?[{...item,revision:1,body:{...item.body,title:'Старая версия из списка'},presentation:undefined}]:[],media:[],today:'2026-12-04',config:{draftEditorVersion:1,enabled:false,autoPublish:false}});
   throw Error('Unexpected '+url);
  };
+ w.eval(fs.readFileSync('vendor/publication-time.js','utf8'));
  w.eval(fs.readFileSync('ai-page.js','utf8'));const flush=async()=>{for(let n=0;n<12;n++)await new Promise(setImmediate);};await flush();
  return {w,d:w.document,calls,flush,close:()=>w.close()};
 }
@@ -108,4 +109,12 @@ test('AI page legacy SQL: photo save conflict after text-only save never publish
   assert.equal(f.calls.filter(c=>c.data.p_action==='publish').length,0);assert.match(f.d.getElementById('aiStatus').textContent,/Текст сохранён, но фото и оформление не подтверждены/);
   assert.equal(f.d.getElementById('aiTitle').value,'Открытие новой медицинской станции');assert.ok(f.d.querySelector('.draft-photo-card img').getAttribute('src').length>40000);
  }finally{f.close();}
+});
+
+test('AI draft schedule: assistant and RP save selected text/presentation and use latest revision, never publish immediately',async()=>{
+ for(const kind of ['assistant','rp']){const f=await fullFixture({kind});try{
+  [...f.d.querySelectorAll(kind==='rp'?'#aiCalendar button':'#aiAssistantList button')].find(b=>b.textContent==='Открыть материал').click();await f.flush();
+  f.d.getElementById('aiTitle').value='Запланированная версия';f.d.getElementById('aiPublishAt').value=new Date(Math.floor((Date.now()+86400000)/1000)*1000+10800000).toISOString().slice(0,19);f.d.getElementById('aiSchedulePost').click();await f.flush();
+  const save=f.calls.find(c=>c.data.p_action==='save'),queued=f.calls.find(c=>c.data.p_action==='schedule');assert.equal(save.data.p_data.body.title,'Запланированная версия');assert.equal(queued.data.p_data.sourceRevision,3);assert.ok(!f.calls.some(c=>c.data.p_action==='publish'));assert.match(f.d.getElementById('aiStatus').textContent,/Запланировано/);
+ }finally{f.close();}}
 });

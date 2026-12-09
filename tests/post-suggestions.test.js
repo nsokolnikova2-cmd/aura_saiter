@@ -58,7 +58,7 @@ const flush=async()=>{for(let i=0;i<8;i++)await new Promise(setImmediate);};
 async function page(role='member',options={}){
  const dom=new JSDOM(fs.readFileSync('suggest.html','utf8'),{url:'https://site.test/suggest.html',runScripts:'outside-only'}),w=dom.window;let hooks,fail=options.fail||'',currentUser=role?{key:ids[4],username:'Автор',accessRole:role}:null,items=options.items||[],busyGate=null;const calls=[];
  w.VOC_SYNC_CONFIG={supabase:{url:'https://project.supabase.co',publishableKey:'public'}};w.VocAccess=require('../vendor/access-model');w.VocPortal=require('../vendor/portal-model');w.HTMLElement.prototype.scrollIntoView=function(){};w.confirm=()=>options.confirm!==false;
- w.VocCloudSync=(_config,h)=>(hooks=h,{async start(){h.snapshot({state:require('../state.json')});h.user(currentUser);},async sync(){},async suggestions(action,data){
+ w.VocCloudSync=(_config,h)=>(hooks=h,{async start(){h.snapshot({state:require('../state.json')});h.user(currentUser);},async sync(){},async publications(action,data){calls.push({action:'schedule-'+action,data});return {id:data.requestId,status:'pending',publish_at:data.publishAt};},async suggestions(action,data){
   calls.push({action,data});if(fail==='missing')throw Error('Предложения постов ещё не подключены. Владельцу нужно установить SQL post-suggestions.sql.');
   if(action==='version')return {version:2};
   if(action==='list')return {items:items.filter(i=>i.status!=='deleted'&&(!data.status||i.status===data.status))};
@@ -75,6 +75,7 @@ async function page(role='member',options={}){
   if(fail==='conflict')throw Error('Предложение уже изменилось. Обновите список; введённый текст оставлен в форме.');
   const i=items.find(i=>i.id===data.id),next={...i,payload:data.payload||i.payload,revision:i.revision+1,status:action==='delete'?'deleted':action==='withdraw'?'withdrawn':action==='publish'?'published':action==='reject'?'rejected':action==='ready'?'ready':action==='return'?'returned':action==='resubmit'?'pending':i.status,comment:data.comment||'',post_id:action==='publish'?'suggested-'+i.id:null};items=items.map(item=>item.id===next.id?next:item);return next;
  }});
+ w.eval(fs.readFileSync('vendor/publication-time.js','utf8'));
  w.eval(fs.readFileSync('suggest-page.js','utf8'));await flush();
  return {w,d:w.document,calls,items:()=>items,hooks:()=>hooks,fail:v=>{fail=v;},close:()=>w.close(),fill(){w.document.getElementById('suggestTitle').value=payload.title;w.document.getElementById('suggestBody').value=payload.paragraphs.join('\n\n');w.document.getElementById('suggestSection').value='society';},submit(){w.document.getElementById('suggestForm').dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));}};
 }
@@ -301,5 +302,12 @@ test('Proposal lifecycle UI: successful withdrawal and deletion clear detail, re
  const f=await page('member',{items:[item]});try{
   f.d.querySelector('.suggest-item').click();await flush();f.d.getElementById('reviewWithdraw').click();await flush();assert.equal(f.items()[0].status,'withdrawn');assert.equal(f.d.getElementById('suggestDetail').hidden,true);assert.match(f.d.getElementById('suggestStatus').textContent,/отозвано/);
   f.d.querySelector('.suggest-item').click();await flush();assert.equal(f.d.getElementById('reviewWithdraw').hidden,true);f.d.getElementById('reviewDelete').click();await flush();assert.equal(f.d.querySelector('.suggest-item'),null);assert.equal(f.d.getElementById('suggestDetail').hidden,true);assert.equal(f.calls.find(c=>c.action==='delete').data.id,item.id);
+ }finally{f.close();}
+});
+
+test('Suggestions UI: editor saves latest review text before scheduling, without public publication',async()=>{
+ const item={id:requestId,payload,status:'pending',author_name:'Автор',revision:1,created_at:new Date().toISOString()};const f=await page('editor',{items:[item]});try{
+ f.d.querySelector('.suggest-item').click();await flush();f.d.getElementById('reviewTitle').value='Запланированные правки';f.d.getElementById('reviewPublishAt').value=new Date(Math.floor((Date.now()+86400000)/1000)*1000+10800000).toISOString().slice(0,19);f.d.getElementById('reviewPublish').click();await flush();
+ const save=f.calls.find(c=>c.action==='save'),queued=f.calls.find(c=>c.action==='schedule-schedule');assert.equal(save.data.payload.title,'Запланированные правки');assert.equal(queued.data.kind,'suggestion');assert.equal(queued.data.sourceRevision,2);assert.ok(!f.calls.some(c=>c.action==='publish'));assert.match(f.d.getElementById('suggestStatus').textContent,/Запланировано/);
  }finally{f.close();}
 });

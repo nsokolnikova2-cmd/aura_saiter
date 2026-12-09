@@ -56,3 +56,7 @@ Supabase по [cloud/SETUP.md](cloud/SETUP.md) либо `relayUrl` по [SYNC.md
 и поиск Wikimedia Commons. Серверные шаблоны Cloudflare Workers AI, SQL и Cron подготовлены;
 ключ и облачная установка не включены автоматически. Порядок подключения,
 ограничения бесплатного API и регионов: [cloud/AI.md](cloud/AI.md).
+
+## Отложенные публикации и порядок разделов
+
+В открытых разделах новые материалы идут первыми только по дате. Правила главной сохранены. Для времени выхода с секундами установите отдельную миграцию: [инструкция](cloud/SCHEDULED-PUBLICATIONS.md), [SQL для копирования](docs/scheduled-publications-install.txt).

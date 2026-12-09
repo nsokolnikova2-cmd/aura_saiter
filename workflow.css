@@ -16,3 +16,11 @@
 .editorial-overview{grid-template-columns:repeat(2,minmax(0,1fr))}#editorialPublications time{font-size:13px;line-height:1.5;color:#b8c8dd}
 
 #editorialPublications{max-height:520px;overflow:auto;padding:2px 5px 2px 0;scrollbar-gutter:stable}@media(max-width:720px){#editorialPublications{max-height:380px}}
+
+/* Scoped to publication forms; homepage layout is unchanged. */
+.publication-time{margin:16px 0;min-width:0;max-width:100%;box-sizing:border-box}
+.publication-time label{display:block;font-size:12px;line-height:1.6;color:var(--text-muted,#b8cbe3)}
+.publication-time input{display:block;width:100%;min-width:0;max-width:100%;box-sizing:border-box;margin-top:7px;color-scheme:dark}
+.publication-time p{font-size:11px;line-height:1.65;overflow-wrap:anywhere}
+#scheduledPublications .publication-time{margin:0}
+#scheduledPublications article>.ed-btn{justify-self:start}

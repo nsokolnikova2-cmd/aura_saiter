@@ -7,7 +7,7 @@
 (function () {
   "use strict";
 
-  const APP_BUILD = "20261204-golo-guide-52";
+  const APP_BUILD = "20261204-publication-time-53";
   window.VocBuildGuard?.loaded(APP_BUILD);
   if (window.VocBuildGuard && window.VocBuildGuard.build !== APP_BUILD) return;
   const Portal = window.VocPortal;
@@ -3145,7 +3145,7 @@
     const sections = Portal.sections(state);
     const home = viewMode === "home";
     const section = sections.find(item => item.id === currentNavId);
-    const ids = Portal.feed(state, home ? null : currentNavId);
+    const ids = home ? Portal.feed(state) : Portal.sectionFeed(state,currentNavId);
     // Homepage placement is independent of news priority: keep the lead story,
     // then show fresh editorial bulletins before the remaining news groups.
     const homeGroups = [
@@ -3158,7 +3158,7 @@
     const createButton = (id) => isEditing ? `<button class="ed-btn ed-btn-primary" type="button" data-create-section="${escapeHtml(id || "society")}">＋ Написать пост</button>` : "";
     container.innerHTML = `<header class="portal-heading">
       <div><div class="portal-kicker">ПРЕСС-СЛУЖБА РЕСПУБЛИКИ</div><h1>${home ? "ГОЛОС КОРУСАНТА" : escapeHtml(section?.label || "РАЗДЕЛ")}</h1>
-      <p class="portal-muted">${home ? "Главное сейчас. Последние новости со всей Галактики." : `Публикаций: ${ids.length} · По важности, затем по дате`}</p></div>
+      <p class="portal-muted">${home ? "Главное сейчас. Последние новости со всей Галактики." : `Публикаций: ${ids.length} · По дате публикации: новые сверху`}</p></div>
       ${createButton(home ? "society" : currentNavId)}
     </header>
     ${home ? `
@@ -4832,6 +4832,7 @@
     if (!isEditing) return;
     const selectedSection = typeof sectionOverride === "string" ? sectionOverride : viewMode === "section" ? currentNavId : Portal.sections(state)[0]?.id;
     let bannerUrl = "assets/banner-coruscant.jpg";
+    const composedId=uid("post");
 
     openUtilityModal(
       "НОВАЯ ПУБЛИКАЦИЯ",
@@ -4839,7 +4840,7 @@
       <div>
         <label class="modal-label" for="npSection">РАЗДЕЛ</label>
         <select id="npSection" class="voc-input">${Portal.sections(state).map(item => `<option value="${escapeHtml(item.id)}" ${item.id === selectedSection ? "selected" : ""}>${escapeHtml(sectionOptionLabel(item))}</option>`).join("")}</select>
-        <p class="portal-muted">Метка определяет место в ленте. Внутри одной метки сначала идут новые публикации.</p>
+        <p class="portal-muted">Метка влияет на главную. В разделах публикации всегда идут по дате: новые сверху.</p>
         <label class="modal-label" for="npPriority">МЕТКА СОБЫТИЯ</label>
         <select id="npPriority" class="voc-input">${Portal.priorities.map(p=>`<option value="${p.id}" ${p.id==='normal'?'selected':''}>${p.label}</option>`).join('')}</select>
       </div>
@@ -4904,7 +4905,12 @@
           b.addEventListener("click", () => closeModal("utilityModal"))
         );
 
-        body.querySelector("#publishNewPostBtn").addEventListener("click", () => {
+        const scheduleField=window.VocPublicationTime?.create({container:body,before:body.querySelector('#publishNewPostBtn').parentElement,id:'npPublishAt',button:body.querySelector('#publishNewPostBtn')});
+        let scheduleMemo=null,publishing=false;
+        body.querySelector("#publishNewPostBtn").addEventListener("click", async () => {
+          if(publishing)return;
+          let publishAt;try{publishAt=scheduleField?.read();}catch(error){showToast(error.message);return;}
+
           const title = body.querySelector("#npTitle").value.trim();
           if (!title) {
             showToast("Введите заголовок нового выпуска");
@@ -4930,8 +4936,7 @@
             ? [{ id: uid("gdoc"), url: rawGdoc, title: parsedDoc.defaultTitle, tall: false }]
             : [];
 
-          pushUndoBeforeMutation();
-          const newId = uid("post");
+          const newId = composedId;
           const prevLead = state.articles[state.postOrder[0]];
 
           const nextSidebar = deepClone((prevLead && prevLead.issueSidebar) || state.sidebarItems || []);
@@ -4946,7 +4951,7 @@
             if (nextSidebar.length > 4) nextSidebar.length = 4;
           }
 
-          state.articles[newId] = {
+          const article = {
             id: newId,
             createdAt: Date.now(),
             sectionId: body.querySelector("#npSection").value,
@@ -4976,6 +4981,25 @@
             issueTicker: [title, ...((prevLead && prevLead.issueTicker) || []).slice(0, 2)]
           };
 
+          if(publishAt){
+            if(!CLOUD_ENABLED||!cloudClient?.publications){showToast('Для публикации по времени нужна облачная база Supabase.');return;}
+            const owner=currentUser?.key,character=currentUser?.characterId;
+            const payload={...article};delete payload.id;delete payload.createdAt;
+            const signature=JSON.stringify({publishAt,section:article.sectionId,priority:article.newsPriority,badge:article.badge,category:article.categoryLine,title:article.title,lead:article.lead,paragraphs:article.paragraphs,banner:bannerUrl,document:rawGdoc,poll:[pollQuestion,pollLeft,pollRight]});
+            const requestId=scheduleMemo?.requestId||crypto.randomUUID();
+            if(scheduleMemo?.signature!==signature)scheduleMemo={signature,requestId,packet:{requestId,kind:'manual',article:payload,publishAt}};
+            publishing=true;const send=body.querySelector('#publishNewPostBtn');send.disabled=true;
+            try{
+              const result=await cloudClient.publications('schedule',scheduleMemo.packet);
+              if(owner!==currentUser?.key||character!==currentUser?.characterId)return;
+              if(!result?.id||result.status!=='pending')throw Error('Проверьте расписание в кабинете: нет подтверждения ожидающей публикации.');
+              closeModal('utilityModal');showToast('Запланировано: '+window.VocPublicationTime.format(result.publish_at)+'. Вкладку можно закрыть.');
+            }catch(error){if(owner===currentUser?.key)showToast(error.message);}
+            finally{publishing=false;send.disabled=false;}
+            return;
+          }
+          pushUndoBeforeMutation();
+          state.articles[newId]=article;
           state.postOrder.unshift(newId);
           state.activeArticleId = newId;
           state.broadcastSeq = (Number(state.broadcastSeq) || 0) + 1;
