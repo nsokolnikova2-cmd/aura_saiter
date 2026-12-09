@@ -87,7 +87,7 @@
     return priorities.find(p=>p.id===article?.newsPriority) || priorities[article?.aiGenerated ? 3 : 2];
   }
   function feed(state,sectionId) {
-    // Stable within each priority: newest first, then saved manual order.
+    // Homepage and its section previews retain their existing priority rules.
     return latest(state,sectionId).sort((a,b)=>priorities.indexOf(priority(state.articles[a]))-priorities.indexOf(priority(state.articles[b])));
   }
   // Same lead as the homepage, then only today's publications (site timezone).
@@ -172,5 +172,5 @@
     const leftPct=total?Math.round(left/total*100):0;
     return {left,right,total,leftPct,rightPct:total?100-leftPct:0,mine:votes?.[voter]||null};
   }
-  return {recommendations,sections,descendants,saveSection,removeSection,sectionOf,latest,feed,priorities,priority,displayArticle,isLegacyAiNotice,tickerDay,tickerPosts,tickerLines,poll,results};
+  return {sectionFeed:(state,id)=>latest(state,id),recommendations,sections,descendants,saveSection,removeSection,sectionOf,latest,feed,priorities,priority,displayArticle,isLegacyAiNotice,tickerDay,tickerPosts,tickerLines,poll,results};
 });

@@ -1,15 +1,17 @@
 /* Private proposals use a dedicated authenticated RPC, never the shared public room. */
 (function(){
  'use strict';
- const build='20261204-golo-guide-52';window.VocBuildGuard?.loaded(build);
+ const build='20261204-publication-time-53';window.VocBuildGuard?.loaded(build);
  if(window.VocBuildGuard&&window.VocBuildGuard.build!==build)return;
  const $=id=>document.getElementById(id),config=window.VOC_SYNC_CONFIG?.supabase;
  const labels={withdrawn:'Отозвано автором',deleted:'Удалено',draft:'Личный черновик',returned:'На доработке',pending:'На проверке',ready:'Проверено модератором',rejected:'Отклонено',published:'Опубликовано'};
  let client,user=null,site={},selected=null,scope='mine',offset=0,items=[],busy=false,identity=0,loading=0,requestId=null,workflowReady=false,workflowError='',draftMeta=null,draftPromise=null,draftSerial=0,formEpoch=0,autosaveTimer=null,resubmitId=null,workflowUI=null,savedDraftSignature='';
+ const reviewTime=window.VocPublicationTime?.create({container:$('suggestDetail'),before:$('reviewPublish').parentElement,id:'reviewPublishAt',button:$('reviewPublish')});
+ let reviewTimeId=null;
  const rights=()=>window.VocAccess.permissions(user),staff=()=>Boolean(user&&(rights().edit||rights().moderate));
  const message=(text,error=false)=>{$('suggestStatus').textContent=text;$('suggestStatus').classList.toggle('error',error);};
  function lock(value){busy=value;document.querySelectorAll('#suggestWorkspace button,#suggestWorkspace input,#suggestWorkspace textarea,#suggestWorkspace select').forEach(b=>b.disabled=value);if(!value&&selected){$('reviewSection').disabled=!((rights().edit&&['pending','ready'].includes(selected.status))||(selected.author_id===user?.key&&selected.status==='returned'));$('reviewByline').disabled=!(selected.author_id===user?.key&&selected.status==='returned');}}
- function clearDetail(){selected=null;$('suggestDetail').hidden=true;['reviewTitle','reviewLead','reviewBody','reviewComment'].forEach(id=>$(id).value='');$('reviewStatus').textContent='';$('reviewPostLink').hidden=true;}
+ function clearDetail(){reviewTime?.reset();reviewTimeId=null;selected=null;$('suggestDetail').hidden=true;['reviewTitle','reviewLead','reviewBody','reviewComment'].forEach(id=>$(id).value='');$('reviewStatus').textContent='';$('reviewPostLink').hidden=true;}
  const row=(tag,text)=>{const el=document.createElement(tag);el.textContent=text;return el;};
  async function call(action,data={}){
   const generation=identity;if(!user)throw Error('Сначала войдите в аккаунт.');
@@ -41,6 +43,7 @@
    clearDetail();clearTimeout(autosaveTimer);formEpoch++;draftMeta={id:item.id,revision:item.revision};requestId=item.id;
    const d=item.draft||{};['Title','Lead','Body'].forEach(name=>$('suggest'+name).value=d[name.toLowerCase()]||'');sections($('suggestSection'),d.sectionId);$('suggestByline').value=item.byline_mode||'editorial';$('suggestForm').hidden=false;$('suggestDetail').hidden=true;$('suggestDeleteDraft').hidden=false;$('suggestDraftStatus').textContent='Личный черновик загружен из аккаунта.';savedDraftSignature=draftSignature();return;
   }
+  if(reviewTimeId!==item.id){reviewTime?.reset();reviewTimeId=item.id;}
   selected=item;$('suggestDetail').hidden=false;
   const authorFix=item.author_id===user?.key&&item.status==='returned';
   const editable=(rights().edit&&['pending','ready'].includes(item.status))||authorFix,reviewable=staff()&&['pending','ready'].includes(item.status);
@@ -48,7 +51,7 @@
   $('suggestDetailMeta').textContent=(item.author_name||'Участник')+' · '+(labels[item.status]||item.status);
   $('reviewTitle').value=item.payload.title;$('reviewLead').value=item.payload.lead||'';$('reviewBody').value=item.payload.paragraphs.join('\n\n');$('reviewComment').value=item.comment||'';sections($('reviewSection'),item.payload.sectionId);
   ['reviewTitle','reviewLead','reviewBody'].forEach(id=>$(id).readOnly=!editable);$('reviewSection').disabled=!editable;$('reviewComment').readOnly=!reviewable;
-  $('reviewSave').hidden=!editable||authorFix;$('reviewPublish').hidden=!editable||authorFix;
+  $('reviewSave').hidden=!editable||authorFix;$('reviewPublish').hidden=!editable||authorFix;if(reviewTime)reviewTime.input.parentElement.parentElement.hidden=!editable||authorFix;
   $('reviewWithdraw').hidden=!(item.author_id===user?.key&&['pending','ready','returned'].includes(item.status));
   $('reviewDelete').hidden=!(item.author_id===user?.key||staff());
   $('reviewReturn').hidden=!reviewable;$('reviewResubmit').hidden=!authorFix;resubmitId=null;
@@ -132,6 +135,14 @@
    if(['save','publish','resubmit'].includes(actionName)){if(actionName!=='resubmit'&&!rights().edit)throw Error('Для публикации и правки нужен редактор.');data.payload=payload('review');}
    if(actionName==='resubmit'){resubmitId=resubmitId||crypto.randomUUID();data.requestId=resubmitId;data.byline_mode=$('reviewByline').value;}
    if(['reject','return'].includes(actionName)&&!data.comment)throw Error('Укажите замечания для автора.');
+   const publishAt=actionName==='publish'?reviewTime?.read():null;
+   if(publishAt){
+    if(!confirm('Сохранить текст и запланировать на '+window.VocPublicationTime.format(publishAt)+'?'))return;
+    const saved=await call('save',data);
+    const generation=identity;const queued=await window.VocPublicationTime.schedule(client,{kind:'suggestion',sourceId:saved.id,sourceRevision:saved.revision,publishAt});
+    if(generation!==identity)return;if(!queued?.id||queued.status!=='pending')throw Error('Проверьте расписание в кабинете редакции.');
+    detail(saved);reviewTime.reset();message('Запланировано на '+window.VocPublicationTime.format(publishAt)+'. Вкладку можно закрыть.');return;
+   }
    if(actionName==='publish'&&!confirm('Опубликовать проверенный текст «'+data.payload.title+'» на основном сайте?')){message('Публикация отменена.');return;}
    if(actionName==='reject'&&!confirm('Отклонить предложение и отправить автору комментарий?')){message('Отклонение отменено.');return;}
    const result=await call(actionName,data);
