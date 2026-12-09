@@ -7,7 +7,7 @@
 (function () {
   "use strict";
 
-  const APP_BUILD = "20261204-publication-time-53";
+  const APP_BUILD = "20261204-crs-54";
   window.VocBuildGuard?.loaded(APP_BUILD);
   if (window.VocBuildGuard && window.VocBuildGuard.build !== APP_BUILD) return;
   const Portal = window.VocPortal;
@@ -147,7 +147,7 @@
   }
 
   /* ------------------------------------------------------------------------
-     УТИЛИТЫ И ФОРМАТИРОВАНИЕ МОСКОВСКОГО ВРЕМЕНИ (МСК)
+     УТИЛИТЫ И ФОРМАТИРОВАНИЕ КОРУСАНТСКОГО ВРЕМЕНИ (CRS)
      ------------------------------------------------------------------------ */
   function deepClone(obj) {
     return JSON.parse(JSON.stringify(obj));
@@ -254,23 +254,23 @@
 
   function formatMskClockHeader(ts) {
     const p = getMskParts(ts);
-    return `${p.day}.${p.month}.${p.year} | ${p.hour}:${p.minute}:${p.second} МСК`;
+    return `${p.day}.${p.month}.${p.year} | ${p.hour}:${p.minute}:${p.second} CRS`;
   }
 
   function formatMskDateTime(ts) {
     if (!ts) return "—";
     const p = getMskParts(ts);
-    return `${p.day}.${p.month}.${p.year} ${p.hour}:${p.minute}:${p.second} МСК`;
+    return `${p.day}.${p.month}.${p.year} ${p.hour}:${p.minute}:${p.second} CRS`;
   }
 
   function formatMskDateOnly(ts) {
     if (!ts) return "";
-    return mskDateFormatter.format(new Date(ts)) + " · МСК";
+    return mskDateFormatter.format(new Date(ts)) + " · CRS";
   }
 
   function formatMskShort(ts) {
     if (!ts) return "";
-    return mskShortFormatter.format(new Date(ts)).replace(",", "") + " МСК";
+    return mskShortFormatter.format(new Date(ts)).replace(",", "") + " CRS";
   }
 
   function detectDeviceInfo() {
@@ -533,7 +533,7 @@
   }
 
   /* ------------------------------------------------------------------------
-     ЧАСЫ МСК В ШАПКЕ
+     ЧАСЫ CRS В ШАПКЕ
      ------------------------------------------------------------------------ */
   function startMoscowClock() {
     const el = document.getElementById("mskClock");
@@ -4117,7 +4117,7 @@
   }
 
   /* ------------------------------------------------------------------------
-     ОНЛАЙН И МОНИТОРИНГ ВХОДОВ ПО МСК
+     ОНЛАЙН И МОНИТОРИНГ ВХОДОВ ПО CRS
      ------------------------------------------------------------------------ */
   function getUniqueOnlineList() {
     const byVisitor = new Map();
@@ -5121,14 +5121,14 @@
       "РЕДАКТИРОВАНИЕ БЕГУЩЕЙ СТРОКИ ЭКСТРЕННЫХ НОВОСТЕЙ",
       `
       <div>
-        <p class="portal-muted">Свой список заменяет автоматическую строку только до 00:00 МСК. Затем вернутся главная новость и сегодняшние публикации. Сами статьи не изменяются и не удаляются.</p>
+        <p class="portal-muted">Свой список заменяет автоматическую строку только до 00:00 CRS. Затем вернутся главная новость и сегодняшние публикации. Сами статьи не изменяются и не удаляются.</p>
         <div class="modal-label">КАЖДАЯ НОВОСТЬ — С НОВОЙ СТРОКИ</div>
         <textarea id="tickerLinesInput" class="voc-textarea" rows="6">${escapeHtml(list.join("\n"))}</textarea>
       </div>
       <div style="display:flex;justify-content:flex-end;gap:8px;">
         <button type="button" class="ed-btn" data-close-modal="utilityModal">Отмена</button>
         <button type="button" id="resetTickerBtn" class="ed-btn">Вернуть автоматическую</button>
-        <button type="button" id="saveTickerBtn" class="ed-btn ed-btn-primary">Сохранить до полуночи МСК</button>
+        <button type="button" id="saveTickerBtn" class="ed-btn ed-btn-primary">Сохранить до полуночи CRS</button>
       </div>
       `,
       (body) => {
@@ -5140,13 +5140,13 @@
           pushUndoBeforeMutation();
           // Reuse the existing SQL/cloud editorial field, without changing article snapshots.
           state.tickerItems = {mode:"daily",day:Portal.tickerDay(),items:lines};
-          commitStateImmediate(lines.length ? "Бегущая строка изменена до полуночи МСК" : "Возвращена автоматическая бегущая строка");
+          commitStateImmediate(lines.length ? "Бегущая строка изменена до полуночи CRS" : "Возвращена автоматическая бегущая строка");
           renderTicker();
           closeModal("utilityModal");
         };
         body.querySelector("#resetTickerBtn").addEventListener("click", () => saveLines([]));
         body.querySelector("#saveTickerBtn").addEventListener("click", () => {
-          if (editingDay !== Portal.tickerDay()) { showToast("Наступил новый день по МСК. Скопируйте текст и откройте редактор строки заново."); return; }
+          if (editingDay !== Portal.tickerDay()) { showToast("Наступил новый день по CRS. Скопируйте текст и откройте редактор строки заново."); return; }
           const lines = body
             .querySelector("#tickerLinesInput")
             .value.split("\n")

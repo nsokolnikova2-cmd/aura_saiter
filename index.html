@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="ru" data-build="20261204-publication-time-53">
+<html lang="ru" data-build="20261204-crs-54">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -11,9 +11,9 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Exo+2:ital,wght@0,400;0,500;0,600;0,700;0,800;1,400;1,500&family=Inter:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Orbitron:wght@700;800;900&family=Share+Tech+Mono&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=20261204-publication-time-53" />
-<link rel="stylesheet" href="workflow.css?v=20261204-publication-time-53">
-<link rel="stylesheet" href="golo.css?v=20261204-publication-time-53"></head>
+  <link rel="stylesheet" href="styles.css?v=20261204-crs-54" />
+<link rel="stylesheet" href="workflow.css?v=20261204-crs-54">
+<link rel="stylesheet" href="golo.css?v=20261204-crs-54"></head>
 <body>
   <input type="file" id="imageFileInput" accept="image/*" hidden />
   <input type="file" id="videoFileInput" accept="video/mp4,video/webm,video/ogg" hidden />
@@ -46,7 +46,7 @@
       <button type="button" id="editorToggleBtn" class="holonet-edit-trigger" aria-label="Управление">
         ✎
       </button>
-      <div id="mskClock" class="lst-clock" aria-label="Московское время">--.--.---- | --:--:-- МСК</div>
+      <div id="mskClock" class="lst-clock" aria-label="Корусантское время (CRS / Corusant)">--.--.---- | --:--:-- CRS</div>
     </div>
   </header>
   <div id="syncStatusLabel" class="sync-status-label" role="status" aria-live="polite">Подключение к сети…</div>
@@ -520,7 +520,7 @@
   <div id="analyticsModal" class="voc-modal-backdrop" hidden>
     <div class="voc-modal voc-modal-wide" role="dialog" aria-modal="true">
       <div class="voc-modal-header">
-        <h3 class="voc-modal-title">МОНИТОРИНГ — КТО И КОГДА ЗАХОДИТ (МСК)</h3>
+        <h3 class="voc-modal-title">МОНИТОРИНГ — КТО И КОГДА ЗАХОДИТ (CRS)</h3>
         <button type="button" class="voc-modal-close" data-close-modal="analyticsModal">✕</button>
       </div>
       <div class="voc-modal-body">
@@ -546,7 +546,7 @@
 
         <div class="modal-block">
           <div class="modal-header-inline">
-            <div class="modal-label" style="margin-bottom:0;">ЖУРНАЛ ВХОДОВ ПО ВРЕМЕНИ (МСК)</div>
+            <div class="modal-label" style="margin-bottom:0;">ЖУРНАЛ ВХОДОВ ПО ВРЕМЕНИ (CRS)</div>
             <button type="button" id="clearVisitLogBtn" class="ed-btn ed-btn-danger" style="padding:3px 8px;font-size:10.5px;">
               Очистить журнал
             </button>
@@ -685,22 +685,22 @@
     <button type="button" id="cloudDiscardPending" class="ed-btn">Сбросить очередь и загрузить облако</button>
   </details>
   <p id="siteBuildLabel" class="site-build-label"></p>
-  <script src="vendor/build-guard.js?v=20261204-publication-time-53"></script>
-  <script src="vendor/media-storage.js?v=20261204-publication-time-53"></script>
-  <script src="vendor/mqtt.min.js?v=20261204-publication-time-53"></script>
-  <script src="sync-config.js?v=20261204-publication-time-53"></script>
-  <script src="vendor/sync-wire.js?v=20261204-publication-time-53"></script>
-  <script src="vendor/supabase-realtime.js?v=20261204-publication-time-53"></script>
-  <script src="vendor/cloud-live.js?v=20261204-publication-time-53"></script>
-  <script src="vendor/golo.js?v=20261204-publication-time-53"></script><script src="vendor/cloud-sync.js?v=20261204-publication-time-53"></script><script src="vendor/publication-time.js?v=20261204-publication-time-53"></script>
-  <script src="vendor/access-model.js?v=20261204-publication-time-53"></script>
-  <script src="vendor/staff-manager.js?v=20261204-publication-time-53"></script>
-  <script src="vendor/social-ui.js?v=20261204-publication-time-53"></script>
-  <script src="vendor/achievements.js?v=20261204-publication-time-53"></script>
-  <script src="vendor/profile-model.js?v=20261204-publication-time-53"></script>
-  <script src="vendor/portal-model.js?v=20261204-publication-time-53"></script>
-<script src="vendor/workflow-ui.js?v=20261204-publication-time-53"></script>
-  <script src="vendor/image-tools.js?v=20261204-publication-time-53"></script>
-  <script src="app.js?v=20261204-publication-time-53"></script>
+  <script src="vendor/build-guard.js?v=20261204-crs-54"></script>
+  <script src="vendor/media-storage.js?v=20261204-crs-54"></script>
+  <script src="vendor/mqtt.min.js?v=20261204-crs-54"></script>
+  <script src="sync-config.js?v=20261204-crs-54"></script>
+  <script src="vendor/sync-wire.js?v=20261204-crs-54"></script>
+  <script src="vendor/supabase-realtime.js?v=20261204-crs-54"></script>
+  <script src="vendor/cloud-live.js?v=20261204-crs-54"></script>
+  <script src="vendor/golo.js?v=20261204-crs-54"></script><script src="vendor/cloud-sync.js?v=20261204-crs-54"></script><script src="vendor/publication-time.js?v=20261204-crs-54"></script>
+  <script src="vendor/access-model.js?v=20261204-crs-54"></script>
+  <script src="vendor/staff-manager.js?v=20261204-crs-54"></script>
+  <script src="vendor/social-ui.js?v=20261204-crs-54"></script>
+  <script src="vendor/achievements.js?v=20261204-crs-54"></script>
+  <script src="vendor/profile-model.js?v=20261204-crs-54"></script>
+  <script src="vendor/portal-model.js?v=20261204-crs-54"></script>
+<script src="vendor/workflow-ui.js?v=20261204-crs-54"></script>
+  <script src="vendor/image-tools.js?v=20261204-crs-54"></script>
+  <script src="app.js?v=20261204-crs-54"></script>
 </body>
 </html>

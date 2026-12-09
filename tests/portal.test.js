@@ -709,7 +709,7 @@ test('Daily ticker DOM: editor saves shared day-scoped override without changing
  const headlines=doc=>[...doc.querySelectorAll('#tickerTrack > div:first-child .voc-ticker-segment')].map(el=>el.firstChild.textContent);
  try{
   p.doc.getElementById('editorToggleBtn').click();p.doc.getElementById('tickerQuickEditBtn').click();
-  assert.match(p.doc.getElementById('utilityModal').textContent,/00:00 МСК/);
+  assert.match(p.doc.getElementById('utilityModal').textContent,/00:00 CRS/);
   const before=p.doc.querySelectorAll('#tickerTrack .voc-ticker-segment').length;assert.ok(before>0);
   p.doc.getElementById('tickerLinesInput').value='Своя главная\nПридуманная <img src=x onerror=alert(1)> новость';
   p.doc.getElementById('saveTickerBtn').click();
@@ -893,7 +893,7 @@ test('Publication dates: article displays explicit Moscow publication time, side
  const state=clone(initial);state.articles['post-1'].createdAt=Date.parse('2026-12-04T21:05:00Z');
  const p=await page(false,state);try{
   p.doc.querySelector('[data-portal-post="post-1"]').click();
-  const stamp=p.doc.getElementById('articleDateStamp');assert.equal(stamp.tagName,'TIME');assert.match(stamp.textContent,/Опубликовано: 05\.12\.2026 00:05:00 МСК/);assert.equal(stamp.dateTime,'2026-12-04T21:05:00.000Z');
+  const stamp=p.doc.getElementById('articleDateStamp');assert.equal(stamp.tagName,'TIME');assert.match(stamp.textContent,/Опубликовано: 05\.12\.2026 00:05:00 CRS/);assert.equal(stamp.dateTime,'2026-12-04T21:05:00.000Z');
   const recommendations=p.doc.querySelectorAll('[data-recommend-post]');assert.ok(recommendations.length);
   recommendations.forEach(card=>assert.ok(card.querySelector('time').textContent));assert.equal(p.errors.length,0);
  }finally{p.close();}
