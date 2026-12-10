@@ -1169,3 +1169,19 @@ test('Event labels UI: add, rename, reorder, persist, assign, delete without del
  }finally{p.close();}
  const editor=await page(false,saved,{user:{key:'user-1',username:'Редактор',accessRole:'editor'}});try{editor.doc.querySelector('[data-portal-post="post-1"]').click();editor.doc.getElementById('editorToggleBtn').click();assert.equal(editor.doc.getElementById('manageEventLabelsBtn').hidden,true);editor.doc.getElementById('manageEventLabelsBtn').click();assert.equal(editor.doc.getElementById('utilityModal').hidden,true);}finally{editor.close();}
 });
+
+test('Article day columns: hot/focus on left, same CRS date bulletins on right, archive unaffected by today, links and escaped titles',async()=>{
+ const s=clone(initial),template=s.articles['post-1'];const article=(id,type,time,title=id)=>({...clone(template),id,newsPriority:type,createdAt:Date.parse(time),title});
+ s.articles={current:article('current','normal','2026-11-20T21:00:00Z'),hot:article('hot','urgent','2026-11-21T19:00:00Z'),focus:article('focus','important','2026-11-21T10:00:00Z'),same:article('same','bulletin','2026-11-21T20:59:59Z','Сводка <img src=x>'),previous:article('previous','bulletin','2026-11-20T20:59:59Z'),next:article('next','bulletin','2026-11-21T21:00:00Z'),today:article('today','bulletin',new Date().toISOString()),ordinary:article('ordinary','normal','2026-11-21T12:00:00Z')};s.postOrder=Object.keys(s.articles);
+ const p=await page(true,s);try{
+  p.doc.querySelector('[data-portal-post="current"]').click();
+  assert.deepEqual([...p.doc.querySelectorAll('#otherHeadlinesList [data-day-post]')].map(b=>b.dataset.dayPost),['focus','hot']);assert.deepEqual([...p.doc.querySelectorAll('#alsoInNewsList [data-day-post]')].map(b=>b.dataset.dayPost),['same']);assert.equal(p.doc.querySelector('#alsoInNewsList img'),null);assert.match(p.doc.getElementById('alsoInNewsList').getAttribute('aria-label'),/2026-11-21/);
+  p.doc.getElementById('editorToggleBtn').click();assert.equal(p.doc.getElementById('addAlsoNewsBtn').hidden,true);assert.equal(p.doc.getElementById('addOtherHeadlineBtn').hidden,true);
+  p.doc.querySelector('#alsoInNewsList [data-day-post]').click();assert.equal(p.doc.getElementById('articleTitle').textContent,'Сводка <img src=x>');assert.equal(p.doc.querySelector('#alsoInNewsList [data-day-post="same"]'),null);assert.match(p.doc.getElementById('alsoInNewsList').textContent,/Сводок.*нет/);assert.equal(p.errors.length,0,p.errors.join('\n'));
+ }finally{p.close();}
+});
+
+test('AI article without poll: snapshot, reader and editor do not recreate fallback poll or artificial votes',async()=>{
+ const s=clone(initial);s.articles['post-1'].pollDisabled=true;s.articles['post-1'].issuePoll=null;const p=await page(true,s);
+ try{p.doc.querySelector('[data-portal-post="post-1"]').click();assert.equal(p.doc.getElementById('pollCard').hidden,true);p.doc.getElementById('editorToggleBtn').click();assert.equal(p.doc.getElementById('pollCard').hidden,true);assert.equal(p.errors.length,0,p.errors.join('\n'));}finally{p.close();}
+});

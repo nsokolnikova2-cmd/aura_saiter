@@ -2,11 +2,16 @@
 (function(root){
  'use strict';
  const escape=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
- function segmentHtml(seg){let html=escape(seg.text);if(seg.bold)html='<strong>'+html+'</strong>';if(seg.italic)html='<em>'+html+'</em>';if(['gold','green','red','prefix'].includes(seg.tone))html='<span class="hl-'+seg.tone+'">'+html+'</span>';return html;}
+ const tones=['prefix','gold','green','red','cyan','orange','purple','pink','white','silver','lime','teal','default'];
+ const sizes=['xs','sm','base','lg','xl','2xl'];
+ const defaultPoll={enabled:true,question:'Какие новости вы хотели бы увидеть дальше?',options:[{id:'left',label:'События планет'},{id:'right',label:'Спорт и культура'}]};
+ function segmentHtml(seg){let html=escape(seg.text);if(seg.bold)html='<strong>'+html+'</strong>';if(seg.italic)html='<em>'+html+'</em>';if(tones.includes(seg.tone))html='<span class="hl-'+seg.tone+'">'+html+'</span>';if(sizes.includes(seg.size))html='<span class="text-'+seg.size+'">'+html+'</span>';return html;}
+ function needsUpgrade(p){return Boolean(p.poll)||(p.richParagraphs||[]).some(para=>para.some(seg=>seg.size||seg.tone&&!['gold','green','red','prefix'].includes(seg.tone)));}
  function create({host,source,getSections,onError}){
-  let presentation={},lastPlain='',ready=false,uploading=false,enabled=true,epoch=0;
-  host.innerHTML=`<div class="draft-rich-toolbar" role="toolbar" aria-label="Форматирование текста"><button type="button" data-format="bold"><b>Ж</b></button><button type="button" data-format="italic"><i>К</i></button><button type="button" data-format="gold">Золото</button><button type="button" data-format="green">Зелёный</button><button type="button" data-format="red">Красный</button><button type="button" data-format="plain">Убрать оформление</button><button type="button" data-add-paragraph>+ Абзац</button><button type="button" data-toggle-source>Простой текст</button></div>
+  let presentation={},lastPlain='',ready=false,uploading=false,enabled=true,epoch=0,savedRange=null;
+  host.innerHTML=`<div class="draft-rich-toolbar" role="toolbar" aria-label="Форматирование текста"><button type="button" data-format="bold"><b>Ж</b></button><button type="button" data-format="italic"><i>К</i></button><label>Цвет текста<select data-text-color aria-label="Цвет текста"><option value="">Выбрать цвет…</option>${['Синий','Золотой','Зелёный','Красный','Голубой','Оранжевый','Лавандовый','Розовый','Белый','Серебряный','Лаймовый','Бирюзовый','Обычный цвет'].map((label,i)=>`<option value="${tones[i]}">${label}</option>`).join('')}</select></label><label>Размер текста<select data-text-size aria-label="Размер текста"><option value="">Выбрать размер…</option>${['Мелкий · 12 px','Небольшой · 14 px','Обычный · 16 px','Крупный · 20 px','Большой · 24 px','Очень большой · 32 px'].map((label,i)=>`<option value="${sizes[i]}">${label}</option>`).join('')}</select></label><label class="draft-format-all"><input type="checkbox" data-format-all> Все абзацы</label><button type="button" data-format="plain">Убрать оформление</button><button type="button" data-add-paragraph>+ Абзац</button><button type="button" data-toggle-source>Простой текст</button></div>
    <div class="draft-rich-paragraphs" aria-label="Текст статьи"></div><div class="ai-fields"><label>Раздел публикации<select data-draft-section aria-label="Раздел публикации"></select></label><label>Метка новости<select data-draft-priority aria-label="Метка новости"><option value="normal">Обычная новость</option><option value="important">В центре внимания</option><option value="urgent">Горячая новость</option><option value="bulletin">Сводка редакции</option></select></label></div>
+   <fieldset class="draft-poll"><legend>Опрос к публикации</legend><label><input type="checkbox" data-poll-enabled> Добавить опрос</label><div data-poll-fields><label>Вопрос<input data-poll-question maxlength="300" aria-label="Вопрос опроса"></label><div data-poll-options></div><button type="button" class="ed-btn" data-add-poll-option>+ Вариант ответа</button><p class="ai-note">От 2 до 10 разных ответов. Один голос на аккаунт. Вопрос и ответы сохраняются вместе с черновиком.</p></div></fieldset>
    <div class="draft-photos"><h3>Фотографии статьи</h3><p class="ai-note">JPEG, PNG, WebP до 8 МБ. Фото сжимаются, как в обычных статьях. Загружайте только изображения, которые имеете право публиковать. До публикации они хранятся в приватном черновике.</p><div class="ai-actions"><label class="ed-btn draft-upload">+ Главное фото<input type="file" accept="image/jpeg,image/png,image/webp" data-photo-kind="banner" aria-label="Загрузить главное фото"></label><label class="ed-btn draft-upload">+ Фото в статью<input type="file" accept="image/jpeg,image/png,image/webp" data-photo-kind="inline" aria-label="Загрузить фото в статью"></label></div><p class="draft-photo-progress" role="status"></p><div data-draft-photos></div></div>`;
   const $=s=>host.querySelector(s),rich=$('.draft-rich-paragraphs'),section=$('[data-draft-section]'),priority=$('[data-draft-priority]');
   const textParagraphs=()=>source.value.split(/\n\s*\n/).map(p=>p.trim()).filter(Boolean);
@@ -17,13 +22,13 @@
     const tag=child.tagName.toLowerCase(),next={...flags};
     if(tag==='br'){out.push({text:'\n',...flags});continue;}
     if(['b','strong'].includes(tag))next.bold=true;if(['i','em'].includes(tag))next.italic=true;
-    const tone=['gold','green','red','prefix'].find(t=>child.classList.contains('hl-'+t));if(tone)next.tone=tone;
+    const tone=tones.find(t=>child.classList.contains('hl-'+t));if(tone)next.tone=tone;const size=sizes.find(s=>child.classList.contains('text-'+s));if(size)next.size=size;
     readSegments(child,next,out);
    }
    return out;
   }
   function richValue(){return [...rich.querySelectorAll('[data-rich-paragraph]')].map(p=>{const parts=readSegments(p);while(parts.length&&!parts[0].text.trim())parts.shift();while(parts.length&&!parts.at(-1).text.trim())parts.pop();if(parts.length){parts[0].text=parts[0].text.trimStart();parts.at(-1).text=parts.at(-1).text.trimEnd();}return parts;}).filter(p=>p.length);}
-  function syncSource(){source.value=richValue().map(parts=>parts.map(s=>s.text).join('')).join('\n\n');lastPlain=source.value;}
+  function syncSource(){source.value=richValue().map(parts=>parts.map(s=>s.text).join('')).join('\n\n');lastPlain=source.value;presentation.richParagraphs=richValue();}
   function paintParagraphs(){
    const paragraphs=textParagraphs(),saved=presentation.richParagraphs||[];rich.replaceChildren();
    paragraphs.forEach((text,index)=>{
@@ -44,7 +49,25 @@
     }box.append(card);
    });setEnabled(enabled);
   }
-  function setEnabled(value){enabled=value;host.querySelectorAll('button,input,select,textarea').forEach(e=>e.disabled=!ready||!enabled||uploading);rich.querySelectorAll('[data-rich-paragraph]').forEach(e=>e.contentEditable=String(ready&&enabled&&!uploading));priority.disabled=priority.disabled||priority.dataset.kind==='rp';}
+  function pollState(){
+   const available=ready&&enabled&&!uploading,checked=$('[data-poll-enabled]').checked,box=$('[data-poll-options]');
+   $('[data-poll-fields]').hidden=!checked;
+   $('[data-poll-fields]').querySelectorAll('input,button').forEach(input=>input.disabled=!available||!checked);
+   $('[data-add-poll-option]').disabled=!available||!checked||box.children.length>=10;
+   box.querySelectorAll('[data-remove-poll-option]').forEach(button=>button.disabled=!available||!checked||box.children.length<=2);
+  }
+  function appendPollOption(label){const row=document.createElement('div');row.className='poll-option-editor';row.innerHTML=`<input data-poll-label maxlength="80" aria-label="Вариант ответа" value="${escape(label)}"><button type="button" class="ed-btn ed-btn-danger" data-remove-poll-option aria-label="Удалить вариант">×</button>`;$('[data-poll-options]').append(row);}
+  function loadPoll(){const poll=presentation.poll||defaultPoll;$('[data-poll-enabled]').checked=poll.enabled!==false;$('[data-poll-question]').value=poll.question||defaultPoll.question;$('[data-poll-options]').replaceChildren();for(const o of poll.options||defaultPoll.options)appendPollOption(o.label);pollState();}
+  function pollValue(){
+   if(!$('[data-poll-enabled]').checked)return {enabled:false};
+   const question=$('[data-poll-question]').value.trim(),options=[...host.querySelectorAll('[data-poll-label]')].map((input,i)=>({id:i===0?'left':i===1?'right':'option-'+(i+1),label:input.value.trim()}));
+   if(!question||question.length>300||options.length<2||options.length>10||options.some(o=>!o.label||o.label.length>80)||new Set(options.map(o=>o.label.toLowerCase())).size!==options.length)throw Error('Для опроса нужны вопрос (до 300 символов) и от 2 до 10 разных непустых ответов (до 80 символов).');
+   return {enabled:true,question,options};
+  }
+  $('[data-poll-enabled]').onchange=pollState;
+  $('[data-add-poll-option]').onclick=()=>{if(!ready||!enabled||$('[data-poll-options]').children.length>=10)return;appendPollOption('');pollState();$('[data-poll-options]').lastElementChild.querySelector('input').focus();};
+  $('[data-poll-options]').onclick=e=>{const button=e.target.closest('[data-remove-poll-option]');if(button&&!button.disabled&&$('[data-poll-options]').children.length>2){button.parentElement.remove();pollState();}};
+  function setEnabled(value){enabled=value;host.querySelectorAll('button,input,select,textarea').forEach(e=>e.disabled=!ready||!enabled||uploading);rich.querySelectorAll('[data-rich-paragraph]').forEach(e=>e.contentEditable=String(ready&&enabled&&!uploading));priority.disabled=priority.disabled||priority.dataset.kind==='rp';pollState();}
   async function upload(file,kind){
    if(!ready||!enabled||uploading||!file)return;
    if(kind==='inline'&&(presentation.inlineImages||[]).length>=3){onError('Можно добавить до трёх фото в статью.');return;}
@@ -72,31 +95,49 @@
   });
   $('[data-add-paragraph]').onclick=()=>{if(rich.children.length>=12){onError('Максимум 12 абзацев.');return;}const p=document.createElement('div');p.className='draft-rich-paragraph';p.dataset.richParagraph='';p.contentEditable='true';p.setAttribute('role','textbox');p.setAttribute('aria-label','Новый абзац');rich.append(p);p.focus();};
   $('[data-toggle-source]').onclick=()=>{source.hidden=!source.hidden;rich.hidden=!source.hidden;if(!source.hidden)source.focus();else paintParagraphs();};
+  function remember(){const selection=root.getSelection(),range=selection?.rangeCount?selection.getRangeAt(0):null;if(range&&!range.collapsed&&rich.contains(range.commonAncestorContainer))savedRange=range.cloneRange();}
+  rich.addEventListener('mouseup',remember);rich.addEventListener('keyup',remember);
+  function applyFormat(format,value){
+   if(!ready||!enabled||uploading)return;
+   if(source.hidden===false){onError('Переключитесь из простого текста в визуальный режим.');return;}
+   remember();const all=$('[data-format-all]').checked,range=savedRange;
+   if(!all&&(!range||range.collapsed||!rich.contains(range.commonAncestorContainer))){onError('Выделите текст или отметьте «Все абзацы».');return;}
+   const nodes=[],walker=document.createTreeWalker(rich,root.NodeFilter.SHOW_TEXT);
+   while(walker.nextNode()){
+    const node=walker.currentNode;if(!all&&!range.intersectsNode(node))continue;
+    const from=!all&&node===range.startContainer?range.startOffset:0,to=!all&&node===range.endContainer?range.endOffset:node.length;if(to>from)nodes.push({node,from,to});
+   }
+   for(const {node,from,to} of nodes.reverse()){
+    const r=document.createRange();r.setStart(node,from);r.setEnd(node,to);
+    const span=document.createElement(format==='bold'?'strong':format==='italic'?'em':'span');if(format==='tone')span.className='hl-'+value;if(format==='size')span.className='text-'+value;r.surroundContents(span);
+   }
+   root.getSelection()?.removeAllRanges();savedRange=null;syncSource();
+  }
   host.querySelectorAll('[data-format]').forEach(button=>{
-   button.onmousedown=e=>e.preventDefault();button.onclick=()=>{
-    const selection=root.getSelection(),range=selection?.rangeCount?selection.getRangeAt(0):null;
-    if(button.dataset.format==='plain'){presentation.richParagraphs=[];paintParagraphs();return;}
-    if(!range||range.collapsed||!rich.contains(range.commonAncestorContainer)){onError('Сначала выделите текст одного абзаца.');return;}
-    const start=range.startContainer.parentElement?.closest('[data-rich-paragraph]'),end=range.endContainer.parentElement?.closest('[data-rich-paragraph]');if(!start||start!==end){onError('Выделите текст внутри одного абзаца.');return;}
-    const format=button.dataset.format,node=document.createElement(format==='bold'?'strong':format==='italic'?'em':'span');if(!['bold','italic'].includes(format))node.className='hl-'+format;
-    node.append(range.extractContents());range.insertNode(node);selection.removeAllRanges();syncSource();
+   button.onmousedown=e=>{remember();e.preventDefault();};button.onclick=()=>{
+    if(!ready||!enabled||uploading)return;
+    if(button.dataset.format==='plain'){presentation.richParagraphs=[];savedRange=null;paintParagraphs();return;}
+    applyFormat(button.dataset.format);
    };
   });
+  for(const [selector,type] of [['[data-text-color]','tone'],['[data-text-size]','size']]){const select=$(selector);select.onmousedown=remember;select.onchange=()=>{if(select.value)applyFormat(type,select.value);select.value='';};}
   source.hidden=true;
   return {
    load(body,p={},sections=getSections(),kind='assistant'){
-    epoch++;presentation=JSON.parse(JSON.stringify(p||{}));ready=true;uploading=false;source.value=(body?.paragraphs||[]).join('\n\n');
+    epoch++;savedRange=null;presentation=JSON.parse(JSON.stringify(p||{}));ready=true;uploading=false;source.value=(body?.paragraphs||[]).join('\n\n');
     section.replaceChildren();for(const item of sections){const option=document.createElement('option');option.value=item.id;option.textContent=item.label;section.append(option);}section.value=(sections.some(s=>s.id===p.sectionId)?p.sectionId:'')|| (sections.some(s=>s.id==='holonet')?'holonet':sections[0]?.id||'');
     priority.value=kind==='rp'?'bulletin':p.priority||'normal';priority.dataset.kind=kind;
-    paintParagraphs();paintPhotos();setEnabled(enabled);$('.draft-photo-progress').textContent='';
+    paintParagraphs();loadPoll();paintPhotos();setEnabled(enabled);$('.draft-photo-progress').textContent='';
    },
-   waiting(){ready=false;epoch++;setEnabled(enabled);},
+   waiting(){ready=false;epoch++;savedRange=null;setEnabled(enabled);},
    enabled:setEnabled,
    value(){
     if(!ready||uploading)throw Error('Дождитесь загрузки черновика или обработки фото.');
     if(source.value!==lastPlain){presentation.richParagraphs=[];paintParagraphs();}
     const richParagraphs=source.value===lastPlain?richValue():[];
-    return {...presentation,sectionId:section.value,priority:priority.value,richParagraphs,inlineImages:presentation.inlineImages||[]};
+    const result={...presentation,sectionId:section.value,priority:priority.value,richParagraphs,inlineImages:presentation.inlineImages||[]},poll=pollValue();
+    if(presentation.poll||JSON.stringify(poll)!==JSON.stringify(defaultPoll))result.poll=poll;
+    return result;
    },
    hasChanges(body,p){
     if(!ready||uploading)return true;
@@ -104,5 +145,5 @@
    }
   };
  }
- root.VocDraftEditor={create,segmentHtml};
+ root.VocDraftEditor={create,segmentHtml,needsUpgrade};
 })(typeof globalThis!=='undefined'?globalThis:this);

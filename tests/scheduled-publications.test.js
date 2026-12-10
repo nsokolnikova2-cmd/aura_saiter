@@ -87,3 +87,24 @@ test('CRS branding changes only labels: Moscow UTC+3 parsing, dates and publicat
  assert.match(fs.readFileSync('index.html','utf8'),/aria-label="Корусантское время \(CRS \/ Corusant\)"/);
  assert.match(fs.readFileSync('ai-page.js','utf8'),/zone==='Europe\/Moscow'\?'CRS \(Corusant\)'/);
 });
+
+test('AI formatting v2 scheduler: RP and assistant publish with saved poll and typography, guards/clock remain intact',async()=>{
+ const db=await setup();try{
+  const before=(await db.query('select * from cron.job')).rows;
+  await db.exec(fs.readFileSync('cloud/polls-upgrade.sql','utf8'));await db.exec(fs.readFileSync('cloud/ai-formatting-upgrade.sql','utf8'));
+  assert.deepEqual((await db.query('select * from cron.job')).rows,before);
+  for(const kind of ['assistant','rp']){
+   let item=await call(db,1,'new',{},'voc_ai');
+   if(kind==='rp'){await db.query("update voc_private.ai_items set kind='rp',target_date=current_date+1 where id=$1",[item.id]);}
+   const presentation={sectionId:'society',richParagraphs:[[{text:body.paragraphs[0],tone:'pink',size:'xl',bold:true}]],poll:{enabled:true,question:'Оценка?',options:[{id:'left',label:'Да'},{id:'right',label:'Нет'},{id:'option-3',label:'Не знаю'}]}};
+   await call(db,1,'save',{id:item.id,revision:item.revision,body,presentation},'voc_ai_draft');item=await call(db,1,'get',{id:item.id},'voc_ai_draft');
+   const q=await call(db,1,'schedule',packet({kind:'ai',article:undefined,sourceId:item.id,sourceRevision:item.revision}));
+   if(kind==='rp'){
+    await assert.rejects(call(db,1,'publish',{id:item.id,revision:item.revision},'voc_ai'),/PUBLICATION_SCHEDULED|AI_RP_REQUIRES_DATE_AND_CHECK/);
+    await db.query("update voc_private.ai_items set verified_news=md5((select coalesce(state->'articles','{}') from public.voc_room where id=1)::text) where id=$1",[item.id]);
+   }
+   await due(db,q.id);assert.equal(await run(db),1);assert.equal(await run(db),0);
+   const article=(await db.query('select state from public.voc_room')).rows[0].state.articles['ai-'+item.id];assert.match(article.paragraphs[0],/text-xl/);assert.match(article.paragraphs[0],/hl-pink/);assert.deepEqual(article.issuePoll.options,presentation.poll.options);
+  }
+ }finally{await db.close();}
+});

@@ -41,7 +41,7 @@ test('Image tool: unsafe formats and oversized input are rejected before reading
  }finally{dom.window.close();}
 });
 
-async function fullFixture({saveFails=false,legacyPhotoLimit=false,photoFailure=false,kind='assistant'}={}){
+async function fullFixture({saveFails=false,legacyPhotoLimit=false,photoFailure=false,kind='assistant',formattingVersion=2}={}){
  const dom=new JSDOM(fs.readFileSync('ai.html','utf8'),{url:'https://site.test/ai.html',runScripts:'outside-only'}),w=dom.window,calls=[];
  let item={id:'31111111-1111-4111-8111-111111111111',kind,target_date:kind==='rp'?'2026-12-05':null,owner_id:'11111111-1111-4111-8111-111111111111',generation_mode:'topic',revision:2,status:'draft',notes:'Тема редактора',body:{topicId:'preserved-topic',title:'Матч на Чандриле',lead:'Команда победила в товарищеской встрече.',paragraphs:['Первый абзац.'],planet:'Чандрила',tags:'спорт'},presentation:{sectionId:'army',bannerImage:photo}};
  w.TextEncoder=TextEncoder;w.VocAccess=require('../vendor/access-model');w.VOC_SYNC_CONFIG={supabase:{url:'https://project.supabase.co',publishableKey:'public'}};w.AbortSignal=AbortSignal;w.confirm=()=>true;w.HTMLElement.prototype.scrollIntoView=function(){};
@@ -52,6 +52,7 @@ async function fullFixture({saveFails=false,legacyPhotoLimit=false,photoFailure=
   const data=JSON.parse(opts.body);calls.push({url:String(url),data});
   if(data.action==='status')return Response.json({configured:true});
   if(String(url).endsWith('/voc_ai_draft')){
+   if(data.p_action==='version')return Response.json({version:formattingVersion});
    if(data.p_action==='get')return Response.json(item);
    if(data.p_action==='delete'){item=null;return Response.json({ok:true});}
    if(data.p_action==='save'){
@@ -117,4 +118,43 @@ test('AI draft schedule: assistant and RP save selected text/presentation and us
   f.d.getElementById('aiTitle').value='Запланированная версия';f.d.getElementById('aiPublishAt').value=new Date(Math.floor((Date.now()+86400000)/1000)*1000+10800000).toISOString().slice(0,19);f.d.getElementById('aiSchedulePost').click();await f.flush();
   const save=f.calls.find(c=>c.data.p_action==='save'),queued=f.calls.find(c=>c.data.p_action==='schedule');assert.equal(save.data.p_data.body.title,'Запланированная версия');assert.equal(queued.data.p_data.sourceRevision,3);assert.ok(!f.calls.some(c=>c.data.p_action==='publish'));assert.match(f.d.getElementById('aiStatus').textContent,/Запланировано/);
  }finally{f.close();}}
+});
+
+test('AI visual editor v2: all colors/sizes, multi-paragraph selection, source roundtrip and structured reload',()=>{
+ const f=fixture();try{
+  const {host,w,editor,source}=f;assert.equal(host.querySelector('[data-text-color]').options.length,14);assert.equal(host.querySelector('[data-text-size]').options.length,7);
+  let paragraphs=host.querySelectorAll('[data-rich-paragraph]');const range=w.document.createRange();range.setStart(paragraphs[0].firstChild,0);range.setEnd(paragraphs[1].firstChild,6);w.getSelection().removeAllRanges();w.getSelection().addRange(range);
+  const color=host.querySelector('[data-text-color]');color.value='purple';color.dispatchEvent(new w.Event('change'));assert.equal(editor.value().richParagraphs[0][0].tone,'purple');assert.equal(editor.value().richParagraphs[1][0].tone,'purple');
+  host.querySelector('[data-format-all]').checked=true;const size=host.querySelector('[data-text-size]');size.value='xl';size.dispatchEvent(new w.Event('change'));
+  let value=clean(editor.value());assert.equal(value.richParagraphs[0][0].size,'xl');assert.equal(value.richParagraphs[0][0].tone,'purple');assert.equal(w.VocDraftEditor.needsUpgrade(value),true);const plain=source.value;
+  host.querySelector('[data-toggle-source]').click();host.querySelector('[data-toggle-source]').click();assert.deepEqual(clean(editor.value()),value);assert.equal(source.value,plain);
+  editor.load({paragraphs:plain.split('\n\n')},value);assert.ok(host.querySelector('.text-xl'));assert.ok(host.querySelector('.hl-purple'));assert.equal(host.querySelector('[data-rich-paragraph]').textContent,'Первый абзац.');
+  assert.equal(w.VocDraftEditor.segmentHtml({text:'<img>',size:'999px',tone:'evil'}),'&lt;img&gt;');
+ }finally{f.close();}
+});
+
+test('AI visual editor v2: optional poll, 2–10 answers, validation and loaded state, waiting prevents stale actions',()=>{
+ const f=fixture();try{
+  const {host,w,editor}=f;assert.equal(editor.value().poll,undefined);host.querySelector('[data-add-poll-option]').click();let inputs=()=>[...host.querySelectorAll('[data-poll-label]')];assert.throws(()=>editor.value(),/разных/);inputs()[2].value='Третий вариант';
+  while(inputs().length<10){host.querySelector('[data-add-poll-option]').click();inputs().at(-1).value='Ответ '+inputs().length;}
+  assert.equal(host.querySelector('[data-add-poll-option]').disabled,true);inputs()[9].value=inputs()[0].value;assert.throws(()=>editor.value(),/разных/);host.querySelectorAll('[data-remove-poll-option]')[9].click();
+  const saved=clean(editor.value());assert.equal(saved.poll.options.length,9);editor.load({paragraphs:['Первый абзац.','Второй абзац.']},saved);assert.equal(inputs().length,9);assert.equal(inputs()[2].value,'Третий вариант');
+  host.querySelector('[data-poll-enabled]').checked=false;host.querySelector('[data-poll-enabled]').dispatchEvent(new w.Event('change'));assert.deepEqual(clean(editor.value().poll),{enabled:false});
+  editor.waiting();assert.equal(host.querySelector('[data-add-poll-option]').disabled,true);assert.equal(host.querySelector('[data-text-size]').disabled,true);
+ }finally{f.close();}
+});
+
+test('AI editors v2: assistant/topic and RP save poll/size/color before publication or scheduling, old SQL blocks without discarding form',async()=>{
+ for(const kind of ['assistant','rp']){
+  const f=await fullFixture({kind});try{
+   [...f.d.querySelectorAll(kind==='rp'?'#aiCalendar button':'#aiAssistantList button')].find(b=>b.textContent==='Открыть материал').click();await f.flush();
+   f.d.querySelector('[data-format-all]').checked=true;const size=f.d.querySelector('[data-text-size]');size.value='2xl';size.dispatchEvent(new f.w.Event('change'));const color=f.d.querySelector('[data-text-color]');color.value='cyan';color.dispatchEvent(new f.w.Event('change'));
+   f.d.querySelector('[data-add-poll-option]').click();f.d.querySelectorAll('[data-poll-label]')[2].value='Третий ответ';
+   if(kind==='rp'){f.d.getElementById('aiPublishAt').value=new Date(Math.floor((Date.now()+86400000)/1000)*1000+10800000).toISOString().slice(0,19);f.d.getElementById('aiSchedulePost').click();}else f.d.getElementById('aiPublish').click();await f.flush();
+   assert.ok(f.calls.some(c=>c.data.p_action==='version'),kind+': '+f.d.getElementById('aiStatus').textContent);const saved=f.calls.find(c=>c.data.p_action==='save');assert.equal(saved.data.p_data.presentation.poll.options.length,3);assert.equal(saved.data.p_data.presentation.richParagraphs[0][0].size,'2xl');assert.equal(saved.data.p_data.presentation.richParagraphs[0][0].tone,'cyan');assert.ok(f.calls.some(c=>c.data.p_action===(kind==='rp'?'schedule':'publish')));
+  }finally{f.close();}
+ }
+ const old=await fullFixture({formattingVersion:1});try{
+  [...old.d.querySelectorAll('#aiAssistantList button')].find(b=>b.textContent==='Открыть материал').click();await old.flush();old.d.querySelector('[data-add-poll-option]').click();old.d.querySelectorAll('[data-poll-label]')[2].value='Правка сохранится в форме';old.d.getElementById('aiPublish').click();await old.flush();assert.ok(!old.calls.some(c=>['save','publish'].includes(c.data.p_action)));assert.match(old.d.getElementById('aiStatus').textContent,/ai-formatting-install.txt/);assert.equal(old.d.querySelectorAll('[data-poll-label]')[2].value,'Правка сохранится в форме');
+ }finally{old.close();}
 });
