@@ -57,6 +57,7 @@
           weak_password: 'Пароль не соответствует требованиям проекта. Используйте более длинный и сложный пароль.'
         };
         const rawMessage = data.msg || data.message || data.error_description || data.error || 'Ошибка облачного сервиса';
+        if(path.endsWith('/voc_poll_vote')&&(response.status===404||data.code==='PGRST202'))throw new Error('Для новых вариантов голосования установите cloud/polls-upgrade.sql в Supabase. Голос не подтверждён и остаётся в очереди.');
         if(path.endsWith('/voc_publications')&&(response.status===404||data.code==='PGRST202'))throw new Error('Отложенная публикация ещё не установлена. Владельцу нужно выполнить cloud/scheduled-publications.sql в Supabase.');
         const publicationMessages={PUBLICATION_SCHEDULER_REQUIRED:'Серверный планировщик выключен или не установлен. Нужен cloud/scheduled-publications.sql.',PUBLICATION_TIME_INVALID:'Укажите будущее корусантское время (CRS) с секундами, не дальше 366 дней.',PUBLICATION_SOURCE_CHANGED:'Черновик изменён, удалён или не готов. Откройте актуальную версию и запланируйте её заново.',PUBLICATION_SCHEDULED:'Для материала уже задано расписание. Управление — в кабинете редакции.',PUBLICATION_CONFLICT:'Запись расписания изменилась. Обновите кабинет перед повтором.',PUBLICATION_NOT_FOUND:'Запись не найдена или недоступна.',PUBLICATION_FINAL:'Запись уже опубликована или отменена.',PUBLICATION_QUEUE_FULL:'Очередь заполнена: до 50 ожидающих записей на редактора и 200 на сайт.',PUBLICATION_SECTION_INVALID:'Раздел удалён или недоступен.',PUBLICATION_INVALID:'Проверьте данные публикации.',PUBLICATION_TOO_LARGE:'Материал слишком большой для отложенной публикации.'};
         const publicationCode=Object.keys(publicationMessages).find(code=>String(rawMessage).includes(code));if(publicationCode)throw new Error(publicationMessages[publicationCode]);
@@ -263,10 +264,12 @@
           if(!entry)break;
           const activeGeneration = generation;
           let result;
-          try {result = await rpc('voc_apply', { p_event: entry.packet, p_expected: entry.base }, true);}
+          try {result = await rpc(entry.packet.type==='vote'&&entry.packet.pollVersion===2?'voc_poll_vote':'voc_apply', { p_event: entry.packet, p_expected: entry.base }, true);}
           catch(error){
             if(generation!==activeGeneration)return;
             if(error.message.includes('TOPIC_NOT_FOUND')&&promoteTopicDependency(entry))continue;
+            const voteError=entry.packet.type==='vote'&&['POLL_NOT_FOUND','INVALID_VOTE'].find(code=>error.message.includes(code));
+            if(voteError){queue=queue.filter(item=>item.packet.msgId!==entry.packet.msgId);persist();if(hooks.rejected)hooks.rejected(entry.packet,voteError);continue;}
             const code=['TOPIC_NOT_FOUND','INVALID_MESSAGE','MESSAGE_EXISTS','FORBIDDEN','SETTINGS_FORBIDDEN','EDITOR_REQUIRED','STATE_CONFLICT'].find(code=>error.message.includes(code)||error.eventCode===code);
             if(code){
               entry.error=code;failed.add(entry.packet.msgId);lastIssue=code;persist();

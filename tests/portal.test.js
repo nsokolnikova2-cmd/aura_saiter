@@ -1115,3 +1115,57 @@ test('Auth UI: stale registration settings do not overwrite login tab; own login
  try{p.doc.getElementById('userAccountBtn').click();p.doc.getElementById('tabLoginBtn').click();const hint=p.doc.getElementById('uaRegistrationHint').textContent;release({mailer_autoconfirm:false});await tick();assert.equal(p.doc.getElementById('uaRegistrationHint').textContent,hint);}finally{p.close();}
  const own=await page(false,clone(initial),{loginIdentifier:'captain_rex'});try{own.doc.getElementById('userAccountBtn').click();assert.equal(own.doc.getElementById('accountLoginLabel').hidden,false);assert.match(own.doc.getElementById('accountLoginLabel').textContent,/captain_rex/);own.hooks.user(null);assert.equal(own.doc.getElementById('accountLoginLabel').textContent,'');assert.equal(own.doc.getElementById('accountLoginLabel').hidden,true);}finally{own.close();}
 });
+
+test('Article formatting: no drop cap, 12 colors, sizes preserve color/bold and span multiple paragraphs safely, Undo and reload',async()=>{
+ const state=clone(initial);state.articles['post-1'].paragraphs=['Первый <strong>важный</strong> абзац','Второй абзац'];
+ const p=await page(true,state);let saved;
+ try{
+  assert.ok(!fs.readFileSync('styles.css','utf8').includes('.voc-paragraph::first-letter'));
+  p.doc.querySelector('[data-portal-post="post-1"]').click();p.doc.getElementById('editorToggleBtn').click();
+  let paragraphs=p.doc.querySelectorAll('#articleBody .voc-paragraph');const range=p.doc.createRange();range.setStart(paragraphs[0].firstChild,0);range.setEnd(paragraphs[1].firstChild,6);p.w.getSelection().removeAllRanges();p.w.getSelection().addRange(range);
+  const color=p.doc.getElementById('btnColorHighlight');color.dispatchEvent(new p.w.MouseEvent('mousedown',{bubbles:true}));color.click();
+  assert.equal(p.doc.querySelectorAll('[data-format^="hl-"]').length,13);p.doc.querySelector('[data-format="hl-purple"]').click();
+  assert.equal(p.doc.querySelectorAll('#articleBody .hl-purple').length,4);assert.equal(p.doc.querySelector('#articleBody strong').textContent,'важный');
+  const textBefore=p.doc.getElementById('articleBody').textContent;
+  paragraphs=p.doc.querySelectorAll('#articleBody .voc-paragraph');const r=p.doc.createRange();r.selectNodeContents(paragraphs[0]);p.w.getSelection().removeAllRanges();p.w.getSelection().addRange(r);
+  const size=p.doc.getElementById('btnTextSize');size.dispatchEvent(new p.w.MouseEvent('mousedown',{bubbles:true}));size.click();p.doc.querySelector('[data-format="text-xl"]').click();
+  assert.ok(p.doc.querySelector('#articleBody .hl-purple .text-xl'));assert.equal(p.doc.getElementById('articleBody').textContent,textBefore);
+  saved=clone(p.packets.filter(x=>x.type==='state_commit').at(-1).state);assert.match(saved.articles['post-1'].paragraphs[0],/text-xl/);assert.match(saved.articles['post-1'].paragraphs[0],/hl-purple/);
+  p.doc.getElementById('btnUndo').click();assert.equal(p.doc.querySelector('#articleBody .text-xl'),null);assert.ok(p.doc.querySelector('#articleBody .hl-purple'));assert.equal(p.errors.length,0,p.errors.join('\n'));
+ }finally{p.close();}
+ const reload=await page(false,saved);try{reload.doc.querySelector('[data-portal-post="post-1"]').click();assert.ok(reload.doc.querySelector('#articleBody .hl-purple .text-xl'));}finally{reload.close();}
+});
+
+test('Article formatting: whole-article size works without selection; arbitrary style/events are still stripped',async()=>{
+ const state=clone(initial);state.articles['post-1'].paragraphs=['<span class="hl-pink text-lg evil" onclick="alert(1)" style="position:fixed">Текст</span>','Другой абзац'];const p=await page(true,state);
+ try{
+  p.doc.querySelector('[data-portal-post="post-1"]').click();assert.equal(p.doc.querySelector('#articleBody [onclick]'),null);assert.equal(p.doc.querySelector('#articleBody .voc-paragraph [style]'),null);assert.equal(p.doc.querySelector('#articleBody .evil'),null);assert.ok(p.doc.querySelector('#articleBody .hl-pink.text-lg'));
+  p.doc.getElementById('editorToggleBtn').click();p.doc.getElementById('btnTextSize').click();p.doc.getElementById('formatWholeArticle').checked=true;p.doc.querySelector('[data-format="text-sm"]').click();assert.equal(p.doc.querySelectorAll('#articleBody .text-sm').length,2);
+ }finally{p.close();}
+});
+
+test('Multi-option UI: add/remove, validation, ten-answer cap, vote/change/cancel, no-op edit preserves identity, reset rotates identity',async()=>{
+ const p=await page(true);try{
+  p.doc.getElementById('editorToggleBtn').click();p.doc.getElementById('editPollVotesBtn').click();const original=initial.articles['post-1'].issuePoll.id;
+  p.doc.getElementById('savePollCfgBtn').click();assert.ok(p.doc.getElementById('utilityModal').hidden);assert.match(p.doc.getElementById('pollSyncInfo').textContent,new RegExp(original));
+  p.doc.getElementById('editPollVotesBtn').click();p.doc.getElementById('psAddOption').click();const inputs=()=>[...p.doc.querySelectorAll('#psOptions input')];assert.equal(inputs().length,3);
+  p.doc.getElementById('savePollCfgBtn').click();assert.equal(p.doc.getElementById('utilityModal').hidden,false);inputs()[2].value='Третий ответ';
+  while(inputs().length<10){p.doc.getElementById('psAddOption').click();inputs().at(-1).value='Ответ '+inputs().length;}
+  assert.equal(p.doc.getElementById('psAddOption').disabled,true);p.doc.querySelectorAll('#psOptions [data-delete-option]')[9].click();assert.equal(inputs().length,9);p.doc.getElementById('savePollCfgBtn').click();
+  const saved=clone(p.packets.filter(x=>x.type==='state_commit').at(-1).state),poll=saved.articles['post-1'].issuePoll;assert.equal(poll.options.length,9);assert.notEqual(poll.id,original);
+  p.doc.getElementById('editorToggleBtn').click();p.doc.querySelector('[data-poll-choice="option-3"]').click();await tick();assert.equal(p.packets.at(-1).pollVersion,2);assert.equal(p.doc.querySelector('[data-poll-choice="option-3"]').getAttribute('aria-pressed'),'true');assert.equal(p.doc.getElementById('pollTotal').textContent,'Участников: 1');
+  p.doc.getElementById('pollBtnRight').click();await tick();assert.equal(p.doc.querySelector('[data-poll-choice="option-3"]').getAttribute('aria-pressed'),'false');assert.equal(p.doc.getElementById('pollBtnRight').getAttribute('aria-pressed'),'true');
+  p.doc.getElementById('pollCancelBtn').click();await tick();assert.equal(p.doc.getElementById('pollTotal').textContent,'Участников: 0');
+  p.doc.getElementById('editorToggleBtn').click();p.doc.getElementById('editPollVotesBtn').click();p.doc.getElementById('resetLiveVotesBtn').click();const reset=p.packets.filter(x=>x.type==='state_commit').at(-1).state.articles['post-1'].issuePoll;assert.notEqual(reset.id,poll.id);assert.equal(reset.options.length,9);assert.equal(p.errors.length,0,p.errors.join('\n'));
+ }finally{p.close();}
+});
+
+test('Event labels UI: add, rename, reorder, persist, assign, delete without deleting article; escaped output and role boundary',async()=>{
+ const p=await page(true);let saved;
+ try{
+  p.doc.querySelector('[data-portal-post="post-1"]').click();p.doc.getElementById('editorToggleBtn').click();p.doc.getElementById('manageEventLabelsBtn').click();p.doc.getElementById('addEventLabelBtn').click();let rows=p.doc.getElementById('eventLabelRows');let input=rows.querySelectorAll('input')[2];const labelId=input.dataset.labelId;input.value='<img src=x onerror=alert(1)> Экстренно';rows.querySelector('[data-move="2"][data-dir="-1"]').click();rows.querySelector('[data-move="1"][data-dir="-1"]').click();p.doc.getElementById('saveEventLabelsBtn').click();
+  saved=clone(p.packets.filter(x=>x.type==='state_commit').at(-1).state);assert.equal(saved.eventLabels[0].id,labelId);let select=p.doc.getElementById('articlePrioritySelect');select.value=labelId;select.dispatchEvent(new p.w.Event('change'));assert.equal(p.doc.getElementById('articleEventTag').textContent,'<img src=x onerror=alert(1)> Экстренно');assert.equal(p.doc.querySelector('#articleEventTag img'),null);
+  p.doc.getElementById('manageEventLabelsBtn').click();p.doc.querySelector('[data-remove="0"]').click();p.doc.getElementById('saveEventLabelsBtn').click();saved=clone(p.packets.filter(x=>x.type==='state_commit').at(-1).state);assert.equal(saved.articles['post-1'].newsPriority,'normal');assert.equal(Object.keys(saved.articles).length,Object.keys(initial.articles).length);assert.ok(!saved.eventLabels.some(x=>x.id===labelId));assert.equal(p.errors.length,0,p.errors.join('\n'));
+ }finally{p.close();}
+ const editor=await page(false,saved,{user:{key:'user-1',username:'Редактор',accessRole:'editor'}});try{editor.doc.querySelector('[data-portal-post="post-1"]').click();editor.doc.getElementById('editorToggleBtn').click();assert.equal(editor.doc.getElementById('manageEventLabelsBtn').hidden,true);editor.doc.getElementById('manageEventLabelsBtn').click();assert.equal(editor.doc.getElementById('utilityModal').hidden,true);}finally{editor.close();}
+});

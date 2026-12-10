@@ -222,7 +222,7 @@ async function handleSyncRequest(req, res, hooks) {
       hub.revTs = now;
     } else if (ev.type === "vote" && ev.pollId && ev.voterId) {
       if (!hub.votes[ev.pollId]) hub.votes[ev.pollId] = {};
-      if (ev.choice === "left" || ev.choice === "right") {
+      if (typeof ev.choice === "string" && /^[a-zA-Z0-9_-]{1,80}$/.test(ev.choice)) {
         hub.votes[ev.pollId][ev.voterId] = ev.choice;
       } else {
         delete hub.votes[ev.pollId][ev.voterId];
