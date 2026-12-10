@@ -1,7 +1,7 @@
 /* Private proposals use a dedicated authenticated RPC, never the shared public room. */
 (function(){
  'use strict';
- const build='20261204-ai-format-day-58';window.VocBuildGuard?.loaded(build);
+ const build='20261204-reader-tools-59';window.VocBuildGuard?.loaded(build);
  if(window.VocBuildGuard&&window.VocBuildGuard.build!==build)return;
  const $=id=>document.getElementById(id),config=window.VOC_SYNC_CONFIG?.supabase;
  const labels={withdrawn:'Отозвано автором',deleted:'Удалено',draft:'Личный черновик',returned:'На доработке',pending:'На проверке',ready:'Проверено модератором',rejected:'Отклонено',published:'Опубликовано'};
@@ -113,6 +113,10 @@
  $('suggestSaveDraft').onclick=()=>void action(async()=>{clearTimeout(autosaveTimer);if(!workflowReady)throw Error('Установите обновление editorial-workflow.sql.');if(!await saveDraft())throw Error('Введите заголовок или текст, чтобы сохранить черновик.');await load();message('Личный черновик сохранён. Он ещё не отправлен модерации.');});
  $('suggestNewDraft').onclick=()=>void action(async()=>{clearTimeout(autosaveTimer);if(draftPromise)await draftPromise;if($('suggestBody').value&&!confirm('Начать новый черновик? Сначала убедитесь, что текущий сохранён.'))return;resetAuthorForm();});
  $('suggestDeleteDraft').onclick=()=>void action(async()=>{clearTimeout(autosaveTimer);if(draftPromise)await draftPromise;if(!draftMeta||!confirm('Удалить этот личный черновик?'))return;await call('draft_delete',{id:draftMeta.id,revision:draftMeta.revision});resetAuthorForm();await load();message('Личный черновик удалён.');});
+ // Explicit preview only: it does not save, submit or change the existing draft flow.
+ const plainArticle=prefix=>{const text=v=>String(v).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));const title=$(prefix+'Title').value.trim(),lead=$(prefix+'Lead').value.trim(),paragraphs=$(prefix+'Body').value.trim().split(/\n\s*\n/).map(p=>p.trim()).filter(Boolean).map(text);return {title,lead,paragraphs,bannerImage:'none'};};
+ window.VocEditorTools?.mount({container:$('suggestForm').querySelector('.ai-actions').parentElement,read:()=>plainArticle('suggest')});
+ if($('reviewTitle'))window.VocEditorTools?.mount({container:$('reviewTitle').closest('form')||$('suggestDetail'),read:()=>plainArticle('review')});
  $('suggestForm').onsubmit=event=>{
   event.preventDefault();if(busy||!user)return;
   void action(async()=>{
