@@ -1,7 +1,7 @@
 /* Dedicated editorial page. No provider key is accepted or stored in the browser. */
 (function(){
  'use strict';
- const build='20261204-editor-polls-labels-57';window.VocBuildGuard?.loaded(build);
+ const build='20261204-ai-format-day-58';window.VocBuildGuard?.loaded(build);
  if(window.VocBuildGuard&&window.VocBuildGuard.build!==build)return;
  const $=id=>document.getElementById(id),config=window.VOC_SYNC_CONFIG?.supabase;
  let site={},workflowUI=null,calendarSupport=null,draftOpen=0,draftLoading=false;
@@ -98,6 +98,10 @@
   const data={id:selected.id,revision:selected.revision,notes:$('aiNotes').value,body:draftBody()};
   if(model.config?.draftEditorVersion>=1&&visualEditor){
    const presentation=visualEditor.value(),generation=identity;
+   if(window.VocDraftEditor.needsUpgrade(presentation)){
+    const features=await draftRpc('version');if(!Number.isInteger(features?.version)||features.version<2)throw Error('Для новых цветов, размеров текста и опросов установите SQL из docs/ai-formatting-install.txt. Черновик не опубликован, правки остались в форме.');
+    if(generation!==identity||!canEdit()||selected?.id!==data.id)throw Error('Сеанс редактора изменился.');
+   }
    try{return await draftRpc('save',{...data,presentation});}
    catch(error){
     // Compatibility with the first AI-DRAFTS SQL: it mistakenly forwards photos

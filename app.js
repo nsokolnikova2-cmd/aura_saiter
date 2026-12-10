@@ -7,7 +7,7 @@
 (function () {
   "use strict";
 
-  const APP_BUILD = "20261204-editor-polls-labels-57";
+  const APP_BUILD = "20261204-ai-format-day-58";
   window.VocBuildGuard?.loaded(APP_BUILD);
   if (window.VocBuildGuard && window.VocBuildGuard.build !== APP_BUILD) return;
   const Portal = window.VocPortal;
@@ -466,6 +466,7 @@
     Object.entries(s.articles).forEach(([id, art]) => {
       art.id = id;
       art.sectionId = Portal.sectionOf(s, art);
+      if(art.pollDisabled){art.issuePoll=null;return;}
       if (!art.issuePoll) art.issuePoll = Portal.poll(s, art);
       // Old fallback polls sometimes reused the global id across unrelated articles.
       if (!art.issuePoll.id || usedPollIds.has(art.issuePoll.id)) {
@@ -3374,7 +3375,7 @@
 
   function getActivePoll() {
     const art = getCurrentArticle();
-    if (!art) return null;
+    if (!art || art.pollDisabled) return null;
     if (!art.issuePoll) art.issuePoll = Portal.poll(state, art);
     return art.issuePoll;
   }
@@ -3428,12 +3429,18 @@
     box.querySelectorAll('[data-recommend-post]').forEach(button=>button.addEventListener('click',()=>openPortalArticle(button.dataset.recommendPost)));
   }
 
-  function renderBottomCards(preserveFocus) {
-    setEditableText(document.getElementById("otherHeadlinesTitle"), state.otherHeadlinesTitle || "ДРУГИЕ ЗАГОЛОВКИ", preserveFocus);
-    setEditableText(document.getElementById("alsoInNewsTitle"), state.alsoInNewsTitle || "ТАКЖЕ В НОВОСТЯХ", preserveFocus);
-
-    renderBulletList("otherHeadlinesList", getActiveOtherList(), "Другие заголовки", preserveFocus);
-    renderBulletList("alsoInNewsList", getActiveAlsoList(), "Также в новостях", preserveFocus);
+  function renderBottomCards() {
+    const groups=Portal.articleCollections(state,getCurrentArticle()?.id);
+    document.getElementById('otherHeadlinesTitle').textContent='ГОРЯЧИЕ · В ЦЕНТРЕ ВНИМАНИЯ';
+    document.getElementById('alsoInNewsTitle').textContent='СВОДКИ РЕДАКЦИИ';
+    for(const id of ['addOtherHeadlineBtn','addAlsoNewsBtn'])document.getElementById(id).hidden=true;
+    for(const [id,items,empty] of [['otherHeadlinesList',groups.headlines,'Других горячих или важных новостей за этот день нет.'],['alsoInNewsList',groups.bulletins,'Сводок редакции за этот день нет.']]){
+      const box=document.getElementById(id);box.innerHTML=items.length?items.map(key=>{
+        const article=state.articles[key];return `<li class="voc-bullet-item"><button type="button" class="article-day-link" data-day-post="${escapeHtml(key)}">${escapeHtml(article.title||'Без заголовка')}<time>${escapeHtml(formatMskDateTime(article.createdAt))} CRS</time></button></li>`;
+      }).join(''):`<li class="portal-muted">${empty}</li>`;
+      box.setAttribute('aria-label',groups.day?'Публикации за '+groups.day+' CRS':'Нет даты публикации');
+      box.querySelectorAll('[data-day-post]').forEach(button=>button.onclick=()=>openPortalArticle(button.dataset.dayPost));
+    }
   }
 
   function renderBulletList(containerId, list, labelForHistory, preserveFocus) {
@@ -5658,20 +5665,6 @@
 
     // Добавление пунктов в колонки
     document.getElementById("addSidebarItemBtn").addEventListener("click", openRecommendationsSettings);
-
-    document.getElementById("addOtherHeadlineBtn").addEventListener("click", () => {
-      pushUndoBeforeMutation();
-      getActiveOtherList().push({ id: uid("oh"), text: "Новый заголовок выпуска", articleId: "" });
-      commitStateImmediate("Добавлен пункт в «Другие заголовки»");
-      renderBottomCards();
-    });
-
-    document.getElementById("addAlsoNewsBtn").addEventListener("click", () => {
-      pushUndoBeforeMutation();
-      getActiveAlsoList().push({ id: uid("an"), text: "Новая сводка сектора", articleId: "" });
-      commitStateImmediate("Добавлен пункт в «Также в новостях»");
-      renderBottomCards();
-    });
 
     document.getElementById("editPollVotesBtn").addEventListener("click", openPollSettingsModal);
     document.getElementById('pollOptions').addEventListener('click',event=>{const button=event.target.closest('[data-poll-choice]');if(button&&!button.disabled)handlePollClick(button.dataset.pollChoice);});

@@ -176,6 +176,17 @@
     const bulletins=current&&isBulletin(currentId)?[]:take(ordered.filter(isBulletin),count);
     return {main,related,bulletins};
   }
+  // The two columns beneath an article belong to its publication day, not today.
+  function articleCollections(state,currentId) {
+    const current=state.articles?.[currentId],stamp=Number(current?.createdAt);
+    if(current?.createdAt==null||!Number.isFinite(stamp)||!Number.isFinite(new Date(stamp).getTime()))return {day:null,headlines:[],bulletins:[]};
+    const day=tickerDay(stamp),sameDay=latest(state).filter(id=>{
+      const at=Number(state.articles[id].createdAt);
+      return id!==currentId&&state.articles[id].createdAt!=null&&Number.isFinite(at)&&Number.isFinite(new Date(at).getTime())&&tickerDay(at)===day;
+    });
+    const headlineSet=new Set(sameDay.filter(id=>['urgent','important'].includes(priority(state.articles[id],state).id)));
+    return {day,headlines:feed(state,null,stamp).filter(id=>headlineSet.has(id)),bulletins:sameDay.filter(id=>priority(state.articles[id],state).id==='bulletin')};
+  }
   function isLegacyAiNotice(article,text) {
     return article?.aiGenerated===true && String(text).trim()==='Вымышленная RP-новость. Подготовлено с помощью ИИ; это не сообщение о реальном событии.';
   }
@@ -187,6 +198,7 @@
       paragraphs:(article.paragraphs||[]).filter(p=>!isLegacyAiNotice(article,p))};
   }
   function poll(state, article) {
+    if (article?.pollDisabled)return null;
     if (!article) return null;
     const fallback=state.poll||{};
     return article.issuePoll || {...fallback,id:'poll-'+article.id,baseLeft:0,baseRight:0};
@@ -208,5 +220,5 @@
     if(options)return {counts,percentages,total,mine};
     return {left:counts.left,right:counts.right,total,leftPct:percentages.left,rightPct:percentages.right,mine};
   }
-  return {sectionFeed:(state,id)=>latest(state,id),recommendations,sections,descendants,saveSection,removeSection,sectionOf,latest,feed,priorities,eventLabels,saveEventLabels,priority,displayArticle,isLegacyAiNotice,tickerDay,tickerPosts,tickerLines,poll,pollOptions,validatePoll,results};
+  return {sectionFeed:(state,id)=>latest(state,id),recommendations,articleCollections,sections,descendants,saveSection,removeSection,sectionOf,latest,feed,priorities,eventLabels,saveEventLabels,priority,displayArticle,isLegacyAiNotice,tickerDay,tickerPosts,tickerLines,poll,pollOptions,validatePoll,results};
 });

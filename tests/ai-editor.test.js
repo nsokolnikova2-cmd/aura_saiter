@@ -1557,3 +1557,32 @@ test('Editorial AI drafts: large real-size photo plus changed topic text never h
   const article=(await db.query('select state from public.voc_room where id=1')).rows[0].state.articles[pub.result];assert.equal(article.bannerImage,photo);assert.equal(article.title,body.title);assert.equal(article.sectionId,'holonet');
  }finally{await db.close();}
 });
+
+test('AI formatting upgrade v2: save/publish all colors, sizes and custom poll, strict input, privacy and no reset on repeat',async()=>{
+ const db=await setup();try{
+  const sql=fs.readFileSync('cloud/ai-formatting-upgrade.sql','utf8');
+  const initialSnapshot=JSON.stringify({cfg:(await db.query('select * from voc_private.ai_config')).rows,room:(await db.query('select * from public.voc_room')).rows});
+  await db.exec(sql);await db.exec(sql);
+  assert.equal(JSON.stringify({cfg:(await db.query('select * from voc_private.ai_config')).rows,room:(await db.query('select * from public.voc_room')).rows}),initialSnapshot);
+  assert.equal((await draft(db,2,'version')).version,2);await assert.rejects(draft(db,4,'version'),/EDITOR_REQUIRED/);
+  await db.exec('set role authenticated');await assert.rejects(db.exec("select voc_private.ai_publish_before_formatting(null)"),/permission denied/);await assert.rejects(db.exec("select public.voc_ai_draft_before_formatting('version')"),/permission denied/);await db.exec('reset role');
+  const tones=['prefix','gold','green','red','cyan','orange','purple','pink','white','silver','lime','teal','default'],sizes=['xs','sm','base','lg','xl','2xl'];
+  for(const mode of ['assistant','topic']){
+   const item=mode==='topic'?await topicCall(db,2,{topic:'Новый матч на Чандриле'}):await call(db,2,'new');
+   const text=tones.map((t,i)=>'Текст '+i+' <script>').join(' '),b={...body,paragraphs:[text]};
+   const segments=tones.map((tone,i)=>({text:'Текст '+i+' <script>'+(i===tones.length-1?'':' '),tone,size:sizes[i%sizes.length],bold:true,italic:true}));
+   const poll={enabled:true,question:'Какой вариант?',options:[{id:'left',label:'Первый'},{id:'right',label:'Второй'},{id:'option-3',label:'Третий <img>'}]},presentation={sectionId:'army',richParagraphs:[segments],poll};
+   await draft(db,2,'save',{id:item.id,revision:item.revision,body:b,presentation});
+   const saved=await draft(db,2,'get',{id:item.id});assert.deepEqual(saved.presentation,presentation);
+   const published=await call(db,2,'publish',{id:item.id,revision:saved.revision}),pid=published.result;
+   let article=(await db.query('select state from public.voc_room')).rows[0].state.articles[pid];
+   for(const size of sizes)assert.ok(article.paragraphs[0].includes('class="text-'+size+'"'));for(const tone of tones)assert.ok(article.paragraphs[0].includes('class="hl-'+tone+'"'));
+   assert.ok(article.paragraphs[0].includes('&lt;script&gt;'));assert.ok(!article.paragraphs[0].includes('<script>'));assert.deepEqual(article.issuePoll.options,poll.options);assert.equal(article.issuePoll.question,poll.question);assert.equal(article.issuePoll.id,'poll-'+pid);
+   await db.query("update public.voc_room set state=jsonb_set(state,array['articles',$1,'issuePoll','question'],'\"Редактор исправил после публикации\"')",[pid]);
+   await db.query('select voc_private.ai_publish($1)',[item.id]);article=(await db.query('select state from public.voc_room')).rows[0].state.articles[pid];assert.equal(article.issuePoll.question,'Редактор исправил после публикации');
+  }
+  const item=await call(db,2,'new');
+  for(const presentation of [{poll:null},{poll:{enabled:'yes'}},{poll:{enabled:true,question:'?',options:[{id:'a',label:'Один'}]}},{poll:{enabled:true,question:'?',options:[{id:'a',label:'ДА'},{id:'b',label:'да'}]}},{poll:{enabled:true,question:'?',options:[{id:'a',label:'Да'},{id:'a',label:'Нет'}]}},{richParagraphs:[[{text:body.paragraphs[0],size:'999px'}]]},{richParagraphs:[[{text:body.paragraphs[0],tone:'evil" onclick="bad'}]]}])await assert.rejects(draft(db,2,'save',{id:item.id,revision:item.revision,body,presentation}),/AI_INVALID_PRESENTATION/);
+  await draft(db,2,'save',{id:item.id,revision:item.revision,body,presentation:{poll:{enabled:false}}});const saved=await draft(db,2,'get',{id:item.id});const pub=await call(db,2,'publish',{id:item.id,revision:saved.revision});const noPoll=(await db.query('select state from public.voc_room')).rows[0].state.articles[pub.result];assert.equal(noPoll.pollDisabled,true);assert.equal(noPoll.issuePoll,null);
+ }finally{await db.close();}
+});
