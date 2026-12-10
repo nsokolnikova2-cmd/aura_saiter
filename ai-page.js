@@ -1,7 +1,7 @@
 /* Dedicated editorial page. No provider key is accepted or stored in the browser. */
 (function(){
  'use strict';
- const build='20261204-ai-format-day-58';window.VocBuildGuard?.loaded(build);
+ const build='20261204-reader-tools-59';window.VocBuildGuard?.loaded(build);
  if(window.VocBuildGuard&&window.VocBuildGuard.build!==build)return;
  const $=id=>document.getElementById(id),config=window.VOC_SYNC_CONFIG?.supabase;
  let site={},workflowUI=null,calendarSupport=null,draftOpen=0,draftLoading=false;
@@ -334,6 +334,12 @@
   },publishAt?'Запланировано на '+window.VocPublicationTime.format(publishAt)+'. Вкладку можно закрыть.':'Материал опубликован на сайте. Дальше его можно редактировать обычным редактором.');
  }
  $('aiPublish').onclick=()=>publishSelected();
+ // Explicit preview and checks only. Nothing here saves the form or publishes.
+ function previewArticle(){const body=draftBody();let p={};if(visualEditor&&!$('aiVisualEditor')?.hidden)p=visualEditor.value();const rich=Array.isArray(p.richParagraphs)&&p.richParagraphs.length?p.richParagraphs:null;
+  const poll=p.poll?.enabled?{question:p.poll.question,options:p.poll.options}:null;const option=$('aiDraftImage').selectedOptions?.[0];
+  return {title:body.title,lead:body.lead,paragraphs:rich||body.paragraphs.map(t=>t.replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]))),issuePoll:poll,pollDisabled:p.poll?.enabled===false,bannerImage:option?.dataset.url||(body.imageId?'selected':'')};}
+ window.VocEditorTools?.mount({container:$('aiPublish').parentElement.parentElement,read:previewArticle,publish:$('aiPublish')});
+ if(scheduleButton&&window.VocReaderModel)scheduleButton.addEventListener('click',e=>{try{const r=window.VocReaderModel.preflight(previewArticle());if(r.errors.length){e.preventDefault();e.stopImmediatePropagation();message(r.errors.join(' '),true);}}catch(error){e.preventDefault();e.stopImmediatePropagation();message(error.message,true);}},true);
  $('aiCoverCheck').onclick=async()=>{
   if(busy||!canEdit())return;
   const generation=identity,output=$('aiCoverCheckResult');

@@ -7,7 +7,7 @@
 (function () {
   "use strict";
 
-  const APP_BUILD = "20261204-ai-format-day-58";
+  const APP_BUILD = "20261204-reader-tools-59";
   window.VocBuildGuard?.loaded(APP_BUILD);
   if (window.VocBuildGuard && window.VocBuildGuard.build !== APP_BUILD) return;
   const Portal = window.VocPortal;
@@ -415,7 +415,7 @@
   let bcChannel = null;
 
   let cloudClient = null;
-  let workflowUI = null,socialUI=null,goloUI=null;
+  let workflowUI = null,socialUI=null,goloUI=null,readerUI=null,readerRefreshAt=0;
   let cloudLive = null;
   let cloudPresenceReady = false;
   let cloudStateSignature = "";
@@ -1248,6 +1248,11 @@
         if (dot) { dot.classList.toggle("is-synced", ok); dot.title = text; }
         const editor = document.getElementById("editorSyncStatus");
         if (editor) editor.textContent = text;
+        // Explicit retry for queued changes after a failure; no new autosave behaviour.
+        let retry=document.getElementById('syncRetryBtn');
+        if(!retry&&label){retry=document.createElement('button');retry.type='button';retry.id='syncRetryBtn';retry.className='ed-btn sync-retry-btn';retry.textContent='Повторить отправку';retry.hidden=true;
+          retry.onclick=()=>{retry.disabled=true;Promise.resolve(cloudClient?.sync()).catch(error=>showToast(error.message)).finally(()=>{retry.disabled=false;});};label.after(retry);}
+        if(retry)retry.hidden=ok||!(cloudClient?.pendingCount>0);
       };
       try {
         cloudClient = window.VocCloudSync(CLOUD_CONFIG, {
@@ -1283,11 +1288,13 @@
             if(identityChanged || previousAccess.role !== access().role) {
               ['utilityModal','accessSettingsModal','historyModal'].forEach(closeModal);
             }
+            if(identityChanged)readerUI?.identityChanged();
             renderAll();
             renderPublicProfileCard();renderCloudPending();
             if(identityChanged && !document.getElementById('userAuthModal').hidden) syncUserAuthModalView();
           },
           snapshot(packet) {
+            if(Date.now()-readerRefreshAt>60000){readerRefreshAt=Date.now();setTimeout(()=>void readerUI?.refresh(),0);}
             lastCloudRevision = packet.cloudRevision ?? null;
             if (packet.state) legacyPollCleanupNeeded = [packet.state.poll, ...Object.values(packet.state.articles || {}).map(art => art.issuePoll)].some(poll => poll && (Number(poll.baseLeft) > 0 || Number(poll.baseRight) > 0));
             // Re-render only changed sections. Rebuilding the whole page on every chat packet
@@ -1969,6 +1976,7 @@
     if (!state) return;
     workflowUI?.update();
     socialUI?.update();
+    readerUI?.update();
     goloUI?.update();
     document.body.classList.toggle("is-editing", isEditing);
 
@@ -2287,12 +2295,15 @@
         link.onclick=event=>{event.preventDefault();closeModal('memberProfileModal');openPortalArticle(id);};publications.append(link);
       });
     }
+    const participation=document.getElementById('memberProfileParticipation');
+    if(participation&&participation.dataset.key!==key){participation.dataset.key=key;participation.replaceChildren();void readerUI?.renderProfile(key,participation);}
 
   }
 
   async function openMemberProfile(key) {
     if (!/^[0-9a-f-]{36}$/i.test(key || '')) return;
     const modal=document.getElementById('memberProfileModal');modal.dataset.profileKey=key;
+    const participation=document.getElementById('memberProfileParticipation');if(participation){delete participation.dataset.key;participation.replaceChildren();}
     document.getElementById('memberProfileName').textContent='Профиль участника';
     document.getElementById('memberProfileAvatar').innerHTML='';
     document.getElementById('memberProfileRole').textContent='';
@@ -5923,6 +5934,11 @@
     discussionComments = filterOutTombstones(discussionComments, deletedDiscIds);
     ensureInitialRevision();
     workflowUI=window.VocWorkflowUI?.create({getClient:()=>cloudClient,getUser:()=>currentUser,getState:()=>state});
+    readerUI=window.VocReaderUI?.create({getClient:()=>cloudClient,getUser:()=>currentUser,getState:()=>state,cloud:()=>CLOUD_ENABLED,
+      getArticleId:()=>viewMode==='article'&&!isEditing&&state?.articles?.[currentArticleId]?currentArticleId:null,
+      openArticle:id=>{if(state?.articles?.[id])openPortalArticle(id);},canEdit:()=>Boolean(access().edit),isEditing:()=>isEditing,
+      toast:message=>showToast(message),onLogin:()=>openUserAuthModal('login')});
+    readerUI?.mount();
     if(CLOUD_ENABLED)socialUI=window.VocSocialUI?.create({getClient:()=>cloudClient,getUser:()=>currentUser,getArticle:()=>viewMode==='article'&&!isEditing?currentArticleId:null,onLogin:()=>openUserAuthModal('login')});
     goloUI=window.VocGolo?.create({onNavigate:action=>{
       if(action==='register')openUserAuthModal('register');

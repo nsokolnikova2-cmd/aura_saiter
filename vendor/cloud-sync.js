@@ -86,6 +86,9 @@
         const roleMessages={ROLE_MANAGER_REQUIRED:'Нет права управлять ролями.',OWNER_PROTECTED:'Аккаунт владельца и собственную роль менять нельзя.',OWNER_REQUIRED:'Только владелец назначает и снимает помощников.',ROLE_CONFLICT:'Роль уже изменена другим руководителем. Обновите список.',SETTINGS_FORBIDDEN:'Редактор может менять публикации, но не настройки сайта.',EDITOR_REQUIRED:'Для публикации нужна роль редактора.',MODERATOR_REQUIRED:'Нет права модерировать участников.',PROTECTED_MEMBER:'Этого участника нельзя заблокировать с вашими правами.',BANNED:'Действие запрещено: аккаунт заблокирован.'};
         const suggestionMessages={SUGGESTION_DRAFT_LIMIT:'Можно хранить не более 10 личных черновиков. Удалите ненужные.',SUGGESTION_INVALID:'Проверьте заголовок (3–180 символов), лид (до 800) и текст (1–12 абзацев, до 2500 символов каждый).',SUGGESTION_SECTION_INVALID:'Раздел удалён или недоступен. Выберите существующий раздел.',SUGGESTION_REVIEW_REQUIRED:'Нет права просматривать очередь модерации.',SUGGESTION_CONFLICT:'Предложение уже изменилось. Обновите список; введённый текст оставлен в форме.',SUGGESTION_NOT_FOUND:'Предложение не найдено или недоступно.',SUGGESTION_COOLDOWN:'Между новыми предложениями нужна пауза 30 секунд.',SUGGESTION_LIMIT:'Не более 5 предложений за 24 часа и 3 ожидающих проверки.',SUGGESTION_FINAL:'Материал уже опубликован, отклонён или возвращён автору. Обновите список.',SUGGESTION_REASON_REQUIRED:'Укажите замечания или причину отклонения для автора.',SUGGESTION_SITE_NOT_READY:'Облачное состояние сайта ещё не готово к публикации.'};
         const suggestionCode=Object.keys(suggestionMessages).find(key=>String(rawMessage).includes(key));
+        if(/voc_reader|voc_article_history/.test(path+String(rawMessage))&&(response.status===404||data.code==='PGRST202'))throw new Error('Установите единое обновление docs/reader-editor-install.txt в Supabase SQL Editor.');
+        const readerMessages={READER_INVALID:'Проверьте заполненные поля.',READER_CONFLICT:'Данные уже изменены в другой вкладке. Обновите список.',READER_FORBIDDEN:'Можно действовать только своим персонажем.',READER_NOT_FOUND:'Объект не найден или уже закрыт.',READER_LIMIT:'Достигнут лимит. Удалите старые записи.',EDITOR_REQUIRED:'Нужны права редакции.',HISTORY_NOT_FOUND:'Версия не найдена.',HISTORY_INVALID:'Эту версию нельзя восстановить.',STATE_CONFLICT:'Сайт изменился. Обновите историю и повторите.'};
+        const readerCode=/voc_reader|voc_article_history/.test(path)&&Object.keys(readerMessages).find(code=>String(rawMessage).includes(code));if(readerCode)throw new Error(readerMessages[readerCode]);
         if(String(rawMessage).includes('voc_suggestion_lifecycle')&&(response.status===404||data.code==='PGRST202'))throw new Error('Для отзыва и удаления предложений установите suggestion-lifecycle.sql в Supabase.');
         if(String(rawMessage).includes('voc_post_suggestions')&&(response.status===404||data.code==='PGRST202'))throw new Error('Предложения постов ещё не подключены. Владельцу нужно установить SQL post-suggestions.sql.');
         if(suggestionCode)throw new Error(suggestionMessages[suggestionCode]);
@@ -320,6 +323,21 @@
       if(!owner)throw new Error('Сначала войдите в аккаунт');
       const result=await rpc('voc_publications',{p_action:action,p_data:data},true);
       if(context!==generation||owner!==user?.key||character!==characterVersion)throw new Error('Аккаунт или персонаж изменился во время операции');
+      return result;
+    },
+    async reader(action,data={}) {
+      const publicAction=['hub','profile'].includes(action),owner=user?.key,activeGeneration=generation,character=characterVersion;
+      if(!publicAction&&!owner)throw new Error('Сначала войдите в аккаунт');
+      const result=await rpc('voc_reader',{p_action:action,p_data:data},!publicAction);
+      if(!publicAction&&(generation!==activeGeneration||user?.key!==owner||character!==characterVersion))throw new Error('Аккаунт или персонаж изменился во время операции');
+      if(action==='hub_save'||action==='restore'){if(hooks.committed)hooks.committed();try{await sync();}catch(_){}}
+      return result;
+    },
+    async articleHistory(action,data={}) {
+      const owner=user?.key,activeGeneration=generation;if(!owner)throw new Error('Сначала войдите в аккаунт');
+      const result=await rpc('voc_article_history',{p_action:action,p_data:data},true);
+      if(generation!==activeGeneration||user?.key!==owner)throw new Error('Аккаунт изменился во время операции');
+      if(action==='restore'){if(hooks.committed)hooks.committed();try{await sync();}catch(_){}}
       return result;
     },
     async editorial(action,data={}) {

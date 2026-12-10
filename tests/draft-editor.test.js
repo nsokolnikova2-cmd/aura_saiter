@@ -67,6 +67,7 @@ async function fullFixture({saveFails=false,legacyPhotoLimit=false,photoFailure=
   if(data.p_action==='list')return Response.json({items:item?[{...item,revision:1,body:{...item.body,title:'Старая версия из списка'},presentation:undefined}]:[],media:[],today:'2026-12-04',config:{draftEditorVersion:1,enabled:false,autoPublish:false}});
   throw Error('Unexpected '+url);
  };
+ for(const file of ['vendor/portal-model.js','vendor/reader-model.js','vendor/editor-tools.js'])w.eval(fs.readFileSync(file,'utf8'));
  w.eval(fs.readFileSync('vendor/publication-time.js','utf8'));
  w.eval(fs.readFileSync('ai-page.js','utf8'));const flush=async()=>{for(let n=0;n<12;n++)await new Promise(setImmediate);};await flush();
  return {w,d:w.document,calls,flush,close:()=>w.close()};
