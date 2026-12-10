@@ -49,9 +49,11 @@
           email_not_confirmed: 'Email ещё не подтверждён. Владельцу нужно проверить Confirm email в Supabase.',
           over_email_send_rate_limit: 'Превышен лимит отправки писем. Не отправляйте запрос повторно подряд; обратитесь к владельцу сайта.',
           email_address_not_authorized: 'Почтовый сервис проекта не разрешает отправку на этот адрес. Владельцу нужно настроить SMTP или отключить Confirm email.',
+          over_request_rate_limit: 'Слишком много попыток входа или регистрации. Подождите немного и повторите.',
+          captcha_failed: 'Сервис входа отклонил проверку CAPTCHA. Обратитесь к владельцу сайта.',
           signup_disabled: 'Регистрация отключена в настройках проекта. Обратитесь к владельцу сайта.',
-          invalid_credentials: 'Не удалось войти. Проверьте email и пароль.',
-          user_already_exists: 'Такой аккаунт уже есть. Переключитесь на «Вход».',
+          invalid_credentials: 'Не удалось войти. Проверьте логин (или прежний email) и пароль.',
+          user_already_exists: 'Такой логин или email уже зарегистрирован. Переключитесь на «Вход».',
           weak_password: 'Пароль не соответствует требованиям проекта. Используйте более длинный и сложный пароль.'
         };
         const rawMessage = data.msg || data.message || data.error_description || data.error || 'Ошибка облачного сервиса';
@@ -63,7 +65,7 @@
         const characterMessages={CHARACTER_LIMIT:'Можно создать не более трёх персонажей, включая первого.',CHARACTER_NOT_FOUND:'Персонаж не найден или принадлежит другому игроку.',INVALID_CHARACTER:'Некорректные данные персонажа.'};
         const characterCode=Object.keys(characterMessages).find(code=>String(rawMessage).includes(code));
         if(characterCode)throw new Error(characterMessages[characterCode]);
-        if(String(rawMessage).includes('voc_character_username_unique'))throw new Error('Позывной уже занят. Выберите другой.');
+        if(String(rawMessage).includes('voc_character_username_unique'))throw Object.assign(new Error('Позывной уже занят. Выберите другой.'),{needsNickname:path.endsWith('/voc_me')});
         if(String(rawMessage).includes('voc_discussion_delete')&&(response.status===404||data.code==='PGRST202'))throw new Error('Для удаления обсуждений установите cloud/discussion-delete.sql в Supabase.');
         if(String(rawMessage).includes('voc_achievements')&&(response.status===404||data.code==='PGRST202'))throw new Error('Для достижений установите cloud/achievements.sql в Supabase.');
         if(/voc_dm|voc_ratings/.test(String(rawMessage))&&(response.status===404||data.code==='PGRST202'))throw new Error('Установите обновление cloud/social.sql для ЛС и оценок публикаций.');
@@ -93,6 +95,7 @@
         const roleCode=Object.keys(roleMessages).find(key=>String(rawMessage).includes(key));
         const friendly = missingRoles ? 'Роли ещё не настроены в облаке. Владельцу нужно выполнить cloud/roles.sql.' : roleCode ? roleMessages[roleCode] : missingProfiles ? 'Профили ещё не включены в облаке. Владельцу нужно выполнить cloud/profiles.sql в SQL Editor.' : String(rawMessage).includes('voc_username_unique') ? 'Позывной уже занят. Укажите другой позывной и повторите отправку формы.' : profileCode ? profileMessages[profileCode] : rawMessage;
         const error = new Error(messages[data.code || data.error_code] || friendly);
+        error.code=data.code||data.error_code||'';
         error.eventCode=['EDITOR_REQUIRED','SETTINGS_FORBIDDEN','FORBIDDEN'].find(code=>String(rawMessage)===code);
         error.status = response.status;
         error.accessDenied = Boolean(roleCode) || String(rawMessage)==='FORBIDDEN';
@@ -430,13 +433,42 @@
       await sync();
       return user;
     },
+    get loginIdentifier() {
+      if(!user||session?.user?.id!==user.key)return '';
+      const address=String(session?.user?.email||'');
+      return address.toLowerCase().endsWith('@login.voice-of-coruscant.invalid')?address.split('@')[0]:address;
+    },
     registrationInfo: () => request('/auth/v1/settings', undefined, null, 'GET'),
-    resendConfirmation: (email) => request('/auth/v1/resend', { type: 'signup', email }),
-    async auth({ email, password, username, role, register }) {
+    async resendConfirmation(email) {
+      email=String(email||'').trim();
+      if(!email.includes('@')||email.toLowerCase().endsWith('@login.voice-of-coruscant.invalid'))throw new Error('Для аккаунта по логину письма не отправляются.');
+      return request('/auth/v1/resend',{type:'signup',email});
+    },
+    async auth({ login, email, password, username, role, register }) {
+      // Supabase keeps password hashing/sessions. No custom password DB or exposed admin key.
+      // A reserved, non-deliverable address represents a NEW immutable login internally.
+      let alias=false;
+      if(login!==undefined){
+        const input=String(login).trim();
+        if(!input)throw new Error('Введите логин. Для старого аккаунта — прежний email.');
+        if(input.includes('@')){
+          if(register)throw new Error('Для нового аккаунта придумайте логин без @: 3–24 символа, латинские буквы, цифры, точка, дефис или подчёркивание. Со старым email используйте «Вход».');
+          email=input;
+        }else{
+          if(!/^[a-zA-Z0-9][a-zA-Z0-9._-]{2,23}$/.test(input)||input.includes('..')||input.endsWith('.'))throw new Error('Логин: 3–24 символа. Латинские буквы, цифры, точка, дефис и подчёркивание; первый символ — буква или цифра. Точки не могут идти подряд или стоять в конце.');
+          email=input.toLowerCase()+'@login.voice-of-coruscant.invalid';alias=true;
+          if(!username)username=input;
+        }
+      }
+      email=String(email||'').trim();
       const repairingProfile = pendingProfileEmail === email;
+      if(register&&alias&&!repairingProfile){
+        const settings=await request('/auth/v1/settings',undefined,null,'GET');
+        if(settings.mailer_autoconfirm!==true)throw Object.assign(new Error('Регистрация по логину ещё не включена владельцем. В Supabase нужно выключить Confirm email и сохранить настройку. Письмо отправлять не нужно.'),{code:'LOGIN_SETUP_REQUIRED'});
+      }
       if (register && !repairingProfile) {
         const result = await request('/auth/v1/signup', { email, password, data: { username, role } });
-        if (!result.access_token) return { confirmationRequired: true };
+        if (!result.access_token){if(alias)throw Object.assign(new Error('Сервис не подтвердил вход по логину. Не создавайте второй аккаунт: проверьте Confirm email в Supabase, затем попробуйте «Вход». Страница не будет ждать письмо.'),{code:'LOGIN_CONFIRMATION_BLOCKED'});return { confirmationRequired: true };}
         session = result;
       } else session = await request('/auth/v1/token?grant_type=password', { email, password });
       generation++;

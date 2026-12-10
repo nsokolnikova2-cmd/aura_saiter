@@ -69,9 +69,11 @@ async function page(isAdmin=false, state=clone(initial), options={}) {
     hooks=h;
     return {ready:true,async start(){
       hooks.snapshot({state:clone(state),votes:{},chat:[],discussions:[]});
-      hooks.user(options.user || {key:'user-1',username:'Редактор',isAdmin});
+      hooks.user(options.guest?null:options.user || {key:'user-1',username:'Редактор',isAdmin});
     },
     publications:options.publications,
+    auth:options.auth,resendConfirmation:options.resendConfirmation,
+    get loginIdentifier(){return options.loginIdentifier||'';},
     achievements:options.achievements,
     deleteDiscussionTopic:options.deleteDiscussionTopic,
     characters:options.characters,
@@ -81,7 +83,7 @@ async function page(isAdmin=false, state=clone(initial), options={}) {
     publicProfiles:options.profiles ? async(ids,known={})=>ids.map(id=>options.profiles[id]).filter(value=>value&&String(known[value.key])!==String(value.updatedAt)).map(clone) : undefined,
     saveProfile:options.profileSave ? async draft=>{const result=await options.profileSave(draft);hooks.user(result);return result;} : undefined,
     pendingIssues:options.pendingIssues||[],discussionTopics:clone(state.discussionTopics||[]),recoverDiscussion:options.recoverDiscussion,
-    async sync(){}, get pendingVotes(){return pending;}, get pendingCount(){return pending.length;}, send(packet){packets.push(clone(packet));if(packet.type === 'vote'){pending.push(packet);if(!options.delayVotes) queueMicrotask(()=>acknowledge(packet));}}, registrationInfo:async()=>({mailer_autoconfirm:true})};
+    async sync(){}, get pendingVotes(){return pending;}, get pendingCount(){return pending.length;}, send(packet){packets.push(clone(packet));if(packet.type === 'vote'){pending.push(packet);if(!options.delayVotes) queueMicrotask(()=>acknowledge(packet));}}, registrationInfo:options.registrationInfo|| (async()=>({mailer_autoconfirm:true}))};
   };
   w.eval(fs.readFileSync('vendor/publication-time.js','utf8'));
   w.eval(fs.readFileSync('app.js','utf8'));
@@ -1087,4 +1089,29 @@ test('Homepage at CRS midnight: reranks without reload/writes, displaced labels 
   const next=clone(s);next.articles.new={...template,id:'new',newsPriority:'normal',title:'Обычная после полуночи',createdAt:clock.now+1000};clock.now+=1000;next.updatedAt=clock.now;p.hooks.snapshot({state:next,votes:{},chat:[],discussions:[]});await tick();await tick();assert.equal(lead(),'new');assert.deepEqual(events(),['normal','hot','focus']);
   assert.equal(p.errors.length,0,p.errors.join('\n'));
  }finally{p.close();}
+});
+
+test('Auth UI: only login and password for new users; old email signin remains available without registration',async()=>{
+ const calls=[];const p=await page(false,clone(initial),{guest:true,auth:async data=>{calls.push(data);return {user:{key:'user-1'}};}});
+ try{
+  p.doc.getElementById('userAccountBtn').click();await tick();assert.equal(p.doc.getElementById('uaUsernameRow').hidden,true);assert.equal(p.doc.getElementById('uaUsername').required,false);assert.equal(p.doc.getElementById('uaUsername').disabled,true);
+  const login=p.doc.getElementById('uaEmail');assert.equal(login.type,'text');assert.equal(login.autocomplete,'username');assert.equal(login.required,true);assert.match(p.doc.getElementById('uaRegistrationHint').textContent,/Почта не нужна/);
+  login.value='Captain_Rex';p.doc.getElementById('uaPassword').value='Test Password123';p.doc.getElementById('userAuthForm').dispatchEvent(new p.w.Event('submit',{cancelable:true}));await tick();assert.equal(calls[0].login,'Captain_Rex');assert.equal(calls[0].username,undefined);assert.equal(calls[0].register,true);assert.equal(calls[0].email,undefined);
+  p.doc.getElementById('userAccountBtn').click();p.doc.getElementById('tabLoginBtn').click();assert.match(p.doc.getElementById('uaLoginLabel').textContent,/ПРЕЖНИЙ EMAIL/);login.value='old@example.test';p.doc.getElementById('uaPassword').value='Old Password123';p.doc.getElementById('userAuthForm').dispatchEvent(new p.w.Event('submit',{cancelable:true}));await tick();assert.equal(calls[1].login,'old@example.test');assert.equal(calls[1].register,false);assert.equal(p.doc.getElementById('uaPassword').minLength,1);assert.equal(p.doc.getElementById('uaResendConfirmation').hidden,true);
+ }finally{p.close();}
+});
+
+test('Auth UI: initial callsign collision adds a repair field without changing immutable login or losing password',async()=>{
+ const calls=[];let collision=true;const p=await page(false,clone(initial),{guest:true,auth:async data=>{calls.push(data);if(collision)throw Object.assign(Error('Позывной занят'),{needsNickname:true});return {user:{key:'user-1'}};}});
+ try{
+  p.doc.getElementById('userAccountBtn').click();p.doc.getElementById('uaEmail').value='Captain_Rex';p.doc.getElementById('uaPassword').value='password123';const form=p.doc.getElementById('userAuthForm');form.dispatchEvent(new p.w.Event('submit',{cancelable:true}));await tick();
+  assert.equal(p.doc.getElementById('uaUsernameRow').hidden,false);assert.equal(p.doc.getElementById('uaUsername').required,true);assert.equal(p.doc.getElementById('uaEmail').value,'Captain_Rex');assert.equal(p.doc.getElementById('uaPassword').value,'password123');assert.match(p.doc.getElementById('uaErrorMsg').textContent,/Логин менять не нужно/);
+  collision=false;p.doc.getElementById('uaUsername').value='Другой Рекс';form.dispatchEvent(new p.w.Event('submit',{cancelable:true}));await tick();assert.equal(calls[1].login,'Captain_Rex');assert.equal(calls[1].username,'Другой Рекс');
+ }finally{p.close();}
+});
+
+test('Auth UI: stale registration settings do not overwrite login tab; own login is shown only in private account modal',async()=>{
+ let release;const p=await page(false,clone(initial),{guest:true,registrationInfo:()=>new Promise(r=>release=r)});
+ try{p.doc.getElementById('userAccountBtn').click();p.doc.getElementById('tabLoginBtn').click();const hint=p.doc.getElementById('uaRegistrationHint').textContent;release({mailer_autoconfirm:false});await tick();assert.equal(p.doc.getElementById('uaRegistrationHint').textContent,hint);}finally{p.close();}
+ const own=await page(false,clone(initial),{loginIdentifier:'captain_rex'});try{own.doc.getElementById('userAccountBtn').click();assert.equal(own.doc.getElementById('accountLoginLabel').hidden,false);assert.match(own.doc.getElementById('accountLoginLabel').textContent,/captain_rex/);own.hooks.user(null);assert.equal(own.doc.getElementById('accountLoginLabel').textContent,'');assert.equal(own.doc.getElementById('accountLoginLabel').hidden,true);}finally{own.close();}
 });
