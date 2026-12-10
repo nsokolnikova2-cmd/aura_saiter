@@ -7,7 +7,7 @@
 (function () {
   "use strict";
 
-  const APP_BUILD = "20261204-daily-priority-55";
+  const APP_BUILD = "20261204-login-auth-56";
   window.VocBuildGuard?.loaded(APP_BUILD);
   if (window.VocBuildGuard && window.VocBuildGuard.build !== APP_BUILD) return;
   const Portal = window.VocPortal;
@@ -1265,7 +1265,7 @@
           user(user) {
             const identityChanged = currentUser?.key !== user?.key;
             const characterChanged = (currentUser?.characterId||currentUser?.key)!==(user?.characterId||user?.key);
-            if(identityChanged){achievementsOwnTask++;achievementsPublicTask++;document.getElementById('profileAchievementsList').replaceChildren();document.getElementById('profileAchievementCount').textContent='';characterUiTask++;characterRows=[];characterBusy=false;discussionDeleteTask++;discussionDeleteBusy=false;}
+            if(identityChanged){const login=document.getElementById('accountLoginLabel');if(login){login.textContent='';login.hidden=true;}achievementsOwnTask++;achievementsPublicTask++;document.getElementById('profileAchievementsList').replaceChildren();document.getElementById('profileAchievementCount').textContent='';characterUiTask++;characterRows=[];characterBusy=false;discussionDeleteTask++;discussionDeleteBusy=false;}
             if (identityChanged) { pendingPollVotes = {}; fillProfileEditor(null); }
             if(user) cachePublicProfile(user);
             const previousAccess = access();
@@ -3578,6 +3578,7 @@
   /* ------------------------------------------------------------------------
      РЕГИСТРАЦИЯ И АВТОРИЗАЦИЯ ПОЛЬЗОВАТЕЛЕЙ + ЧАТ И ОБСУЖДЕНИЯ
      ------------------------------------------------------------------------ */
+  let authViewVersion=0;
   let authTabMode = "register"; // "register" | "login"
 
   function openUserAuthModal(preferredMode) {
@@ -3587,34 +3588,43 @@
   }
 
   function syncUserAuthModalView() {
+    const view=++authViewVersion;
     const guestView = document.getElementById("userGuestView");
     const loggedView = document.getElementById("userLoggedView");
     const errEl = document.getElementById("uaErrorMsg");
     if (errEl) errEl.hidden = true;
+    const accountLogin=document.getElementById('accountLoginLabel');
+    if(accountLogin){const login=CLOUD_ENABLED&&currentUser?cloudClient?.loginIdentifier:'';accountLogin.hidden=!login;accountLogin.textContent=login?'Ваш логин для входа: '+login+'. Он не меняется при смене позывного или персонажа.':'';}
     document.getElementById("uaResendConfirmation").hidden = true;
 
     const emailRow = document.getElementById("uaEmailRow");
     if (emailRow) emailRow.hidden = !CLOUD_ENABLED;
     const emailInput = document.getElementById("uaEmail");
-    if (emailInput) emailInput.required = CLOUD_ENABLED;
+    if (emailInput) {
+      emailInput.required = CLOUD_ENABLED;
+      emailInput.type='text';emailInput.autocomplete='username';
+      emailInput.maxLength=authTabMode==='register'?24:254;
+      emailInput.placeholder=authTabMode==='register'?'Например: CT-7567-Rex':'Логин или email старого аккаунта';
+    }
+    const loginLabel=document.getElementById('uaLoginLabel');if(loginLabel)loginLabel.textContent=authTabMode==='register'?'ЛОГИН · ЛАТИНСКИЕ БУКВЫ И ЦИФРЫ':'ЛОГИН ИЛИ ПРЕЖНИЙ EMAIL';
     const nicknameRow = document.getElementById("uaUsernameRow");
-    if (nicknameRow) nicknameRow.hidden = CLOUD_ENABLED && authTabMode !== "register";
-    document.getElementById("uaUsername").required = !CLOUD_ENABLED || authTabMode === "register";
-    document.getElementById("uaUsername").disabled = CLOUD_ENABLED && authTabMode !== "register";
+    if (nicknameRow) nicknameRow.hidden = CLOUD_ENABLED;
+    document.getElementById("uaUsername").required = !CLOUD_ENABLED;
+    document.getElementById("uaUsername").disabled = CLOUD_ENABLED;
     document.getElementById("uaPassword").autocomplete = authTabMode === "register" ? "new-password" : "current-password";
     const hint = document.getElementById("uaRegistrationHint");
     if (hint) {
       hint.hidden = !CLOUD_ENABLED;
-      hint.textContent = "Для чтения регистрация не нужна. Для чата: позывной, email и пароль. Email не публикуется.";
+      hint.textContent = authTabMode==='register'?'Только логин и пароль. Логин: 3–24 символа — латинские буквы, цифры, точка, дефис, подчёркивание. Почта не нужна. Сохраните пароль: восстановить его письмом нельзя. Позывной персонажа можно изменить в профиле, логин останется прежним.':'Новый аккаунт: логин и пароль. Старый аккаунт: прежний email и пароль. Персонажи, сообщения и права сохраняются.';
     }
     if (CLOUD_ENABLED && cloudClient && authTabMode === "register") {
       cloudClient.registrationInfo().then((settings) => {
-        if (settings.mailer_autoconfirm === true && hint) hint.textContent = "Вход сразу после регистрации — подтверждение почты не требуется. Email нужен для входа и восстановления доступа.";
-        else if (settings.mailer_autoconfirm === false && hint) hint.textContent = "В проекте включено подтверждение email. Если письмо не приходит, владелец должен настроить отправку почты или отключить Confirm email в Supabase.";
+        if(view!==authViewVersion||currentUser)return;
+        if(settings.mailer_autoconfirm===false&&hint)hint.textContent='Регистрация по логину пока не включена: владельцу нужно выключить Confirm email в Supabase. Ждать письмо или указывать почту не требуется. Старые аккаунты входят через вкладку «Вход».';
       }).catch(() => {});
     }
-    document.getElementById("uaPassword").minLength = CLOUD_ENABLED ? 8 : 4;
-    document.getElementById("uaPassword").placeholder = CLOUD_ENABLED ? "Минимум 8 символов" : "Минимум 4 символа";
+    document.getElementById("uaPassword").minLength = CLOUD_ENABLED ? (authTabMode === "register" ? 8 : 1) : 4;
+    document.getElementById("uaPassword").placeholder = CLOUD_ENABLED ? (authTabMode === "register" ? "Минимум 8 символов" : "Ваш пароль") : "Минимум 4 символа";
     if (currentUser && currentUser.username) {
       guestView.hidden = true;
       loggedView.hidden = false;
@@ -3649,23 +3659,25 @@
       if (submitBtn) submitBtn.disabled = true;
       try {
         const result = await cloudClient.auth({
-          email: document.getElementById("uaEmail").value.trim(),
+          login: document.getElementById("uaEmail").value.trim(),
           password: document.getElementById("uaPassword").value,
-          username: document.getElementById("uaUsername").value.trim(),
+          username: document.getElementById("uaUsername").disabled?undefined:document.getElementById("uaUsername").value.trim(),
           role: "Гражданин",
           register: authTabMode === "register"
         });
         document.getElementById("uaPassword").value = "";
         if (result.confirmationRequired) {
           showErr("Запрос принят, но вход ещё не выполнен. Подтверждение email включено или такой адрес уже зарегистрирован. Если письма нет — попробуйте «Вход»; владельцу нужно проверить Confirm email и отправку почты в Supabase.");
-          document.getElementById("uaResendConfirmation").hidden = false;
+          document.getElementById("uaResendConfirmation").hidden = !document.getElementById("uaEmail").value.includes('@');
           return;
         }
         closeModal("userAuthModal");
         showToast("Вход в облачный аккаунт выполнен");
       } catch (err) {
         showErr(err.message);
+        if(err.code==='email_not_confirmed'&&document.getElementById('uaEmail').value.includes('@'))document.getElementById('uaResendConfirmation').hidden=false;
         if (err.needsNickname) {
+          showErr('Логин и пароль уже приняты, но позывной персонажа занят. Укажите другой позывной ниже и повторите вход. Логин менять не нужно.');
           document.getElementById("uaUsernameRow").hidden = false;
           const nickname = document.getElementById("uaUsername");
           nickname.disabled = false; nickname.required = true; nickname.focus();
@@ -5439,7 +5451,7 @@
     document.getElementById("uaResendConfirmation").addEventListener("click", async (event) => {
       if (!cloudClient) return;
       const email = document.getElementById("uaEmail");
-      if (!email.value || !email.reportValidity()) return;
+      if (!email.value.includes('@')||email.value.toLowerCase().endsWith('@login.voice-of-coruscant.invalid')||!email.reportValidity()) return;
       event.target.disabled = true;
       const err = document.getElementById("uaErrorMsg");
       try {
