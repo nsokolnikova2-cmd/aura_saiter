@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="ru" data-build="20261204-login-auth-56">
+<html lang="ru" data-build="20261204-editor-polls-labels-57">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -11,9 +11,9 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Exo+2:ital,wght@0,400;0,500;0,600;0,700;0,800;1,400;1,500&family=Inter:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Orbitron:wght@700;800;900&family=Share+Tech+Mono&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=20261204-login-auth-56" />
-<link rel="stylesheet" href="workflow.css?v=20261204-login-auth-56">
-<link rel="stylesheet" href="golo.css?v=20261204-login-auth-56"></head>
+  <link rel="stylesheet" href="styles.css?v=20261204-editor-polls-labels-57" />
+<link rel="stylesheet" href="workflow.css?v=20261204-editor-polls-labels-57">
+<link rel="stylesheet" href="golo.css?v=20261204-editor-polls-labels-57"></head>
 <body>
   <input type="file" id="imageFileInput" accept="image/*" hidden />
   <input type="file" id="videoFileInput" accept="video/mp4,video/webm,video/ogg" hidden />
@@ -88,9 +88,10 @@
         <button type="button" class="ed-btn" id="btnAttachDoc" title="Прикрепить Google Документ, Таблицу, Презентацию или файл Drive (можно вставить Ctrl+V)">
           📄 + Гугл Док
         </button>
-        <button type="button" class="ed-btn" id="btnColorHighlight" title="Окрасить выделенный текст (Синий / Золотой / Зелёный / Красный)">
+        <button type="button" class="ed-btn" id="btnColorHighlight" title="Выбрать цвет выделенного текста">
           🎨 Цвет текста
         </button>
+        <button type="button" class="ed-btn" id="btnTextSize">Aa Размер текста</button>
         <button type="button" class="ed-btn" id="btnAddParagraph">
           + Абзац
         </button>
@@ -137,7 +138,7 @@
         <article class="voc-main-card" id="mainArticleCard" hidden>
           <div class="portal-article-nav"><button type="button" id="articleBackBtn" class="ed-btn">← В раздел</button></div>
           <div id="articleSectionTools" class="portal-article-nav" hidden><label for="articleSectionSelect">Раздел публикации</label> <select id="articleSectionSelect" class="voc-input"></select>
-            <label for="articlePrioritySelect">Метка события</label> <select id="articlePrioritySelect" class="voc-input"></select>
+            <label for="articlePrioritySelect">Метка события</label> <select id="articlePrioritySelect" class="voc-input"></select> <button type="button" id="manageEventLabelsBtn" class="ed-btn">Управлять метками</button>
           </div>
           <p id="articleAiSource" class="portal-staff-source" hidden>Для редакции: материал подготовлен с помощью ИИ.</p>
           <div id="articleEventTag" class="portal-event-tag"></div>
@@ -231,16 +232,7 @@
             <p id="pollQuestion" class="voc-poll-question" data-poll-edit="question">
               Оправдываете ли вы переход «Ген'Дай» к насилию против клонов?
             </p>
-            <div class="voc-poll-options">
-              <button type="button" id="pollBtnLeft" class="voc-poll-choice">
-                <span id="pollLeftLabel" data-poll-edit="leftLabel">Нет</span>
-                <span id="pollLeftPct">0 · 0%</span>
-              </button>
-              <button type="button" id="pollBtnRight" class="voc-poll-choice">
-                <span id="pollRightLabel" data-poll-edit="rightLabel">Да</span>
-                <span id="pollRightPct">0 · 0%</span>
-              </button>
-            </div>
+            <div class="voc-poll-options" id="pollOptions" role="group" aria-label="Варианты ответа"></div>
             <button type="button" id="pollArticleLink" class="portal-poll-article"></button>
             <details class="poll-sync-details"><summary>Данные синхронизации</summary><p id="pollSyncInfo"></p></details>
             <p id="pollTotal" class="portal-poll-total" aria-live="polite"></p>
@@ -686,22 +678,22 @@
     <button type="button" id="cloudDiscardPending" class="ed-btn">Сбросить очередь и загрузить облако</button>
   </details>
   <p id="siteBuildLabel" class="site-build-label"></p>
-  <script src="vendor/build-guard.js?v=20261204-login-auth-56"></script>
-  <script src="vendor/media-storage.js?v=20261204-login-auth-56"></script>
-  <script src="vendor/mqtt.min.js?v=20261204-login-auth-56"></script>
-  <script src="sync-config.js?v=20261204-login-auth-56"></script>
-  <script src="vendor/sync-wire.js?v=20261204-login-auth-56"></script>
-  <script src="vendor/supabase-realtime.js?v=20261204-login-auth-56"></script>
-  <script src="vendor/cloud-live.js?v=20261204-login-auth-56"></script>
-  <script src="vendor/golo.js?v=20261204-login-auth-56"></script><script src="vendor/cloud-sync.js?v=20261204-login-auth-56"></script><script src="vendor/publication-time.js?v=20261204-login-auth-56"></script>
-  <script src="vendor/access-model.js?v=20261204-login-auth-56"></script>
-  <script src="vendor/staff-manager.js?v=20261204-login-auth-56"></script>
-  <script src="vendor/social-ui.js?v=20261204-login-auth-56"></script>
-  <script src="vendor/achievements.js?v=20261204-login-auth-56"></script>
-  <script src="vendor/profile-model.js?v=20261204-login-auth-56"></script>
-  <script src="vendor/portal-model.js?v=20261204-login-auth-56"></script>
-<script src="vendor/workflow-ui.js?v=20261204-login-auth-56"></script>
-  <script src="vendor/image-tools.js?v=20261204-login-auth-56"></script>
-  <script src="app.js?v=20261204-login-auth-56"></script>
+  <script src="vendor/build-guard.js?v=20261204-editor-polls-labels-57"></script>
+  <script src="vendor/media-storage.js?v=20261204-editor-polls-labels-57"></script>
+  <script src="vendor/mqtt.min.js?v=20261204-editor-polls-labels-57"></script>
+  <script src="sync-config.js?v=20261204-editor-polls-labels-57"></script>
+  <script src="vendor/sync-wire.js?v=20261204-editor-polls-labels-57"></script>
+  <script src="vendor/supabase-realtime.js?v=20261204-editor-polls-labels-57"></script>
+  <script src="vendor/cloud-live.js?v=20261204-editor-polls-labels-57"></script>
+  <script src="vendor/golo.js?v=20261204-editor-polls-labels-57"></script><script src="vendor/cloud-sync.js?v=20261204-editor-polls-labels-57"></script><script src="vendor/publication-time.js?v=20261204-editor-polls-labels-57"></script>
+  <script src="vendor/access-model.js?v=20261204-editor-polls-labels-57"></script>
+  <script src="vendor/staff-manager.js?v=20261204-editor-polls-labels-57"></script>
+  <script src="vendor/social-ui.js?v=20261204-editor-polls-labels-57"></script>
+  <script src="vendor/achievements.js?v=20261204-editor-polls-labels-57"></script>
+  <script src="vendor/profile-model.js?v=20261204-editor-polls-labels-57"></script>
+  <script src="vendor/portal-model.js?v=20261204-editor-polls-labels-57"></script>
+<script src="vendor/workflow-ui.js?v=20261204-editor-polls-labels-57"></script>
+  <script src="vendor/image-tools.js?v=20261204-editor-polls-labels-57"></script>
+  <script src="app.js?v=20261204-editor-polls-labels-57"></script>
 </body>
 </html>

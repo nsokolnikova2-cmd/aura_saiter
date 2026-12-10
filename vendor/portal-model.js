@@ -83,18 +83,36 @@
     {id:'normal',label:'НОВОСТИ',heading:'ЛЕНТА СОБЫТИЙ'},
     {id:'bulletin',label:'СВОДКА РЕДАКЦИИ',heading:'СВОДКА РЕДАКЦИЙ'}
   ];
-  function priority(article) {
-    return priorities.find(p=>p.id===article?.newsPriority) || priorities[article?.aiGenerated ? 3 : 2];
+  function eventLabels(state={}) {
+    const source=Array.isArray(state.eventLabels)?state.eventLabels:[priorities[1],priorities[0],priorities[2],priorities[3]];
+    const seen=new Set();
+    const list=source.filter(p=>p&&/^[a-zA-Z0-9_-]{1,80}$/.test(p.id)&&typeof p.label==='string'&&p.label.trim()&&!seen.has(p.id)&&seen.add(p.id))
+      .slice(0,30).map(p=>({id:p.id,label:p.label.trim().slice(0,80),heading:String(p.heading||p.label).slice(0,80)}));
+    if(!list.some(p=>p.id==='normal'))list.push({...priorities[2]});
+    return list;
+  }
+  function priority(article,state) {
+    const list=eventLabels(state);
+    return list.find(p=>p.id===(article?.newsPriority||(article?.aiGenerated?'bulletin':'normal'))) || list.find(p=>p.id==='normal');
+  }
+  function saveEventLabels(state,list) {
+    if(!Array.isArray(list)||!list.length||list.length>30||!list.some(p=>p.id==='normal'))throw Error('Нужно от 1 до 30 меток, включая базовую «Новости».');
+    const seen=new Set();
+    for(const p of list){if(!p||!/^[a-zA-Z0-9_-]{1,80}$/.test(p.id)||seen.has(p.id)||typeof p.label!=='string'||!p.label.trim()||p.label.trim().length>80)throw Error('Проверьте уникальность меток и названия (1–80 символов).');seen.add(p.id);}
+    state.eventLabels=list.map(p=>({id:p.id,label:p.label.trim(),heading:String(p.heading||p.label).trim().slice(0,80)}));
+    // Deleting a label reassigns its articles, never removes their content.
+    for(const article of Object.values(state.articles||{})) {
+      const id=article.newsPriority||(article.aiGenerated?'bulletin':'normal');
+      if(!seen.has(id))article.newsPriority='normal';
+    }
   }
   function feed(state,sectionId,now=Date.now()) {
-    const today=tickerDay(now),articles=state.articles||{};
+    const today=tickerDay(now),articles=state.articles||{},labels=eventLabels(state),normal=labels.findIndex(p=>p.id==='normal');
     const rank=id=>{
-      const article=articles[id],type=priority(article).id,stamp=Number(article.createdAt);
-      if(type==='bulletin')return 3;
+      const article=articles[id],type=priority(article,state).id,stamp=Number(article.createdAt);
       const current=Number.isFinite(stamp)&&tickerDay(stamp)===today;
-      return current&&type==='important'?0:current&&type==='urgent'?1:2;
+      return current||type==='bulletin'?labels.findIndex(p=>p.id===type):normal;
     };
-    // Stable chronology within each tier. Labels survive midnight; their advantage does not.
     const ordered=latest(state,sectionId),ranks=new Map(ordered.map(id=>[id,rank(id)]));
     return ordered.sort((a,b)=>ranks.get(a)-ranks.get(b));
   }
@@ -132,14 +150,14 @@
   function recommendations(state,currentId,now=Date.now()) {
     const articles=state.articles||{},current=articles[currentId];
     const config=current?.recommendations||{},used=new Set([currentId]);
-    const ordered=latest(state),isBulletin=id=>priority(articles[id]).id==='bulletin';
+    const ordered=latest(state),isBulletin=id=>priority(articles[id],state).id==='bulletin';
     const available=id=>typeof id==='string'&&Boolean(articles[id])&&!used.has(id);
     const take=(ids,count)=>{
       const result=[];
       for(const id of ids)if(available(id)&&result.length<count){result.push(id);used.add(id);}
       return result;
     };
-    const headlines=ordered.filter(id=>!isBulletin(id)&&['urgent','important'].includes(priority(articles[id]).id));
+    const headlines=ordered.filter(id=>!isBulletin(id)&&['urgent','important'].includes(priority(articles[id],state).id));
     const main=take([config.mainId,...headlines,...ordered.filter(id=>!isBulletin(id))].filter(id=>articles[id]&&!isBulletin(id)),1);
     const configured=Array.isArray(config.sectionIds)?config.sectionIds.filter(id=>sections(state).some(s=>s.id===id)):[];
     const topics=configured.length?configured:current?[sectionOf(state,current)]:[];
@@ -173,12 +191,22 @@
     const fallback=state.poll||{};
     return article.issuePoll || {...fallback,id:'poll-'+article.id,baseLeft:0,baseRight:0};
   }
-  function results(votes, voter) {
-    const values=Object.values(votes||{});
-    const left=values.filter(x=>x==='left').length, right=values.filter(x=>x==='right').length;
-    const total=left+right;
-    const leftPct=total?Math.round(left/total*100):0;
-    return {left,right,total,leftPct,rightPct:total?100-leftPct:0,mine:votes?.[voter]||null};
+  function pollOptions(poll) {
+    if(Array.isArray(poll?.options))return poll.options.filter(o=>o&&/^[a-zA-Z0-9_-]{1,80}$/.test(o.id)&&typeof o.label==='string'&&o.label.trim()).slice(0,10);
+    return [{id:'left',label:poll?.leftLabel||'Нет'},{id:'right',label:poll?.rightLabel||'Да'}];
   }
-  return {sectionFeed:(state,id)=>latest(state,id),recommendations,sections,descendants,saveSection,removeSection,sectionOf,latest,feed,priorities,priority,displayArticle,isLegacyAiNotice,tickerDay,tickerPosts,tickerLines,poll,results};
+  function validatePoll(question,options) {
+    if(!question||question.length>300||options.length<2||options.length>10||options.some(o=>!o.label.trim()||o.label.length>80)||new Set(options.map(o=>o.label.trim().toLowerCase())).size!==options.length)throw Error('Укажите вопрос (до 300 символов) и от 2 до 10 разных ответов (до 80 символов).');
+  }
+  function results(votes, voter, options) {
+    const list=options||[{id:'left'},{id:'right'}],counts=Object.fromEntries(list.map(o=>[o.id,0]));
+    for(const choice of Object.values(votes||{}))if(Object.hasOwn(counts,choice))counts[choice]++;
+    const total=Object.values(counts).reduce((a,b)=>a+b,0),mine=Object.hasOwn(counts,votes?.[voter])?votes[voter]:null;
+    const percentages=Object.fromEntries(list.map(o=>[o.id,total?Math.floor(counts[o.id]*100/total):0]));
+    // Largest remainders give an honest total of 100% for any number of options.
+    if(total){const order=list.map((o,i)=>({id:o.id,remainder:counts[o.id]*100/total-percentages[o.id],i})).sort((a,b)=>b.remainder-a.remainder||b.i-a.i);let left=100-Object.values(percentages).reduce((a,b)=>a+b,0);for(let i=0;i<left;i++)percentages[order[i].id]++;}
+    if(options)return {counts,percentages,total,mine};
+    return {left:counts.left,right:counts.right,total,leftPct:percentages.left,rightPct:percentages.right,mine};
+  }
+  return {sectionFeed:(state,id)=>latest(state,id),recommendations,sections,descendants,saveSection,removeSection,sectionOf,latest,feed,priorities,eventLabels,saveEventLabels,priority,displayArticle,isLegacyAiNotice,tickerDay,tickerPosts,tickerLines,poll,pollOptions,validatePoll,results};
 });

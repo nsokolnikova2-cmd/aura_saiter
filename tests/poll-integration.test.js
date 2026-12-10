@@ -12,7 +12,7 @@ async function until(predicate) {
   while(!predicate()) {if(Date.now()>deadline) throw new Error('Timed out waiting for SQL-backed UI');await new Promise(resolve=>setTimeout(resolve,10));}
 }
 
-test('isolated DOM clients + actual cloud/SQL: polls, lost ACK, profile update in other chat and reload',async()=>{
+for(const multi of [false,true])test(`isolated DOM clients + actual cloud/SQL: polls, lost ACK, profile update and reload; multi=${multi}`,async()=>{
   const db=new PGlite();
   const pages=[];
   try {
@@ -21,9 +21,11 @@ test('isolated DOM clients + actual cloud/SQL: polls, lost ACK, profile update i
       create function auth.uid() returns uuid language sql as $$select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid$$;
       insert into auth.users values('${ids[0]}'),('${ids[1]}');`);
     await db.exec(fs.readFileSync('cloud/schema.sql','utf8'));
+    if(multi){await db.query('insert into public.voc_profiles(id,username,is_admin) values($1,$2,true)',[ids[0],'Dofri Sanders']);await db.exec(fs.readFileSync('cloud/roles.sql','utf8'));await db.exec(fs.readFileSync('cloud/polls-upgrade.sql','utf8'));}
     const state=clone(initial);
     state.articles['post-1'].issuePoll.id='persisted-lead-poll';
     state.articles['post-1'].issuePoll.baseLeft=65;state.articles['post-1'].issuePoll.baseRight=35;
+    if(multi)state.articles['post-1'].issuePoll.options=[{id:'left',label:'Первый'},{id:'right',label:'Второй'},{id:'option-3',label:'Третий'}];
     state.poll=clone(state.articles['post-1'].issuePoll); // This is what commitStateImmediate persists.
     await db.query('update public.voc_room set state=$1::jsonb',[JSON.stringify(state)]);
     let serial=Promise.resolve(), loseAck=false;
@@ -37,13 +39,15 @@ test('isolated DOM clients + actual cloud/SQL: polls, lost ACK, profile update i
         let value;
         try {
           if(url.endsWith('voc_me')) value=(await db.query('select public.voc_me($1,$2) as result',[body.p_username,body.p_role])).rows[0].result;
+          else if(url.endsWith('voc_access_me')&&multi) value=(await db.query('select public.voc_access_me() as result')).rows[0].result;
           else if(url.endsWith('voc_profile_update')) value=(await db.query('select public.voc_profile_update($1,$2,$3,$4,$5) as result',[body.p_username,body.p_bio,body.p_location,body.p_avatar_data,body.p_role??null])).rows[0].result;
           else if(url.endsWith('voc_public_profiles')) value=(await db.query('select public.voc_public_profiles($1::uuid[],$2::jsonb) as result',[body.p_ids,JSON.stringify(body.p_known)])).rows[0].result;
           else if(url.endsWith('voc_snapshot')) value=(await db.query('select public.voc_snapshot($1) as result',[body.p_since])).rows[0].result;
+          else if(url.endsWith('voc_poll_vote')) value=(await db.query('select public.voc_poll_vote($1::jsonb,$2) as result',[JSON.stringify(body.p_event),body.p_expected])).rows[0].result;
           else if(url.endsWith('voc_apply')) value=(await db.query('select public.voc_apply($1::jsonb,$2) as result',[JSON.stringify(body.p_event),body.p_expected])).rows[0].result;
           else throw new Error('Unexpected endpoint');
         } finally {await db.exec('reset role');}
-        if(url.endsWith('voc_apply')&&loseAck){loseAck=false;throw new Error('lost ACK after commit');}
+        if((url.endsWith('voc_apply')||url.endsWith('voc_poll_vote'))&&loseAck){loseAck=false;throw new Error('lost ACK after commit');}
         return {ok:true,status:200,json:async()=>value};
       };
       const operation=serial.then(run);serial=operation.catch(()=>{});return operation;
@@ -88,6 +92,13 @@ test('isolated DOM clients + actual cloud/SQL: polls, lost ACK, profile update i
     a.doc.getElementById('pollCancelBtn').click();
     await until(()=>a.doc.getElementById('pollTotal').textContent==='Участников: 1');
     b.refresh();await until(()=>b.doc.getElementById('pollTotal').textContent==='Участников: 1');
+    if(multi){
+      a.doc.querySelector('[data-poll-choice="option-3"]').click();
+      await until(()=>a.doc.getElementById('pollTotal').textContent==='Участников: 2');
+      assert.equal(a.doc.querySelector('[data-poll-choice="option-3"]').getAttribute('aria-pressed'),'true');
+      b.refresh();await until(()=>b.doc.querySelector('[data-poll-choice="option-3"]').textContent.includes('1 · 50%'));
+      a.doc.getElementById('pollCancelBtn').click();await until(()=>a.doc.getElementById('pollTotal').textContent==='Участников: 1');
+    }
     const reloaded=await page(1);
     assert.equal(reloaded.doc.getElementById('pollTotal').textContent,'Участников: 1');
     assert.match(reloaded.doc.getElementById('pollSyncInfo').textContent,/persisted-lead-poll/);

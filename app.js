@@ -7,7 +7,7 @@
 (function () {
   "use strict";
 
-  const APP_BUILD = "20261204-login-auth-56";
+  const APP_BUILD = "20261204-editor-polls-labels-57";
   window.VocBuildGuard?.loaded(APP_BUILD);
   if (window.VocBuildGuard && window.VocBuildGuard.build !== APP_BUILD) return;
   const Portal = window.VocPortal;
@@ -174,7 +174,7 @@
   function sanitizeRichParagraph(html) {
     const wrap = document.createElement("template");
     wrap.innerHTML = String(html || "");
-    const allowedClasses = new Set(["hl-prefix", "hl-gold", "hl-green", "hl-red"]);
+    const allowedClasses = new Set(["hl-prefix", "hl-gold", "hl-green", "hl-red", "hl-cyan", "hl-orange", "hl-purple", "hl-pink", "hl-white", "hl-silver", "hl-lime", "hl-teal", "hl-default", "text-xs", "text-sm", "text-base", "text-lg", "text-xl", "text-2xl"]);
 
     function cleanNode(node) {
       if (node.nodeType === Node.TEXT_NODE) {
@@ -203,7 +203,7 @@
       if (tag === "b" || tag === "strong") return `<strong>${inner}</strong>`;
       if (tag === "i" || tag === "em") return `<em>${inner}</em>`;
       if (tag === "span") {
-        const cls = Array.from(node.classList).find((c) => allowedClasses.has(c));
+        const cls = Array.from(node.classList).filter((c) => allowedClasses.has(c)).join(" ");
         return cls ? `<span class="${cls}">${inner}</span>` : inner;
       }
       return inner;
@@ -1175,7 +1175,7 @@
 
     if (pkt.type === "vote" && pkt.pollId && pkt.voterId) {
       if (!pollVotes[pkt.pollId]) pollVotes[pkt.pollId] = {};
-      if (pkt.choice === "left" || pkt.choice === "right") {
+      if (typeof pkt.choice=== "string" && /^[a-zA-Z0-9_-]{1,80}$/.test(pkt.choice)) {
         pollVotes[pkt.pollId][pkt.voterId] = pkt.choice;
       } else {
         delete pollVotes[pkt.pollId][pkt.voterId];
@@ -1254,7 +1254,7 @@
           committed() { if (cloudLive) cloudLive.committed(); },
           authChanged() { if (cloudLive) cloudLive.authChanged(); },
           applied(packet){if(packet.type==='chat_delete'||packet.type==='disc_delete')showToast('Удаление подтверждено облаком');},
-          rejected(packet,code){if(packet.type==='chat_delete'||packet.type==='disc_delete')showToast(code==='FORBIDDEN'?'Нет права удалять чужое сообщение.':'Удаление пока не подтверждено. Проверьте раздел облачной синхронизации.');},
+          rejected(packet,code){if(packet.type==='vote'){delete pendingPollVotes[packet.pollId];showToast(code==='POLL_NOT_FOUND'?'Этот опрос изменён или удалён. Откройте актуальную статью.':'Голос не принят: обновите опрос и выберите доступный ответ.');renderPoll();}if(packet.type==='chat_delete'||packet.type==='disc_delete')showToast(code==='FORBIDDEN'?'Нет права удалять чужое сообщение.':'Удаление пока не подтверждено. Проверьте раздел облачной синхронизации.');},
           settled() {
             renderCloudPending();
             const queued = new Set((cloudClient?.pendingVotes || []).map(packet => packet.msgId));
@@ -2497,8 +2497,8 @@
     document.getElementById('mainArticleCard').classList.toggle('editorial-reading',Boolean(art.aiGenerated));
     const publicArt = isEditing ? art : Portal.displayArticle(art);
     const eventTag = document.getElementById("articleEventTag");
-    eventTag.textContent = Portal.priority(art).label;
-    eventTag.dataset.priority = Portal.priority(art).id;
+    eventTag.textContent = Portal.priority(art,state).label;
+    eventTag.dataset.priority = Portal.priority(art,state).id;
     document.getElementById("articleAiSource").hidden = !(access().edit && art.aiGenerated);
     setEditableText(document.getElementById("articleBadge"), publicArt.badge || "ГОРЯЧИЕ НОВОСТИ", preserveFocus);
     setEditableText(document.getElementById("articleCategory"), publicArt.categoryLine || "КОРУСАНТ", preserveFocus);
@@ -2576,8 +2576,9 @@
       renderAll();
     };
     const prioritySelect = document.getElementById('articlePrioritySelect');
-    prioritySelect.innerHTML = Portal.priorities.map(p=>`<option value="${p.id}">${p.label}</option>`).join('');
-    prioritySelect.value = Portal.priority(art).id;
+    prioritySelect.innerHTML = Portal.eventLabels(state).map(p=>`<option value="${escapeHtml(p.id)}">${escapeHtml(p.label)}</option>`).join('');
+    prioritySelect.value = Portal.priority(art,state).id;
+    document.getElementById('manageEventLabelsBtn').hidden=!access().settings;
     prioritySelect.onchange = () => {
       if (!isEditing) return;
       pushUndoBeforeMutation();
@@ -3076,10 +3077,10 @@
     const art = state.articles[id];
     if (!art) return "";
     const section = Portal.sections(state).find(item => item.id === Portal.sectionOf(state, art));
-    return `<button type="button" class="portal-story ${featured ? "portal-featured" : ""}" data-priority="${Portal.priority(art).id}" data-portal-post="${escapeHtml(id)}">
+    return `<button type="button" class="portal-story ${featured ? "portal-featured" : ""}" data-priority="${Portal.priority(art,state).id}" data-portal-post="${escapeHtml(id)}">
       <img src="${escapeHtml(art.bannerImage || "assets/banner-coruscant.jpg")}" alt="" ${featured ? 'fetchpriority="high"' : 'loading="lazy"'} />
       <span class="portal-story-copy">
-        <span class="portal-kicker">${escapeHtml(Portal.priority(art).label)} · ${escapeHtml(section?.label || "НОВОСТИ")}</span>
+        <span class="portal-kicker">${escapeHtml(Portal.priority(art,state).label)} · ${escapeHtml(section?.label || "НОВОСТИ")}</span>
         <time>${escapeHtml(formatMskDateTime(art.createdAt))}</time>
         <span class="portal-story-title">${escapeHtml(art.title || "Без заголовка")}</span>
         <span class="portal-story-lead">${escapeHtml(art.lead || "")}</span>
@@ -3151,7 +3152,7 @@
     const ids = home ? Portal.feed(state) : Portal.sectionFeed(state,currentNavId);
     // One lead; all displaced news share the chronological events carousel.
     // Editorial bulletins retain their separate carousel directly below the lead.
-    const homeGroups = ['bulletin','normal'].map(id=>Portal.priorities.find(priority=>priority.id===id));
+    const homeGroups = ['bulletin','normal'].map(id=>Portal.eventLabels(state).find(priority=>priority.id===id)||Portal.priorities.find(priority=>priority.id===id));
     const chronological=home?Portal.latest(state):ids;
     const pageSize = 9;
     const pages = Math.max(1, Math.ceil(ids.length / pageSize));
@@ -3165,12 +3166,12 @@
     ${home ? `
       ${ids.length ? portalPostCard(ids[0], true) : '<p class="portal-empty">Новостей пока нет. Добавьте первую публикацию.</p>'}
       ${homeGroups.map(priority=>{
-        const posts=chronological.filter(id=>id!==ids[0] && (priority.id==='bulletin'?Portal.priority(state.articles[id]).id==='bulletin':Portal.priority(state.articles[id]).id!=='bulletin'));
+        const posts=chronological.filter(id=>id!==ids[0] && (priority.id==='bulletin'?Portal.priority(state.articles[id],state).id==='bulletin':Portal.priority(state.articles[id],state).id!=='bulletin'));
         if(!posts.length)return '';
           const events=priority.id==='normal',prefix=events?'portalEvents':'portalSummary';
           const label=events?'ленты событий':'сводки';
           return `<section class="portal-latest portal-summary${events?' portal-events':''}" data-news-group="${priority.id}" aria-labelledby="${prefix}Title" aria-roledescription="карусель">
-          <h2 id="${prefix}Title" class="portal-block-title">${priority.heading}</h2>
+          <h2 id="${prefix}Title" class="portal-block-title">${escapeHtml(priority.heading)}</h2>
           <div class="portal-summary-shell">
             <button type="button" class="portal-summary-arrow" data-summary-direction="-1" aria-label="Предыдущие новости ${label}" aria-controls="${prefix}Viewport" disabled><span aria-hidden="true">‹</span></button>
             <div id="${prefix}Viewport" class="portal-summary-viewport" tabindex="0" role="group" aria-label="${events?'Лента событий':'Новости сводки редакций'}. Используйте стрелки для перелистывания.">${posts.map(id=>portalPostCard(id)).join('')}</div>
@@ -3248,7 +3249,7 @@
               <div class="archive-item-meta">
                 <span class="voc-hot-badge" style="font-size:9px;padding:1px 6px;">#${globalIdx + 1}</span>
                 <span>${escapeHtml(Portal.displayArticle(art).categoryLine || "КОРУСАНТ")}</span>
-                <span class="portal-event-tag" data-priority="${Portal.priority(art).id}">${escapeHtml(Portal.priority(art).label)}</span><span>· ${escapeHtml(formatMskDateOnly(art.createdAt))}</span>
+                <span class="portal-event-tag" data-priority="${Portal.priority(art,state).id}">${escapeHtml(Portal.priority(art,state).label)}</span><span>· ${escapeHtml(formatMskDateOnly(art.createdAt))}</span>
               </div>
               <div class="archive-item-title">${escapeHtml(art.title)}</div>
               <div class="archive-item-lead">${escapeHtml(art.lead || "")}</div>
@@ -3417,7 +3418,7 @@
     if (!box || (preserveFocus && box.contains(document.activeElement))) return;
     const id=viewMode==='article'?currentArticleId:Portal.feed(state,viewMode==='section'?currentNavId:null)[0];
     const groups=Portal.recommendations(state,id);
-    const titles={main:'САМОЕ СВЕЖЕЕ · ГЛАВНОЕ',related:Portal.priority(state.articles[id]).id==='bulletin'?'СЕГОДНЯ В РАЗДЕЛАХ':'ПО ТЕМЕ СТАТЬИ',bulletins:'СВОДКИ РЕДАКЦИИ'};
+    const titles={main:'САМОЕ СВЕЖЕЕ · ГЛАВНОЕ',related:Portal.priority(state.articles[id],state).id==='bulletin'?'СЕГОДНЯ В РАЗДЕЛАХ':'ПО ТЕМЕ СТАТЬИ',bulletins:'СВОДКИ РЕДАКЦИИ'};
     box.innerHTML=(isEditing&&id?'<button type="button" class="ed-btn recommend-settings" data-recommendations-settings>⚙ Настроить рекомендации</button>':'')+Object.entries(groups).map(([group,ids])=>ids.length?`<section class="recommend-group" data-recommend-group="${group}"><h3 class="recommend-heading">${titles[group]}</h3>${ids.map(key=>{
       const art=Portal.displayArticle(state.articles[key]);
       return `<button type="button" class="voc-sidebar-item recommend-item" data-recommend-post="${escapeHtml(key)}"><img class="voc-sidebar-thumb" src="${escapeHtml(art.bannerImage||'assets/banner-coruscant.jpg')}" alt="" loading="lazy"><span class="voc-sidebar-text"><span class="voc-sidebar-item-title">${escapeHtml(art.title||'Без заголовка')}</span><time class="recommend-date">${escapeHtml(formatMskDateTime(art.createdAt))}</time><span class="voc-sidebar-item-desc">${escapeHtml(art.lead||'')}</span></span></button>`;
@@ -3502,42 +3503,42 @@
     if (!poll) return;
     setEditableText(document.getElementById("pollTitle"), poll.title || "ОПРОС", preserveFocus);
     setEditableText(document.getElementById("pollQuestion"), poll.question || "", preserveFocus);
-    setEditableText(document.getElementById("pollLeftLabel"), poll.leftLabel || "Нет", preserveFocus);
-    setEditableText(document.getElementById("pollRightLabel"), poll.rightLabel || "Да", preserveFocus);
-    // Poll wording must be changed through settings, which rotate its identity.
-    ["pollTitle", "pollQuestion", "pollLeftLabel", "pollRightLabel"].forEach(id => {
-      document.getElementById(id).contentEditable = "false";
-    });
+    ["pollTitle", "pollQuestion"].forEach(id=>document.getElementById(id).contentEditable="false");
+    const options=Portal.pollOptions(poll);
     const pollArticleLink = document.getElementById("pollArticleLink");
     pollArticleLink.textContent = "К новости: " + (getCurrentArticle()?.title || "");
     pollArticleLink.onclick = () => openPortalArticle(currentArticleId);
     const voter = CLOUD_ENABLED ? currentUser?.key : visitorId;
-    const result = Portal.results(pollVotes[poll.id], voter);
+    const result = Portal.results(pollVotes[poll.id], voter, options);
     const resultsReady = !CLOUD_ENABLED || Boolean(cloudClient?.ready);
     const pending = pendingPollVotes[poll.id] || cloudClient?.pendingVotes?.find(packet => packet.pollId === poll.id);
     document.getElementById("pollSyncInfo").textContent = `Версия: ${APP_BUILD} · Опрос: ${poll.id} · Ревизия облака: ${lastCloudRevision ?? "ожидание"}`;
-    document.getElementById("pollLeftPct").textContent = resultsReady ? `${result.left} · ${result.leftPct}%` : "—";
-    document.getElementById("pollRightPct").textContent = resultsReady ? `${result.right} · ${result.rightPct}%` : "—";
-    document.getElementById("pollBarFill").style.width = `${result.leftPct}%`;
-    document.getElementById("pollBar").hidden = !resultsReady || !result.total;
-    for (const side of ["left", "right"]) {
-      const button = document.getElementById(side === "left" ? "pollBtnLeft" : "pollBtnRight");
-      button.classList.toggle("voted", result.mine === side);
-      button.setAttribute("aria-pressed", String(result.mine === side));
-      button.disabled = isEditing || Boolean(pending) || Boolean(window.VocBuildGuard?.outdated) || (CLOUD_ENABLED && !cloudClient?.ready);
+    const disabled=isEditing||Boolean(pending)||Boolean(window.VocBuildGuard?.outdated)||(CLOUD_ENABLED&&!cloudClient?.ready);
+    const container=document.getElementById('pollOptions');
+    const signature=JSON.stringify(options);
+    if(container.dataset.signature!==signature){
+      container.dataset.signature=signature;
+      container.innerHTML=options.map((o,i)=>`<button type="button" class="voc-poll-choice" id="${i===0?'pollBtnLeft':i===1?'pollBtnRight':'pollBtn-'+i}" data-poll-choice="${escapeHtml(o.id)}"><span id="${i===0?'pollLeftLabel':i===1?'pollRightLabel':'pollLabel-'+i}">${escapeHtml(o.label)}</span><span id="${i===0?'pollLeftPct':i===1?'pollRightPct':'pollPct-'+i}"></span></button>`).join('');
     }
+    container.querySelectorAll('[data-poll-choice]').forEach(button=>{
+      const choice=button.dataset.pollChoice,count=result.counts[choice],percent=result.percentages[choice];
+      button.lastElementChild.textContent=resultsReady?`${count} · ${percent}%`:'—';
+      button.style.setProperty('--vote-pct',resultsReady?percent+'%':'0%');
+      button.classList.toggle('voted',result.mine===choice);button.setAttribute('aria-pressed',String(result.mine===choice));button.disabled=disabled;
+    });
+    document.getElementById('pollBar').hidden=true;
     document.getElementById("pollTotal").textContent = resultsReady ? `Участников: ${result.total}` : "Результаты загружаются…";
     document.getElementById("pollStatus").textContent = !resultsReady ? "Ожидаем подтверждённые данные из облака." : pending ? "Ваш выбор отправляется в облако. Результат изменится после подтверждения сервера; при обрыве сети запрос остаётся в очереди." : isEditing ? "Настройте вопрос и ответы через ⚙. Считаются только голоса читателей." :
-      result.mine ? `Ваш ответ: ${result.mine === "left" ? poll.leftLabel : poll.rightLabel}. Можно изменить выбор.` :
+      result.mine ? `Ваш ответ: ${options.find(o=>o.id===result.mine)?.label||""}. Можно изменить выбор.` :
       CLOUD_ENABLED && !currentUser ? "Войдите, чтобы проголосовать. Один голос на аккаунт." : "Выберите ответ. Один голос на участника.";
     document.getElementById("pollCancelBtn").hidden = !result.mine || isEditing;
     document.getElementById("pollCancelBtn").disabled = Boolean(pending);
   }
 
   function handlePollClick(side) {
-    if (isEditing || window.VocBuildGuard?.outdated || !["left", "right", null].includes(side)) return;
+    if (isEditing || window.VocBuildGuard?.outdated) return;
     const poll = getActivePoll();
-    if (!poll) return;
+    if (!poll || (side!==null&&!Portal.pollOptions(poll).some(o=>o.id===side))) return;
     if (isCurrentUserBanned()) { showToast("Голосование недоступно: аккаунт заблокирован"); return; }
     if (CLOUD_ENABLED && !currentUser) { openUserAuthModal("login"); return; }
     if (CLOUD_ENABLED && (!cloudClient || !cloudClient.ready)) { showToast("Дождитесь подключения к облачной базе"); return; }
@@ -3546,7 +3547,7 @@
     if (pendingPollVotes[pid] || cloudClient?.pendingVotes?.some(packet => packet.pollId === pid)) return;
     if (CLOUD_ENABLED) {
       if ((pollVotes[pid]?.[voter] || null) === side) return;
-      const packet = {type:"vote", msgId:uid("vote"), pollId:pid, voterId:voter, choice:side};
+      const packet = {type:"vote", msgId:uid("vote"), pollId:pid, voterId:voter, choice:side,...(Array.isArray(poll.options)?{pollVersion:2}:{})};
       pendingPollVotes[pid] = packet;
       sendPacket(packet, "events", false);
       renderPoll();
@@ -4850,9 +4851,9 @@
       <div>
         <label class="modal-label" for="npSection">РАЗДЕЛ</label>
         <select id="npSection" class="voc-input">${Portal.sections(state).map(item => `<option value="${escapeHtml(item.id)}" ${item.id === selectedSection ? "selected" : ""}>${escapeHtml(sectionOptionLabel(item))}</option>`).join("")}</select>
-        <p class="portal-muted">На главной до полуночи CRS: «В центре внимания» выше «Горячей новости». Затем приоритет снимается. Остальные новости — в общей ленте по дате; сводки отдельно. В разделах всегда новые сверху.</p>
+        <p class="portal-muted">На главной до полуночи CRS действует иерархия меток, заданная в «Управлять метками». Затем приоритет снимается. Остальные новости — в общей ленте по дате; сводки отдельно. В разделах всегда новые сверху.</p>
         <label class="modal-label" for="npPriority">МЕТКА СОБЫТИЯ</label>
-        <select id="npPriority" class="voc-input">${Portal.priorities.map(p=>`<option value="${p.id}" ${p.id==='normal'?'selected':''}>${p.label}</option>`).join('')}</select>
+        <select id="npPriority" class="voc-input">${Portal.eventLabels(state).map(p=>`<option value="${p.id}" ${p.id==='normal'?'selected':''}>${escapeHtml(p.label)}</option>`).join('')}</select>
       </div>
       <div class="sliders-grid">
         <div>
@@ -4888,10 +4889,7 @@
         <legend>Опрос к публикации</legend>
         <label class="modal-label" for="npPollQuestion">ВОПРОС</label>
         <input type="text" id="npPollQuestion" class="voc-input" maxlength="300" value="Поддерживаете ли вы позицию Республики по данному вопросу?" />
-        <label class="modal-label" for="npPollLeft">ПЕРВЫЙ ОТВЕТ</label>
-        <input type="text" id="npPollLeft" class="voc-input" maxlength="80" value="Да" />
-        <label class="modal-label" for="npPollRight">ВТОРОЙ ОТВЕТ</label>
-        <input type="text" id="npPollRight" class="voc-input" maxlength="80" value="Нет" />
+        ${pollEditorMarkup([{label:'Да'},{label:'Нет'}],'npPoll')}
         <p class="portal-muted">Голосование начнётся с нуля. Вопрос можно настроить и после публикации через ⚙.</p>
       </fieldset>
       <div style="display:flex;justify-content:flex-end;gap:8px;">
@@ -4900,6 +4898,7 @@
       </div>
       `,
       (body) => {
+        const readNewPoll=bindPollEditor(body,"npPoll");
         const prev = body.querySelector("#npPreview");
         const sync = () => applyBannerStyleToElement(prev, bannerUrl, { saturate: 50, brightness: 90, contrast: 105, posY: 36 });
         sync();
@@ -4927,11 +4926,8 @@
             return;
           }
           const pollQuestion = body.querySelector("#npPollQuestion").value.trim();
-          const pollLeft = body.querySelector("#npPollLeft").value.trim();
-          const pollRight = body.querySelector("#npPollRight").value.trim();
-          if (!pollQuestion || !pollLeft || !pollRight || pollLeft.toLowerCase() === pollRight.toLowerCase()) {
-            showToast("Для опроса нужны вопрос и два разных ответа"); return;
-          }
+          const pollOptions=readNewPoll(),pollLeft=pollOptions[0]?.label,pollRight=pollOptions[1]?.label;
+          try{Portal.validatePoll(pollQuestion,pollOptions);}catch(e){showToast(e.message);return;}
           const rawBody = body.querySelector("#npBody").value.trim();
           const paragraphs = rawBody
             ? rawBody
@@ -4983,6 +4979,7 @@
               id: "poll-" + newId,
               title: "ОПРОС",
               question: pollQuestion,
+              options:pollOptions,
               leftLabel: pollLeft,
               rightLabel: pollRight,
               baseLeft: 0,
@@ -4995,7 +4992,7 @@
             if(!CLOUD_ENABLED||!cloudClient?.publications){showToast('Для публикации по времени нужна облачная база Supabase.');return;}
             const owner=currentUser?.key,character=currentUser?.characterId;
             const payload={...article};delete payload.id;delete payload.createdAt;
-            const signature=JSON.stringify({publishAt,section:article.sectionId,priority:article.newsPriority,badge:article.badge,category:article.categoryLine,title:article.title,lead:article.lead,paragraphs:article.paragraphs,banner:bannerUrl,document:rawGdoc,poll:[pollQuestion,pollLeft,pollRight]});
+            const signature=JSON.stringify({publishAt,section:article.sectionId,priority:article.newsPriority,badge:article.badge,category:article.categoryLine,title:article.title,lead:article.lead,paragraphs:article.paragraphs,banner:bannerUrl,document:rawGdoc,poll:[pollQuestion,pollOptions]});
             const requestId=scheduleMemo?.requestId||crypto.randomUUID();
             if(scheduleMemo?.signature!==signature)scheduleMemo={signature,requestId,packet:{requestId,kind:'manual',article:payload,publishAt}};
             publishing=true;const send=body.querySelector('#publishNewPostBtn');send.disabled=true;
@@ -5033,6 +5030,7 @@
 
   // 6. Окраска выделенного текста (Синий / Золотой / Зелёный / Красный)
   function saveCurrentSelection() {
+    savedSelectionRange=null;
     const sel = window.getSelection();
     if (!sel || sel.rangeCount === 0) return;
     const range = sel.getRangeAt(0);
@@ -5042,84 +5040,56 @@
     }
   }
 
-  function openColorHighlightModal() {
-    const selectedPreview = savedSelectionRange ? savedSelectionRange.toString().trim() : "";
-    openUtilityModal(
-      "ЦВЕТОВОЕ ВЫДЕЛЕНИЕ ТЕКСТА В СТАТЬЕ",
-      `
-      <div class="modal-block">
-        <div class="modal-label">ВЫДЕЛЕННЫЙ ФРАГМЕНТ</div>
-        <div style="font-size:13px;color:#dce8fc;">
-          ${selectedPreview ? `«${escapeHtml(selectedPreview)}»` : "Выделите нужные слова мышкой прямо в абзаце статьи или введите текст ниже для вставки в конец абзаца:"}
-        </div>
-        ${
-          !selectedPreview
-            ? `<input type="text" id="customColorWords" class="voc-input" style="width:100%;margin-top:8px;" placeholder="Например: 9995 Полковник Торн" />`
-            : ""
+  const textColors=[['hl-prefix','Синий','#63a4ff'],['hl-gold','Золотой','#f5c451'],['hl-green','Зелёный','#4ade80'],['hl-red','Красный','#f87171'],['hl-cyan','Голубой','#67e8f9'],['hl-orange','Оранжевый','#fdba74'],['hl-purple','Лавандовый','#c4b5fd'],['hl-pink','Розовый','#f9a8d4'],['hl-white','Белый','#f8fafc'],['hl-silver','Серебряный','#b8c8dc'],['hl-lime','Лаймовый','#bef264'],['hl-teal','Бирюзовый','#5eead4'],['hl-default','Обычный цвет','#d6deed']];
+  function openColorHighlightModal(){openTextFormatModal(false);}
+  function openTextFormatModal(size){
+    if(!isEditing||!access().edit)return;
+    const art=getCurrentArticle(),articleId=currentArticleId,range=savedSelectionRange?.cloneRange();
+    const selected=range&&!range.collapsed&&document.getElementById('articleBody').contains(range.commonAncestorContainer);
+    const values=size?[['text-xs','Мелкий · 12 px'],['text-sm','Небольшой · 14 px'],['text-base','Обычный · 16 px'],['text-lg','Крупный · 20 px'],['text-xl','Большой · 24 px'],['text-2xl','Очень большой · 32 px']]:textColors;
+    openUtilityModal(size?'РАЗМЕР ТЕКСТА':'ЦВЕТ ТЕКСТА',`
+      <p class="portal-muted">${selected?'Выделено: «'+escapeHtml(range.toString().slice(0,160))+'»':'Выделите слова в статье перед открытием. Можно применить оформление ко всему тексту статьи ниже.'}</p>
+      <div class="palette-grid">${values.map(([cls,label,color])=>`<button type="button" class="ed-btn" data-format="${cls}" ${color?`style="color:${color}"`:''}>${label}</button>`).join('')}</div>
+      <label class="voc-checkbox-row"><input type="checkbox" id="formatWholeArticle"> Применить ко всему тексту статьи (всем абзацам)</label>
+      <p class="portal-muted">Заголовок и лид не меняются. Цвет и размер сохраняются независимо. Изменения можно отменить кнопкой Undo.</p>`,body=>{
+      body.querySelectorAll('[data-format]').forEach(button=>button.onclick=()=>{
+        if(!isEditing||!access().edit||currentArticleId!==articleId||getCurrentArticle()!==art)return;
+        const all=body.querySelector('#formatWholeArticle').checked,root=document.getElementById('articleBody');
+        if(!all&&(!selected||!range.commonAncestorContainer.isConnected||!root.contains(range.commonAncestorContainer))){showToast('Выделите текст или отметьте «Применить ко всему тексту статьи».');return;}
+        const cls=button.dataset.format,nodes=[],walker=document.createTreeWalker(root,NodeFilter.SHOW_TEXT);
+        while(walker.nextNode()){
+          const node=walker.currentNode;if(!node.parentElement.closest('.voc-paragraph[data-para-idx]'))continue;
+          if(all||(range.intersectsNode(node)&&node.textContent.length)){
+            const from=!all&&node===range.startContainer?range.startOffset:0,to=!all&&node===range.endContainer?range.endOffset:node.length;
+            if(to>from)nodes.push({node,from,to});
+          }
         }
-      </div>
-      <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:8px;">
-        <button type="button" class="ed-btn" data-apply-hl="hl-prefix" style="color:#63a4ff;font-weight:700;">🔵 Синий акцент (ВАР / КОРУСАНТ)</button>
-        <button type="button" class="ed-btn" data-apply-hl="hl-gold" style="color:#f5c451;font-weight:700;">🟡 Золотой (Гвардия / Батальон)</button>
-        <button type="button" class="ed-btn" data-apply-hl="hl-green" style="color:#4ade80;font-weight:700;">🟢 Зелёный (Крейсер / Объект)</button>
-        <button type="button" class="ed-btn" data-apply-hl="hl-red" style="color:#f87171;font-weight:700;">🔴 Красный (Командир / Угроза)</button>
-      </div>
-      ${
-        selectedPreview
-          ? `<button type="button" class="ed-btn" data-apply-hl="none" style="margin-top:4px;">Сбросить цвет у выделенного фрагмента</button>`
-          : ""
-      }
-      `,
-      (body) => {
-        body.querySelectorAll("[data-apply-hl]").forEach((btn) => {
-          btn.addEventListener("click", () => {
-            const cls = btn.getAttribute("data-apply-hl");
-            const art = getCurrentArticle();
-            if (!art) return;
+        if(!nodes.length){showToast('Нет текста для оформления.');return;}
+        pushUndoBeforeMutation();
+        for(const {node,from,to}of nodes.reverse()){
+          const r=document.createRange();r.setStart(node,from);r.setEnd(node,to);const span=document.createElement('span');span.className=cls;r.surroundContents(span);
+        }
+        root.querySelectorAll('.voc-paragraph[data-para-idx]').forEach(p=>art.paragraphs[Number(p.dataset.paraIdx)]=sanitizeRichParagraph(p.innerHTML));
+        savedSelectionRange=null;commitStateImmediate(size?'Изменён размер текста':'Изменён цвет текста');renderMainArticle();closeModal('utilityModal');
+      });
+    });
+  }
 
-            if (savedSelectionRange) {
-              const pEl = savedSelectionRange.commonAncestorContainer.nodeType === 1
-                ? savedSelectionRange.commonAncestorContainer.closest("[data-para-idx]")
-                : savedSelectionRange.commonAncestorContainer.parentElement.closest("[data-para-idx]");
-
-              if (pEl) {
-                pushUndoBeforeMutation();
-                const text = savedSelectionRange.toString();
-                savedSelectionRange.deleteContents();
-                if (cls === "none") {
-                  savedSelectionRange.insertNode(document.createTextNode(text));
-                } else {
-                  const span = document.createElement("span");
-                  span.className = cls;
-                  span.textContent = text;
-                  savedSelectionRange.insertNode(span);
-                }
-                const idx = Number(pEl.getAttribute("data-para-idx"));
-                art.paragraphs[idx] = sanitizeRichParagraph(pEl.innerHTML);
-                savedSelectionRange = null;
-                commitStateImmediate("Добавлено цветовое выделение текста");
-                renderMainArticle();
-                closeModal("utilityModal");
-                return;
-              }
-            }
-
-            const inp = body.querySelector("#customColorWords");
-            const customTxt = inp ? inp.value.trim() : "";
-            if (customTxt && art.paragraphs.length) {
-              pushUndoBeforeMutation();
-              const tag = cls === "none" ? escapeHtml(customTxt) : `<span class="${cls}">${escapeHtml(customTxt)}</span>`;
-              art.paragraphs[art.paragraphs.length - 1] += " " + tag;
-              commitStateImmediate("Добавлен цветной акцент в статью");
-              renderMainArticle();
-              closeModal("utilityModal");
-            } else {
-              showToast("Выделите слова мышкой в тексте статьи");
-            }
-          });
-        });
-      }
-    );
+  function openEventLabelsModal(){
+    if(!isEditing||!access().settings||isCurrentUserBanned())return;
+    let labels=Portal.eventLabels(state).map(p=>({...p}));
+    openUtilityModal('МЕТКИ СОБЫТИЙ И ИХ ПРИОРИТЕТ',`
+      <p class="portal-muted">Сверху — выше приоритет на главной. Метки выше «Новости» выделяют публикации до 00:00 CRS; затем новости возвращаются в хронологическую ленту. В разделах всегда порядок по дате. Сводки остаются в отдельной подборке.</p>
+      <div id="eventLabelRows"></div><button type="button" class="ed-btn" id="addEventLabelBtn">+ Новая метка</button>
+      <p class="portal-muted">Базовая метка «Новости» нужна для статей без другой метки. При удалении остальных меток статьи не удаляются, а получают базовую метку. Управление доступно владельцу и помощнику.</p>
+      <button type="button" class="ed-btn ed-btn-primary" id="saveEventLabelsBtn">Сохранить метки и иерархию</button>`,body=>{
+      const rows=body.querySelector('#eventLabelRows');
+      function read(){rows.querySelectorAll('[data-label-id]').forEach(input=>{const p=labels.find(p=>p.id===input.dataset.labelId);if(p){if(p.label!==input.value)p.heading=input.value;p.label=input.value;}});}
+      function draw(){rows.innerHTML=labels.map((p,i)=>`<div class="event-label-editor"><input class="voc-input" aria-label="Название метки" maxlength="80" data-label-id="${escapeHtml(p.id)}" value="${escapeHtml(p.label)}"><button class="ed-btn" type="button" data-move="${i}" data-dir="-1" aria-label="Повысить приоритет" ${i===0?'disabled':''}>↑</button><button class="ed-btn" type="button" data-move="${i}" data-dir="1" aria-label="Понизить приоритет" ${i===labels.length-1?'disabled':''}>↓</button><button class="ed-btn ed-btn-danger" type="button" data-remove="${i}" ${p.id==='normal'?'disabled':''}>Удалить</button></div>`).join('');}
+      rows.onclick=event=>{const move=event.target.closest('[data-move]'),remove=event.target.closest('[data-remove]');read();if(move){const i=Number(move.dataset.move),next=i+Number(move.dataset.dir);if(next>=0&&next<labels.length)[labels[i],labels[next]]=[labels[next],labels[i]];draw();}if(remove){const i=Number(remove.dataset.remove);if(labels[i].id!=='normal'&&confirm('Удалить метку? Статьи с ней получат базовую метку после сохранения.')){labels.splice(i,1);draw();}}};
+      body.querySelector('#addEventLabelBtn').onclick=()=>{read();if(labels.length>=30){showToast('Не более 30 меток.');return;}labels.splice(Math.max(0,labels.findIndex(p=>p.id==='normal')),0,{id:uid('label'),label:'Новая метка',heading:'Новая метка'});draw();};
+      body.querySelector('#saveEventLabelsBtn').onclick=()=>{if(!isEditing||!access().settings)return;read();const draft=deepClone(state);try{Portal.saveEventLabels(draft,labels);}catch(e){showToast(e.message);return;}pushUndoBeforeMutation();state=draft;commitStateImmediate('Обновлены метки событий и их иерархия');renderAll();closeModal('utilityModal');};draw();
+    });
   }
 
   // 7. Настройка бегущей строки, опроса и блокировок
@@ -5168,70 +5138,44 @@
     );
   }
 
+  function pollEditorMarkup(options,prefix){
+    return `<div id="${prefix}Options">${options.map((o,i)=>pollEditorRow(o.label,i,prefix)).join('')}</div><button type="button" class="ed-btn" id="${prefix}AddOption">+ Вариант ответа</button>`;
+  }
+  function pollEditorRow(label,i,prefix){
+    return `<div class="poll-option-editor"><input type="text" class="voc-input" data-option-label maxlength="80" aria-label="Вариант ответа" ${i<2?`id="${prefix+(i===0?'Left':'Right')}${prefix==='ps'?'Lbl':''}"`:''} value="${escapeHtml(label)}"><button type="button" class="ed-btn ed-btn-danger" data-delete-option aria-label="Удалить вариант">×</button></div>`;
+  }
+  function bindPollEditor(body,prefix){
+    const box=body.querySelector('#'+prefix+'Options'),add=body.querySelector('#'+prefix+'AddOption');
+    const update=()=>{add.disabled=box.children.length>=10;box.querySelectorAll('[data-delete-option]').forEach(b=>b.disabled=box.children.length<=2);};
+    add.onclick=()=>{if(box.children.length<10)box.insertAdjacentHTML('beforeend',pollEditorRow('',box.children.length,prefix));update();box.lastElementChild.querySelector('input').focus();};
+    box.onclick=e=>{const button=e.target.closest('[data-delete-option]');if(button&&box.children.length>2){button.parentElement.remove();update();}};update();
+    return ()=>[...box.querySelectorAll('[data-option-label]')].map((input,i)=>({id:i===0?'left':i===1?'right':'option-'+(i+1),label:input.value.trim()}));
+  }
   function openPollSettingsModal() {
-    const poll = getActivePoll();
-    if (!poll) return;
-    openUtilityModal(
-      "НАСТРОЙКА ОПРОСА ВЫПУСКА",
-      `
-      <div>
-        <div class="modal-label">ВОПРОС ОПРОСА</div>
-        <input type="text" id="psQuestion" class="voc-input" style="width:100%;" value="${escapeHtml(poll.question)}" />
-      </div>
-      <div class="sliders-grid">
-        <div>
-          <div class="modal-label">ЛЕВАЯ КНОПКА</div>
-          <input type="text" id="psLeftLbl" class="voc-input" style="width:100%;" value="${escapeHtml(poll.leftLabel)}" />
-        </div>
-        <div>
-          <div class="modal-label">ПРАВАЯ КНОПКА</div>
-          <input type="text" id="psRightLbl" class="voc-input" style="width:100%;" value="${escapeHtml(poll.rightLabel)}" />
-        </div>
-      </div>
-      <p class="portal-muted">Результаты складываются только из реальных голосов. При смене вопроса или вариантов начинается новый опрос с нуля; старые голоса не переносятся.</p>
-      <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;">
-        <button type="button" id="resetLiveVotesBtn" class="ed-btn ed-btn-danger">Обнулить голоса читателей</button>
-        <div style="display:flex;gap:8px;">
-          <button type="button" class="ed-btn" data-close-modal="utilityModal">Отмена</button>
-          <button type="button" id="savePollCfgBtn" class="ed-btn ed-btn-primary">Сохранить</button>
-        </div>
-      </div>
-      `,
-      (body) => {
-        body.querySelectorAll("[data-close-modal]").forEach((b) =>
-          b.addEventListener("click", () => closeModal("utilityModal"))
-        );
-        body.querySelector("#resetLiveVotesBtn").addEventListener("click", () => {
-          if (!confirm("Обнулить голоса всех участников этого опроса?")) return;
-          if (!CLOUD_ENABLED) {
-            pollVotes[poll.id] = {};
-            writeLsJson(LS_KEYS.VOTES, pollVotes);
-          }
-          sendPacket({ type: "votes_reset", pollId: poll.id }, "events", false);
-          renderPoll();
-          showToast(CLOUD_ENABLED ? "Сброс голосов отправлен. Подтверждение — в статусе облака." : "Голоса читателей обнулены");
-        });
-        body.querySelector("#savePollCfgBtn").addEventListener("click", () => {
-          const question = body.querySelector("#psQuestion").value.trim();
-          const left = body.querySelector("#psLeftLbl").value.trim();
-          const right = body.querySelector("#psRightLbl").value.trim();
-          if (!question || !left || !right || left.toLowerCase() === right.toLowerCase()) {
-            showToast("Укажите вопрос и два разных варианта ответа"); return;
-          }
-          const changed = question !== poll.question || left !== poll.leftLabel || right !== poll.rightLabel;
-          if (changed && !confirm("Изменение вопроса или ответов начнёт новое голосование с нуля. Продолжить?")) return;
-          pushUndoBeforeMutation();
-          if (changed) poll.id = uid("poll");
-          poll.question = question;
-          poll.leftLabel = left;
-          poll.rightLabel = right;
-          poll.baseLeft = poll.baseRight = 0;
-          commitStateImmediate("Обновлены параметры опроса");
-          renderPoll();
-          closeModal("utilityModal");
-        });
-      }
-    );
+    if(!isEditing||!access().edit||isCurrentUserBanned())return;
+    const poll=getActivePoll(),articleId=currentArticleId;
+    if(!poll)return;
+    const original=Portal.pollOptions(poll);
+    openUtilityModal('НАСТРОЙКА ОПРОСА',`
+      <label class="modal-label" for="psQuestion">ВОПРОС</label><input type="text" id="psQuestion" class="voc-input" maxlength="300" value="${escapeHtml(poll.question||'')}">
+      ${pollEditorMarkup(original,'ps')}
+      <p class="portal-muted">От 2 до 10 ответов. Один голос на аккаунт, выбор можно изменить или отменить. Изменение вопроса или ответов начинает новый опрос; прежние голоса не приписываются новым ответам.</p>
+      <button type="button" id="resetLiveVotesBtn" class="ed-btn ed-btn-danger">Обнулить голоса читателей</button>
+      <button type="button" id="savePollCfgBtn" class="ed-btn ed-btn-primary">Сохранить</button>`,body=>{
+      const read=bindPollEditor(body,'ps');
+      const active=()=>isEditing&&access().edit&&currentArticleId===articleId&&getActivePoll()===poll;
+      body.querySelector('#resetLiveVotesBtn').onclick=()=>{if(!active()||!confirm('Начать новый опрос с тем же вопросом и ответами, обнулив отображаемые результаты?'))return;pushUndoBeforeMutation();poll.id=uid('poll');poll.baseLeft=poll.baseRight=0;commitStateImmediate('Опрос начат заново');renderPoll();closeModal('utilityModal');};
+      body.querySelector('#savePollCfgBtn').onclick=()=>{
+        if(!active())return;
+        const question=body.querySelector('#psQuestion').value.trim(),options=read();
+        try{Portal.validatePoll(question,options);}catch(e){showToast(e.message);return;}
+        const changed=question!==poll.question||JSON.stringify(options.map(o=>o.label))!==JSON.stringify(original.map(o=>o.label));
+        if(changed&&!confirm('Изменение вопроса или ответов начнёт новый опрос с нуля. Продолжить?'))return;
+        if(!changed){closeModal('utilityModal');return;}
+        pushUndoBeforeMutation();poll.id=uid('poll');poll.question=question;poll.options=options;poll.leftLabel=options[0].label;poll.rightLabel=options[1].label;poll.baseLeft=poll.baseRight=0;
+        commitStateImmediate('Обновлены параметры опроса');renderPoll();closeModal('utilityModal');
+      };
+    });
   }
 
   function openBanManagerModal() {
@@ -5611,6 +5555,7 @@
       e.preventDefault();
     });
     colorBtn.addEventListener("click", openColorHighlightModal);
+    const sizeBtn=document.getElementById('btnTextSize');sizeBtn.addEventListener('mousedown',e=>{saveCurrentSelection();e.preventDefault();});sizeBtn.addEventListener('click',()=>openTextFormatModal(true));
 
     document.getElementById("btnAddParagraph").addEventListener("click", () => {
       const art = getCurrentArticle();
@@ -5729,8 +5674,8 @@
     });
 
     document.getElementById("editPollVotesBtn").addEventListener("click", openPollSettingsModal);
-    document.getElementById("pollBtnLeft").addEventListener("click", () => handlePollClick("left"));
-    document.getElementById("pollBtnRight").addEventListener("click", () => handlePollClick("right"));
+    document.getElementById('pollOptions').addEventListener('click',event=>{const button=event.target.closest('[data-poll-choice]');if(button&&!button.disabled)handlePollClick(button.dataset.pollChoice);});
+    document.getElementById('manageEventLabelsBtn').addEventListener('click',openEventLabelsModal);
 
     // Редактирование заголовков / шапки / полей статьи прямо на месте (contenteditable)
     document.querySelectorAll("[data-edit]").forEach((el) => {
