@@ -1,7 +1,7 @@
 /* Dedicated editorial page. No provider key is accepted or stored in the browser. */
 (function(){
  'use strict';
- const build='20261204-reader-tools-59';window.VocBuildGuard?.loaded(build);
+ const build='20261204-post-links-60';window.VocBuildGuard?.loaded(build);
  if(window.VocBuildGuard&&window.VocBuildGuard.build!==build)return;
  const $=id=>document.getElementById(id),config=window.VOC_SYNC_CONFIG?.supabase;
  let site={},workflowUI=null,calendarSupport=null,draftOpen=0,draftLoading=false;
@@ -88,6 +88,9 @@
   return entries.length?entries:[{id:'society',label:'ОБЩЕСТВО'},{id:'army',label:'АРМИЯ'},{id:'politics',label:'ПОЛИТИКА'},{id:'holonet',label:'ГОЛОНЕТ'}];
  };
  const visualEditor=window.VocDraftEditor?.create({host:$('aiVisualEditor'),source:$('aiParagraphs'),getSections:draftSections,onError:text=>message(text,true)});
+ // Links to published articles travel with the draft and appear in the article after publication.
+ const linkPicker=visualEditor&&window.VocLinkPicker?window.VocLinkPicker.create({container:$('aiDraftForm'),before:$('aiPublish').parentElement,getState:()=>site,onChange:ids=>visualEditor.setRelated(ids)}):null;
+ if(linkPicker)linkPicker.element.hidden=true;
  async function deleteDraft(item){
   if(!confirm('Удалить этот черновик?'+(item.kind==='rp'?' Выпуск этой даты будет отменён и не создастся заново автоматически.':' Опубликованные статьи не затрагиваются.')))return;
   await action(async()=>{await draftRpc('delete',{id:item.id,revision:item.revision});if(selected?.id===item.id)closeDraft();},'Черновик удалён. Опубликованные статьи не изменены.');
@@ -213,6 +216,7 @@
  function openDraft(item,scroll=true){
   if(scheduleDraftId!==item.id){draftTime?.reset();scheduleDraftId=item.id;}
   selected=item;$('aiDraftEditor').hidden=false;const body=item.body||{};const ticket=++draftOpen,generation=identity;
+  if(linkPicker){linkPicker.set([]);linkPicker.element.hidden=true;}
   draftLoading=model.config?.draftEditorVersion>=1&&Boolean(visualEditor);
   $('aiDraftUpgrade').hidden=model.config?.draftEditorVersion>=1;$('aiVisualEditor').hidden=!visualEditor||!(model.config?.draftEditorVersion>=1);
   $('aiDeleteDraft').hidden=!(model.config?.draftEditorVersion>=1);
@@ -225,7 +229,7 @@
   $('aiPublish').hidden=item.kind!=='assistant';$('aiReplace').hidden=item.kind!=='rp';$('aiApprove').hidden=item.kind!=='rp';
   $('aiPause').hidden=item.kind!=='rp';
   lock(busy);
-  if(draftLoading)void draftRpc('get',{id:item.id}).then(full=>{if(ticket!==draftOpen||generation!==identity||selected?.id!==item.id)return;selected=full;const latest=full.body||{};$('aiNotes').value=full.notes||'';$('aiTitle').value=latest.title||'';$('aiLead').value=latest.lead||'';$('aiParagraphs').value=(latest.paragraphs||[]).join('\n\n');$('aiPlanet').value=latest.planet||'';$('aiTags').value=Array.isArray(latest.tags)?latest.tags.join(', '):latest.tags||'';$('aiDraftImage').value=latest.imageId||'';$('aiDraftMeta').textContent=(labels[full.status]||full.status)+' · версия '+full.revision;draftLoading=false;visualEditor.load(full.body,full.presentation,draftSections(),full.kind);lock(busy);$('aiVisualEditor').hidden=false;$('aiParagraphs').hidden=true;}).catch(error=>{if(ticket===draftOpen){draftLoading=false;lock(busy);$('aiParagraphs').hidden=false;message(error.message,true);}});
+  if(draftLoading)void draftRpc('get',{id:item.id}).then(full=>{if(ticket!==draftOpen||generation!==identity||selected?.id!==item.id)return;selected=full;const latest=full.body||{};$('aiNotes').value=full.notes||'';$('aiTitle').value=latest.title||'';$('aiLead').value=latest.lead||'';$('aiParagraphs').value=(latest.paragraphs||[]).join('\n\n');$('aiPlanet').value=latest.planet||'';$('aiTags').value=Array.isArray(latest.tags)?latest.tags.join(', '):latest.tags||'';$('aiDraftImage').value=latest.imageId||'';$('aiDraftMeta').textContent=(labels[full.status]||full.status)+' · версия '+full.revision;draftLoading=false;visualEditor.load(full.body,full.presentation,draftSections(),full.kind);if(linkPicker){linkPicker.set(visualEditor.related());linkPicker.element.hidden=false;}lock(busy);$('aiVisualEditor').hidden=false;$('aiParagraphs').hidden=true;}).catch(error=>{if(ticket===draftOpen){draftLoading=false;lock(busy);$('aiParagraphs').hidden=false;message(error.message,true);}});
   if(scroll)$('aiDraftEditor').scrollIntoView({behavior:'smooth',block:'start'});
  }
  function selectedAction(type,extra={}){if(!selected)throw Error('Выберите материал.');return rpc(type,{id:selected.id,revision:selected.revision,...extra});}

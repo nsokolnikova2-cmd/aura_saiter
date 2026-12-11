@@ -1,6 +1,6 @@
 (function(){
  'use strict';
- const build='20261204-reader-tools-59';window.VocBuildGuard?.loaded(build);
+ const build='20261204-post-links-60';window.VocBuildGuard?.loaded(build);
  if(window.VocBuildGuard&&window.VocBuildGuard.build!==build)return;
  const $=id=>document.getElementById(id),config=window.VOC_SYNC_CONFIG?.supabase;
  let user=null,client,identity=0,loading=0,busy=false,model=null,dirty=false,revision=0,requestMemo=null,workflowUI,goloUI,scheduleUI,hubEditor,siteLoaded=false,publishedLimit=20;

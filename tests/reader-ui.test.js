@@ -5,8 +5,8 @@ const flush=async()=>{for(let i=0;i<8;i++)await new Promise(setImmediate);};
 const day=(d,h=12)=>Date.parse(`2026-12-0${d}T${String(h-3).padStart(2,'0')}:00:00Z`);
 const state=()=>({sectionsVersion:1,navItems:[{id:'politics',label:'Политика'},{id:'senate',label:'Сенат',parentId:'politics'},{id:'army',label:'Армия'}],
  articles:{a:{title:'Сенат принял бюджет',lead:'Голосование',paragraphs:['<b>Бюджет</b> флота'],sectionId:'senate',createdAt:day(1),aiTopicId:'budget'},
-  b:{title:'Флот на учениях',paragraphs:['Учения у Кореллии'],sectionId:'army',createdAt:day(2),newsPriority:'important'},
-  c:{title:'Бюджет: продолжение',paragraphs:['Вторая часть'],sectionId:'politics',createdAt:day(3),aiTopicId:'budget',bylineMode:'named',suggestionAuthorId:me}},postOrder:['c','b','a']});
+  b:{title:'Флот на учениях',paragraphs:['Учения у Кореллии'],sectionId:'army',createdAt:day(2),newsPriority:'important',aiTopicId:'budget'},
+  c:{title:'Бюджет: продолжение',paragraphs:['Вторая часть'],sectionId:'politics',createdAt:day(3),relatedPosts:['a','missing','c'],bylineMode:'named',suggestionAuthorId:me}},postOrder:['c','b','a']});
 
 test('Reader model: archive search by words/section tree/label/CRS dates, storyline order, follows and preflight',()=>{
  const s=state();
@@ -15,7 +15,11 @@ test('Reader model: archive search by words/section tree/label/CRS dates, storyl
  assert.deepEqual(Model.search(s,{label:'important'}),['b']);
  assert.deepEqual(Model.search(s,{from:'2026-12-02',to:'2026-12-02'}),['b']);
  assert.deepEqual(Model.search(s,{query:'b'}),[],'markup is not searchable text');
- assert.deepEqual(Model.story(s,'c'),['a','c']);assert.deepEqual(Model.story(s,'b'),[]);
+ assert.deepEqual(Model.chain(s,'c'),['a','c']);assert.deepEqual(Model.chain(s,'a'),['a','c'],'two-way');assert.deepEqual(Model.chain(s,'b'),[],'same AI topic no longer links');
+ assert.deepEqual(Model.links(s,'a'),['c']);assert.deepEqual(Model.cleanLinks(['a','a','zz','c',3],s,'c'),['a']);
+ const t={articles:{x:{createdAt:5,relatedPosts:['y']},y:{createdAt:1},z:{createdAt:3,relatedPosts:['y']},w:{createdAt:9}},postOrder:['w','x','z','y']};
+ assert.deepEqual(Model.chain(t,'x'),['y','z','x'],'transitive storyline in release order');assert.deepEqual(Model.chain(t,'w'),[]);
+ assert.deepEqual(Model.personal(t,[{kind:'story',target:'y'}]),['x','z','y']);
  assert.deepEqual(Model.personal(s,[{kind:'section',target:'politics'}]),['c','a']);
  assert.deepEqual(Model.personal(s,[{kind:'character',target:me}]),['c']);
  assert.deepEqual(Model.profile(s,me).authored,['c']);
@@ -49,8 +53,11 @@ test('Reader UI: share link, storyline navigation, while-away grouping, safe vid
   assert.equal(f.copied,'https://voc.test/index.html?post=c');
   assert.match(tools.querySelector('.reader-story').textContent,/материал 2 из 2/);
   [...tools.querySelectorAll('button')].find(b=>b.textContent==='← Предыдущий').click();assert.deepEqual(f.opened,['a']);
+  assert.match(tools.querySelector('.reader-story').textContent,/Связано с:Сенат принял бюджет/);
   [...tools.querySelectorAll('button')].find(b=>b.textContent.includes('Следить за сюжетом')).click();await flush();
-  assert.deepEqual(JSON.parse(JSON.stringify(f.calls.find(c=>c.action==='follow').data)),{kind:'story',target:'budget',enabled:true});
+  assert.deepEqual(JSON.parse(JSON.stringify(f.calls.find(c=>c.action==='follow').data)),{kind:'story',target:'a',enabled:true});
+  f.setArticle('b');f.ui.update();assert.equal(f.d.getElementById('readerArticleTools').querySelector('.reader-story'),null,'unlinked article: no storyline or story follow');
+  assert.ok(![...f.d.querySelectorAll('#readerArticleTools button')].some(x=>/сюжет/i.test(x.textContent)));f.setArticle('c');f.ui.update();
   // while away: personal (followed politics) first, unknown ids dropped, replies listed
   assert.equal(f.d.querySelector('#whileAwayBtn [data-count]').textContent,'3');
   f.d.getElementById('whileAwayBtn').click();const dlg=f.d.querySelector('.reader-dialog');
@@ -120,4 +127,33 @@ test('Editorial hub editor: editors only, explicit save with idempotent id/revis
  assert.deepEqual(calls.find(c=>c.action==='hub_archive').data,{id:saved.id,revision:1});assert.match(box.querySelector('[data-status]').textContent,/закрыта/);
  edit=false;hub.identity();await flush();assert.equal(box.hidden,true);
  w.close();
+});
+
+test('Links: two-way edit from either side, picker search/select/remove, AI draft and proposal forms carry links',async()=>{
+ const s=state();
+ // From article a (link is stored on c): removing it edits c; adding b stores on a.
+ assert.deepEqual(Model.applyLinks(s,'a',['b']),['b']);assert.equal(s.articles.c.relatedPosts,undefined);assert.deepEqual(s.articles.a.relatedPosts,['b']);
+ assert.deepEqual(Model.chain(s,'b'),['a','b']);Model.applyLinks(s,'b',[]);assert.equal(s.articles.a.relatedPosts,undefined);assert.deepEqual(Model.chain(s,'a'),[]);
+ const dom=new JSDOM('<form id="f"><div class="ai-actions"><button id="send" type="button">Отправить</button></div></form>',{url:'https://voc.test/suggest.html',runScripts:'outside-only'}),w=dom.window,d=w.document;
+ for(const f of ['vendor/portal-model.js','vendor/reader-model.js','vendor/link-picker.js'])w.eval(fs.readFileSync(f,'utf8'));
+ const site=state();let changed=null;
+ const picker=w.VocLinkPicker.create({container:d.getElementById('f'),before:d.querySelector('.ai-actions'),getState:()=>site,exclude:()=>'c',onChange:v=>{changed=v;}});
+ assert.equal(d.getElementById('f').firstElementChild,picker.element,'placed before the action buttons');
+ d.querySelector('[data-link-picker]').click();let dlg=d.querySelector('.link-picker');
+ assert.ok(!dlg.querySelector('[data-post="c"]'),'cannot link to itself');
+ const q=dlg.querySelector('input[type=search]');q.value='учения';q.dispatchEvent(new w.Event('input'));
+ assert.deepEqual([...dlg.querySelectorAll('[data-post]')].map(x=>x.dataset.post),['b']);
+ dlg.querySelector('[data-post="b"]').click();q.value='';q.dispatchEvent(new w.Event('input'));dlg.querySelector('[data-post="a"]').click();
+ [...dlg.querySelectorAll('button')].find(b=>b.textContent==='Готово').click();
+ assert.deepEqual([...picker.get()],['a','b'],'release order');assert.deepEqual([...changed],['a','b']);assert.equal(d.querySelector('.link-picker'),null);
+ assert.match(d.querySelector('[data-link-picker]').textContent,/Связано с публикациями: 2/);
+ d.querySelector('.link-picker-remove').click();assert.deepEqual([...picker.get()],['b']);
+ picker.disable(true);assert.equal(d.querySelector('.link-picker-remove'),null);assert.equal(d.querySelector('[data-link-picker]').hidden,true);
+ // Draft editor round-trips links inside the saved presentation.
+ const ed=new JSDOM('<div id="h"></div><textarea id="src"></textarea>',{runScripts:'outside-only'});ed.window.VocImageTools={read:async()=>''};ed.window.eval(fs.readFileSync('vendor/draft-editor.js','utf8'));
+ const editor=ed.window.VocDraftEditor.create({host:ed.window.document.getElementById('h'),source:ed.window.document.getElementById('src'),getSections:()=>[{id:'army',label:'Армия'}]});
+ editor.load({paragraphs:['Текст']},{sectionId:'army',relatedPosts:['a']},[{id:'army',label:'Армия'}],'assistant');
+ assert.deepEqual([...editor.related()],['a']);editor.setRelated(['a','b','a']);assert.deepEqual(JSON.parse(JSON.stringify(editor.value().relatedPosts)),['a','b']);
+ editor.setRelated([]);assert.equal(editor.value().relatedPosts,undefined);
+ w.close();ed.window.close();
 });

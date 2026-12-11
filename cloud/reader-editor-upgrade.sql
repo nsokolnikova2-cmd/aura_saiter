@@ -18,6 +18,10 @@ alter table voc_private.article_history enable row level security;
 revoke all on voc_private.reader_state,voc_private.reader_follows,voc_private.hub_items,voc_private.hub_participants,voc_private.article_history from public,anon,authenticated;
 revoke all on sequence voc_private.article_history_id_seq from public,anon,authenticated;
 
+-- Storylines are manual links now; old follows by AI plan topic are removed.
+delete from voc_private.reader_follows f using public.voc_room r
+ where r.id=1 and f.kind='story' and not coalesce(r.state->'articles','{}') ? f.target;
+
 create or replace function voc_private.capture_article_history() returns trigger language plpgsql security definer set search_path='' as $$
 declare k text; a jsonb;
 begin
@@ -130,7 +134,8 @@ begin
   else
    valid:=case v_kind when 'section' then v_target not in ('main','archive') and (exists(select 1 from jsonb_array_elements(coalesce(s->'navItems','[]'))x where x->>'id'=v_target)
      or (s->>'sectionsVersion' is distinct from '1' and v_target in ('core-worlds','society','army','politics','holonet')))
-    when 'story' then exists(select 1 from jsonb_each(coalesce(s->'articles','{}'))x where coalesce(nullif(x.value->>'storyKey',''),x.value->>'aiTopicId')=v_target)
+    -- A storyline is followed through any publication in it (manual links only).
+    when 'story' then coalesce(s->'articles','{}') ? v_target
     else exists(select 1 from voc_private.voc_characters where id::text=v_target) end;
    if not valid then raise exception 'READER_NOT_FOUND';end if;
    if (select count(*) from voc_private.reader_follows where account_id=u)>=100 and not exists(select 1 from voc_private.reader_follows f0 where f0.account_id=u and f0.kind=v_kind and f0.target=v_target) then raise exception 'READER_LIMIT';end if;

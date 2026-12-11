@@ -85,6 +85,7 @@ async function page(isAdmin=false, state=clone(initial), options={}) {
     pendingIssues:options.pendingIssues||[],discussionTopics:clone(state.discussionTopics||[]),recoverDiscussion:options.recoverDiscussion,
     async sync(){}, get pendingVotes(){return pending;}, get pendingCount(){return pending.length;}, send(packet){packets.push(clone(packet));if(packet.type === 'vote'){pending.push(packet);if(!options.delayVotes) queueMicrotask(()=>acknowledge(packet));}}, registrationInfo:options.registrationInfo|| (async()=>({mailer_autoconfirm:true}))};
   };
+  w.eval(fs.readFileSync('vendor/reader-model.js','utf8'));w.eval(fs.readFileSync('vendor/link-picker.js','utf8'));
   w.eval(fs.readFileSync('vendor/publication-time.js','utf8'));
   w.eval(fs.readFileSync('app.js','utf8'));
   await tick(); await tick();
@@ -1184,4 +1185,33 @@ test('Article day columns: hot/focus on left, same CRS date bulletins on right, 
 test('AI article without poll: snapshot, reader and editor do not recreate fallback poll or artificial votes',async()=>{
  const s=clone(initial);s.articles['post-1'].pollDisabled=true;s.articles['post-1'].issuePoll=null;const p=await page(true,s);
  try{p.doc.querySelector('[data-portal-post="post-1"]').click();assert.equal(p.doc.getElementById('pollCard').hidden,true);p.doc.getElementById('editorToggleBtn').click();assert.equal(p.doc.getElementById('pollCard').hidden,true);assert.equal(p.errors.length,0,p.errors.join('\n'));}finally{p.close();}
+});
+
+test('DOM: "Связать с публикациями" when creating a post and when editing either linked article (two-way)',async()=>{
+  const p=await page(true);
+  try {
+    p.doc.getElementById('editorToggleBtn').click();
+    p.doc.querySelector('[data-nav-id="army"]').click();
+    p.doc.querySelector('[data-create-section="army"]').click();
+    p.doc.getElementById('npTitle').value='Продолжение истории';p.doc.getElementById('npBody').value='Абзац';
+    p.doc.querySelector('#npLinksHost [data-link-picker]').click();
+    p.doc.querySelector('.link-picker [data-post="post-1"]').click();
+    [...p.doc.querySelectorAll('.link-picker button')].find(b=>b.textContent==='Готово').click();
+    assert.match(p.doc.getElementById('npLinksHost').textContent,/Связано с публикациями: 1/);
+    p.doc.getElementById('publishNewPostBtn').click();
+    let saved=p.packets.filter(packet=>packet.type==='state_commit').at(-1).state;const id=saved.postOrder[0];
+    assert.deepEqual(saved.articles[id].relatedPosts,['post-1']);
+    // Now edit the OLDER article: the link is visible there too and can be removed from that side.
+    assert.match(p.doc.getElementById('articleLinksBtn').textContent,/Связано с публикациями: 1/);
+    p.doc.getElementById('articleBackBtn').click();
+    p.doc.querySelector('[data-nav-id="main"]')?.click();
+    const open=p.doc.querySelector('[data-portal-post="post-1"]');open.click();
+    assert.match(p.doc.getElementById('articleLinksBtn').textContent,/Связано с публикациями: 1/);
+    p.doc.getElementById('articleLinksBtn').click();
+    const box=p.doc.querySelector(`.link-picker [data-post="${id}"]`);assert.equal(box.checked,true);box.click();
+    [...p.doc.querySelectorAll('.link-picker button')].find(b=>b.textContent==='Готово').click();
+    saved=p.packets.filter(packet=>packet.type==='state_commit').at(-1).state;
+    assert.equal(saved.articles[id].relatedPosts,undefined);assert.equal(saved.articles['post-1'].relatedPosts,undefined);
+    assert.equal(p.errors.length,0,p.errors.join('\n'));
+  } finally {p.close();}
 });

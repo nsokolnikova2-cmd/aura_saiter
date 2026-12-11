@@ -1,13 +1,16 @@
 /* Private proposals use a dedicated authenticated RPC, never the shared public room. */
 (function(){
  'use strict';
- const build='20261204-reader-tools-59';window.VocBuildGuard?.loaded(build);
+ const build='20261204-post-links-60';window.VocBuildGuard?.loaded(build);
  if(window.VocBuildGuard&&window.VocBuildGuard.build!==build)return;
  const $=id=>document.getElementById(id),config=window.VOC_SYNC_CONFIG?.supabase;
  const labels={withdrawn:'Отозвано автором',deleted:'Удалено',draft:'Личный черновик',returned:'На доработке',pending:'На проверке',ready:'Проверено модератором',rejected:'Отклонено',published:'Опубликовано'};
  let client,user=null,site={},selected=null,scope='mine',offset=0,items=[],busy=false,identity=0,loading=0,requestId=null,workflowReady=false,workflowError='',draftMeta=null,draftPromise=null,draftSerial=0,formEpoch=0,autosaveTimer=null,resubmitId=null,workflowUI=null,savedDraftSignature='';
  const reviewTime=window.VocPublicationTime?.create({container:$('suggestDetail'),before:$('reviewPublish').parentElement,id:'reviewPublishAt',button:$('reviewPublish')});
  let reviewTimeId=null;
+ // Optional links to already published articles (two-way storyline after publication).
+ const authorLinks=window.VocLinkPicker?.create({container:$('suggestForm'),before:$('suggestForm').querySelector('.ai-actions'),getState:()=>site,onChange:()=>{draftSerial++;if(user&&workflowReady)scheduleAutosave();}});
+ const reviewLinks=window.VocLinkPicker?.create({container:$('suggestDetail'),before:$('reviewSave').parentElement,getState:()=>site});
  const rights=()=>window.VocAccess.permissions(user),staff=()=>Boolean(user&&(rights().edit||rights().moderate));
  const message=(text,error=false)=>{$('suggestStatus').textContent=text;$('suggestStatus').classList.toggle('error',error);};
  function lock(value){busy=value;document.querySelectorAll('#suggestWorkspace button,#suggestWorkspace input,#suggestWorkspace textarea,#suggestWorkspace select').forEach(b=>b.disabled=value);if(!value&&selected){$('reviewSection').disabled=!((rights().edit&&['pending','ready'].includes(selected.status))||(selected.author_id===user?.key&&selected.status==='returned'));$('reviewByline').disabled=!(selected.author_id===user?.key&&selected.status==='returned');}}
@@ -32,6 +35,7 @@
  }
  function payload(prefix){
   const b={title:$(prefix+'Title').value.trim(),lead:$(prefix+'Lead').value.trim(),sectionId:$(prefix+'Section').value,paragraphs:$(prefix+'Body').value.trim().split(/\n\s*\n/).map(p=>p.trim()).filter(Boolean)};
+  const links=(prefix==='suggest'?authorLinks:reviewLinks)?.get()||[];if(links.length)b.relatedPosts=links;
   if(b.title.length<3||b.title.length>180||b.lead.length>800||!b.sectionId||b.paragraphs.length<1||b.paragraphs.length>12||b.paragraphs.some(p=>p.length>2500))throw Error('Укажите заголовок от 3 до 180 символов, раздел и 1–12 абзацев текста, каждый до 2500 символов.');
   return b;
  }
@@ -41,7 +45,7 @@
    if(item.author_id!==user?.key)return;
    if(draftMeta?.id!==item.id&&$('suggestBody').value&&!confirm('Открыть сохранённый черновик? Неотправленные изменения текущей формы не будут перенесены.'))return;
    clearDetail();clearTimeout(autosaveTimer);formEpoch++;draftMeta={id:item.id,revision:item.revision};requestId=item.id;
-   const d=item.draft||{};['Title','Lead','Body'].forEach(name=>$('suggest'+name).value=d[name.toLowerCase()]||'');sections($('suggestSection'),d.sectionId);$('suggestByline').value=item.byline_mode||'editorial';$('suggestForm').hidden=false;$('suggestDetail').hidden=true;$('suggestDeleteDraft').hidden=false;$('suggestDraftStatus').textContent='Личный черновик загружен из аккаунта.';savedDraftSignature=draftSignature();return;
+   const d=item.draft||{};['Title','Lead','Body'].forEach(name=>$('suggest'+name).value=d[name.toLowerCase()]||'');authorLinks?.set(d.relatedPosts);sections($('suggestSection'),d.sectionId);$('suggestByline').value=item.byline_mode||'editorial';$('suggestForm').hidden=false;$('suggestDetail').hidden=true;$('suggestDeleteDraft').hidden=false;$('suggestDraftStatus').textContent='Личный черновик загружен из аккаунта.';savedDraftSignature=draftSignature();return;
   }
   if(reviewTimeId!==item.id){reviewTime?.reset();reviewTimeId=item.id;}
   selected=item;$('suggestDetail').hidden=false;
@@ -50,7 +54,7 @@
   $('suggestDetailHeading').textContent=item.payload.title;
   $('suggestDetailMeta').textContent=(item.author_name||'Участник')+' · '+(labels[item.status]||item.status);
   $('reviewTitle').value=item.payload.title;$('reviewLead').value=item.payload.lead||'';$('reviewBody').value=item.payload.paragraphs.join('\n\n');$('reviewComment').value=item.comment||'';sections($('reviewSection'),item.payload.sectionId);
-  ['reviewTitle','reviewLead','reviewBody'].forEach(id=>$(id).readOnly=!editable);$('reviewSection').disabled=!editable;$('reviewComment').readOnly=!reviewable;
+  reviewLinks?.set(item.payload.relatedPosts);reviewLinks?.disable(!editable);['reviewTitle','reviewLead','reviewBody'].forEach(id=>$(id).readOnly=!editable);$('reviewSection').disabled=!editable;$('reviewComment').readOnly=!reviewable;
   $('reviewSave').hidden=!editable||authorFix;$('reviewPublish').hidden=!editable||authorFix;if(reviewTime)reviewTime.input.parentElement.parentElement.hidden=!editable||authorFix;
   $('reviewWithdraw').hidden=!(item.author_id===user?.key&&['pending','ready','returned'].includes(item.status));
   $('reviewDelete').hidden=!(item.author_id===user?.key||staff());
@@ -83,10 +87,10 @@
  }
  function resetAuthorForm(){
   clearTimeout(autosaveTimer);formEpoch++;draftMeta=null;requestId=null;draftSerial++;savedDraftSignature='';
-  ['suggestTitle','suggestLead','suggestBody'].forEach(id=>$(id).value='');$('suggestByline').value='editorial';$('suggestDeleteDraft').hidden=true;
+  ['suggestTitle','suggestLead','suggestBody'].forEach(id=>$(id).value='');authorLinks?.set([]);$('suggestByline').value='editorial';$('suggestDeleteDraft').hidden=true;
   $('suggestDraftStatus').textContent='Новый личный черновик. Начните писать — изменения сохранятся в аккаунте.';
  }
- function rawDraft(){return {title:$('suggestTitle').value,lead:$('suggestLead').value,body:$('suggestBody').value,sectionId:$('suggestSection').value};}
+ function rawDraft(){const d={title:$('suggestTitle').value,lead:$('suggestLead').value,body:$('suggestBody').value,sectionId:$('suggestSection').value},links=authorLinks?.get()||[];if(links.length)d.relatedPosts=links;return d;}
  function draftSignature(){return JSON.stringify({draft:rawDraft(),byline:$('suggestByline').value});}
  async function saveDraft(){
   if(!user||!workflowReady||scope==='all')return null;
