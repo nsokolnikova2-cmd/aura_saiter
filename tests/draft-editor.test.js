@@ -46,7 +46,7 @@ async function fullFixture({saveFails=false,legacyPhotoLimit=false,photoFailure=
  let item={id:'31111111-1111-4111-8111-111111111111',kind,target_date:kind==='rp'?'2026-12-05':null,owner_id:'11111111-1111-4111-8111-111111111111',generation_mode:'topic',revision:2,status:'draft',notes:'Тема редактора',body:{topicId:'preserved-topic',title:'Матч на Чандриле',lead:'Команда победила в товарищеской встрече.',paragraphs:['Первый абзац.'],planet:'Чандрила',tags:'спорт'},presentation:{sectionId:'army',bannerImage:photo}};
  w.TextEncoder=TextEncoder;w.VocAccess=require('../vendor/access-model');w.VOC_SYNC_CONFIG={supabase:{url:'https://project.supabase.co',publishableKey:'public'}};w.AbortSignal=AbortSignal;w.confirm=()=>true;w.HTMLElement.prototype.scrollIntoView=function(){};
  if(legacyPhotoLimit)item.presentation.bannerImage='data:image/jpeg;base64,'+'YWFh'.repeat(22000);
- w.VocCloudSync=(_c,h)=>({accessToken:async()=> 'owner-token-valid',start:async()=>{h.snapshot({state:{navItems:[{id:'army',label:'Армия'},{id:'politics',label:'Политика'}]}});h.user({key:'11111111-1111-4111-8111-111111111111',username:'Owner',accessRole:'owner'});},sync:async()=>{},publications:async(action,data)=>{calls.push({url:'voc_publications',data:{p_action:action,p_data:data}});return {id:data.requestId,status:'pending',publish_at:data.publishAt};}});
+ w.VocCloudSync=(_c,h)=>({accessToken:async()=> 'owner-token-valid',start:async()=>{h.snapshot({state:{navItems:[{id:'army',label:'Армия'},{id:'politics',label:'Политика'}],articles:{p1:{title:'Начало сюжета',paragraphs:['x'],createdAt:1}},postOrder:['p1']}});h.user({key:'11111111-1111-4111-8111-111111111111',username:'Owner',accessRole:'owner'});},sync:async()=>{},publications:async(action,data)=>{calls.push({url:'voc_publications',data:{p_action:action,p_data:data}});return {id:data.requestId,status:'pending',publish_at:data.publishAt};}});
  w.VocImageTools={read:async()=>photo};w.eval(fs.readFileSync('vendor/draft-editor.js','utf8'));
  w.fetch=async(url,opts)=>{
   const data=JSON.parse(opts.body);calls.push({url:String(url),data});
@@ -67,7 +67,7 @@ async function fullFixture({saveFails=false,legacyPhotoLimit=false,photoFailure=
   if(data.p_action==='list')return Response.json({items:item?[{...item,revision:1,body:{...item.body,title:'Старая версия из списка'},presentation:undefined}]:[],media:[],today:'2026-12-04',config:{draftEditorVersion:1,enabled:false,autoPublish:false}});
   throw Error('Unexpected '+url);
  };
- for(const file of ['vendor/portal-model.js','vendor/reader-model.js','vendor/editor-tools.js'])w.eval(fs.readFileSync(file,'utf8'));
+ for(const file of ['vendor/portal-model.js','vendor/reader-model.js','vendor/editor-tools.js','vendor/link-picker.js'])w.eval(fs.readFileSync(file,'utf8'));
  w.eval(fs.readFileSync('vendor/publication-time.js','utf8'));
  w.eval(fs.readFileSync('ai-page.js','utf8'));const flush=async()=>{for(let n=0;n<12;n++)await new Promise(setImmediate);};await flush();
  return {w,d:w.document,calls,flush,close:()=>w.close()};
@@ -158,4 +158,17 @@ test('AI editors v2: assistant/topic and RP save poll/size/color before publicat
  const old=await fullFixture({formattingVersion:1});try{
   [...old.d.querySelectorAll('#aiAssistantList button')].find(b=>b.textContent==='Открыть материал').click();await old.flush();old.d.querySelector('[data-add-poll-option]').click();old.d.querySelectorAll('[data-poll-label]')[2].value='Правка сохранится в форме';old.d.getElementById('aiPublish').click();await old.flush();assert.ok(!old.calls.some(c=>['save','publish'].includes(c.data.p_action)));assert.match(old.d.getElementById('aiStatus').textContent,/ai-formatting-install.txt/);assert.equal(old.d.querySelectorAll('[data-poll-label]')[2].value,'Правка сохранится в форме');
  }finally{old.close();}
+});
+
+test('AI drafts (assistant, editor topic and RP): "Связать с публикациями" saves links with the draft before publishing/scheduling',async()=>{
+ for(const kind of ['assistant','rp']){const f=await fullFixture({kind});try{
+  [...f.d.querySelectorAll(kind==='rp'?'#aiCalendar button':'#aiAssistantList button')].find(b=>b.textContent==='Открыть материал').click();await f.flush();
+  const field=f.d.querySelector('#aiDraftForm .link-picker-field');assert.equal(field.hidden,false);
+  field.querySelector('[data-link-picker]').click();f.d.querySelector('.link-picker [data-post="p1"]').click();[...f.d.querySelectorAll('.link-picker button')].find(b=>b.textContent==='Готово').click();
+  assert.match(field.textContent,/Начало сюжета/);
+  if(kind==='rp'){f.d.getElementById('aiPublishAt').value=new Date(Math.floor((Date.now()+86400000)/1000)*1000+10800000).toISOString().slice(0,19);f.d.getElementById('aiSchedulePost').click();}
+  else f.d.getElementById('aiPublish').click();
+  await f.flush();
+  const save=f.calls.find(c=>c.data.p_action==='save');assert.deepEqual(save.data.p_data.presentation.relatedPosts,['p1']);
+ }finally{f.close();}}
 });

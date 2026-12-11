@@ -20,3 +20,8 @@
 .preview-option{border:1px solid rgba(255,255,255,.2);border-radius:6px;padding:6px 10px;margin:4px 0}
 .editor-preflight{font-size:.9rem;opacity:.9}.sync-retry-btn{display:block;margin:4px auto}
 @media (max-width:640px){.reader-compare{grid-template-columns:1fr}.reader-dialog{padding:14px}}
+/* "Связать с публикациями" */
+.link-picker-field{margin:10px 0}.link-picker-summary{list-style:none;padding:0;margin:6px 0 0;display:flex;flex-direction:column;gap:4px}
+.link-picker-summary li{display:flex;align-items:center;gap:8px;font-size:.9rem}.link-picker-remove{padding:0 8px;line-height:1.6}
+.link-picker-list{list-style:none;padding:0;max-height:55vh;overflow:auto}.link-picker-item{display:flex;gap:6px;align-items:baseline;cursor:pointer}
+.reader-results li.is-current{font-weight:700}

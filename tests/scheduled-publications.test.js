@@ -114,8 +114,8 @@ test('Unified reader/editor installer: one paste, repeatable, preserves site dat
   await db.exec(fs.readFileSync('cloud/characters.sql','utf8'));
   const before=JSON.stringify((await db.query('select state,votes,discussions,state_revision from public.voc_room')).rows),jobs=(await db.query('select * from cron.job')).rows;
   const text=fs.readFileSync('docs/reader-editor-install.txt','utf8');
-  for(const source of ['cloud/polls-upgrade.sql','cloud/reader-editor-upgrade.sql','cloud/ai-formatting-upgrade.sql'])assert.ok(text.includes(fs.readFileSync(source,'utf8').trim()),source);
-  assert.ok(text.indexOf('reader-editor-upgrade.sql')<text.indexOf('ai-formatting-upgrade.sql'));
+  for(const source of ['cloud/polls-upgrade.sql','cloud/reader-editor-upgrade.sql','cloud/post-links-upgrade.sql','cloud/ai-formatting-upgrade.sql'])assert.ok(text.includes(fs.readFileSync(source,'utf8').trim()),source);
+  assert.ok(text.indexOf('reader-editor-upgrade.sql')<text.indexOf('post-links-upgrade.sql')&&text.indexOf('post-links-upgrade.sql')<text.indexOf('ai-formatting-upgrade.sql'));
   await db.exec(text);await db.exec(text);
   assert.equal(JSON.stringify((await db.query('select state,votes,discussions,state_revision from public.voc_room')).rows),before);
   assert.deepEqual((await db.query('select * from cron.job')).rows,jobs);
@@ -123,5 +123,31 @@ test('Unified reader/editor installer: one paste, repeatable, preserves site dat
   assert.deepEqual((await call(db,null,'hub',{},'voc_reader')).items,[]);
   const posts=Object.keys((await db.query('select state from public.voc_room')).rows[0].state.articles||{});
   assert.equal(Number((await db.query('select count(distinct post_id) n from voc_private.article_history')).rows[0].n),posts.length);
+ }finally{await db.close();}
+});
+
+test('Post links SQL: AI draft, scheduled manual post and direct edits carry cleaned two-way links into the article',async()=>{
+ const db=await setup();try{
+  const sql=fs.readFileSync('cloud/post-links-upgrade.sql','utf8');await db.exec(sql);await db.exec(sql);
+  await db.exec(fs.readFileSync('cloud/polls-upgrade.sql','utf8'));await db.exec(fs.readFileSync('cloud/ai-formatting-upgrade.sql','utf8'));
+  const posts=Object.keys((await db.query('select state from public.voc_room')).rows[0].state.articles);assert.ok(posts.length>=2);
+  const [a,b]=posts;
+  // AI draft: links are stored with the presentation and land in the published article.
+  let item=await call(db,1,'new',{},'voc_ai');
+  await call(db,1,'save',{id:item.id,revision:item.revision,body,presentation:{sectionId:'society',relatedPosts:[a,'missing',a,b]}},'voc_ai_draft');
+  item=await call(db,1,'get',{id:item.id},'voc_ai_draft');assert.deepEqual(item.presentation.relatedPosts,[a,'missing',a,b]);
+  const q=await call(db,1,'schedule',packet({kind:'ai',article:undefined,sourceId:item.id,sourceRevision:item.revision}));await due(db,q.id);assert.equal(await run(db),1);
+  let state=(await db.query('select state from public.voc_room')).rows[0].state;
+  assert.deepEqual(state.articles['ai-'+item.id].relatedPosts,[a,b]);
+  // Manual scheduled publication keeps links from its payload.
+  const m=await call(db,1,'schedule',packet({article:{...article,relatedPosts:[b,'nope']}}));await due(db,m.id);assert.equal(await run(db),1);
+  state=(await db.query('select state from public.voc_room')).rows[0].state;
+  assert.deepEqual(state.articles['scheduled-'+m.id].relatedPosts,[b]);
+  // Direct edits: self/missing/non-string removed; empty list removed entirely; other articles untouched.
+  await db.query(`update public.voc_room set state=jsonb_set(state,array['articles',$1,'relatedPosts'],$2::jsonb) where id=1`,[a,JSON.stringify([a,'x',5,b,b])]);
+  state=(await db.query('select state from public.voc_room')).rows[0].state;assert.deepEqual(state.articles[a].relatedPosts,[b]);
+  await db.query(`update public.voc_room set state=jsonb_set(state,array['articles',$1,'relatedPosts'],'["zzz"]'::jsonb) where id=1`,[a]);
+  state=(await db.query('select state from public.voc_room')).rows[0].state;assert.equal(state.articles[a].relatedPosts,undefined);
+  assert.deepEqual(state.articles['ai-'+item.id].relatedPosts,[a,b]);
  }finally{await db.close();}
 });

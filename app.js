@@ -7,7 +7,7 @@
 (function () {
   "use strict";
 
-  const APP_BUILD = "20261204-reader-tools-59";
+  const APP_BUILD = "20261204-post-links-60";
   window.VocBuildGuard?.loaded(APP_BUILD);
   if (window.VocBuildGuard && window.VocBuildGuard.build !== APP_BUILD) return;
   const Portal = window.VocPortal;
@@ -1605,6 +1605,19 @@
     updateUndoRedoButtons();
   }
 
+  // Two-way links: the picker shows links set here and links that point here.
+  function openArticleLinks(id){
+    const Model=window.VocReaderModel;if(!Model||!window.VocLinkPicker||!state.articles[id])return;
+    const before=Model.links(state,id);
+    window.VocLinkPicker.open({getState:()=>state,selected:before,exclude:id,title:'Связать с публикациями',onSave:ids=>{
+      if(!isEditing||!state.articles[id])return;
+      if(JSON.stringify(Model.cleanLinks(ids,state,id).slice().sort())===JSON.stringify(Model.links(state,id).sort()))return;
+      pushUndoBeforeMutation();
+      const next=Model.applyLinks(state,id,ids);
+      commitStateImmediate('Изменены связи публикации');renderAll();showToast(next.length?`Связей: ${next.length}. Сюжет выстроен по дате выпуска.`:'Связи публикации сняты.');
+    }});
+  }
+
   function pushUndoBeforeMutation() {
     if (!state) return;
     const snap = deepClone(state);
@@ -2591,6 +2604,12 @@
     prioritySelect.innerHTML = Portal.eventLabels(state).map(p=>`<option value="${escapeHtml(p.id)}">${escapeHtml(p.label)}</option>`).join('');
     prioritySelect.value = Portal.priority(art,state).id;
     document.getElementById('manageEventLabelsBtn').hidden=!access().settings;
+    const linksButton=document.getElementById('articleLinksBtn');
+    if(linksButton&&window.VocReaderModel){
+      const linkedId=currentArticleId,linked=window.VocReaderModel.links(state,linkedId);
+      linksButton.textContent=linked.length?`🔗 Связано с публикациями: ${linked.length}`:'🔗 Связать с публикациями';
+      linksButton.onclick=()=>{if(isEditing)openArticleLinks(linkedId);};
+    }
     prioritySelect.onchange = () => {
       if (!isEditing) return;
       pushUndoBeforeMutation();
@@ -4903,6 +4922,7 @@
         <div class="modal-label">ССЫЛКА НА GOOGLE ДОКУМЕНТ (НЕОБЯЗАТЕЛЬНО — СРАЗУ ОТОБРАЗИТСЯ В ПОСТЕ)</div>
         <input type="text" id="npGdocUrl" class="voc-input" style="width:100%;" placeholder="https://docs.google.com/document/d/.../edit?usp=sharing" />
       </div>
+      <div id="npLinksHost" class="portal-links-editor"><div class="modal-label">СВЯЗАННЫЕ ПУБЛИКАЦИИ (НЕОБЯЗАТЕЛЬНО)</div></div>
       <fieldset class="portal-poll-editor">
         <legend>Опрос к публикации</legend>
         <label class="modal-label" for="npPollQuestion">ВОПРОС</label>
@@ -4917,6 +4937,7 @@
       `,
       (body) => {
         const readNewPoll=bindPollEditor(body,"npPoll");
+        const linkPicker=window.VocLinkPicker?.create({container:body.querySelector('#npLinksHost'),getState:()=>state});
         const prev = body.querySelector("#npPreview");
         const sync = () => applyBannerStyleToElement(prev, bannerUrl, { saturate: 50, brightness: 90, contrast: 105, posY: 36 });
         sync();
@@ -5005,12 +5026,14 @@
             },
             issueTicker: [title, ...((prevLead && prevLead.issueTicker) || []).slice(0, 2)]
           };
+          const relatedPosts=window.VocReaderModel?.cleanLinks(linkPicker?.get()||[],state,newId)||[];
+          if(relatedPosts.length)article.relatedPosts=relatedPosts;
 
           if(publishAt){
             if(!CLOUD_ENABLED||!cloudClient?.publications){showToast('Для публикации по времени нужна облачная база Supabase.');return;}
             const owner=currentUser?.key,character=currentUser?.characterId;
             const payload={...article};delete payload.id;delete payload.createdAt;
-            const signature=JSON.stringify({publishAt,section:article.sectionId,priority:article.newsPriority,badge:article.badge,category:article.categoryLine,title:article.title,lead:article.lead,paragraphs:article.paragraphs,banner:bannerUrl,document:rawGdoc,poll:[pollQuestion,pollOptions]});
+            const signature=JSON.stringify({relatedPosts,publishAt,section:article.sectionId,priority:article.newsPriority,badge:article.badge,category:article.categoryLine,title:article.title,lead:article.lead,paragraphs:article.paragraphs,banner:bannerUrl,document:rawGdoc,poll:[pollQuestion,pollOptions]});
             const requestId=scheduleMemo?.requestId||crypto.randomUUID();
             if(scheduleMemo?.signature!==signature)scheduleMemo={signature,requestId,packet:{requestId,kind:'manual',article:payload,publishAt}};
             publishing=true;const send=body.querySelector('#publishNewPostBtn');send.disabled=true;

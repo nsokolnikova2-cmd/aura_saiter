@@ -35,14 +35,20 @@
   async function shareArticle(id){const a=state().articles?.[id];if(!a)return;const url=root.VocEditorTools.articleURL(id);
    try{if(root.navigator.share){await root.navigator.share({title:a.title||'Голос Корусанта',url});return;}await root.VocEditorTools.copy(id);o.toast?.('Ссылка на статью скопирована.');}
    catch(e){if(e?.name!=='AbortError')o.toast?.(e.message||('Ссылка: '+url));}}
-  function renderArticleTools(){const host=doc.getElementById('readerArticleTools');if(!host)return;const id=o.getArticleId(),a=id&&state().articles?.[id];host.hidden=!a;host.replaceChildren();if(!a)return;
+  function renderArticleTools(){const host=doc.getElementById('readerArticleTools');if(!host)return;const id=o.getArticleId(),a=id&&state().articles?.[id];host.hidden=!a;host.replaceChildren();if(!a){storyFor='';return;}
    const row=el('div',undefined,'reader-actions');row.append(btn('🔗 Скопировать ссылку',async()=>{try{await root.VocEditorTools.copy(id);o.toast?.('Ссылка на статью скопирована.');}catch(e){o.toast?.(e.message);}}),btn('Поделиться',()=>void shareArticle(id)));
-   const section=Portal.sectionOf(state(),{...a,id}),key=Model.storyKey(a);if(section&&o.cloud())row.append(followButton('section',section,'Следить за разделом'));
+   const section=Portal.sectionOf(state(),{...a,id});if(section&&o.cloud())row.append(followButton('section',section,'Следить за разделом'));
    if(o.canEdit()&&o.cloud())row.append(btn('История статьи',()=>void openHistory(id)));host.append(row);
-   const story=Model.story(state(),id);if(key&&story.length>1){const box=el('nav',undefined,'reader-story'),i=story.indexOf(id);box.setAttribute('aria-label','Сюжет');box.append(el('strong',`Сюжет: материал ${i+1} из ${story.length}`));
+   // Only publications that were explicitly linked get a storyline block and a follow button.
+   const g=Model.graph(state()),story=Model.chain(state(),id,g);if(story.length>1){const box=el('nav',undefined,'reader-story'),i=story.indexOf(id),direct=Model.links(state(),id,g);box.setAttribute('aria-label','Связанные публикации');
+    box.append(el('strong',`Сюжет: материал ${i+1} из ${story.length}`));
     const nav=el('div',undefined,'reader-actions');if(i>0)nav.append(btn('← Предыдущий',()=>o.openArticle(story[i-1])));if(i<story.length-1)nav.append(btn('Следующий →',()=>o.openArticle(story[i+1])));
-    nav.append(btn('Все материалы сюжета',()=>{const p=modal('Материалы сюжета'),list=el('ol',undefined,'reader-results');for(const k of story)list.append(articleLink(k));p.append(list);}));if(o.cloud())nav.append(followButton('story',key,'Следить за сюжетом'));box.append(nav);host.append(box);}
-   storyFor=id;}
+    nav.append(btn(`Весь сюжет (${story.length})`,()=>{const p=modal('Сюжет · по дате выпуска'),list=el('ol',undefined,'reader-results');for(const k of story){const li=articleLink(k,k===id?'вы здесь':'');if(k===id)li.classList.add('is-current');list.append(li);}p.append(list);}));
+    if(o.cloud()){const root=story[0],on=story.some(k=>followed('story',k)),f=btn(on?'✓ Следить за сюжетом':'＋ Следить за сюжетом',async()=>{if(!user()){o.onLogin?.();return;}if(on){for(const k of story.filter(k=>followed('story',k)))await setFollow('story',k,false,f);}else await setFollow('story',root,true,f);});f.setAttribute('aria-pressed',String(on));nav.append(f);}
+    box.append(nav);
+    if(direct.length){box.append(el('p','Связано с:','portal-muted'));const list=el('ul',undefined,'reader-results');for(const k of direct)list.append(articleLink(k));box.append(list);}
+    host.append(box);}
+   const g2=Model.graph(state());storyFor=id+'|'+Model.chain(state(),id,g2).map(k=>k+':'+(state().articles[k].title||'')).join(',')+'|'+Model.links(state(),id,g2).join(',');}
 
   async function refresh(){const c=client(),task=++generation;if(!o.cloud()||!c?.reader)return;
    try{const h=await c.reader('hub');if(task!==generation)return;hub=Array.isArray(h?.items)?h.items:[];}catch(_){hub=[];}
@@ -58,7 +64,7 @@
    block('По вашим подпискам',x.personal,follows.length?'Нового по подпискам нет.':'Подпишитесь на раздел или сюжет кнопкой в статье, на персонажа — в его профиле.',id=>articleLink(id));
    block('Новые публикации',x.posts.filter(id=>!x.personal.includes(id)),'Новых публикаций нет.',id=>articleLink(id));
    block('Ответы в ваших обсуждениях',x.discussions,'Новых ответов нет.',m=>{const li=el('li');li.append(btn(topics.get(m.topic)||'Обсуждение',()=>{close();openDiscussion(m.topic);},'reader-link'),el('small',' · '+m.text));return li;});
-   if(follows.length){panel.append(el('h3','Мои подписки'));const list=el('ul',undefined,'reader-results');for(const f of follows){const li=el('li');const name=f.kind==='section'?'Раздел: '+(Portal.sections(state()).find(s=>s.id===f.target)?.label||f.target):f.kind==='story'?'Сюжет: '+(state().articles?.[Portal.latest(state()).find(id=>Model.storyKey(state().articles[id])===f.target)]?.title||f.target):'Персонаж: '+(f.label||'профиль');li.append(el('span',name+' '),btn('Отписаться',async e=>{await setFollow(f.kind,f.target,false,e.currentTarget);li.remove();}));list.append(li);}panel.append(list);}
+   if(follows.length){panel.append(el('h3','Мои подписки'));const list=el('ul',undefined,'reader-results');for(const f of follows){const li=el('li');const name=f.kind==='section'?'Раздел: '+(Portal.sections(state()).find(s=>s.id===f.target)?.label||f.target):f.kind==='story'?'Сюжет: '+(state().articles?.[f.target]?.title||'публикация удалена'):'Персонаж: '+(f.label||'профиль');li.append(el('span',name+' '),btn('Отписаться',async e=>{await setFollow(f.kind,f.target,false,e.currentTarget);li.remove();}));list.append(li);}panel.append(list);}
    const seen=btn('Отметить всё просмотренным',async()=>{if(!feed?.asOf)return;seen.disabled=true;try{await client().reader('seen',{through:feed.asOf});close();await refresh();}catch(e){o.toast?.(e.message);seen.disabled=false;}},'ed-btn ed-btn-primary');const actions=el('div',undefined,'reader-actions');actions.append(seen);panel.append(actions);}
   function openDiscussion(topic){const select=doc.getElementById('discussionTopicSelect');if(!select||![...select.options].some(op=>op.value===topic)){o.toast?.('Обсуждение ещё загружается. Повторите через несколько секунд.');return;}select.value=topic;select.dispatchEvent(new Event('change'));doc.getElementById('discussionsCard')?.scrollIntoView?.({behavior:'smooth',block:'start'});}
 
@@ -90,7 +96,7 @@
   function mount(){const right=doc.querySelector('.voc-header-left');if(right&&!doc.getElementById('archiveSearchBtn')){const s=btn('🔍 Поиск',openSearch,'holonet-pill');s.id='archiveSearchBtn';const away=btn('Пока вас не было ',openAway,'holonet-pill');away.id='whileAwayBtn';away.hidden=true;away.append(el('span','','reader-count'));away.lastChild.dataset.count='';right.append(s,away);}
    const card=doc.getElementById('mainArticleCard');if(card&&!doc.getElementById('readerArticleTools')){const t=el('div',undefined,'reader-article-tools');t.id='readerArticleTools';t.hidden=true;card.querySelector('.portal-article-nav')?.after(t);}
    const disc=doc.getElementById('discussionsCard');if(disc&&!doc.getElementById('readerHubCard')){const h=el('section',undefined,'voc-subcard reader-hub-card');h.id='readerHubCard';h.hidden=true;disc.before(h);}}
-  function update(){mount();if(o.getArticleId()!==storyFor||!o.getArticleId())renderArticleTools();renderBadge();}
+  function update(){mount();const id=o.getArticleId(),g=id?Model.graph(state()):null,sig=id?id+'|'+Model.chain(state(),id,g).map(k=>k+':'+(state().articles[k].title||'')).join(',')+'|'+Model.links(state(),id,g).join(','):'';if(sig!==storyFor)renderArticleTools();renderBadge();}
   function identityChanged(){generation++;feed=null;follows=[];renderBadge();renderArticleTools();void refresh();}
   return {mount,update,refresh,identityChanged,openSearch,openAway,openHub,openHistory,renderProfile,renderArticleTools,close};
  }

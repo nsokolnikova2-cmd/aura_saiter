@@ -75,6 +75,7 @@ async function page(role='member',options={}){
   if(fail==='conflict')throw Error('Предложение уже изменилось. Обновите список; введённый текст оставлен в форме.');
   const i=items.find(i=>i.id===data.id),next={...i,payload:data.payload||i.payload,revision:i.revision+1,status:action==='delete'?'deleted':action==='withdraw'?'withdrawn':action==='publish'?'published':action==='reject'?'rejected':action==='ready'?'ready':action==='return'?'returned':action==='resubmit'?'pending':i.status,comment:data.comment||'',post_id:action==='publish'?'suggested-'+i.id:null};items=items.map(item=>item.id===next.id?next:item);return next;
  }});
+ for(const file of ['vendor/reader-model.js','vendor/editor-tools.js','vendor/link-picker.js'])w.eval(fs.readFileSync(file,'utf8'));
  w.eval(fs.readFileSync('vendor/publication-time.js','utf8'));
  w.eval(fs.readFileSync('suggest-page.js','utf8'));await flush();
  return {w,d:w.document,calls,items:()=>items,hooks:()=>hooks,fail:v=>{fail=v;},close:()=>w.close(),fill(){w.document.getElementById('suggestTitle').value=payload.title;w.document.getElementById('suggestBody').value=payload.paragraphs.join('\n\n');w.document.getElementById('suggestSection').value='society';},submit(){w.document.getElementById('suggestForm').dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));}};
@@ -310,4 +311,48 @@ test('Suggestions UI: editor saves latest review text before scheduling, without
  f.d.querySelector('.suggest-item').click();await flush();f.d.getElementById('reviewTitle').value='Запланированные правки';f.d.getElementById('reviewPublishAt').value=new Date(Math.floor((Date.now()+86400000)/1000)*1000+10800000).toISOString().slice(0,19);f.d.getElementById('reviewPublish').click();await flush();
  const save=f.calls.find(c=>c.action==='save'),queued=f.calls.find(c=>c.action==='schedule-schedule');assert.equal(save.data.payload.title,'Запланированные правки');assert.equal(queued.data.kind,'suggestion');assert.equal(queued.data.sourceRevision,2);assert.ok(!f.calls.some(c=>c.action==='publish'));assert.match(f.d.getElementById('suggestStatus').textContent,/Запланировано/);
  }finally{f.close();}
+});
+test('Post links: proposal drafts, submissions and moderator edits keep cleaned links; published article gets them',async()=>{
+ const db=await setup();try{
+  const sql=fs.readFileSync('cloud/post-links-upgrade.sql','utf8');await db.exec(sql);await db.exec(sql);
+  const posts=Object.keys((await db.query('select state from public.voc_room')).rows[0].state.articles);const [a,b]=posts;
+  const d={title:'Черновик',body:'Абзац',lead:'',sectionId:'society'};
+  const first=await call(db,4,'draft_save',{id:requestId,draft:{...d,relatedPosts:[a,'missing',a]}});
+  assert.deepEqual(first.draft.relatedPosts,[a]);
+  assert.deepEqual((await call(db,4,'get',{id:requestId})).draft.relatedPosts,[a]);
+  const same=await call(db,4,'draft_save',{id:requestId,revision:first.revision,draft:{...d,relatedPosts:[a]}});assert.deepEqual(same.draft.relatedPosts,[a]);
+  const cleared=await call(db,4,'draft_save',{id:requestId,revision:same.revision,draft:d});assert.equal(cleared.draft.relatedPosts,undefined);
+  await assert.rejects(call(db,4,'draft_save',{id:requestId,revision:cleared.revision,draft:{...d,relatedPosts:'x'}}),/SUGGESTION_INVALID/);
+  await assert.rejects(call(db,4,'submit',{id:requestId,revision:cleared.revision,payload:{...payload,relatedPosts:{a:1}}}),/SUGGESTION_INVALID/);
+  const sent=await call(db,4,'submit',{id:requestId,revision:cleared.revision,payload:{...payload,relatedPosts:[b,'gone']}});
+  assert.deepEqual(sent.payload.relatedPosts,[b]);
+  const pub=await call(db,2,'publish',{id:requestId,revision:sent.revision,payload:{...payload,relatedPosts:[a,b]}});
+  const article=(await db.query('select state from public.voc_room')).rows[0].state.articles[pub.post_id];
+  assert.deepEqual(article.relatedPosts,[a,b]);assert.equal(article.suggestionId,requestId);
+ }finally{await db.close();}
+});
+
+test('Suggest page: author links go into draft and submission; moderator sees and edits them; read-only when not editable',async()=>{
+ const state=require('../state.json'),[a,b]=Object.keys(state.articles);
+ const f=await page('member');try{
+  f.fill();const field=f.d.querySelector('#suggestForm .link-picker-field');assert.ok(field);
+  field.querySelector('[data-link-picker]').click();f.d.querySelector(`.link-picker [data-post="${a}"]`).click();[...f.d.querySelectorAll('.link-picker button')].find(x=>x.textContent==='Готово').click();
+  f.d.getElementById('suggestSaveDraft').click();await flush();
+  assert.deepEqual(f.calls.find(c=>c.action==='draft_save').data.draft.relatedPosts,[a]);
+  f.submit();await flush();assert.deepEqual(f.calls.find(c=>c.action==='submit').data.payload.relatedPosts,[a]);
+  assert.match(field.textContent,/Связать с публикациями$/,'form reset after submission');
+ }finally{f.close();}
+ const item={id:requestId,payload:{...payload,relatedPosts:[b]},status:'pending',author_id:ids[3],author_name:'Автор',revision:1,created_at:new Date().toISOString()};
+ const mod=await page('moderator',{items:[item]});try{
+  mod.d.getElementById('suggestReviewTab').click();await flush();mod.d.querySelector('.suggest-item').click();await flush();
+  const field=mod.d.querySelector('#suggestDetail .link-picker-field');assert.match(field.textContent,new RegExp(state.articles[b].title.slice(0,10)));
+  assert.equal(field.querySelector('[data-link-picker]').hidden,true,'moderator cannot change publication text or links');
+ }finally{mod.close();}
+ const ed=await page('editor',{items:[item]});try{
+  ed.d.querySelector('.suggest-item').click();await flush();const field=ed.d.querySelector('#suggestDetail .link-picker-field');
+  assert.equal(field.querySelector('[data-link-picker]').hidden,false);
+  field.querySelector('[data-link-picker]').click();ed.d.querySelector(`.link-picker [data-post="${a}"]`).click();[...ed.d.querySelectorAll('.link-picker button')].find(x=>x.textContent==='Готово').click();
+  ed.d.getElementById('reviewPublish').click();await flush();
+  assert.deepEqual([...ed.calls.find(c=>c.action==='publish').data.payload.relatedPosts].sort(),[a,b].sort());
+ }finally{ed.close();}
 });

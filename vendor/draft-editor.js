@@ -130,6 +130,8 @@
     paintParagraphs();loadPoll();paintPhotos();setEnabled(enabled);$('.draft-photo-progress').textContent='';
    },
    waiting(){ready=false;epoch++;savedRange=null;setEnabled(enabled);},
+   related(){return Array.isArray(presentation.relatedPosts)?presentation.relatedPosts.slice():[];},
+   setRelated(list){const clean=[...new Set((Array.isArray(list)?list:[]).filter(v=>typeof v==='string'&&v&&v.length<=200))];if(clean.length)presentation.relatedPosts=clean;else delete presentation.relatedPosts;},
    enabled:setEnabled,
    value(){
     if(!ready||uploading)throw Error('Дождитесь загрузки черновика или обработки фото.');

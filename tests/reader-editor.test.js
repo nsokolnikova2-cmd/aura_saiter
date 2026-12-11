@@ -35,13 +35,14 @@ test('Reader/editor SQL: private follows, while-away feed, hub events, safe arti
   // Repeat installation keeps exactly one baseline per article.
   assert.equal(Number((await db.query("select count(*) n from voc_private.article_history where post_id='one'")).rows[0].n),1);
 
-  await reader(db,ids[1],'follow',{kind:'story',target:'senate',enabled:true});
+  await reader(db,ids[1],'follow',{kind:'story',target:'one',enabled:true});
+  await assert.rejects(reader(db,ids[1],'follow',{kind:'story',target:'senate',enabled:true}),/READER_NOT_FOUND/,'old AI-topic storylines are gone');
   await reader(db,ids[1],'follow',{kind:'section',target:'politics',enabled:true});
   await reader(db,ids[1],'follow',{kind:'section',target:'society',enabled:true});
   await assert.rejects(reader(db,ids[1],'follow',{kind:'section',target:'missing',enabled:true}),/READER_NOT_FOUND/);
-  await assert.rejects(reader(db,ids[1],'follow',{kind:'story',target:'senate',enabled:'yes'}),/READER_INVALID/);
+  await assert.rejects(reader(db,ids[1],'follow',{kind:'story',target:'one',enabled:'yes'}),/READER_INVALID/);
   let feed=await reader(db,ids[1],'feed');
-  assert.deepEqual(feed.follows.map(f=>f.kind+':'+f.target),['section:politics','section:society','story:senate']);
+  assert.deepEqual(feed.follows.map(f=>f.kind+':'+f.target),['section:politics','section:society','story:one']);
   assert.equal((await reader(db,ids[2],'feed')).follows.length,0,'follows are private per account');
   await reader(db,ids[1],'follow',{kind:'section',target:'society',enabled:false});
   assert.equal((await reader(db,ids[1],'feed')).follows.length,2);
