@@ -89,6 +89,9 @@
         if(/voc_reader|voc_article_history/.test(path+String(rawMessage))&&(response.status===404||data.code==='PGRST202'))throw new Error('Установите единое обновление docs/reader-editor-install.txt в Supabase SQL Editor.');
         const readerMessages={READER_INVALID:'Проверьте заполненные поля.',READER_CONFLICT:'Данные уже изменены в другой вкладке. Обновите список.',READER_FORBIDDEN:'Можно действовать только своим персонажем.',READER_NOT_FOUND:'Объект не найден или уже закрыт.',READER_LIMIT:'Достигнут лимит. Удалите старые записи.',EDITOR_REQUIRED:'Нужны права редакции.',HISTORY_NOT_FOUND:'Версия не найдена.',HISTORY_INVALID:'Эту версию нельзя восстановить.',STATE_CONFLICT:'Сайт изменился. Обновите историю и повторите.'};
         const readerCode=/voc_reader|voc_article_history/.test(path)&&Object.keys(readerMessages).find(code=>String(rawMessage).includes(code));if(readerCode)throw new Error(readerMessages[readerCode]);
+        if(String(rawMessage).includes('voc_editorial_appeals')&&(response.status===404||data.code==='PGRST202'))throw new Error('Обращения в редакцию ещё не подключены. Владельцу нужно запустить единое обновление docs/reader-editor-install.txt в Supabase.');
+        const appealMessages={APPEAL_INVALID:'Выберите тему, укажите заголовок 3–140 символов и текст 10–4000 символов.',APPEAL_LIMIT:'Слишком много обращений подряд. Попробуйте позже (до 3 в час с одного адреса; до 5 в сутки на аккаунт).',APPEAL_COOLDOWN:'Подождите 30 секунд перед следующим обращением.',APPEAL_BUSY:'Редакция получила слишком много обращений от гостей. Войдите в аккаунт или попробуйте позже.',APPEAL_CONFLICT:'Обращение уже изменено. Обновите список; ваш текст оставлен в форме.',APPEAL_NOT_FOUND:'Обращение не найдено или уже удалено.',APPEAL_STAFF_REQUIRED:'Входящие обращения видит только редакция.',APPEAL_HANDLER_REQUIRED:'Отвечать на обращения могут главный редактор и помощники.'};
+        const appealCode=path.includes('voc_editorial_appeals')&&Object.keys(appealMessages).find(key=>String(rawMessage).includes(key));if(appealCode)throw new Error(appealMessages[appealCode]);
         if(String(rawMessage).includes('voc_suggestion_lifecycle')&&(response.status===404||data.code==='PGRST202'))throw new Error('Для отзыва и удаления предложений установите suggestion-lifecycle.sql в Supabase.');
         if(String(rawMessage).includes('voc_post_suggestions')&&(response.status===404||data.code==='PGRST202'))throw new Error('Предложения постов ещё не подключены. Владельцу нужно установить SQL post-suggestions.sql.');
         if(suggestionCode)throw new Error(suggestionMessages[suggestionCode]);
@@ -345,6 +348,13 @@
       const result=action==='notification_delete'?await rpc('voc_notification_delete',{p_id:data.id||null,p_all:data.all===true},true):await rpc('voc_editorial',{p_action:action,p_data:data},true);
       if(generation!==activeGeneration||user?.key!==owner)throw new Error('Аккаунт изменился во время операции');
       if(action==='announcement_save'||action==='announcement_clear'){if(hooks.committed)hooks.committed();try{await sync();}catch(_){}}
+      return result;
+    },
+    // «Обращение в редакцию»: guests call anonymously, signed-in users with their session.
+    async appeals(action,data={}) {
+      const owner=user?.key||null,activeGeneration=generation;
+      const result=await rpc('voc_editorial_appeals',{p_action:action,p_data:data},Boolean(owner&&session));
+      if(generation!==activeGeneration||(user?.key||null)!==owner)throw new Error('Аккаунт изменился во время операции');
       return result;
     },
     async suggestions(action,data={}) {

@@ -3,16 +3,17 @@
 from pathlib import Path
 root=Path(__file__).resolve().parent.parent
 parts=[
- ('STEP 1/4: multi-option voting (repeatable)','cloud/polls-upgrade.sql'),
- ('STEP 2/4: subscriptions, "while you were away", rubrics/video events, per-article history (repeatable)','cloud/reader-editor-upgrade.sql'),
- ('STEP 3/4: "Связать с публикациями": manual storylines for all publication paths (repeatable)','cloud/post-links-upgrade.sql'),
- ('STEP 4/4: AI draft formatting and polls (repeatable; needs the AI editor already installed)','cloud/ai-formatting-upgrade.sql'),
+ ('STEP 1/5: multi-option voting (repeatable)','cloud/polls-upgrade.sql'),
+ ('STEP 2/5: subscriptions, "while you were away", rubrics/video events, per-article history (repeatable)','cloud/reader-editor-upgrade.sql'),
+ ('STEP 3/5: "Связать с публикациями": manual storylines for all publication paths (repeatable)','cloud/post-links-upgrade.sql'),
+ ('STEP 4/5: "Обращение в редакцию": site suggestions, bugs, questions; guests allowed (repeatable)','cloud/editorial-appeals.sql'),
+ ('STEP 5/5: AI draft formatting and polls (repeatable; needs the AI editor already installed)','cloud/ai-formatting-upgrade.sql'),
 ]
-head='''-- ГОЛОС КОРУСАНТА · ЕДИНОЕ ОБНОВЛЕНИЕ (сборка 20261204-post-links-60)
+head='''-- ГОЛОС КОРУСАНТА · ЕДИНОЕ ОБНОВЛЕНИЕ (сборка 20261204-appeals-61)
 -- Как установить: Supabase → SQL Editor → New query → вставить ВЕСЬ этот текст → Run.
 -- Затем запустить обновление сайта (GitHub Actions → static.yml → Run workflow).
 -- Повторный запуск безопасен. Аккаунты, персонажи, статьи, голоса и настройки сохраняются.
--- Шаг 4 требует установленного ИИ-редактора; шаги 1–3 от него не зависят.
+-- Шаг 5 требует установленного ИИ-редактора; шаги 1–4 от него не зависят.
 -- Ничего не удаляется; ИИ, расписание, квоты и ключи не меняются.
 '''
 out=[head]

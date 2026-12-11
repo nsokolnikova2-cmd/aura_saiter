@@ -114,13 +114,14 @@ test('Unified reader/editor installer: one paste, repeatable, preserves site dat
   await db.exec(fs.readFileSync('cloud/characters.sql','utf8'));
   const before=JSON.stringify((await db.query('select state,votes,discussions,state_revision from public.voc_room')).rows),jobs=(await db.query('select * from cron.job')).rows;
   const text=fs.readFileSync('docs/reader-editor-install.txt','utf8');
-  for(const source of ['cloud/polls-upgrade.sql','cloud/reader-editor-upgrade.sql','cloud/post-links-upgrade.sql','cloud/ai-formatting-upgrade.sql'])assert.ok(text.includes(fs.readFileSync(source,'utf8').trim()),source);
-  assert.ok(text.indexOf('reader-editor-upgrade.sql')<text.indexOf('post-links-upgrade.sql')&&text.indexOf('post-links-upgrade.sql')<text.indexOf('ai-formatting-upgrade.sql'));
+  for(const source of ['cloud/polls-upgrade.sql','cloud/reader-editor-upgrade.sql','cloud/post-links-upgrade.sql','cloud/editorial-appeals.sql','cloud/ai-formatting-upgrade.sql'])assert.ok(text.includes(fs.readFileSync(source,'utf8').trim()),source);
+  assert.ok(text.indexOf('reader-editor-upgrade.sql')<text.indexOf('post-links-upgrade.sql')&&text.indexOf('post-links-upgrade.sql')<text.indexOf('editorial-appeals.sql')&&text.indexOf('editorial-appeals.sql')<text.indexOf('ai-formatting-upgrade.sql'));
   await db.exec(text);await db.exec(text);
   assert.equal(JSON.stringify((await db.query('select state,votes,discussions,state_revision from public.voc_room')).rows),before);
   assert.deepEqual((await db.query('select * from cron.job')).rows,jobs);
   assert.equal((await call(db,1,'version',{},'voc_ai_draft')).version,2);
   assert.deepEqual((await call(db,null,'hub',{},'voc_reader')).items,[]);
+  assert.equal((await call(db,null,'version',{},'voc_editorial_appeals')).version,1);
   const posts=Object.keys((await db.query('select state from public.voc_room')).rows[0].state.articles||{});
   assert.equal(Number((await db.query('select count(distinct post_id) n from voc_private.article_history')).rows[0].n),posts.length);
  }finally{await db.close();}
