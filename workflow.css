@@ -24,3 +24,18 @@
 .publication-time p{font-size:11px;line-height:1.65;overflow-wrap:anywhere}
 #scheduledPublications .publication-time{margin:0}
 #scheduledPublications article>.ed-btn{justify-self:start}
+
+/* «Обращение в редакцию»: a second, quieter entry under «Предложить пост». */
+.voc-header-left{flex-direction:column;align-items:stretch;gap:6px}
+#appealBtn{display:inline-flex;align-items:center;justify-content:center;min-height:34px;padding:7px 16px;font-size:13px;font-weight:700;letter-spacing:.3px;color:#f4d18b;background:#101d32cc;border:1px solid #d6a65399;border-radius:8px;text-decoration:none;white-space:nowrap;transition:border-color .15s,background .15s}
+#appealBtn:hover{border-color:#ffe4ae;background:#1a2c48}#appealBtn:focus-visible{outline:3px solid #a4d5ff;outline-offset:3px}
+@media(min-width:1101px){body .voc-header{padding-top:104px}}
+@media(max-width:760px){#appealBtn{min-height:40px;font-size:14px}}
+#appealForm,#appealDetail{display:grid;gap:14px}#appealForm[hidden],#appealDetail[hidden],#appealMineView[hidden],#appealInboxView[hidden]{display:none}
+#appealWorkspace label{display:grid;gap:7px}#appealWorkspace input,#appealWorkspace textarea,#appealWorkspace select{box-sizing:border-box;width:100%;border:1px solid #36506b;border-radius:5px;background:#0b1625;color:#e6edf7;padding:10px;font:inherit}
+#appealWorkspace textarea{resize:vertical}#appealWorkspace [readonly]{opacity:.85}#appealWorkspace .ai-section-head label{display:inline-grid;width:auto}
+#appealStatus.error{border-left-color:#ff795b}
+.appeal-trap{position:absolute!important;left:-10000px;width:1px;height:1px;overflow:hidden}
+.appeal-item{cursor:default}button.appeal-item{cursor:pointer}.appeal-item.is-new{border-left:4px solid #e6bb62}
+.appeal-body{white-space:pre-wrap;line-height:1.5;margin:0;overflow-wrap:anywhere}
+.appeal-reply{display:grid;gap:4px;padding:10px 12px;border-left:3px solid #6fb3e8;background:#0b1625;border-radius:4px}.appeal-reply p{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}

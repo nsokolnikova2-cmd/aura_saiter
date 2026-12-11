@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="ru" data-build="20261204-appeals-61">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Обращение в редакцию · Голос Корусанта</title><link rel="icon" href="assets/favicon.svg"><link rel="stylesheet" href="styles.css?v=20261204-appeals-61"><link rel="stylesheet" href="ai.css?v=20261204-appeals-61"><link rel="stylesheet" href="suggest.css?v=20261204-appeals-61"><link rel="stylesheet" href="workflow.css?v=20261204-appeals-61">
+</head>
+<body class="ai-page">
+<header class="ai-header"><a href="index.html" class="ai-brand">ГОЛОС КОРУСАНТА<span>ОБРАЩЕНИЯ В РЕДАКЦИЮ</span></a><div><span id="appealIdentity">Проверяем вход…</span><a href="index.html" class="ed-btn">← На сайт</a></div></header>
+<main class="ai-shell">
+<section class="ai-intro"><span class="ai-eyebrow">ДЛЯ ВСЕХ ЧИТАТЕЛЕЙ · ОТВЕЧАЕТ РЕДАКЦИЯ</span><h1>Обращение в редакцию</h1><p>Предложения по сайту, сообщения об ошибках, вопросы и жалобы. Обращение видят только сотрудники редакции; отвечают главный редактор и его помощники. Ответ появится ниже, в разделе «Мои обращения».</p></section>
+<p id="appealStatus" class="ai-message" role="status" aria-live="polite">Подключаемся…</p>
+<div id="appealWorkspace">
+<nav class="ai-tabs" aria-label="Обращения"><button type="button" id="appealMineTab" class="active">Написать и мои обращения</button><button type="button" id="appealInboxTab" hidden>Входящие редакции <span id="appealNewCount" class="notification-count" hidden></span></button></nav>
+<div id="appealMineView">
+<form id="appealForm" class="ai-box">
+<h2>Новое обращение</h2>
+<label>Тема<select id="appealTopic" required><option value="site">Предложение по сайту</option><option value="bug">Ошибка на сайте</option><option value="question">Вопрос редакции</option><option value="complaint">Жалоба</option><option value="other">Другое</option></select></label>
+<label>Коротко о сути<input id="appealSubject" required minlength="3" maxlength="140" placeholder="Например: добавить ночной режим"></label>
+<label>Текст обращения<textarea id="appealBody" required minlength="10" maxlength="4000" rows="7" placeholder="Опишите предложение или проблему: что, где и как должно быть."></textarea></label>
+<label>Как с вами связаться (необязательно)<input id="appealContact" maxlength="120" placeholder="Ник в игре, Discord и т. п."></label>
+<label class="appeal-trap" aria-hidden="true">Сайт<input id="appealWebsite" tabindex="-1" autocomplete="off"></label>
+<p id="appealGuestNote" class="ai-note" hidden>Вы пишете без входа в аккаунт. Ответ будет виден только в этом браузере, поэтому не очищайте данные сайта, пока ждёте ответа. До 3 обращений в час.</p>
+<p class="ai-note">Не передавайте пароли и личные данные.</p>
+<div class="ai-actions"><button type="submit" id="appealSend" class="ed-btn ed-btn-primary">Отправить в редакцию</button></div>
+</form>
+<div class="ai-section-head"><h2>Мои обращения</h2><div class="ai-actions"><button id="appealMineRefresh" class="ed-btn" type="button">Обновить</button></div></div>
+<div id="appealMineList" class="suggest-list"></div>
+</div>
+<div id="appealInboxView" hidden>
+<div class="ai-section-head"><h2>Входящие обращения</h2><div class="ai-actions"><label>Статус<select id="appealFilterStatus"><option value="">Все статусы</option><option value="new">Новые</option><option value="in_progress">В работе</option><option value="answered">Отвечено</option><option value="closed">Закрыто</option></select></label><label>Тема<select id="appealFilterTopic"><option value="">Все темы</option><option value="site">Предложение по сайту</option><option value="bug">Ошибка на сайте</option><option value="question">Вопрос редакции</option><option value="complaint">Жалоба</option><option value="other">Другое</option></select></label><button id="appealInboxRefresh" class="ed-btn" type="button">Обновить</button></div></div>
+<p id="appealCounts" class="ai-note"></p>
+<div id="appealInboxList" class="suggest-list"></div>
+<div class="ai-actions"><button id="appealPrev" class="ed-btn" type="button">← Назад</button><span id="appealPage"></span><button id="appealNext" class="ed-btn" type="button">Далее →</button></div>
+<form id="appealDetail" class="ai-box" hidden>
+<h2 id="appealDetailSubject">Обращение</h2><p id="appealDetailMeta" class="ai-note"></p>
+<div id="appealDetailBody" class="appeal-body"></div>
+<label>Ответ редакции (виден автору)<textarea id="appealReply" rows="5" maxlength="4000"></textarea></label>
+<label>Статус<select id="appealDetailStatus"><option value="new">Новое</option><option value="in_progress">В работе</option><option value="answered">Отвечено</option><option value="closed">Закрыто</option></select></label>
+<p id="appealHandlerNote" class="ai-note" hidden>Вы можете читать обращения. Отвечать и менять статус могут главный редактор и помощники.</p>
+<div class="ai-actions"><button id="appealSave" type="button" class="ed-btn ed-btn-primary">Сохранить ответ и статус</button><button id="appealDelete" type="button" class="ed-btn ed-btn-danger">Удалить (спам)</button></div>
+</form>
+</div>
+</div></main>
+<aside id="siteUpdateNotice" class="site-update-notice" role="alert" hidden><span id="siteUpdateText"></span><button id="siteUpdateBtn" class="ed-btn" type="button">Обновить сайт</button></aside><p id="siteBuildLabel" class="site-build-label"></p>
+<script src="vendor/build-guard.js?v=20261204-appeals-61"></script><script src="sync-config.js?v=20261204-appeals-61"></script><script src="vendor/cloud-sync.js?v=20261204-appeals-61"></script><script src="vendor/publication-time.js?v=20261204-appeals-61"></script><script src="vendor/access-model.js?v=20261204-appeals-61"></script>
+<script src="appeal-page.js?v=20261204-appeals-61"></script>
+</body></html>
