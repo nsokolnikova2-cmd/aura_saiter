@@ -36,6 +36,19 @@
   // validates direct requests independently of this convenience projection.
   const editorialFields=['articles','postOrder','activeArticleId','broadcastRequestId','broadcastSeq','sidebarItems','otherHeadlines','alsoInNews','poll','tickerItems','updatedAt'];
   let canonicalState=null;
+  // Small saves: diff against the last state the server is known to hold at a given revision.
+  const PATCH_THRESHOLD=env.patchThreshold??100000;
+  let patchBase=null, patchBaseRevision=null, patchUnsupported=false;
+  const sameJson=(a,b)=>a===b||JSON.stringify(a)===JSON.stringify(b);
+  function statePatch(base,next){
+    const top={},drop=[],articles={},removed=[];
+    for(const key of Object.keys(next))if(key!=='articles'&&!sameJson(base[key],next[key]))top[key]=next[key];
+    for(const key of Object.keys(base))if(key!=='articles'&&!Object.hasOwn(next,key))drop.push(key);
+    const before=base.articles&&typeof base.articles==='object'?base.articles:{},after=next.articles&&typeof next.articles==='object'?next.articles:{};
+    for(const id of Object.keys(after))if(!sameJson(before[id],after[id]))articles[id]=after[id];
+    for(const id of Object.keys(before))if(!Object.hasOwn(after,id))removed.push(id);
+    return {top,drop,articles,removed};
+  }
   const allowed = new Set(['state_commit','state_live','chat_msg','chat_delete','disc_msg','disc_delete','vote','votes_reset']);
   const status = (text, ok) => hooks.status && hooks.status(text + (storageIssue && queue.length && !ok ? ' · Память браузера заполнена: не закрывайте вкладку, пока не появится «сохранение подтверждено».' : ''), Boolean(ok));
   function persist() { if (user && write('_outbox_' + user.key, queue)) storageIssue = false; }
@@ -103,6 +116,7 @@
         const appealCode=path.includes('voc_editorial_appeals')&&Object.keys(appealMessages).find(key=>String(rawMessage).includes(key));if(appealCode)throw new Error(appealMessages[appealCode]);
         if(String(rawMessage).includes('voc_suggestion_lifecycle')&&(response.status===404||data.code==='PGRST202'))throw new Error('Для отзыва и удаления предложений установите suggestion-lifecycle.sql в Supabase.');
         if(String(rawMessage).includes('voc_post_suggestions')&&(response.status===404||data.code==='PGRST202'))throw new Error('Предложения постов ещё не подключены. Владельцу нужно установить SQL post-suggestions.sql.');
+        if(String(rawMessage).includes('PACKET_TOO_LARGE'))throw new Error('PACKET_TOO_LARGE: изменения больше 2,5 МБ за одну отправку. Если сайт ещё не обновлён — запустите единый SQL-установщик и обновите сайт; иначе в статье слишком тяжёлая картинка: вставьте её ссылкой или уменьшите.');
         if(suggestionCode)throw new Error(suggestionMessages[suggestionCode]);
         if(String(rawMessage).includes('voc_notification_delete')&&(response.status===404||data.code==='PGRST202'))throw new Error('Для удаления уведомлений установите notification-delete.sql в Supabase.');
         if(String(rawMessage).includes('voc_editorial')&&(response.status===404||data.code==='PGRST202'))throw new Error('Установите обновление editorial-workflow.sql в Supabase.');
@@ -210,7 +224,7 @@
     if (snapshot && snapshot.unchanged) return;
     if(user&&snapshot&&(snapshot.accessRevision!==undefined&&snapshot.accessRevision!==accessRevision))await refreshAccess(snapshot.accessRevision!==undefined);
     if (!snapshot || typeof snapshot.stateRevision !== 'number') throw new Error('Выполните cloud/schema.sql в SQL Editor');
-    if(snapshot.state&&typeof snapshot.state==='object')canonicalState=snapshot.state;
+    if(snapshot.state&&typeof snapshot.state==='object'){canonicalState=snapshot.state;patchBase=snapshot.state;patchBaseRevision=snapshot.stateRevision;}
     if(force)revision=-1;
     deliver(snapshot);
   }
@@ -279,9 +293,26 @@
           if(!entry)break;
           const activeGeneration = generation;
           let result;
-          try {result = await rpc(entry.packet.type==='vote'&&entry.packet.pollVersion===2?'voc_poll_vote':'voc_apply', { p_event: entry.packet, p_expected: entry.base }, true);}
+          // Editorial saves send only the changes (voc_state_patch) when the server holds exactly the
+          // state this save was based on; otherwise, or before the SQL is installed, the full snapshot.
+          // Small sites keep the original full-snapshot path; above ~100 KB only the diff travels.
+          const large=entry.packet.type.startsWith('state_')&&entry.packet.state&&!patchUnsupported&&JSON.stringify(entry.packet.state).length>PATCH_THRESHOLD;
+          // Unknown/stale base: read the server copy once (revisions only grow, so if it is still not the
+          // save's base the server answers STATE_CONFLICT as before instead of PACKET_TOO_LARGE).
+          if(large&&patchBaseRevision!==entry.base)try{
+            const fresh=await rpc('voc_snapshot',{p_since:-1},false);
+            if(fresh&&fresh.state&&typeof fresh.state==='object'&&typeof fresh.stateRevision==='number'){patchBase=fresh.state;patchBaseRevision=fresh.stateRevision;}
+          }catch(_){}
+          if(generation!==activeGeneration)return;
+          const patchable=large&&!!patchBase;
+          try {
+            result = patchable
+              ? await rpc('voc_state_patch', { p_event: { type:entry.packet.type, msgId:entry.packet.msgId, statePatch:statePatch(patchBase,entry.packet.state) }, p_expected: entry.base }, true)
+              : await rpc(entry.packet.type==='vote'&&entry.packet.pollVersion===2?'voc_poll_vote':'voc_apply', { p_event: entry.packet, p_expected: entry.base }, true);
+          }
           catch(error){
             if(generation!==activeGeneration)return;
+            if(patchable&&(error.status===404||['PGRST202','42883'].includes(error.code)||/voc_state_patch/.test(error.message)&&/does not exist|could not find/i.test(error.message))){patchUnsupported=true;continue;}
             if(error.message.includes('TOPIC_NOT_FOUND')&&promoteTopicDependency(entry))continue;
             const voteError=entry.packet.type==='vote'&&['POLL_NOT_FOUND','INVALID_VOTE'].find(code=>error.message.includes(code));
             if(voteError){queue=queue.filter(item=>item.packet.msgId!==entry.packet.msgId);persist();if(hooks.rejected)hooks.rejected(entry.packet,voteError);continue;}
@@ -301,6 +332,7 @@
           if (entry.packet.type.startsWith('state_')) {
             for (const next of queue) if (next.base === entry.base) next.base = result.stateRevision;
             stateRevision = result.stateRevision;
+            if (entry.packet.state) { patchBase = entry.packet.state; patchBaseRevision = result.stateRevision; }
           }
           persist();
           if (hooks.committed) hooks.committed();
