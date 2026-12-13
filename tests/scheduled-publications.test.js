@@ -114,8 +114,8 @@ test('Unified reader/editor installer: one paste, repeatable, preserves site dat
   await db.exec(fs.readFileSync('cloud/characters.sql','utf8'));
   const before=JSON.stringify((await db.query('select state,votes,discussions,state_revision from public.voc_room')).rows),jobs=(await db.query('select * from cron.job')).rows;
   const text=fs.readFileSync('docs/reader-editor-install.txt','utf8');
-  for(const source of ['cloud/polls-upgrade.sql','cloud/reader-editor-upgrade.sql','cloud/post-links-upgrade.sql','cloud/editorial-appeals.sql','cloud/ai-formatting-upgrade.sql'])assert.ok(text.includes(fs.readFileSync(source,'utf8').trim()),source);
-  assert.ok(text.indexOf('reader-editor-upgrade.sql')<text.indexOf('post-links-upgrade.sql')&&text.indexOf('post-links-upgrade.sql')<text.indexOf('editorial-appeals.sql')&&text.indexOf('editorial-appeals.sql')<text.indexOf('ai-formatting-upgrade.sql'));
+  for(const source of ['cloud/polls-upgrade.sql','cloud/reader-editor-upgrade.sql','cloud/post-links-upgrade.sql','cloud/editorial-appeals.sql','cloud/state-patch-upgrade.sql','cloud/ai-formatting-upgrade.sql'])assert.ok(text.includes(fs.readFileSync(source,'utf8').trim()),source);
+  assert.ok(text.indexOf('reader-editor-upgrade.sql')<text.indexOf('post-links-upgrade.sql')&&text.indexOf('post-links-upgrade.sql')<text.indexOf('editorial-appeals.sql')&&text.indexOf('editorial-appeals.sql')<text.indexOf('state-patch-upgrade.sql')&&text.indexOf('state-patch-upgrade.sql')<text.indexOf('ai-formatting-upgrade.sql'));
   await db.exec(text);await db.exec(text);
   assert.equal(JSON.stringify((await db.query('select state,votes,discussions,state_revision from public.voc_room')).rows),before);
   assert.deepEqual((await db.query('select * from cron.job')).rows,jobs);
