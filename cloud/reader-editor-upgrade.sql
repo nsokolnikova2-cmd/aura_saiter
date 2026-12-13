@@ -22,21 +22,31 @@ revoke all on sequence voc_private.article_history_id_seq from public,anon,authe
 delete from voc_private.reader_follows f using public.voc_room r
  where r.id=1 and f.kind='story' and not coalesce(r.state->'articles','{}') ? f.target;
 
+-- Set-based: ONE pass over articles, only changed ones are stored, trimming only for those posts.
+-- (The first version walked every article with repeated lookups and could hit Supabase's statement timeout.)
 create or replace function voc_private.capture_article_history() returns trigger language plpgsql security definer set search_path='' as $$
-declare k text; a jsonb;
+declare actor uuid;
 begin
- for k in select key from jsonb_each(coalesce(new.state->'articles','{}')) union select key from jsonb_each(coalesce(old.state->'articles','{}')) loop
-  a:=new.state->'articles'->k;
-  if a is distinct from old.state->'articles'->k then
-   insert into voc_private.article_history(post_id,article,actor_id) values(k,a,(select id from public.voc_profiles where id=auth.uid()));
-   delete from voc_private.article_history where post_id=k and id not in(select id from voc_private.article_history where post_id=k order by id desc limit 20);
-  end if;
- end loop;
+ select id into actor from public.voc_profiles where id=auth.uid();
+ with changed as (
+  insert into voc_private.article_history(post_id,article,actor_id)
+  select coalesce(n.key,o.key),n.value,actor
+  from jsonb_each(coalesce(new.state->'articles','{}')) n
+  full join jsonb_each(coalesce(old.state->'articles','{}')) o on o.key=n.key
+  where n.value is distinct from o.value
+  returning post_id
+ )
+ -- The statement snapshot does not see the rows just inserted: keep 19 older + 1 new = 20.
+ delete from voc_private.article_history h using (
+  select id from (select id,row_number() over(partition by post_id order by id desc) rn
+   from voc_private.article_history where post_id in(select post_id from changed)) x where rn>19
+ ) d where h.id=d.id;
  return new;
 end $$;
 revoke all on function voc_private.capture_article_history() from public,anon,authenticated;
 drop trigger if exists voc_article_history on public.voc_room;
-create trigger voc_article_history after update of state on public.voc_room for each row when(old.state is distinct from new.state) execute function voc_private.capture_article_history();
+create trigger voc_article_history after update of state on public.voc_room for each row
+ when(old.state->'articles' is distinct from new.state->'articles') execute function voc_private.capture_article_history();
 -- One baseline per existing article; repeat installation never creates fake revisions.
 insert into voc_private.article_history(post_id,article)
  select x.key,x.value from public.voc_room r cross join lateral jsonb_each(coalesce(r.state->'articles','{}')) x

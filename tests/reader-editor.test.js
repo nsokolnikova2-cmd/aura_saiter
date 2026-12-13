@@ -87,3 +87,27 @@ test('Reader/editor SQL: private follows, while-away feed, hub events, safe arti
   assert.equal((await history(db,ids[0],'list',{post:'one'})).items.length,3,'restore is itself recorded');
  }finally{await db.close();}
 });
+
+test('Article history trigger: set-based, only changed articles, at most 20 versions per post, deletions recorded, fast on a big site',async()=>{
+ const db=await fixture();try{
+  const count=async post=>Number((await db.query('select count(*) n from voc_private.article_history where post_id=$1',[post])).rows[0].n);
+  const baseOne=await count('one'),baseTwo=await count('two');
+  for(let i=0;i<25;i++)await db.query(`update public.voc_room set state=jsonb_set(state,'{articles,one,title}',to_jsonb($1::text)) where id=1`,['Правка '+i]);
+  assert.equal(await count('one'),20,'trimmed to the newest 20');
+  assert.equal(await count('two'),baseTwo,'unchanged articles are not copied');
+  assert.equal((await db.query("select article->>'title' t from voc_private.article_history where post_id='one' order by id desc limit 1")).rows[0].t,'Правка 24');
+  await db.query(`update public.voc_room set state=jsonb_set(state,'{diag}','1') where id=1`);
+  assert.equal(await count('one'),20,'non-article changes do not touch history');
+  await db.query(`update public.voc_room set state=jsonb_set(state,'{articles}',(state->'articles')-'two') where id=1`);
+  assert.equal((await db.query("select article from voc_private.article_history where post_id='two' order by id desc limit 1")).rows[0].article,null,'deletion stored as a null version');
+  assert.ok(baseOne>=1);
+  // Big site: 300 articles, all changed in one save — must stay well below Supabase's statement timeout.
+  const big={};for(let i=0;i<300;i++)big['b'+i]={title:'Статья '+i,createdAt:i,paragraphs:['Текст. '.repeat(400)]};
+  await db.query(`update public.voc_room set state=jsonb_set(state,'{articles}',(state->'articles')||$1::jsonb) where id=1`,[JSON.stringify(big)]);
+  for(const a of Object.values(big))a.title+=' (правка)';
+  const started=Date.now();
+  await db.query(`update public.voc_room set state=jsonb_set(state,'{articles}',(state->'articles')||$1::jsonb) where id=1`,[JSON.stringify(big)]);
+  assert.ok(Date.now()-started<3000,'save with history and link triggers took '+(Date.now()-started)+' ms');
+  assert.equal(await count('b7'),2);
+ }finally{await db.close();}
+});
