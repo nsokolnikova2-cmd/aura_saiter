@@ -18,7 +18,16 @@
   const base = url.origin;
   const prefix = 'voc_cloud_' + url.hostname;
   function read(key, fallback) { try { return JSON.parse(env.storage.getItem(prefix + key)) || fallback; } catch (_) { return fallback; } }
-  function write(key, value) { env.storage.setItem(prefix + key, JSON.stringify(value)); }
+  // Browser storage can be full (big site state + local history). A full disk must NEVER stop
+  // a publication from being sent: free the page's own caches once, otherwise keep it in memory.
+  let storageIssue = false;
+  function write(key, value) {
+    const text = JSON.stringify(value);
+    try { env.storage.setItem(prefix + key, text); return true; } catch (_) {}
+    try { if (hooks.storageFull) hooks.storageFull(); env.storage.setItem(prefix + key, text); return true; } catch (_) {}
+    if (key.startsWith('_outbox_')) { try { env.storage.removeItem(prefix + key); } catch (_) {} }
+    storageIssue = true; return false;
+  }
   let session = read('_session', null), user = null, queue = [], working = false, initialized = false;
   let stateRevision = 0, revision = -1, conflict = false, deferredState = false, generation = 0, rerun = false;
   let pendingProfileEmail = null, accessRevision = null, accessUnavailable = false, characterVersion = 0;
@@ -28,8 +37,8 @@
   const editorialFields=['articles','postOrder','activeArticleId','broadcastRequestId','broadcastSeq','sidebarItems','otherHeadlines','alsoInNews','poll','tickerItems','updatedAt'];
   let canonicalState=null;
   const allowed = new Set(['state_commit','state_live','chat_msg','chat_delete','disc_msg','disc_delete','vote','votes_reset']);
-  const status = (text, ok) => hooks.status && hooks.status(text, Boolean(ok));
-  function persist() { if (user) write('_outbox_' + user.key, queue); }
+  const status = (text, ok) => hooks.status && hooks.status(text + (storageIssue && queue.length && !ok ? ' · Память браузера заполнена: не закрывайте вкладку, пока не появится «сохранение подтверждено».' : ''), Boolean(ok));
+  function persist() { if (user && write('_outbox_' + user.key, queue)) storageIssue = false; }
   async function request(path, body, token, method = 'POST', timeout = 12000) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeout);
@@ -532,6 +541,8 @@
       }
       // Draft live events are coalesced, but never replace a committed publication.
       if (copy.type === 'state_live') queue = queue.filter((item, index) => (working && index === 0) || item.packet.type !== 'state_live');
+      // A commit is a full snapshot: it supersedes queued, not yet sent snapshots (one copy, not dozens).
+      if (copy.type === 'state_commit') queue = queue.filter((item, index) => (working && index === 0) || item.error || !item.packet.type.startsWith('state_'));
       queue.push({ packet: copy, base: stateRevision }); persist();
       status('Облако: отправка…', false);
       void sync();
