@@ -37,7 +37,7 @@ test('Image tool: unsafe formats and oversized input are rejected before reading
  const dom=new JSDOM('',{runScripts:'outside-only'});try{
   dom.window.eval(fs.readFileSync('vendor/image-tools.js','utf8'));
   await assert.rejects(dom.window.VocImageTools.read({type:'image/svg+xml',size:20}),/JPEG/);
-  await assert.rejects(dom.window.VocImageTools.read({type:'image/jpeg',size:9*1024*1024}),/8 МБ/);
+  await assert.rejects(dom.window.VocImageTools.read({type:'image/jpeg',size:26*1024*1024}),/25 МБ/);
  }finally{dom.window.close();}
 });
 

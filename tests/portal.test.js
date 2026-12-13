@@ -605,7 +605,7 @@ test('DOM event hierarchy: hot lead stays first, editorial summary is immediatel
   p.doc.querySelector('[data-portal-post="auto"]').click();
   assert.equal(p.doc.getElementById('articleBadge').textContent,'РЕДАКЦИЯ');
   assert.ok(!p.doc.getElementById('articleBody').textContent.includes(notice));
-  assert.equal(p.doc.getElementById('articleAiSource').hidden,true);
+  assert.equal(p.doc.getElementById('articleAiSource'),null,'no AI notice in posts, not even for staff');
   assert.equal(p.errors.length,0,p.errors.join('\n'));
  }finally{p.close();}
 });
@@ -1231,4 +1231,55 @@ test('DOM: oversized local history from old builds is trimmed on load and a new 
     assert.ok((p.w.localStorage.getItem('voc_revisions_v4_2026')||'').length<=1200000);
     assert.equal(p.errors.length,0,p.errors.join('\n'));
   } finally {p.close();}
+});
+
+test('Photos: owner browser moves old embedded photos to storage once (links only), never while editing or for editors',async()=>{
+ const photo='data:image/jpeg;base64,'+'/9j/'+'A'.repeat(5000),second='data:image/png;base64,'+'iVBO'+'B'.repeat(4000);
+ const withPhotos=clone(initial);withPhotos.articles['post-1'].bannerImage=photo;withPhotos.articles['post-2'].bannerImage=photo;
+ withPhotos.articles['post-3'].inlineImages=[{url:second,caption:'Подпись',layout:'center'}];
+ const run=async(user,editing=false)=>{
+  const uploads=[];
+  const p=await page(true,clone(withPhotos),{user,beforeLoad:w=>{
+   w.eval(fs.readFileSync('vendor/image-tools.js','utf8'));
+   w.VocMediaStorage=()=>({uploadPhoto:async blob=>{uploads.push(blob.type);return 'https://project.supabase.co/storage/v1/object/public/voc-images/u/'+uploads.length+'.jpg';}});
+  }});
+  if(editing)p.doc.getElementById('editorToggleBtn').click();
+  p.hooks.settled();for(let i=0;i<20;i++)await tick();
+  return {p,uploads,commits:p.packets.filter(x=>x.type==='state_commit')};
+ };
+ const owner=await run({key:'user-1',username:'Редактор',isAdmin:true,accessRole:'owner'});
+ try{
+  assert.deepEqual(owner.uploads,['image/jpeg','image/png'],'each distinct photo uploaded once, original format kept');
+  assert.equal(owner.commits.length,1);const saved=owner.commits[0].state;
+  assert.match(saved.articles['post-1'].bannerImage,/^https:\/\/project\.supabase\.co\//);assert.equal(saved.articles['post-1'].bannerImage,saved.articles['post-2'].bannerImage);
+  assert.equal(saved.articles['post-3'].inlineImages[0].caption,'Подпись');assert.match(saved.articles['post-3'].inlineImages[0].url,/^https:/);
+  assert.ok(!JSON.stringify(saved).includes('data:image/'),'no embedded photo left');
+  assert.equal(saved.articles['post-1'].title,initial.articles['post-1'].title,'nothing else changed');
+  assert.equal(owner.p.errors.length,0,owner.p.errors.join('\n'));
+ }finally{owner.p.close();}
+ for(const [user,editing] of [[{key:'user-1',username:'Редактор',isAdmin:false,accessRole:'editor'},false],[{key:'user-1',username:'Редактор',isAdmin:true,accessRole:'owner'},true]]){
+  const other=await run(user,editing);
+  try{assert.equal(other.uploads.length,0);assert.equal(other.commits.length,0);}finally{other.p.close();}
+ }
+});
+
+test('Instant open: cached cloud copy is shown before the cloud answers; first visit shows a loading cover, not the starter posts',async()=>{
+ const cachedState=clone(initial);cachedState.articles.cached={...clone(initial.articles['post-1']),id:'cached',title:'Новость из кэша',createdAt:Date.now()};cachedState.postOrder.unshift('cached');
+ for(const withCache of [true,false]){
+  let open,puts=[];const gate=new Promise(r=>{open=r;});
+  const p=await page(false,clone(initial),{beforeLoad:w=>{
+   w.VocStateCache={get:async()=>withCache?{state:clone(cachedState)}:null,put:value=>puts.push(JSON.parse(JSON.stringify(value)))};
+   const original=w.VocCloudSync;w.VocCloudSync=(c,h)=>{const api=original(c,h),start=api.start;api.start=()=>gate.then(()=>start.call(api));return api;};
+  }});
+  try{
+   assert.equal(p.doc.body.classList.contains('voc-first-load'),!withCache);
+   if(withCache)assert.equal(p.doc.querySelector('.portal-featured').dataset.portalPost,'cached','cached news visible immediately');
+   open();for(let i=0;i<5;i++)await tick();
+   assert.equal(p.doc.body.classList.contains('voc-first-load'),false,'cover removed by the first cloud copy');
+   assert.equal(p.doc.querySelector('.portal-featured').dataset.portalPost,'post-1','fresh cloud copy replaces the cache');
+   assert.ok(puts.length&&puts.at(-1).postOrder[0]==='post-1','fresh copy cached in IndexedDB');
+   assert.equal(p.w.localStorage.getItem('voc_state_v4_2026'),null,'site copy not stored in localStorage (kept free for unsent changes)');
+   assert.equal(p.errors.length,0,p.errors.join('\n'));
+  }finally{p.close();}
+ }
 });

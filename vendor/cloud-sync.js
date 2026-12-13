@@ -35,7 +35,7 @@
   // snapshot gains UI normalization defaults (sections/nav etc.). SQL still
   // validates direct requests independently of this convenience projection.
   const editorialFields=['articles','postOrder','activeArticleId','broadcastRequestId','broadcastSeq','sidebarItems','otherHeadlines','alsoInNews','poll','tickerItems','updatedAt'];
-  let canonicalState=null;
+  let canonicalState=null, seenAccessRevision;
   // Small saves: diff against the last state the server is known to hold at a given revision.
   const PATCH_THRESHOLD=env.patchThreshold??100000;
   let patchBase=null, patchBaseRevision=null, patchUnsupported=false;
@@ -222,6 +222,7 @@
   async function pull(force=false) {
     const snapshot = await rpc('voc_snapshot', {p_since: force||deferredState ? -1 : revision}, false);
     if (snapshot && snapshot.unchanged) return;
+    if (snapshot && snapshot.accessRevision !== undefined) seenAccessRevision = snapshot.accessRevision;
     if(user&&snapshot&&(snapshot.accessRevision!==undefined&&snapshot.accessRevision!==accessRevision))await refreshAccess(snapshot.accessRevision!==undefined);
     if (!snapshot || typeof snapshot.stateRevision !== 'number') throw new Error('Выполните cloud/schema.sql в SQL Editor');
     if(snapshot.state&&typeof snapshot.state==='object'){canonicalState=snapshot.state;patchBase=snapshot.state;patchBaseRevision=snapshot.stateRevision;}
@@ -280,6 +281,12 @@
     working = true;
     rerun = false;
     try {
+      // First load: news snapshot and account restore travel in parallel (the snapshot is public),
+      // so readers see fresh news without waiting for the login round trips.
+      if (session && !user && !initialized) {
+        const early = pull().then(()=>null,error=>error);
+        try { await profile(); } finally { const failed = await early; if (failed && !initialized) await pull(); else if (!failed && user && seenAccessRevision !== undefined && seenAccessRevision !== accessRevision) await refreshAccess(true); }
+      }
       if (session && !user) await profile();
       if (!initialized) await pull();
       let repairIssue=null;

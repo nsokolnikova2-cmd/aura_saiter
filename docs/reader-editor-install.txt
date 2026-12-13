@@ -1,12 +1,12 @@
--- ГОЛОС КОРУСАНТА · ЕДИНОЕ ОБНОВЛЕНИЕ (сборка 20261213-small-saves-63)
+-- ГОЛОС КОРУСАНТА · ЕДИНОЕ ОБНОВЛЕНИЕ (сборка 20261213-fast-photos-64)
 -- Как установить: Supabase → SQL Editor → New query → вставить ВЕСЬ этот текст → Run.
 -- Затем запустить обновление сайта (GitHub Actions → static.yml → Run workflow).
 -- Повторный запуск безопасен. Аккаунты, персонажи, статьи, голоса и настройки сохраняются.
--- Шаг 6 требует установленного ИИ-редактора; шаги 1–5 от него не зависят.
+-- Шаг 7 требует установленного ИИ-редактора; шаги 1–6 от него не зависят.
 -- Ничего не удаляется; ИИ, расписание, квоты и ключи не меняются.
 
 -- ======================================================================
--- STEP 1/6: multi-option voting (repeatable)
+-- STEP 1/7: multi-option voting (repeatable)
 -- source: cloud/polls-upgrade.sql
 -- ======================================================================
 -- Multi-option polls. Install AFTER roles.sql, characters.sql (if used),
@@ -86,7 +86,7 @@ notify pgrst,'reload schema';
 commit;
 
 -- ======================================================================
--- STEP 2/6: subscriptions, "while you were away", rubrics/video events, per-article history (repeatable)
+-- STEP 2/7: subscriptions, "while you were away", rubrics/video events, per-article history (repeatable)
 -- source: cloud/reader-editor-upgrade.sql
 -- ======================================================================
 -- Reader subscriptions, editorial rubrics/video events and per-article history.
@@ -259,7 +259,7 @@ notify pgrst,'reload schema';
 commit;
 
 -- ======================================================================
--- STEP 3/6: "Связать с публикациями": manual storylines for all publication paths (repeatable)
+-- STEP 3/7: "Связать с публикациями": manual storylines for all publication paths (repeatable)
 -- source: cloud/post-links-upgrade.sql
 -- ======================================================================
 -- Manual links between publications ("Связать с публикациями").
@@ -376,7 +376,7 @@ notify pgrst,'reload schema';
 commit;
 
 -- ======================================================================
--- STEP 4/6: "Обращение в редакцию": site suggestions, bugs, questions; guests allowed (repeatable)
+-- STEP 4/7: "Обращение в редакцию": site suggestions, bugs, questions; guests allowed (repeatable)
 -- source: cloud/editorial-appeals.sql
 -- ======================================================================
 -- «Обращение в редакцию»: suggestions about the site, bug reports, questions, complaints.
@@ -533,7 +533,7 @@ grant execute on function public.voc_editorial_appeals(text,jsonb) to anon,authe
 commit;
 
 -- ======================================================================
--- STEP 5/6: small saves: only changes are sent (fixes PACKET_TOO_LARGE on big sites; repeatable)
+-- STEP 5/7: small saves: only changes are sent (fixes PACKET_TOO_LARGE on big sites; repeatable)
 -- source: cloud/state-patch-upgrade.sql
 -- ======================================================================
 -- Small saves: the editor sends ONLY what changed (changed/new articles, removed article ids,
@@ -599,7 +599,47 @@ notify pgrst,'reload schema';
 commit;
 
 -- ======================================================================
--- STEP 6/6: AI draft formatting and polls (repeatable; needs the AI editor already installed)
+-- STEP 6/7: photos as files in Storage (voc-images): small fast site data, better photo quality (repeatable)
+-- source: cloud/photo-storage-upgrade.sql
+-- ======================================================================
+-- Photos in posts are stored as files in Supabase Storage (public bucket voc-images) instead of
+-- inside the site data. Only the https link goes into the post: the site stays small and loads fast.
+-- Uploads: owner/deputy/editor only, each into their own folder; files are immutable (no update/delete
+-- policy), so a published link can never be swapped for another picture. Repeatable.
+-- If this step cannot create the storage rules (unusual project permissions) it only prints a NOTICE:
+-- the site then keeps working with the old small embedded photos.
+begin;
+create or replace function public.voc_storage_staff()
+returns boolean language sql stable security definer set search_path='' as $$
+  select exists(select 1 from public.voc_profiles p where p.id=auth.uid() and
+    coalesce(to_jsonb(p)->>'access_role',case when p.is_admin then 'owner' else 'member' end) in ('owner','deputy','editor'))
+$$;
+revoke all on function public.voc_storage_staff() from public,anon;
+grant execute on function public.voc_storage_staff() to authenticated;
+
+do $$
+begin
+  insert into storage.buckets(id,name,public,file_size_limit,allowed_mime_types)
+  values ('voc-images','voc-images',true,5242880,array['image/jpeg','image/webp','image/png'])
+  on conflict (id) do update set public=true,file_size_limit=excluded.file_size_limit,allowed_mime_types=excluded.allowed_mime_types;
+  -- Video bucket from storage.sql, in case it was never installed (same settings, idempotent).
+  insert into storage.buckets(id,name,public,file_size_limit,allowed_mime_types)
+  values ('voc-videos','voc-videos',true,52428800,array['video/mp4','video/webm','video/ogg'])
+  on conflict (id) do nothing;
+  execute 'drop policy if exists voc_photo_insert on storage.objects';
+  execute $p$create policy voc_photo_insert on storage.objects for insert to authenticated
+    with check (bucket_id='voc-images' and public.voc_storage_staff() and (storage.foldername(name))[1]=auth.uid()::text)$p$;
+  if not exists(select 1 from pg_policies where schemaname='storage' and tablename='objects' and policyname='voc_video_insert') then
+    execute $p$create policy voc_video_insert on storage.objects for insert to authenticated
+      with check (bucket_id='voc-videos' and public.voc_storage_staff() and (storage.foldername(name))[1]=auth.uid()::text)$p$;
+  end if;
+exception when insufficient_privilege or undefined_table or invalid_schema_name then
+  raise notice 'Хранилище фото не настроено (%). Сайт продолжит хранить фото внутри публикаций.', sqlerrm;
+end $$;
+commit;
+
+-- ======================================================================
+-- STEP 7/7: AI draft formatting and polls (repeatable; needs the AI editor already installed)
 -- source: cloud/ai-formatting-upgrade.sql
 -- ======================================================================
 -- Additive upgrade for ALL AI draft kinds: assistant, editor topic, RP/calendar.
