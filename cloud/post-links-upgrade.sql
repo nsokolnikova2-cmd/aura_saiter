@@ -12,26 +12,29 @@ revoke all on schema voc_private from public,anon,authenticated;
 -- Existing article IDs only, no self-link, no duplicates, order kept, technical cap 500.
 create or replace function voc_private.clean_post_links(v jsonb,s jsonb,self text) returns jsonb
 language plpgsql immutable set search_path='' as $$
-declare out jsonb:='[]';x jsonb;
+declare out jsonb:='[]';x jsonb;arts jsonb:=coalesce(s->'articles','{}');
 begin
  if jsonb_typeof(v) is distinct from 'array' then return null;end if;
  for x in select value from jsonb_array_elements(v) loop
   exit when jsonb_array_length(out)>=500;
   if jsonb_typeof(x)='string' and char_length(x#>>'{}') between 1 and 200 and x#>>'{}' is distinct from self
-   and coalesce(s->'articles','{}') ? (x#>>'{}') and not out @> jsonb_build_array(x) then out:=out||jsonb_build_array(x);end if;
+   and arts ? (x#>>'{}') and not out @> jsonb_build_array(x) then out:=out||jsonb_build_array(x);end if;
  end loop;
  return case when jsonb_array_length(out)>0 then out end;
 end $$;
 revoke all on function voc_private.clean_post_links(jsonb,jsonb,text) from public,anon,authenticated;
 
+-- Only NEW articles and articles whose links changed are examined (one join, no per-article lookups
+-- into the whole site), so saving a post stays fast on a large site.
 create or replace function voc_private.post_links_guard() returns trigger language plpgsql security definer set search_path='' as $$
 declare k text;a jsonb;prev jsonb;links jsonb;articles jsonb;changed boolean:=false;
 begin
- if new.state->'articles' is not distinct from old.state->'articles' or jsonb_typeof(new.state->'articles') is distinct from 'object' then return new;end if;
  articles:=new.state->'articles';
- for k,a in select key,value from jsonb_each(articles) loop
-  prev:=old.state->'articles'->k;links:=null;
-  if jsonb_typeof(a) is distinct from 'object' then continue;end if;
+ if jsonb_typeof(articles) is distinct from 'object' then return new;end if;
+ for k,a,prev in select n.key,n.value,o.value from jsonb_each(articles) n
+   left join jsonb_each(coalesce(old.state->'articles','{}')) o on o.key=n.key
+   where jsonb_typeof(n.value)='object' and (o.key is null or n.value->'relatedPosts' is distinct from o.value->'relatedPosts') loop
+  links:=null;
   if prev is null and not a ? 'relatedPosts' then
    -- A newly published draft/proposal takes the links chosen before publication.
    if k ~ '^ai-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' and to_regclass('voc_private.ai_items') is not null then
@@ -39,9 +42,10 @@ begin
    elsif a->>'suggestionId' ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' and to_regclass('voc_private.post_suggestions') is not null then
     execute 'select payload->''relatedPosts'' from voc_private.post_suggestions where id=$1' into links using (a->>'suggestionId')::uuid;
    end if;
-   if links is not null then a:=a||jsonb_build_object('relatedPosts',links);end if;
+   if links is null then continue;end if;
+   a:=a||jsonb_build_object('relatedPosts',links);
   end if;
-  if a ? 'relatedPosts' and (prev is null or links is not null or a->'relatedPosts' is distinct from prev->'relatedPosts') then
+  if a ? 'relatedPosts' then
    links:=voc_private.clean_post_links(a->'relatedPosts',new.state,k);
    a:=case when links is null then a-'relatedPosts' else a||jsonb_build_object('relatedPosts',links) end;
   end if;
@@ -52,7 +56,8 @@ begin
 end $$;
 revoke all on function voc_private.post_links_guard() from public,anon,authenticated;
 drop trigger if exists voc_post_links on public.voc_room;
-create trigger voc_post_links before update of state on public.voc_room for each row execute function voc_private.post_links_guard();
+create trigger voc_post_links before update of state on public.voc_room for each row
+ when(old.state->'articles' is distinct from new.state->'articles') execute function voc_private.post_links_guard();
 
 -- Member proposals: keep optional links in the validated payload (same rules as before).
 create or replace function voc_private.suggestion_payload(b jsonb,s jsonb) returns jsonb
