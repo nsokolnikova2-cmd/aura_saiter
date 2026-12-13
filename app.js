@@ -7,7 +7,7 @@
 (function () {
   "use strict";
 
-  const APP_BUILD = "20261204-appeals-61";
+  const APP_BUILD = "20261213-save-fix-62";
   window.VocBuildGuard?.loaded(APP_BUILD);
   if (window.VocBuildGuard && window.VocBuildGuard.build !== APP_BUILD) return;
   const Portal = window.VocPortal;
@@ -302,9 +302,30 @@
   }
 
   function writeLsJson(key, val) {
-    try {
-      localStorage.setItem(key, JSON.stringify(val));
-    } catch (_) {}
+    if (key === LS_KEYS.REVISIONS) { saveLocalRevisions(val); return; }
+    const text = JSON.stringify(val);
+    try { localStorage.setItem(key, text); return; } catch (_) {}
+    // Storage full: the local edit history is the big, optional part — drop its stored copy and retry.
+    freeLocalStorage();
+    try { localStorage.setItem(key, text); } catch (_) {}
+  }
+  // Local «История» keeps full snapshots; storing 40 of them filled the browser storage and then
+  // blocked publications. Keep the newest snapshots that fit a modest budget; memory keeps all 40.
+  const LOCAL_REVISIONS_BUDGET = 1200000;
+  function saveLocalRevisions(list) {
+    let keep = Array.isArray(list) ? list : [];
+    while (keep.length) {
+      const text = JSON.stringify(keep);
+      if (text.length <= LOCAL_REVISIONS_BUDGET || keep.length === 1) {
+        if (text.length > LOCAL_REVISIONS_BUDGET * 2) break;
+        try { localStorage.setItem(LS_KEYS.REVISIONS, text); return; } catch (_) {}
+      }
+      keep = keep.slice(0, Math.floor(keep.length / 2));
+    }
+    try { localStorage.removeItem(LS_KEYS.REVISIONS); } catch (_) {}
+  }
+  function freeLocalStorage() {
+    try { localStorage.removeItem(LS_KEYS.REVISIONS); } catch (_) {}
   }
 
   function mergeById(existingArr, incomingArr, maxItems, sortAsc) {
@@ -348,6 +369,8 @@
   let deletedDiscIds = readLsJson(LS_KEYS.DISC_DEL, {});
   let visitLog = readLsJson(LS_KEYS.VISITS, []);
   let revisions = readLsJson(LS_KEYS.REVISIONS, []);
+  // Give back space taken by an oversized history from older builds before anything is published.
+  try { if ((localStorage.getItem(LS_KEYS.REVISIONS) || '').length > LOCAL_REVISIONS_BUDGET) saveLocalRevisions(revisions); } catch (_) {}
   let pollVotes = CLOUD_ENABLED ? {} : readLsJson(LS_KEYS.VOTES, {});
   let pendingPollVotes = {};
   const publicProfiles = Object.create(null);
@@ -1259,6 +1282,7 @@
           status,
           committed() { if (cloudLive) cloudLive.committed(); },
           authChanged() { if (cloudLive) cloudLive.authChanged(); },
+          storageFull(){freeLocalStorage();},
           applied(packet){if(packet.type==='chat_delete'||packet.type==='disc_delete')showToast('Удаление подтверждено облаком');},
           rejected(packet,code){if(packet.type==='vote'){delete pendingPollVotes[packet.pollId];showToast(code==='POLL_NOT_FOUND'?'Этот опрос изменён или удалён. Откройте актуальную статью.':'Голос не принят: обновите опрос и выберите доступный ответ.');renderPoll();}if(packet.type==='chat_delete'||packet.type==='disc_delete')showToast(code==='FORBIDDEN'?'Нет права удалять чужое сообщение.':'Удаление пока не подтверждено. Проверьте раздел облачной синхронизации.');},
           settled() {

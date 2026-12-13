@@ -85,6 +85,7 @@ async function page(isAdmin=false, state=clone(initial), options={}) {
     pendingIssues:options.pendingIssues||[],discussionTopics:clone(state.discussionTopics||[]),recoverDiscussion:options.recoverDiscussion,
     async sync(){}, get pendingVotes(){return pending;}, get pendingCount(){return pending.length;}, send(packet){packets.push(clone(packet));if(packet.type === 'vote'){pending.push(packet);if(!options.delayVotes) queueMicrotask(()=>acknowledge(packet));}}, registrationInfo:options.registrationInfo|| (async()=>({mailer_autoconfirm:true}))};
   };
+  options.beforeLoad?.(w);
   w.eval(fs.readFileSync('vendor/reader-model.js','utf8'));w.eval(fs.readFileSync('vendor/link-picker.js','utf8'));
   w.eval(fs.readFileSync('vendor/publication-time.js','utf8'));
   w.eval(fs.readFileSync('app.js','utf8'));
@@ -1212,6 +1213,22 @@ test('DOM: "Связать с публикациями" when creating a post and
     [...p.doc.querySelectorAll('.link-picker button')].find(b=>b.textContent==='Готово').click();
     saved=p.packets.filter(packet=>packet.type==='state_commit').at(-1).state;
     assert.equal(saved.articles[id].relatedPosts,undefined);assert.equal(saved.articles['post-1'].relatedPosts,undefined);
+    assert.equal(p.errors.length,0,p.errors.join('\n'));
+  } finally {p.close();}
+});
+
+test('DOM: oversized local history from old builds is trimmed on load and a new post is still sent',async()=>{
+  const huge=JSON.stringify(Array.from({length:40},(_,i)=>({id:'rev'+i,ts:i,stateSnap:{articles:{x:{paragraphs:['я'.repeat(100000)]}}}})));
+  const p=await page(true,clone(initial),{beforeLoad:w=>w.localStorage.setItem('voc_revisions_v4_2026',huge)});
+  try {
+    assert.ok((p.w.localStorage.getItem('voc_revisions_v4_2026')||'').length<=1200000,'trimmed to the budget');
+    p.doc.getElementById('editorToggleBtn').click();
+    p.doc.querySelector('[data-nav-id="army"]').click();p.doc.querySelector('[data-create-section="army"]').click();
+    p.doc.getElementById('npTitle').value='Пост при полной памяти';p.doc.getElementById('npBody').value='Абзац';
+    p.doc.getElementById('publishNewPostBtn').click();
+    const saved=p.packets.filter(packet=>packet.type==='state_commit').at(-1)?.state;
+    assert.equal(saved.articles[saved.postOrder[0]].title,'Пост при полной памяти');
+    assert.ok((p.w.localStorage.getItem('voc_revisions_v4_2026')||'').length<=1200000);
     assert.equal(p.errors.length,0,p.errors.join('\n'));
   } finally {p.close();}
 });

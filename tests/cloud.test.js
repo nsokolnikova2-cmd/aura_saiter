@@ -428,3 +428,55 @@ test('Community: default initialization adds only a topic and rebases only exact
   const creation=c.calls.find(c=>c.p_event.msgId==='own-publication');assert.equal(creation.p_expected,1);assert.ok(creation.p_event.state.discussionTopics.some(t=>t.id==='topic-main'));
  }finally{await f.close();}
 });
+
+test('full browser storage never blocks a publication: frees local history, otherwise sends from memory', async () => {
+  for (const canFree of [true, false]) {
+    const values = new Map([['voc_revisions_v4_2026', 'x'.repeat(900)]]), applied = [], statuses = [];
+    const size = () => [...values].reduce((n, [k, v]) => n + k.length + String(v).length, 0);
+    const storage = { getItem: k => values.get(k) ?? null, removeItem: k => values.delete(k),
+      setItem: (k, v) => { const old = values.get(k); values.set(k, String(v)); if (size() > 1500) { if (old === undefined) values.delete(k); else values.set(k, old); const e = new Error('QuotaExceededError'); e.name = 'QuotaExceededError'; throw e; } } };
+    let freed = 0;
+    const api = createCloud({ url:'https://project.supabase.co', publishableKey:'sb_publishable_test' }, {
+      user(){}, snapshot(){}, status(text){ statuses.push(text); }, ...(canFree ? { storageFull(){ freed++; values.delete('voc_revisions_v4_2026'); } } : {})
+    }, { storage, now:()=>Date.now(), fetch:async(url,options)=>{
+      const body = JSON.parse(options.body); let result;
+      if (url.includes('/auth/v1/token')) result = { access_token:'t', refresh_token:'r', expires_at:9999999999, user:{ id:admin, user_metadata:{ username:'Редакция' } } };
+      else if (url.endsWith('voc_me')) result = { key:admin, username:'Редакция', accessRole:'owner', isAdmin:true };
+      else if (url.endsWith('voc_access_me')) result = { accessRole:'owner', isAdmin:true, accessRevision:1 };
+      else if (url.endsWith('voc_apply')) { applied.push(body.p_event); result = { ok:true, msgId:body.p_event.msgId, stateRevision:1 }; }
+      else result = { cloudRevision:applied.length, stateRevision:applied.length, state:{ version:4, articles:{}, postOrder:[], discussionTopicsInitialized:true }, chat:[] };
+      return { ok:true, status:200, json:async()=>result };
+    } });
+    await api.auth({ email:'owner@example.test', password:'not-real', register:false });
+    const big = 'Текст новой статьи. '.repeat(40);
+    api.send({ type:'state_commit', msgId:'new-post', state:{ version:4, articles:{ p1:{ id:'p1', title:'Новая', paragraphs:[big] } }, postOrder:['p1'] } });
+    for (let i = 0; i < 20 && !applied.length; i++) await new Promise(r => setTimeout(r, 5));
+    await api.sync();
+    assert.equal(applied.length, 1, 'the post reached the server');
+    assert.equal(applied[0].state.articles.p1.title, 'Новая');
+    assert.equal(api.pendingCount, 0);
+    if (canFree) assert.ok(freed >= 1 && !values.has('voc_revisions_v4_2026'), 'local history copy dropped first');
+    assert.match(statuses.at(-1), /сохранение подтверждено/);
+  }
+});
+
+test('queued unsent snapshots are superseded by the newest commit (one full copy in the outbox)', async () => {
+  const values = new Map(); let release; const applied = [];
+  const api = createCloud({ url:'https://project.supabase.co', publishableKey:'sb_publishable_test' }, { user(){}, snapshot(){}, status(){} }, {
+    storage:{ getItem:k=>values.get(k) ?? null, setItem:(k,v)=>values.set(k,v), removeItem:k=>values.delete(k) }, now:()=>Date.now(),
+    fetch:async(url,options)=>{ const body = JSON.parse(options.body); let result;
+      if (url.includes('/auth/v1/token')) result = { access_token:'t', refresh_token:'r', expires_at:9999999999, user:{ id:admin, user_metadata:{ username:'Редакция' } } };
+      else if (url.endsWith('voc_me')) result = { key:admin, username:'Редакция', accessRole:'owner', isAdmin:true };
+      else if (url.endsWith('voc_apply')) { if (!applied.length) await new Promise(r => { release = r; }); applied.push(body.p_event.msgId); result = { ok:true, msgId:body.p_event.msgId, stateRevision:applied.length }; }
+      else result = { cloudRevision:applied.length, stateRevision:applied.length, state:{ version:4, articles:{}, postOrder:[], discussionTopicsInitialized:true }, chat:[] };
+      return { ok:true, status:200, json:async()=>result }; } });
+  await api.auth({ email:'owner@example.test', password:'not-real', register:false });
+  const commit = id => api.send({ type:'state_commit', msgId:id, state:{ version:4, articles:{ [id]:{ id } }, postOrder:[id] } });
+  commit('a'); for (let i = 0; i < 20 && !release; i++) await new Promise(r => setTimeout(r, 5));
+  commit('b'); commit('c');
+  assert.equal(api.pendingCount, 2, 'in-flight a + newest c; b superseded');
+  assert.equal(JSON.parse(values.get([...values.keys()].find(k => k.includes('_outbox_')))).length, 2);
+  release(); for (let i = 0; i < 40 && applied.length < 2; i++) await new Promise(r => setTimeout(r, 5));
+  await api.sync();
+  assert.deepEqual(applied, ['a', 'c']);
+});
