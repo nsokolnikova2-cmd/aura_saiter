@@ -480,3 +480,23 @@ test('queued unsent snapshots are superseded by the newest commit (one full copy
   await api.sync();
   assert.deepEqual(applied, ['a', 'c']);
 });
+
+test('fast start: a signed-in visitor gets the news snapshot without waiting for the account round trips',async()=>{
+  const values=new Map();let release;const gate=new Promise(r=>{release=r;});const order=[];let snapshots=0;
+  const make=()=>createCloud({url:'https://project.supabase.co',publishableKey:'sb_publishable_test'},{user(){},snapshot(){snapshots++;},status(){}},{
+    storage:{getItem:k=>values.get(k)??null,setItem:(k,v)=>values.set(k,v),removeItem:k=>values.delete(k)},now:()=>Date.now(),
+    fetch:async(url)=>{const name=url.split('/').pop().split('?')[0];order.push(name);let result;
+      if(url.includes('/auth/v1/token'))result={access_token:'t',refresh_token:'r',expires_at:9999999999,user:{id:admin,user_metadata:{username:'Редакция'}}};
+      else if(name==='voc_me'){if(order.filter(x=>x==='voc_me').length>1)await gate;result={key:admin,username:'Редакция',accessRole:'owner',isAdmin:true};}
+      else if(name==='voc_access_me')result={accessRole:'owner',isAdmin:true,accessRevision:1};
+      else result={cloudRevision:1,stateRevision:1,accessRevision:1,state:{version:4,articles:{},postOrder:[],discussionTopicsInitialized:true},chat:[]};
+      return {ok:true,status:200,json:async()=>result};}});
+  const first=make();await first.auth({email:'owner@example.test',password:'not-real',register:false});
+  order.length=0;order.push('voc_me');snapshots=0;
+  const reloaded=make();const started=reloaded.start();
+  for(let i=0;i<20&&!snapshots;i++)await new Promise(r=>setTimeout(r,5));
+  assert.equal(snapshots,1,'news delivered while the account is still loading');
+  release();await started;
+  assert.ok(order.includes('voc_access_me'),'access re-checked after the parallel start');
+  assert.equal(reloaded.ready,true);
+});

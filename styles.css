@@ -2570,8 +2570,6 @@ body.is-editing [contenteditable="true"]:focus {
 .portal-event-tag {display:inline-block;margin:8px 14px;padding:5px 9px;border:1px solid #42688c;border-radius:5px;color:#b7d6f3;font-size:10px;font-weight:700;letter-spacing:.06em;}
 .portal-event-tag[data-priority="urgent"] {color:#ffd2bc;border-color:#ff795f;background:#552a24;box-shadow:0 0 12px #ff634540;}
 .portal-event-tag[data-priority="important"] {color:#f1d58d;border-color:#b69b55;}
-.portal-staff-source {margin:10px 16px;color:#98abc2;font-size:11px;}
-.portal-staff-source[hidden] {display:none;}
 #articleSectionTools {flex-wrap:wrap;gap:8px;}
 #articleSectionTools select {width:auto;max-width:100%;}
 
@@ -2715,3 +2713,7 @@ body.is-editing [contenteditable="true"]:focus {
 .voc-poll-choice:hover:not(:disabled){background:linear-gradient(90deg,#2a5688 var(--vote-pct,0%),#182e4c var(--vote-pct,0%))}
 
 .article-day-link{display:block;width:100%;border:0;background:transparent;text-align:left;color:#cfe1ff;font:inherit;padding:6px 0;line-height:1.55;cursor:pointer;overflow-wrap:anywhere}.article-day-link:hover{color:#fff}.article-day-link:focus-visible{outline:2px solid #83c8ff;outline-offset:3px}.article-day-link time{display:block;font-size:11px;font-weight:400;color:#8da8c9;margin-top:4px}
+
+/* First visit: hide the starter posts until the first cloud copy arrives (see app.js init). */
+body.voc-first-load .voc-page {visibility:hidden;}
+body.voc-first-load::after {content:"Загружаем свежие новости…";position:fixed;left:50%;top:45%;transform:translate(-50%,-50%);padding:14px 22px;border-radius:12px;background:rgba(10,20,36,.92);border:1px solid rgba(120,170,230,.35);color:#cfe2ff;font:600 15px/1.4 Inter,system-ui,sans-serif;z-index:50;pointer-events:none;}

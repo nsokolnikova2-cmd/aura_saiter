@@ -7,7 +7,7 @@
 (function () {
   "use strict";
 
-  const APP_BUILD = "20261213-small-saves-63";
+  const APP_BUILD = "20261213-fast-photos-64";
   window.VocBuildGuard?.loaded(APP_BUILD);
   if (window.VocBuildGuard && window.VocBuildGuard.build !== APP_BUILD) return;
   const Portal = window.VocPortal;
@@ -303,6 +303,13 @@
 
   function writeLsJson(key, val) {
     if (key === LS_KEYS.REVISIONS) { saveLocalRevisions(val); return; }
+    // Cloud mode: the site copy lives in IndexedDB (instant next visit); localStorage stays free for
+    // the outbox. The durable copy of unsent edits is the outbox itself, not this cache.
+    if (key === LS_KEYS.STATE && CLOUD_ENABLED && window.VocStateCache) {
+      window.VocStateCache.put(val);
+      if (!lsStateCleared) { lsStateCleared = true; try { localStorage.removeItem(LS_KEYS.STATE); } catch (_) {} }
+      return;
+    }
     const text = JSON.stringify(val);
     try { localStorage.setItem(key, text); return; } catch (_) {}
     // Storage full: the local edit history is the big, optional part — drop its stored copy and retry.
@@ -324,6 +331,7 @@
     }
     try { localStorage.removeItem(LS_KEYS.REVISIONS); } catch (_) {}
   }
+  let lsStateCleared = false;
   function freeLocalStorage() {
     try { localStorage.removeItem(LS_KEYS.REVISIONS); } catch (_) {}
   }
@@ -1236,6 +1244,60 @@
     commitStateImmediate("Убраны демонстрационные стартовые голоса опросов");
   }
 
+  // Photos go to the public photo bucket; only links are kept in posts (small, fast site data).
+  let photoMedia = null;
+  function configurePhotoStorage() {
+    if (!window.VocImageTools?.configure || !window.VocMediaStorage || !cloudClient) return;
+    try {
+      photoMedia = window.VocMediaStorage(CLOUD_CONFIG, { user: () => currentUser, token: () => cloudClient.accessToken() });
+      window.VocImageTools.configure({
+        upload: blob => photoMedia.uploadPhoto(blob),
+        fallback: error => showToast("Фото сохранено внутри публикации (хранилище недоступно: " + error.message + ")")
+      });
+    } catch (_) { photoMedia = null; }
+  }
+  // Older posts carry photos embedded in the site data (that made every page load download all of
+  // them and hit the 2.5 MB save limit). The owner's/deputy's browser moves them to the photo bucket
+  // once, in the background, only while nothing is being edited or waiting to be sent.
+  let photoMigrationRunning = false, photoMigrationStoppedAt = 0;
+  function collectEmbeddedPhotos(value, found, depth = 0) {
+    if (depth > 12 || !value) return found;
+    if (typeof value === "string") { if (window.VocImageTools?.isEmbedded(value) && value.length > 2000) found.add(value); return found; }
+    if (Array.isArray(value)) { value.forEach(item => collectEmbeddedPhotos(item, found, depth + 1)); return found; }
+    if (typeof value === "object") Object.values(value).forEach(item => collectEmbeddedPhotos(item, found, depth + 1));
+    return found;
+  }
+  function replaceEmbeddedPhotos(value, links, depth = 0) {
+    if (depth > 12 || !value) return value;
+    if (typeof value === "string") return links.get(value) || value;
+    if (Array.isArray(value)) return value.map(item => replaceEmbeddedPhotos(item, links, depth + 1));
+    if (typeof value === "object") return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, replaceEmbeddedPhotos(item, links, depth + 1)]));
+    return value;
+  }
+  const photoMigrationIdle = () => photoMedia && ["owner", "deputy"].includes(currentUser?.accessRole) && cloudClient?.ready &&
+    cloudClient.pendingCount === 0 && !isEditing && cloudStateSignature && !(window.VocBuildGuard?.outdated);
+  async function migrateEmbeddedPhotos() {
+    if (photoMigrationRunning || !photoMigrationIdle() || Date.now() - photoMigrationStoppedAt < 10 * 60000) return;
+    const photos = [...collectEmbeddedPhotos(state, new Set())].slice(0, 40);
+    if (!photos.length) return;
+    photoMigrationRunning = true;
+    const links = new Map();
+    try {
+      for (const photo of photos) {
+        if (!photoMigrationIdle()) break;
+        const blob = window.VocImageTools.dataUrlToBlob(photo);
+        if (!blob) continue;
+        links.set(photo, await photoMedia.uploadPhoto(blob));
+      }
+    } catch (_) { photoMigrationStoppedAt = Date.now(); }
+    finally { photoMigrationRunning = false; }
+    // Exact string replacement on the CURRENT state, saved through the normal revision-checked commit.
+    if (!links.size || !photoMigrationIdle()) return;
+    state = replaceEmbeddedPhotos(state, links);
+    commitStateImmediate("Фото публикаций перенесены в хранилище");
+    showToast("Фото публикаций перенесены в хранилище: " + links.size);
+  }
+
   function renderCloudPending(){
     const box=document.getElementById('cloudPendingList');if(!box)return;
     const entries=currentUser?(cloudClient?.pendingIssues||[]):[];
@@ -1291,6 +1353,7 @@
             Object.entries(pendingPollVotes).forEach(([id, packet]) => { if (!queued.has(packet.msgId)) delete pendingPollVotes[id]; });
             renderPoll(true);
             migrateLegacyPollBases();
+            void migrateEmbeddedPhotos();
           },
           user(user) {
             const identityChanged = currentUser?.key !== user?.key;
@@ -1318,6 +1381,7 @@
             if(identityChanged && !document.getElementById('userAuthModal').hidden) syncUserAuthModalView();
           },
           snapshot(packet) {
+            if (packet.state) document.body?.classList.remove("voc-first-load");
             if(Date.now()-readerRefreshAt>60000){readerRefreshAt=Date.now();setTimeout(()=>void readerUI?.refresh(),0);}
             lastCloudRevision = packet.cloudRevision ?? null;
             if (packet.state) legacyPollCleanupNeeded = [packet.state.poll, ...Object.values(packet.state.articles || {}).map(art => art.issuePoll)].some(poll => poll && (Number(poll.baseLeft) > 0 || Number(poll.baseRight) > 0));
@@ -1354,6 +1418,7 @@
             return !deferState;
           }
         });
+        configurePhotoStorage();
         if (window.VocCloudLive && window.VocRealtime) {
           cloudLive = window.VocCloudLive({ ...CLOUD_CONFIG, sessionId, visitorId, identity: currentUser || {}, guestName: "Гость-" + visitorId.slice(-4) }, {
             token: () => cloudClient.accessToken(),
@@ -2548,7 +2613,6 @@
     const eventTag = document.getElementById("articleEventTag");
     eventTag.textContent = Portal.priority(art,state).label;
     eventTag.dataset.priority = Portal.priority(art,state).id;
-    document.getElementById("articleAiSource").hidden = !(access().edit && art.aiGenerated);
     setEditableText(document.getElementById("articleBadge"), publicArt.badge || "ГОРЯЧИЕ НОВОСТИ", preserveFocus);
     setEditableText(document.getElementById("articleCategory"), publicArt.categoryLine || "КОРУСАНТ", preserveFocus);
     setEditableText(document.getElementById("articleTitle"), art.title || "", preserveFocus);
@@ -4370,7 +4434,7 @@
   }
 
   async function uploadMediaBlobOrFile(file, isVideo) {
-    if(CLOUD_ENABLED&&!isVideo&&window.VocImageTools&&['image/jpeg','image/png','image/webp'].includes(file?.type)&&file.size<=8*1024*1024)return window.VocImageTools.read(file);
+    if(CLOUD_ENABLED&&!isVideo&&window.VocImageTools&&['image/jpeg','image/png','image/webp'].includes(file?.type))return window.VocImageTools.read(file);
     if (CLOUD_ENABLED && isVideo) {
       if (!cloudClient?.ready || !window.VocMediaStorage) throw new Error("Дождитесь подключения к облачному хранилищу");
       const media = window.VocMediaStorage({...CLOUD_CONFIG, bucket:"voc-videos", maximumBytes:50*1024*1024}, {user:()=>currentUser, token:()=>cloudClient.accessToken()});
@@ -5941,22 +6005,36 @@
     startMoscowClock();
 
     let liveServerState = null;
-    try {
-      const [factoryResp, stateResp] = await Promise.all([
-        fetch("assets/factory-default.json?v=4", { cache: "no-cache" }).catch(() => null),
-        fetch("state.json?v=4_" + Date.now(), { cache: "no-store" }).catch(() => null)
-      ]);
-      if (factoryResp && factoryResp.ok) {
-        canonicalDefaultState = await factoryResp.json();
-      }
-      if (stateResp && stateResp.ok) {
-        liveServerState = await stateResp.json();
-        if (!canonicalDefaultState) canonicalDefaultState = deepClone(liveServerState);
-      }
-    } catch (_) {}
-
-    const cached = readLsJson(LS_KEYS.STATE, null);
-    if (liveServerState && liveServerState.articles && Number(liveServerState.version || 0) >= 4) {
+    // Cloud mode: the last cloud copy from this browser is shown instantly; the fresh one follows.
+    const cloudCachePromise = CLOUD_ENABLED && window.VocStateCache ? window.VocStateCache.get() : Promise.resolve(null);
+    const staticFiles = (async () => {
+      try {
+        const [factoryResp, stateResp] = await Promise.all([
+          fetch("assets/factory-default.json?v=4", { cache: "no-cache" }).catch(() => null),
+          fetch("state.json?v=4_" + Date.now(), { cache: "no-store" }).catch(() => null)
+        ]);
+        if (factoryResp && factoryResp.ok) {
+          canonicalDefaultState = await factoryResp.json();
+        }
+        if (stateResp && stateResp.ok) {
+          liveServerState = await stateResp.json();
+          if (!canonicalDefaultState) canonicalDefaultState = deepClone(liveServerState);
+        }
+      } catch (_) {}
+    })();
+    const cloudCached = await cloudCachePromise;
+    // First visit in cloud mode: do not flash the year-old starter posts; show a short loading cover
+    // until the first cloud copy arrives (removed by the snapshot hook, or after 12 s at the latest).
+    if (CLOUD_ENABLED && !cloudCached) {
+      document.body?.classList.add("voc-first-load");
+      setTimeout(() => document.body?.classList.remove("voc-first-load"), 12000);
+    }
+    // With a cached cloud copy the page does not wait for the static starter files at all.
+    if (!(cloudCached?.state?.articles && Number(cloudCached.state.version || 0) >= 4)) await staticFiles;
+    const cached = cloudCached?.state?.articles && Number(cloudCached.state.version || 0) >= 4 ? cloudCached.state : readLsJson(LS_KEYS.STATE, null);
+    if (cloudCached?.state === cached && cached) {
+      state = normalizeState(cached);
+    } else if (liveServerState && liveServerState.articles && Number(liveServerState.version || 0) >= 4) {
       if (cached && cached.articles && Number(cached.version || 0) >= 4 && (cached.updatedAt || 0) > (liveServerState.updatedAt || 0)) {
         state = normalizeState(cached);
       } else {
@@ -5997,6 +6075,13 @@
     renderAll();
     broadcastMyVisitEntry();
     connectNetworking();
+    // New site version: reload by itself when it cannot interrupt anyone (no editing, nothing unsent,
+    // no open window, nobody typing). Otherwise build-guard shows the update bar.
+    if (window.VocBuildGuard) {
+      window.VocBuildGuard.safeToReload = () => !isEditing && !(cloudClient?.pendingCount > 0) &&
+        !document.querySelector('.voc-modal-backdrop:not([hidden])');
+      setInterval(() => window.VocBuildGuard.retry?.(), 15000);
+    }
     if (CLOUD_ENABLED) {
       ["btnAccessSettings", "clearVisitLogBtn", "btnVisitorAnalytics"].forEach((id) => {
         const button = document.getElementById(id); if (button) button.hidden = true;
