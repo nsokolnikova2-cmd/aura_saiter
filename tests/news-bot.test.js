@@ -97,11 +97,11 @@ test('News bot end-to-end: publish → message, edit → same message edited, un
   assert.equal(channel.messages.size,3);
   const links=Object.fromEntries((await db.query('select article_id,message_id from voc_private.news_bot_messages where message_id is not null')).rows.map(r=>[r.article_id,r.message_id]));
   const hot=channel.messages.get(links.hot),embed=hot.embeds[0];
-  assert.equal(hot.content,'@here');assert.deepEqual(hot.allowed_mentions.parse,['everyone']);assert.equal(hot.username,'Голос Корусанта');
+  assert.equal(hot.content,'## <a:Earthblurple:1309582911938232362>ОЧЕРЕДНОЙ ВЫПУСК ГОЛОСА КОРУСАНТА<a:Earthblurple:1309582911938232362>\n\n<:announcement_badge:1277343456666325032> Главные новости Галактики каждый день!:\n@here');assert.deepEqual(hot.allowed_mentions.parse,['everyone']);assert.equal(hot.username,'Голос Корусанта');
   assert.equal(embed.title,'Прорыв у Fort-Anaxes');assert.match(embed.description,/^Силы САД атаковали «форпост» @\u200beveryone/);assert.match(embed.description,/Читать на сайте/);
   assert.equal(embed.url,'https://voice-of-coruscant.github.io/?post=hot');assert.equal(embed.image.url,'https://project.supabase.co/storage/v1/object/public/voc-images/u/1.webp');
   assert.equal(embed.footer.text,'Голос Корусанта · АРМИЯ · ГОРЯЧАЯ НОВОСТЬ');assert.equal(embed.author.name,'Автор: Repl Ika');assert.equal(embed.timestamp,'2026-12-13T15:33:00.000Z');
-  const calm=channel.messages.get(links.calm);assert.equal(calm.content,'');assert.deepEqual(calm.allowed_mentions.parse,[]);
+  const calm=channel.messages.get(links.calm);assert.match(calm.content,/^## <a:Earthblurple:\d+>ОЧЕРЕДНОЙ ВЫПУСК ГОЛОСА КОРУСАНТА<a:Earthblurple:\d+>\n\n<:announcement_badge:\d+> Главные новости Галактики каждый день!:$/);assert.deepEqual(calm.allowed_mentions.parse,[]);
   assert.equal(calm.embeds[0].image.url,'https://voice-of-coruscant.github.io/assets/banner-coruscant.jpg');assert.equal(calm.embeds[0].author.name,'Материал редакции «Голос Корусанта»');
   assert.equal(channel.messages.get(links.pic).embeds[0].image,undefined,'embedded data photo cannot be shown by Discord');
   assert.equal((await db.query('select count(*)::int n from voc_private.news_bot_queue')).rows[0].n,0);
