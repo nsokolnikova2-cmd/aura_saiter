@@ -1,3 +1,7 @@
 # Handler checks Supabase user JWTs itself; cron uses a private DB-generated token.
 [functions.ai-editor]
 verify_jwt = false
+
+# News bot: called by pg_cron with a private DB-generated token (checked by voc_news_bot).
+[functions.news-bot]
+verify_jwt = false
