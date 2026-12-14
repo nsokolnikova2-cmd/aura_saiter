@@ -25,10 +25,14 @@ const token=async db=>(await db.query('select token from voc_private.news_bot_co
 // Fake Discord channel: messages by id, with request log.
 function discord(){
  const messages=new Map(),log=[];let next=900000000000000001n;let fail=null;
- return {messages,log,failNext(value){fail=value;},async fetch(url,options){
+ return {messages,log,rejectV2:false,failNext(value){fail=value;},async fetch(url,options){
   const u=new URL(url),method=options.method,body=options.body?JSON.parse(options.body):null;log.push({method,path:u.pathname,wait:u.searchParams.get('wait'),body});
   const json=(status,data,headers={})=>({ok:status<300,status,headers:{get:k=>headers[k.toLowerCase()]??null},json:async()=>data});
   if(fail){const f=fail;fail=null;return json(f.status,f.data||{},f.headers||{});}
+  if(body&&body.flags&32768){
+   if(this.rejectV2||u.searchParams.get('with_components')!=='true'||'content' in body||'embeds' in body)return json(400,{code:50035,message:'Invalid Form Body'});
+   const texts=JSON.stringify(body.components).match(/"content":"/g)||[];if(texts.length>40)return json(400,{code:50035});
+  }
   const id=u.pathname.split('/messages/')[1];
   if(method==='POST'){const mid=String(next++);messages.set(mid,body);return json(200,{id:mid});}
   if(!messages.has(id))return json(404,{code:10008,message:'Unknown Message'});
@@ -47,6 +51,14 @@ function bot(db,channel,webhook=WEBHOOK){
   }
   return channel.fetch(url,options);
  }}));
+}
+// Reads either message form into the same fields.
+function view(m){
+ if(m.flags&32768){const [head,box]=m.components;const items=box.components;const t=items.filter(c=>c.type===10).map(c=>c.content);
+  return {v2:true,header:head.content,color:box.accent_color,kicker:t.find(x=>x.startsWith('-# **')),title:t.find(x=>x.startsWith('## '))?.slice(3),
+   lead:t.find(x=>!x.startsWith('-# ')&&!x.startsWith('## ')),image:items.find(c=>c.type===12)?.items[0].media.url,divider:items.some(c=>c.type===14),
+   signature:t.filter(x=>x.startsWith('-# ')&&!x.startsWith('-# **'))[0],button:items.find(c=>c.type===1)?.components[0]};}
+ const e=m.embeds[0];return {v2:false,header:m.content,color:e.color,title:e.title,lead:e.description,image:e.image?.url,author:e.author?.name,url:e.url};
 }
 const run=async(handler,db)=>{const response=await handler(new Request('https://x/functions/v1/news-bot',{method:'POST',body:JSON.stringify({token:await token(db)})}));return {status:response.status,data:await response.json()};};
 
@@ -96,18 +108,24 @@ test('News bot end-to-end: publish → message, edit → same message edited, un
   await due(db);let result=await run(handler,db);assert.equal(result.status,200);assert.equal(result.data.processed,3);
   assert.equal(channel.messages.size,3);
   const links=Object.fromEntries((await db.query('select article_id,message_id from voc_private.news_bot_messages where message_id is not null')).rows.map(r=>[r.article_id,r.message_id]));
-  const hot=channel.messages.get(links.hot),embed=hot.embeds[0];
-  assert.equal(hot.content,'## <a:Earthblurple:1309582911938232362>ОЧЕРЕДНОЙ ВЫПУСК ГОЛОСА КОРУСАНТА<a:Earthblurple:1309582911938232362>\n\n<:announcement_badge:1277343456666325032> Главные новости Галактики каждый день!:\n@here');assert.deepEqual(hot.allowed_mentions.parse,['everyone']);assert.equal(hot.username,'Голос Корусанта');
-  assert.equal(embed.title,'Прорыв у Fort-Anaxes');assert.match(embed.description,/^Силы САД атаковали «форпост» @\u200beveryone/);assert.match(embed.description,/Читать на сайте/);
-  assert.equal(embed.url,'https://voice-of-coruscant.github.io/?post=hot');assert.equal(embed.image.url,'https://project.supabase.co/storage/v1/object/public/voc-images/u/1.webp');
-  assert.equal(embed.footer.text,'Голос Корусанта · АРМИЯ · ГОРЯЧАЯ НОВОСТЬ');assert.equal(embed.author.name,'Автор: Repl Ika');assert.equal(embed.timestamp,'2026-12-13T15:33:00.000Z');
-  const calm=channel.messages.get(links.calm);assert.match(calm.content,/^## <a:Earthblurple:\d+>ОЧЕРЕДНОЙ ВЫПУСК ГОЛОСА КОРУСАНТА<a:Earthblurple:\d+>\n\n<:announcement_badge:\d+> Главные новости Галактики каждый день!:$/);assert.deepEqual(calm.allowed_mentions.parse,[]);
-  assert.equal(calm.embeds[0].image.url,'https://voice-of-coruscant.github.io/assets/banner-coruscant.jpg');assert.equal(calm.embeds[0].author.name,'Материал редакции «Голос Корусанта»');
-  assert.equal(channel.messages.get(links.pic).embeds[0].image,undefined,'embedded data photo cannot be shown by Discord');
+  const hotMsg=channel.messages.get(links.hot),hot=view(hotMsg);
+  assert.equal(hot.v2,true,'newspaper layout');assert.ok(channel.log.every(x=>x.method!=='POST'||new URL('https://d'+x.path).pathname));
+  assert.equal(hot.header,'## <a:Earthblurple:1309582911938232362>ОЧЕРЕДНОЙ ВЫПУСК ГОЛОСА КОРУСАНТА<a:Earthblurple:1309582911938232362>\n\n<:announcement_badge:1277343456666325032> Главные новости Галактики каждый день!:\n@here');
+  assert.deepEqual(hotMsg.allowed_mentions.parse,['everyone']);assert.equal(hotMsg.username,'Голос Корусанта');assert.equal(hot.color,0xe0473c);
+  assert.equal(hot.kicker,'-# **🔴 ГОРЯЧАЯ НОВОСТЬ · ⚔️ АРМИЯ**');
+  assert.equal(hot.title,'Прорыв у Fort-Anaxes');assert.equal(hot.lead,'Силы САД атаковали «форпост» @\u200beveryone');
+  assert.equal(hot.image,'https://project.supabase.co/storage/v1/object/public/voc-images/u/1.webp');assert.equal(hot.divider,true);
+  assert.equal(hot.signature,'-# ✍️ Repl Ika · 🕒 18:33 по Корусанту');
+  assert.deepEqual(hot.button,{type:2,style:5,label:'Читать на сайте',url:'https://voice-of-coruscant.github.io/?post=hot',emoji:{name:'📰'}});
+  const calmMsg=channel.messages.get(links.calm),calm=view(calmMsg);
+  assert.match(calm.header,/^## <a:Earthblurple:\d+>ОЧЕРЕДНОЙ ВЫПУСК ГОЛОСА КОРУСАНТА<a:Earthblurple:\d+>\n\n<:announcement_badge:\d+> Главные новости Галактики каждый день!:$/);assert.deepEqual(calmMsg.allowed_mentions.parse,[]);
+  assert.equal(calm.kicker,'-# **🔵 НОВОСТИ · 👥 ОБЩЕСТВО**');assert.equal(calm.lead,undefined,'no empty lead block');
+  assert.equal(calm.image,'https://voice-of-coruscant.github.io/assets/banner-coruscant.jpg');assert.match(calm.signature,/^-# ✍️ Редакция «Голос Корусанта» · 🕒 \d\d:\d\d по Корусанту$/);
+  assert.equal(view(channel.messages.get(links.pic)).image,undefined,'embedded data photo cannot be shown by Discord');
   assert.equal((await db.query('select count(*)::int n from voc_private.news_bot_queue')).rows[0].n,0);
   // Edit title → PATCH of the same message, no new message.
   channel.log.length=0;await save(db,s=>{s.articles.hot.title='Прорыв у Fort-Anaxes: уточнение';});await due(db);await run(handler,db);
-  assert.deepEqual(channel.log.map(x=>x.method),['PATCH']);assert.equal(channel.messages.size,3);assert.equal(channel.messages.get(links.hot).embeds[0].title,'Прорыв у Fort-Anaxes: уточнение');
+  assert.deepEqual(channel.log.map(x=>x.method),['PATCH']);assert.equal(channel.messages.size,3);assert.equal(view(channel.messages.get(links.hot)).title,'Прорыв у Fort-Anaxes: уточнение');assert.match(channel.log[0].path+'',/\/messages\/\d+$/);
   // A change that does not alter the card (e.g. createdAt identical value rewrite) → no Discord call.
   channel.log.length=0;await db.exec("insert into voc_private.news_bot_queue(article_id,action) values('hot','upsert')");await run(handler,db);assert.equal(channel.log.length,0);
   // Delete post → message deleted.
@@ -120,7 +138,7 @@ test('News bot end-to-end: publish → message, edit → same message edited, un
   assert.equal(channel.messages.size,1);assert.equal((await db.query("select message_id from voc_private.news_bot_messages where article_id='pic'")).rows[0].message_id,null);
   // Guide snippet: send an old post on purpose.
   await db.exec("delete from voc_private.news_bot_messages where article_id='post-1';insert into voc_private.news_bot_queue(article_id,action) values('post-1','upsert') on conflict (article_id) do nothing;");
-  await run(handler,db);assert.equal(channel.messages.size,2);assert.equal([...channel.messages.values()].at(-1).embeds[0].title,'Старый пост, новый заголовок');
+  await run(handler,db);assert.equal(channel.messages.size,2);assert.equal(view([...channel.messages.values()].at(-1)).title,'Старый пост, новый заголовок');
   // Test message.
   await db.exec('select voc_private.news_bot_ping()');await run(handler,db);assert.match([...channel.messages.values()].at(-1).content,/подключён/);
  }finally{await db.close();}
@@ -151,7 +169,7 @@ test('News bot failures: rate limit waits, broken webhook keeps the queue, missi
   assert.equal((await db.query("select count(*)::int n from voc_private.news_bot_queue where article_id='n1'")).rows[0].n,1,'newest version still queued');
   await due(db);await run(handler,db);
   const id=(await db.query("select message_id from voc_private.news_bot_messages where article_id='n1'")).rows[0].message_id;
-  assert.equal(channel.messages.get(id).embeds[0].title,'Первая (вторая правка)');
+  assert.equal(view(channel.messages.get(id)).title,'Первая (вторая правка)');
  }finally{await db.close();}
 });
 
@@ -161,4 +179,22 @@ test('News bot bundle for the Supabase editor is up to date and dependency-free'
  assert.doesNotMatch(before,/^\s*(import|export)\s/m);assert.match(before,/Deno\.serve\(handler\)/);assert.doesNotMatch(before,/service_role_key\s*[:=]\s*['"]/i);
  // The site itself is not touched by the bot.
  for(const file of ['app.js','index.html','vendor/cloud-sync.js'])assert.doesNotMatch(fs.readFileSync(file,'utf8'),/news-bot|news_bot|DISCORD_NEWS/);
+});
+
+test('News bot: if Discord refuses the newspaper layout the classic card is sent; post text cannot inject Discord markup',async()=>{
+ const {buildMessage,escapeMarkdown}=await load();
+ assert.equal(escapeMarkdown('# **Жирно** [ссылка](https://x) <@123> `код` ~~x~~ ||спойлер||'),'\\# \\*\\*Жирно\\*\\* \\[ссылка\\](https://x) \\<@123\\> \\`код\\` \\~\\~x\\~\\~ \\|\\|спойлер\\|\\|');
+ const m=await buildMessage('p',{title:'**Взрыв** на <#1> # уровне',lead:'- список',createdAt:Date.UTC(2026,0,1,21,5)},{});
+ const texts=JSON.stringify(m.body);assert.match(texts,/## \\\\\*\\\\\*Взрыв/);assert.match(texts,/🕒 00:05 по Корусанту/,'CRS = UTC+3');
+ assert.doesNotMatch(texts,/✍️/,'no byline chosen → no author line');
+ const db=await database();const channel=discord();channel.rejectV2=true;const handler=await bot(db,channel);try{
+  await save(db,s=>{s.articles.fb={id:'fb',title:'Запасной вид',lead:'Лид',createdAt:Date.now(),bannerImage:'https://example.org/a.jpg',sectionId:'army'};});await due(db);await run(handler,db);
+  const posts=channel.log.filter(x=>x.method==='POST');assert.equal(posts.length,2,'one try in new layout, then classic');
+  assert.ok(posts.every(x=>x.path.endsWith('/'+'T'.repeat(68))));
+  const msg=[...channel.messages.values()][0];const v=view(msg);assert.equal(v.v2,false);assert.equal(v.title,'Запасной вид');assert.equal(v.image,'https://example.org/a.jpg');
+  assert.match(v.header,/^## <a:Earthblurple/);
+  // Edit with classic fallback too.
+  channel.log.length=0;await save(db,s=>{s.articles.fb.title='Запасной вид 2';});await due(db);await run(handler,db);
+  assert.deepEqual(channel.log.map(x=>x.method),['PATCH','PATCH']);assert.equal(view([...channel.messages.values()][0]).title,'Запасной вид 2');
+ }finally{await db.close();}
 });

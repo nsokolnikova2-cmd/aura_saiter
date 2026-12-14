@@ -43,32 +43,72 @@ async function sha256(text) {
   return [...new Uint8Array(digest)].map(b => b.toString(16).padStart(2, '0')).join('');
 }
 
-// Карточка: заголовок-ссылка, лид, обложка, раздел · метка, автор, время публикации.
+// Значки меток и рубрик в «газетной полосе». Неизвестные (свои) метки/рубрики получают 📰.
+const PRIORITY_ICONS = {urgent: '🔴', important: '🟠', normal: '🔵', bulletin: '📋'};
+const SECTION_ICONS = {'core-worlds': '🌐', society: '👥', army: '⚔️', politics: '🏛️', holonet: '📡'};
+const V2 = 1 << 15; // IS_COMPONENTS_V2: новый формат сообщений Discord (рамка, разделители, кнопки).
+// Текст поста не должен превращаться в разметку Discord (звёздочки, ссылки, упоминания, заголовки).
+function escapeMarkdown(text) {
+  return String(text || '').replace(/([\\*_~`|\[\]<>])/g, '\\$1').replace(/^(\s*)([#>-]|\d+\.)/, '$1\\$2');
+}
+function sectionOf(article, navItems) {
+  const list = Array.isArray(navItems) ? navItems.filter(n => n && typeof n.label === 'string' && !['main', 'archive'].includes(n.id)) : [];
+  return list.find(n => n.id === article.sectionId) || list.find(n => n.articleId && n.articleId === article.id) || null;
+}
+const crsTime = ms => { const d = new Date(ms + 3 * 3600e3); return String(d.getUTCHours()).padStart(2, '0') + ':' + String(d.getUTCMinutes()).padStart(2, '0'); };
+
+// Две формы одной карточки: «газетная полоса» (основная) и классическая (запасная, если Discord не примет новую).
 async function buildMessage(id, article, ctx) {
   const site = /^https:\/\//.test(ctx.siteUrl || '') ? ctx.siteUrl : 'https://voice-of-coruscant.github.io/';
   const priorityId = article.newsPriority || (article.aiGenerated ? 'bulletin' : 'normal');
   const labels = Array.isArray(ctx.eventLabels) && ctx.eventLabels.length ? ctx.eventLabels : DEFAULT_LABELS;
   const label = plain((labels.find(l => l && l.id === priorityId) || labels.find(l => l && l.id === 'normal') || DEFAULT_LABELS[2]).label);
+  const sectionItem = sectionOf({...article, id}, ctx.navItems);
   const section = sectionLabel({...article, id}, ctx.navItems);
   const link = new URL(site); link.searchParams.set('post', id);
-  const embed = {
-    title: cut(quiet(plain(article.title)) || 'Без заголовка', 256),
-    url: link.href,
-    color: COLORS[priorityId] ?? 0x3b82f6,
-    footer: {text: cut(['Голос Корусанта', section, label].filter(Boolean).join(' · '), 2048)}
-  };
-  const lead = quiet(plain(article.lead));
-  if (lead) embed.description = cut(lead, 700) + '\n\n[Читать на сайте →](' + link.href + ')';
-  else embed.description = '[Читать на сайте →](' + link.href + ')';
+  const color = COLORS[priorityId] ?? 0x3b82f6;
+  const title = cut(quiet(plain(article.title)) || 'Без заголовка', 256);
+  const lead = cut(quiet(plain(article.lead)), 700);
   const cover = imageUrl(article.bannerImage, site);
-  if (cover) embed.image = {url: cover};
   const created = Number(article.createdAt);
-  if (Number.isFinite(created) && created > 0) embed.timestamp = new Date(created).toISOString();
-  if (article.bylineMode === 'named' && plain(article.author)) embed.author = {name: cut('Автор: ' + quiet(plain(article.author)), 256)};
-  else if (article.bylineMode) embed.author = {name: 'Материал редакции «Голос Корусанта»'};
+  const hasTime = Number.isFinite(created) && created > 0;
+  const named = article.bylineMode === 'named' && plain(article.author);
+  const byline = named ? cut(quiet(plain(article.author)), 120) : article.bylineMode ? 'Редакция «Голос Корусанта»' : '';
   const mention = Array.isArray(ctx.mentionPriorities) && ctx.mentionPriorities.includes(priorityId);
-  const body = {content: HEADER + (mention ? '\n@here' : ''), embeds: [embed], allowed_mentions: {parse: mention ? ['everyone'] : []}};
-  return {body, mention, hash: await sha256(JSON.stringify(body))};
+  const allowed = {parse: mention ? ['everyone'] : []};
+  const headerText = HEADER + (mention ? '\n@here' : '');
+
+  const kicker = [label && (PRIORITY_ICONS[priorityId] || '📰') + ' ' + label.toUpperCase(),
+    section && (SECTION_ICONS[sectionItem?.id] || '📰') + ' ' + section.toUpperCase()].filter(Boolean).join(' · ');
+  const signature = [byline && '✍️ ' + escapeMarkdown(byline), hasTime && '🕒 ' + crsTime(created) + ' по Корусанту'].filter(Boolean).join(' · ');
+  const inside = [];
+  if (kicker) inside.push({type: 10, content: '-# **' + escapeMarkdown(kicker) + '**'});
+  inside.push({type: 10, content: '## ' + escapeMarkdown(title)});
+  if (lead) inside.push({type: 10, content: escapeMarkdown(lead)});
+  if (cover) inside.push({type: 12, items: [{media: {url: cover}, description: cut(plain(article.title), 1000) || undefined}]});
+  inside.push({type: 14, divider: true, spacing: 1});
+  if (signature) inside.push({type: 10, content: '-# ' + signature});
+  inside.push({type: 1, components: [{type: 2, style: 5, label: 'Читать на сайте', url: link.href, emoji: {name: '📰'}}]});
+  const body = {flags: V2, components: [{type: 10, content: headerText}, {type: 17, accent_color: color, components: inside}], allowed_mentions: allowed};
+
+  const embed = {title, url: link.href, color, footer: {text: cut(['Голос Корусанта', section, label].filter(Boolean).join(' · '), 2048)}};
+  embed.description = (lead ? lead + '\n\n' : '') + '[Читать на сайте →](' + link.href + ')';
+  if (cover) embed.image = {url: cover};
+  if (hasTime) embed.timestamp = new Date(created).toISOString();
+  if (named) embed.author = {name: cut('Автор: ' + byline, 256)};
+  else if (article.bylineMode) embed.author = {name: 'Материал редакции «Голос Корусанта»'};
+  const classic = {content: headerText, embeds: [embed], allowed_mentions: allowed};
+  return {body, classic, mention, hash: await sha256(JSON.stringify(body))};
+}
+
+// Варианты по порядку: «газетная полоса» → классическая карточка → классическая без обложки.
+function variants(message, extra = {}) {
+  const list = [{...message.body, ...extra}, {...message.classic, ...extra}];
+  if (message.classic.embeds[0].image) {
+    const embed = {...message.classic.embeds[0]}; delete embed.image;
+    list.push({...message.classic, ...extra, embeds: [embed]});
+  }
+  return list;
 }
 
 function createHandler({supabaseUrl, serviceKey, webhook, fetch: send = globalThis.fetch, limit = 5}) {
@@ -125,20 +165,23 @@ function createHandler({supabaseUrl, serviceKey, webhook, fetch: send = globalTh
           const message = await buildMessage(job.articleId, job.article, claim);
           if (job.known && !job.messageId) { await done({result: 'skipped', detail: 'пост был до бота или сообщение удалено вручную'}); continue; }
           if (job.messageId && message.hash === job.sentHash) { await done({result: 'skipped', detail: 'карточка не изменилась'}); continue; }
-          if (job.messageId) {
-            answer = await discord('PATCH', '/messages/' + job.messageId, message.body);
-            if (answer.status === 400 && message.body.embeds[0].image) {
-              // Обложка, которую Discord не принял, не должна блокировать правку.
-              delete message.body.embeds[0].image;
-              answer = await discord('PATCH', '/messages/' + job.messageId, message.body);
+          const attempt = async (method, path, bodies) => {
+            let answer;
+            for (const body of bodies) {
+              // with_components: без него Discord игнорирует рамку и кнопку у обычного вебхука.
+              answer = await discord(method, path + (path.includes('?') ? '&' : '?') + 'with_components=true', body);
+              if (answer.status !== 400) break; // 400 — Discord не принял вид; пробуем следующий.
             }
+            return answer;
+          };
+          if (job.messageId) {
+            answer = await attempt('PATCH', '/messages/' + job.messageId, variants(message));
             if (answer.ok) { await done({result: 'edited', hash: message.hash}); continue; }
             // Сообщение удалили в Discord вручную: не публиковать заново.
             if (answer.status === 404 && answer.data?.code === 10008) { await done({result: 'forget'}); continue; }
           } else {
-            const body = {...message.body, username: 'Голос Корусанта', avatar_url: new URL('assets/favicon.png', claim.siteUrl || 'https://voice-of-coruscant.github.io/').href};
-            answer = await discord('POST', '?wait=true', body);
-            if (answer.status === 400 && body.embeds[0].image) { delete body.embeds[0].image; answer = await discord('POST', '?wait=true', body); }
+            const who = {username: 'Голос Корусанта', avatar_url: new URL('assets/favicon.png', claim.siteUrl || 'https://voice-of-coruscant.github.io/').href};
+            answer = await attempt('POST', '?wait=true', variants(message, who));
             if (answer.ok && /^\d{15,25}$/.test(String(answer.data?.id || ''))) { await done({result: 'created', messageId: String(answer.data.id), hash: message.hash}); continue; }
           }
         }
