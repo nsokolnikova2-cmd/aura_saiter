@@ -5,6 +5,8 @@ const DEFAULT_LABELS = [
   {id: 'urgent', label: 'ГОРЯЧАЯ НОВОСТЬ'}, {id: 'important', label: 'В ЦЕНТРЕ ВНИМАНИЯ'},
   {id: 'normal', label: 'НОВОСТИ'}, {id: 'bulletin', label: 'СВОДКА РЕДАКЦИИ'}
 ];
+// Шапка над каждой карточкой (эмодзи сервера Discord: <a:имя:id> — анимированные, <:имя:id> — обычные).
+export const HEADER = '## <a:Earthblurple:1309582911938232362>ОЧЕРЕДНОЙ ВЫПУСК ГОЛОСА КОРУСАНТА<a:Earthblurple:1309582911938232362>\n\n<:announcement_badge:1277343456666325032> Главные новости Галактики каждый день!:';
 const COLORS = {urgent: 0xe0473c, important: 0xf0a030, bulletin: 0x6c8ebf};
 const ENTITIES = {amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', laquo: '«', raquo: '»', mdash: '—', ndash: '–', hellip: '…'};
 
@@ -63,7 +65,7 @@ export async function buildMessage(id, article, ctx) {
   if (article.bylineMode === 'named' && plain(article.author)) embed.author = {name: cut('Автор: ' + quiet(plain(article.author)), 256)};
   else if (article.bylineMode) embed.author = {name: 'Материал редакции «Голос Корусанта»'};
   const mention = Array.isArray(ctx.mentionPriorities) && ctx.mentionPriorities.includes(priorityId);
-  const body = {content: mention ? '@here' : '', embeds: [embed], allowed_mentions: {parse: mention ? ['everyone'] : []}};
+  const body = {content: HEADER + (mention ? '\n@here' : ''), embeds: [embed], allowed_mentions: {parse: mention ? ['everyone'] : []}};
   return {body, mention, hash: await sha256(JSON.stringify(body))};
 }
 
