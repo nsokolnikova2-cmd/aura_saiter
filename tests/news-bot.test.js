@@ -98,7 +98,7 @@ test('News bot SQL: only new/changed card fields are queued, old posts ignored, 
  }finally{await db.close();}
 });
 
-test('News bot end-to-end: publish → message, edit → same message edited, unchanged → no call, delete → removed, @here only for urgent',async()=>{
+test('News bot end-to-end: publish → message, edit → same message edited, unchanged → no call, delete → removed, no pings',async()=>{
  const db=await database();const channel=discord();const handler=await bot(db,channel);try{
   await save(db,s=>{s.articles.hot={id:'hot',title:'Прорыв у <b>Fort-Anaxes</b>',lead:'Силы САД атаковали &laquo;форпост&raquo; @everyone',createdAt:Date.UTC(2026,11,13,15,33),
    sectionId:'army',newsPriority:'urgent',bannerImage:'https://project.supabase.co/storage/v1/object/public/voc-images/u/1.webp',bylineMode:'named',author:'Repl Ika',paragraphs:['x']};
@@ -110,15 +110,15 @@ test('News bot end-to-end: publish → message, edit → same message edited, un
   const links=Object.fromEntries((await db.query('select article_id,message_id from voc_private.news_bot_messages where message_id is not null')).rows.map(r=>[r.article_id,r.message_id]));
   const hotMsg=channel.messages.get(links.hot),hot=view(hotMsg);
   assert.equal(hot.v2,true,'newspaper layout');assert.ok(channel.log.every(x=>x.method!=='POST'||new URL('https://d'+x.path).pathname));
-  assert.equal(hot.header,'## <a:Earthblurple:1309582911938232362>ОЧЕРЕДНОЙ ВЫПУСК ГОЛОСА КОРУСАНТА<a:Earthblurple:1309582911938232362>\n\n<:announcement_badge:1277343456666325032> Главные новости Галактики каждый день!:\n@here');
-  assert.deepEqual(hotMsg.allowed_mentions.parse,['everyone']);assert.equal(hotMsg.username,'Голос Корусанта');assert.equal(hot.color,0xe0473c);
+  assert.equal(hot.header,'# <a:Earthblurple:1309582911938232362>ОЧЕРЕДНОЙ ВЫПУСК ГОЛОСА КОРУСАНТА<a:Earthblurple:1309582911938232362>\n\nГлавные новости Галактики каждый день!','big header, no badge, no colon, no @here');
+  assert.deepEqual(hotMsg.allowed_mentions.parse,[],'never pings, even urgent');assert.doesNotMatch(JSON.stringify(hotMsg),/@here|announcement_badge/);assert.equal(hotMsg.username,'Голос Корусанта');assert.equal(hot.color,0xe0473c);
   assert.equal(hot.kicker,'-# **🔴 ГОРЯЧАЯ НОВОСТЬ · ⚔️ АРМИЯ**');
   assert.equal(hot.title,'Прорыв у Fort-Anaxes');assert.equal(hot.lead,'Силы САД атаковали «форпост» @\u200beveryone');
   assert.equal(hot.image,'https://project.supabase.co/storage/v1/object/public/voc-images/u/1.webp');assert.equal(hot.divider,true);
   assert.equal(hot.signature,'-# ✍️ Repl Ika · 🕒 18:33 по Корусанту');
   assert.deepEqual(hot.button,{type:2,style:5,label:'Читать на сайте',url:'https://voice-of-coruscant.github.io/?post=hot',emoji:{name:'📰'}});
   const calmMsg=channel.messages.get(links.calm),calm=view(calmMsg);
-  assert.match(calm.header,/^## <a:Earthblurple:\d+>ОЧЕРЕДНОЙ ВЫПУСК ГОЛОСА КОРУСАНТА<a:Earthblurple:\d+>\n\n<:announcement_badge:\d+> Главные новости Галактики каждый день!:$/);assert.deepEqual(calmMsg.allowed_mentions.parse,[]);
+  assert.match(calm.header,/^# <a:Earthblurple:\d+>ОЧЕРЕДНОЙ ВЫПУСК ГОЛОСА КОРУСАНТА<a:Earthblurple:\d+>\n\nГлавные новости Галактики каждый день!$/);assert.deepEqual(calmMsg.allowed_mentions.parse,[]);
   assert.equal(calm.kicker,'-# **🔵 НОВОСТИ · 👥 ОБЩЕСТВО**');assert.equal(calm.lead,undefined,'no empty lead block');
   assert.equal(calm.image,'https://voice-of-coruscant.github.io/assets/banner-coruscant.jpg');assert.match(calm.signature,/^-# ✍️ Редакция «Голос Корусанта» · 🕒 \d\d:\d\d по Корусанту$/);
   assert.equal(view(channel.messages.get(links.pic)).image,undefined,'embedded data photo cannot be shown by Discord');
@@ -192,7 +192,7 @@ test('News bot: if Discord refuses the newspaper layout the classic card is sent
   const posts=channel.log.filter(x=>x.method==='POST');assert.equal(posts.length,2,'one try in new layout, then classic');
   assert.ok(posts.every(x=>x.path.endsWith('/'+'T'.repeat(68))));
   const msg=[...channel.messages.values()][0];const v=view(msg);assert.equal(v.v2,false);assert.equal(v.title,'Запасной вид');assert.equal(v.image,'https://example.org/a.jpg');
-  assert.match(v.header,/^## <a:Earthblurple/);
+  assert.match(v.header,/^# <a:Earthblurple/);assert.deepEqual(msg.allowed_mentions.parse,[]);
   // Edit with classic fallback too.
   channel.log.length=0;await save(db,s=>{s.articles.fb.title='Запасной вид 2';});await due(db);await run(handler,db);
   assert.deepEqual(channel.log.map(x=>x.method),['PATCH','PATCH']);assert.equal(view([...channel.messages.values()][0]).title,'Запасной вид 2');

@@ -8,11 +8,12 @@ function guardContext({build,href='https://example.test/portal/?join=1',nextBuil
   const log={replaced:null,reloadFetch:0,next:nextBuild||build,offline:false,historyUrl:null};
   const start=Date.now();let clockOffset=0;
   const FakeDate=class extends Date{static now(){return start+clockOffset;}};
-  const context=vm.createContext({URL,Date:FakeDate,setInterval(){},window:{},
+  const listeners={},timers=[];
+  const context=vm.createContext({URL,Date:FakeDate,setInterval(){},setTimeout(fn,ms){timers.push({fn,ms});},window:{},
     sessionStorage:{getItem:k=>session.get(k)??null,setItem:(k,v)=>session.set(k,String(v))},
     history:{state:null,replaceState:(_s,_t,url)=>{log.historyUrl=url;}},
     location:{href,replace:url=>{log.replaced=url;}},
-    document:{documentElement:{dataset:{build}},body:{},activeElement:active,baseURI:'https://example.test/portal/',visibilityState:'visible',addEventListener(){},getElementById:id=>elements[id]},
+    document:{documentElement:{dataset:{build}},body:{},activeElement:active,baseURI:'https://example.test/portal/',visibilityState:'visible',addEventListener(type,fn){listeners[type]=fn;},getElementById:id=>elements[id]},
     fetch:async(url,options)=>{
       if(options.cache==='reload'){log.reloadFetch++;return {ok:true};}
       assert.equal(options.cache,'no-store');assert.match(url.href,/\/portal\/build.json\?_t=/);
@@ -21,7 +22,7 @@ function guardContext({build,href='https://example.test/portal/?join=1',nextBuil
   context.window=context;
   vm.runInContext(fs.readFileSync('vendor/build-guard.js','utf8'),context);
   clockOffset=openedAgo;
-  return {guard:context.VocBuildGuard,elements,log,session,later:ms=>{clockOffset+=ms;}};
+  return {guard:context.VocBuildGuard,elements,log,session,listeners,timers,later:ms=>{clockOffset+=ms;}};
 }
 const flush=()=>new Promise(r=>setTimeout(r,0));
 
@@ -60,4 +61,23 @@ test('build guard: a new version loads by itself (no Ctrl+F5), but never interru
   // After an automatic update the helper parameter disappears from the address.
   g=guardContext({build,href:'https://example.test/portal/?post=p1&_v='+build});
   assert.equal(g.log.historyUrl,'https://example.test/portal/?post=p1');
+});
+
+test('build guard: Ctrl+F5 hint — in the update bar, as a short note right after an automatic update, and next to the version',async()=>{
+  const build=JSON.parse(fs.readFileSync('build.json')).build;
+  // After an automatic update: small note with Ctrl+F5, closes by button or by itself.
+  let g=guardContext({build,href:'https://example.test/portal/?_v='+build});
+  g.listeners.DOMContentLoaded();
+  assert.equal(g.elements.siteBuildLabel.textContent,'Версия '+build+' · если сайт выглядит по-старому, нажмите Ctrl+F5');
+  assert.equal(g.elements.siteUpdateNotice.hidden,false);assert.match(g.elements.siteUpdateText.textContent,/^Сайт обновлён\. .*Ctrl\+F5/);
+  assert.equal(g.elements.siteUpdateBtn.textContent,'Понятно');g.elements.siteUpdateBtn.onclick();assert.equal(g.elements.siteUpdateNotice.hidden,true);
+  assert.equal(g.log.replaced,null,'the note never reloads');
+  g=guardContext({build,href:'https://example.test/portal/?_v='+build});g.listeners.DOMContentLoaded();
+  const hide=g.timers.find(t=>t.ms===15000);assert.ok(hide);hide.fn();assert.equal(g.elements.siteUpdateNotice.hidden,true);
+  // A normal open: no note.
+  g=guardContext({build});g.listeners.DOMContentLoaded();assert.equal(g.elements.siteUpdateNotice.hidden,true);
+  // A newer version while the note is shown: the bar switches to the update offer and keeps it.
+  g=guardContext({build,href:'https://example.test/portal/?_v='+build,nextBuild:'newer4',openedAgo:60000});g.listeners.DOMContentLoaded();await flush();await flush();
+  assert.equal(g.elements.siteUpdateNotice.hidden,false);assert.match(g.elements.siteUpdateText.textContent,/^Доступна новая версия сайта\. Нажмите Ctrl\+F5/);
+  assert.equal(g.elements.siteUpdateBtn.textContent,'Обновить сайт');g.timers.find(t=>t.ms===15000).fn();assert.equal(g.elements.siteUpdateNotice.hidden,false,'auto-hide does not hide an update offer');
 });
