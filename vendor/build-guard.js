@@ -1,4 +1,4 @@
-/* Versioned assets + automatic update to a new site version (no Ctrl+F5 needed).
+/* Versioned assets + automatic update to a new site version (Ctrl+F5 is mentioned only as a fallback).
    - On page open, or later while nothing is being edited/typed, a newer build reloads the page by itself
      (once per version and tab; unsent changes are kept in the outbox on the device anyway).
    - While someone edits, a visible bar offers the update instead of interrupting them. */
@@ -36,8 +36,11 @@
     const bar = document.getElementById('siteUpdateNotice');
     if (!bar) return;
     bar.hidden = false;
-    document.getElementById('siteUpdateText').textContent = 'Доступна новая версия сайта. Обновите страницу, прежде чем голосовать или редактировать. Неотправленные изменения остаются на устройстве.';
-    document.getElementById('siteUpdateBtn').onclick = () => void reload(next);
+    noteMode = false;
+    document.getElementById('siteUpdateText').textContent = 'Доступна новая версия сайта. Нажмите Ctrl+F5 (на телефоне — обновите страницу) или кнопку «Обновить сайт», прежде чем голосовать или редактировать. Неотправленные изменения остаются на устройстве.';
+    const button = document.getElementById('siteUpdateBtn');
+    button.textContent = 'Обновить сайт';
+    button.onclick = () => void reload(next);
   }
   let pending = null;
   async function check() {
@@ -52,10 +55,23 @@
     } catch (_) { /* offline is not proof of an old version */ }
   }
   // A clean address after an automatic update (other parameters such as ?post= are kept).
+  let justUpdated = false, noteMode = false;
   try {
     const url = new URL(location.href);
-    if (url.searchParams.get('_v') === build) { url.searchParams.delete('_v'); history.replaceState(history.state, '', url.href); }
+    if (url.searchParams.get('_v') === build) { justUpdated = true; url.searchParams.delete('_v'); history.replaceState(history.state, '', url.href); }
   } catch (_) {}
+  // Small note right after the site updated itself: if anything still looks old, Ctrl+F5 helps.
+  function updatedNote() {
+    const bar = document.getElementById('siteUpdateNotice');
+    if (!bar || outdated) return;
+    noteMode = true;
+    bar.hidden = false;
+    document.getElementById('siteUpdateText').textContent = 'Сайт обновлён. Если что-то выглядит по-старому, нажмите Ctrl+F5 (на телефоне — обновите страницу).';
+    const button = document.getElementById('siteUpdateBtn');
+    button.textContent = 'Понятно';
+    button.onclick = () => { bar.hidden = true; noteMode = false; };
+    setTimeout(() => { if (noteMode) { bar.hidden = true; noteMode = false; } }, 15000);
+  }
   window.VocBuildGuard = {
     build,
     get outdated() { return outdated; },
@@ -67,7 +83,8 @@
   };
   document.addEventListener('DOMContentLoaded', () => {
     const label = document.getElementById('siteBuildLabel');
-    if (label) label.textContent = 'Версия ' + build;
+    if (label) label.textContent = 'Версия ' + build + ' · если сайт выглядит по-старому, нажмите Ctrl+F5';
+    if (justUpdated) updatedNote();
     void check();
     setInterval(check, 60000);
   });
