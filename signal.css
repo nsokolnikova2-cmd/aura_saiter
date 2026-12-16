@@ -210,7 +210,8 @@ body.busy .btn{opacity:.7}
 /* ===== v3: светлее — голографическая карта на фоне, полупрозрачные панели ===== */
 :root{--bg:#141d33;--panel:rgba(30,42,72,.72);--line:#34497a;--ink:#e8eefb;--dim:#9fb0d0}
 html{background:#141d33}
-body{background:linear-gradient(180deg,rgba(20,29,51,.55),rgba(20,29,51,.82) 60%,rgba(20,29,51,.92)),url("assets/signal-bg.jpg") center top/cover fixed #141d33}
+/* обновление 70: фон на ~55% темнее */
+body{background:linear-gradient(rgba(4,7,15,.55),rgba(4,7,15,.55)),linear-gradient(180deg,rgba(20,29,51,.55),rgba(20,29,51,.82) 60%,rgba(20,29,51,.92)),url("assets/signal-bg.jpg") center top/cover fixed #090d18}
 body::before{background:repeating-linear-gradient(0deg,rgba(255,255,255,.025) 0 1px,transparent 1px 4px)}
 body::after{background:radial-gradient(ellipse at center,transparent 65%,rgba(5,8,18,.35))}
 header.mast{background:linear-gradient(180deg,rgba(74,108,247,.18),transparent)}

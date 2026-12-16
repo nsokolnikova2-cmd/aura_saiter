@@ -438,20 +438,21 @@ test('Shadow bundle for the Supabase editor matches the sources',()=>{
  assert.ok(!/^export /m.test(before));
 });
 
-test('Easter egg: 5 quick clicks on the logo or typing «кнс» shows a link to signal.html; not while editing or typing',()=>{
+test('Easter egg: 5 quick clicks on the logo or typing «кнс» shows a link to the breach game; not while editing or typing',()=>{
  const {JSDOM}=require('jsdom');
  const dom=new JSDOM('<!doctype html><body><span id="siteTitle">VOICE OF CORUSCANT</span><input id="f"></body>',{runScripts:'outside-only',url:'https://x.test/'});
  const w=dom.window;w.eval(fs.readFileSync('vendor/signal-egg.js','utf8'));
  const logo=w.document.getElementById('siteTitle');const click=()=>logo.dispatchEvent(new w.MouseEvent('click',{bubbles:true}));
  const egg=()=>w.document.querySelector('.voc-egg');
  for(let i=0;i<4;i++)click();assert.equal(egg(),null);click();
- assert.ok(egg());assert.equal(egg().querySelector('a').getAttribute('href'),'signal.html');
+ assert.ok(egg());assert.equal(egg().querySelector('a').getAttribute('href'),'breach.html');
  egg().querySelector('button').click();assert.equal(egg(),null);
  const key=(k,target=w.document.body)=>target.dispatchEvent(new w.KeyboardEvent('keydown',{key:k,bubbles:true}));
  const field=w.document.getElementById('f');for(const k of 'кнс')key(k,field);assert.equal(egg(),null,'not while typing in a field');
  for(const k of 'кнс')key(k);assert.ok(egg());egg().remove();
  for(const k of 'cis')key(k);assert.ok(egg());egg().remove();
  logo.contentEditable='true';Object.defineProperty(logo,'isContentEditable',{value:true});for(let i=0;i<6;i++)click();assert.equal(egg(),null,'not while editing the masthead');
+ w.close();
 });
 
 // Mock of VocCloudSync.shadow for the page (v2 API).
