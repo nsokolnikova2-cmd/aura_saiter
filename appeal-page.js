@@ -1,7 +1,7 @@
 /* «Обращение в редакцию»: anyone writes; staff read; owner and deputies answer. Text is rendered with textContent only. */
 (function(){
  'use strict';
- const build='20261214-ctrl-f5-65';window.VocBuildGuard?.loaded(build);
+ const build='20261216-shadow-66';window.VocBuildGuard?.loaded(build);
  if(window.VocBuildGuard&&window.VocBuildGuard.build!==build)return;
  const $=id=>document.getElementById(id),config=window.VOC_SYNC_CONFIG?.supabase;
  const topics={site:'Предложение по сайту',bug:'Ошибка на сайте',question:'Вопрос редакции',complaint:'Жалоба',other:'Другое'};
