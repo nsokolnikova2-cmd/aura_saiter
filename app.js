@@ -7,7 +7,7 @@
 (function () {
   "use strict";
 
-  const APP_BUILD = "20261231-shadow-80";
+  const APP_BUILD = "20261231-shadow-81";
   window.VocBuildGuard?.loaded(APP_BUILD);
   if (window.VocBuildGuard && window.VocBuildGuard.build !== APP_BUILD) return;
   const Portal = window.VocPortal;
@@ -3698,6 +3698,9 @@
     const rowHtml = (items.length ? items : ["Канал Пресс-службы Республики работает в штатном режиме"])
       .map((txt) => `<span class="voc-ticker-segment">${escapeHtml(txt)}<span class="voc-ticker-sep">•</span></span>`)
       .join("");
+    // Не перерисовывать без изменений: лента не дёргается, а «новость»-пасхалка (vendor/signal-egg.js) остаётся на месте.
+    if (track.dataset.rows === rowHtml && track.children.length === 2) return;
+    track.dataset.rows = rowHtml;
     track.innerHTML = `<div>${rowHtml}</div><div>${rowHtml}</div>`;
   }
 
