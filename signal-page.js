@@ -3,7 +3,7 @@
    Весь текст выводится только через textContent. */
 (function(){
  'use strict';
- const build='20261227-shadow-75';window.VocBuildGuard?.loaded(build);
+ const build='20261228-shadow-76';window.VocBuildGuard?.loaded(build);
  if(window.VocBuildGuard&&window.VocBuildGuard.build!==build)return;
  const config=window.VOC_SYNC_CONFIG?.supabase;
  const SITE='index.html?post=';
