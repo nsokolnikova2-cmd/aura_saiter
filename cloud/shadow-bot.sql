@@ -4,6 +4,7 @@
 -- Работает так же, как бот «Голоса Корусанта» (news-bot.sql), но отдельно от него: свои таблицы, своя очередь,
 -- своя Edge Function `shadow-bot` и свой вебхук (секрет DISCORD_SHADOW_WEBHOOK) — можно в другой канал.
 -- Нужен уже установленный cloud/shadow.sql. Публикации, вышедшие до установки, не рассылаются.
+-- Каждое новое сообщение упоминает роль КНС (mention_role); тестовое сообщение и правки никого не пингуют.
 -- Повторный запуск безопасен: очередь, связи «публикация → сообщение» и настройки сохраняются.
 do $$ begin
   if to_regclass('public.voc_shadow_posts') is null then
@@ -29,6 +30,10 @@ create table if not exists voc_private.shadow_bot_config(
   updated_at timestamptz not null default now()
 );
 insert into voc_private.shadow_bot_config(id) values (1) on conflict (id) do nothing;
+-- Роль Discord, которую упоминает каждое новое сообщение (id роли; пусто — без упоминания). Правки не пингуют повторно.
+alter table voc_private.shadow_bot_config add column if not exists mention_role text not null default '1562842147747659897';
+alter table voc_private.shadow_bot_config drop constraint if exists shadow_bot_config_mention_role_check;
+alter table voc_private.shadow_bot_config add constraint shadow_bot_config_mention_role_check check (mention_role ~ '^([0-9]{15,25})?$');
 
 create table if not exists voc_private.shadow_bot_queue(
   post_id text primary key,
@@ -149,7 +154,7 @@ begin
         order by l.queued_at),'[]')
       into jobs from locked l left join voc_private.shadow_bot_messages m on m.post_id=l.post_id;
     return jsonb_build_object('enabled',c.enabled,'siteUrl',c.site_url,'header',c.header,'botName',c.bot_name,
-      'avatarUrl',c.avatar_url,'jobs',jobs);
+      'avatarUrl',c.avatar_url,'mentionRole',c.mention_role,'jobs',jobs);
   elsif p_action='note' then
     update voc_private.shadow_bot_config set last_error=left(coalesce(p_data->>'error',''),500),updated_at=now() where id=1;
     return jsonb_build_object('ok',true);

@@ -2,12 +2,12 @@
    Как найти:
    - раз в минуту в бегущей строке «ЭКСТРЕННЫЕ НОВОСТИ» среди обычных новостей проходит неприметная «новость» о постороннем сигнале — нажать на неё;
    - раз в 2 минуты логотип «VOICE OF CORUSCANT» ~10 секунд мерцает и «сбоит» помехой (без надписей) — нажать на него в это время;
-   - 5 быстрых нажатий на логотип или набрать на клавиатуре «кнс» / «cis» (вне полей ввода).
+   Других способов нет (обновление 79: убраны 5 нажатий на логотип и набор «кнс» / «cis»).
    В режиме редактирования шапки и в полях ввода не срабатывает. После проигрыша канал закрыт на 30 секунд. */
 (function(){
  'use strict';
  if(window.VocSignalEgg)return;
- let clicks=[],typed='',shown=null,flickerUntil=0,logoTimer=null,tickerTimer=null;
+ let shown=null,flickerUntil=0,logoTimer=null,tickerTimer=null;
  const TICKET='voc_breach_ticket',LOCK='voc_breach_lock';
  const LOGO_MS=10000,LOGO_GAP=120000,LOGO_FIRST=90000;
  const TICKER_GAP=60000,TICKER_FIRST=45000;
@@ -32,7 +32,6 @@
 .voc-egg-intercept .voc-egg-txt{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 @media (prefers-reduced-motion:reduce){.voc-egg,.voc-egg-glitch{animation:none}.voc-egg-flicker{animation:none;text-shadow:-2px 0 #ff2a3d,2px 0 #35f59a}}`;
  function addStyle(){if(!document.getElementById('vocEggStyle')){const s=document.createElement('style');s.id='vocEggStyle';s.textContent=style;document.head.append(s);}}
- function editable(node){return Boolean(node&&(node.isContentEditable||/^(INPUT|TEXTAREA|SELECT)$/.test(node.tagName)));}
  const busy=()=>document.hidden||Boolean(shown&&shown.isConnected);
  function reveal(){
   if(shown&&document.body.contains(shown))return;
@@ -117,15 +116,8 @@
  document.addEventListener('click',event=>{
   const logo=event.target.closest&&event.target.closest('#siteTitle');
   if(!logo||logo.isContentEditable)return;
-  if(flickerUntil>Date.now()){clicks=[];event.preventDefault();reveal();return;}
-  const now=Date.now();clicks=clicks.filter(t=>now-t<2500);clicks.push(now);
-  if(clicks.length>=5){clicks=[];reveal();}
- });
- document.addEventListener('keydown',event=>{
-  if(event.ctrlKey||event.metaKey||event.altKey||editable(event.target)||String(event.key).length!==1)return;
-  typed=(typed+event.key.toLowerCase()).slice(-3);
-  // «кнс» в русской раскладке, «cis» в английской и «ryc» — «кнс», набранное в английской раскладке.
-  if(['кнс','cis','ryc'].includes(typed)){typed='';reveal();}
+  // Только во время сбоя логотипа; обычные нажатия (сколько угодно) ничего не делают.
+  if(flickerUntil>Date.now()){event.preventDefault();reveal();}
  });
  logoTimer=setTimeout(flicker,LOGO_FIRST);tickerTimer=setTimeout(intercept,TICKER_FIRST);
  window.VocSignalEgg={reveal,flicker,intercept,restore,lockLeft};

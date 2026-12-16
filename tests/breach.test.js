@@ -43,11 +43,14 @@ test('Easter egg: once a minute an inconspicuous «news item» about a stray sig
   egg().querySelector('button').click();
   // Logo.
   click();assert.equal(egg(),null,'a single normal click does nothing');
+  for(let i=0;i<8;i++)click();assert.equal(egg(),null,'no 5-click shortcut');
+  for(const key of [...'кнс',...'cis',...'ryc'])d.dispatchEvent(new w.KeyboardEvent('keydown',{key,bubbles:true}));assert.equal(egg(),null,'no typing shortcut');
+  assert.doesNotMatch(fs.readFileSync('vendor/signal-egg.js','utf8'),/keydown|clicks\.length/);
   w.VocSignalEgg.flicker();assert.ok(logo.classList.contains('voc-egg-flicker'),'header glitch is on');
   click();assert.ok(egg(),'a click during the glitch reveals the egg');egg().querySelector('button').click();
   // After a loss the channel is closed.
   w.localStorage.setItem('voc_breach_lock',String(Date.now()+30000));
-  for(let i=0;i<5;i++)click();
+  w.VocSignalEgg.flicker();click();
   assert.ok(egg());assert.equal(egg().querySelector('a'),null,'no link while locked');assert.match(egg().textContent,/канал закрыт СБ Республики · повтор через 0:(30|29)/);
  }finally{w.close();}
 });
