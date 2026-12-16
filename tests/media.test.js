@@ -30,3 +30,10 @@ test('media: local limits/roles checked before network and server failures are n
   const capped=createStorage({...config,maximumBytes:200*1024*1024},auth,env);
   assert.equal(capped.maximumBytes,100*1024*1024);
 });
+
+test('media: shadow editors upload videos into shadow/<account> (the database checks the shadow-editor right)',async()=>{
+  let call;const storage=createStorage(config,{user:()=>({key:'shadow-user'}),token:async()=>'t'},{random:()=>'vid',fetch:async(url,options)=>{call={url,options};return {ok:true};}});
+  await assert.rejects(storage.upload({size:1,type:'video/mp4'}),/редактору/,'main-site upload still needs a site editor');
+  const url=await storage.upload({size:10,type:'video/webm'},{folder:'shadow'});
+  assert.equal(url,'https://project.supabase.co/storage/v1/object/public/voc-videos/shadow/shadow-user/vid.webm');assert.match(call.url,/\/voc-videos\/shadow\/shadow-user\/vid\.webm$/);
+});

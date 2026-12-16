@@ -438,21 +438,17 @@ test('Shadow bundle for the Supabase editor matches the sources',()=>{
  assert.ok(!/^export /m.test(before));
 });
 
-test('Easter egg: 5 quick clicks on the logo or typing «кнс» shows a link to the breach game; not while editing or typing',()=>{
+test('Easter egg (update 79): no 5-click or «кнс» typing shortcut — only the logo glitch and the ticker «news»',()=>{
  const {JSDOM}=require('jsdom');
- const dom=new JSDOM('<!doctype html><body><span id="siteTitle">VOICE OF CORUSCANT</span><input id="f"></body>',{runScripts:'outside-only',url:'https://x.test/'});
- const w=dom.window;w.eval(fs.readFileSync('vendor/signal-egg.js','utf8'));
- const logo=w.document.getElementById('siteTitle');const click=()=>logo.dispatchEvent(new w.MouseEvent('click',{bubbles:true}));
+ const dom=new JSDOM('<!doctype html><body><span id="siteTitle">VOICE OF CORUSCANT</span><input id="f"></body>',{runScripts:'outside-only',url:'https://x.test/',pretendToBeVisual:true});
+ const w=dom.window;w.eval(fs.readFileSync('vendor/signal-egg.js','utf8'));try{
+ const logo=w.document.getElementById('siteTitle');const click=()=>logo.dispatchEvent(new w.MouseEvent('click',{bubbles:true,cancelable:true}));
  const egg=()=>w.document.querySelector('.voc-egg');
- for(let i=0;i<4;i++)click();assert.equal(egg(),null);click();
- assert.ok(egg());assert.equal(egg().querySelector('a').getAttribute('href'),'breach.html');
- egg().querySelector('button').click();assert.equal(egg(),null);
- const key=(k,target=w.document.body)=>target.dispatchEvent(new w.KeyboardEvent('keydown',{key:k,bubbles:true}));
- const field=w.document.getElementById('f');for(const k of 'кнс')key(k,field);assert.equal(egg(),null,'not while typing in a field');
- for(const k of 'кнс')key(k);assert.ok(egg());egg().remove();
- for(const k of 'cis')key(k);assert.ok(egg());egg().remove();
- logo.contentEditable='true';Object.defineProperty(logo,'isContentEditable',{value:true});for(let i=0;i<6;i++)click();assert.equal(egg(),null,'not while editing the masthead');
- w.close();
+ for(let i=0;i<10;i++)click();assert.equal(egg(),null,'quick clicks do nothing');
+ const key=k=>w.document.body.dispatchEvent(new w.KeyboardEvent('keydown',{key:k,bubbles:true}));
+ for(const k of 'кнсcisryc')key(k);assert.equal(egg(),null,'typing does nothing');
+ w.VocSignalEgg.flicker();click();assert.ok(egg(),'a click during the logo glitch');assert.equal(egg().querySelector('a').getAttribute('href'),'breach.html');
+ }finally{w.close();}
 });
 
 // Mock of VocCloudSync.shadow for the page (v2 API).
@@ -466,7 +462,8 @@ function shadowMock(opts){
  let taskPolls=0;
  const VocCloudSync=(config,hooks)=>({start:async()=>{if(opts.canEdit)hooks.user({key:owner});},shadow:async(action,data)=>{calls.push([action,data]);
   if(action==='feed')return {posts:data.rubric?posts.filter(p=>p.rubric===data.rubric):posts,more:false,canEdit:opts.canEdit,isOwner:opts.canEdit,version:2,site,rubrics,urgent:{id:'sh-2',title:'Флот бежал с Абрегадо'},important:[{id:'sh-1',title:'Мар-Сара устояла'}],front:[{id:1,text:'Абрегадо: флот Республики отходит',at:now}]};
-  if(action==='get'){const p=posts.find(x=>x.id===data.id);return {post:{...p,body:'Первый абзац.\n\nВторой абзац.',sourceLead:'Силы БСО отступают'},canEdit:opts.canEdit,rubrics};}
+  if(action==='get'){const p=posts.find(x=>x.id===data.id);return {post:{...p,body:'Первый абзац.\n\nВторой абзац.',sourceLead:'Силы БСО отступают',...(opts.extra||{})},canEdit:opts.canEdit,rubrics};}
+  if(action==='republic_get'&&opts.republicGet)return opts.republicGet;
   if(action==='posts')return {posts:[{...posts[0]},{id:'sh-3',rubric:'win',title:'Черновик о Куате',lead:'',image:'',status:'draft',createdAt:now,revision:1}],more:false};
   if(action==='republic')return {items:[{id:'war1',title:'Провал операции',label:'АРМИЯ',createdAt:1,image:'',intercepted:true,queued:false}]};
   if(action==='ai_status')return {enabled:true,topics:['war'],dailyLimit:10,today:1,queue:0,lastError:null,log:[],isOwner:true,
@@ -487,6 +484,7 @@ function shadowPage(hash,opts){
  const dom=new JSDOM(html.replace(/<script[^>]*src=[^>]*><\/script>/g,''),{runScripts:'outside-only',url:'https://x.test/signal.html'+hash,pretendToBeVisual:true});
  const w=dom.window;w.scrollTo=()=>{};w.confirm=()=>true;w.sessionStorage.setItem('voc_shadow_boot','1');
  const mock=shadowMock(opts);w.VOC_SYNC_CONFIG={supabase:{url:'https://p.supabase.co',publishableKey:'k'}};w.VocCloudSync=mock.VocCloudSync;
+ if(!opts.noRich)w.eval(fs.readFileSync('vendor/shadow-rich.js','utf8'));
  w.eval(fs.readFileSync('signal-page.js','utf8'));
  return {w,d:w.document,calls:mock.calls};
 }
@@ -581,5 +579,125 @@ test('Shadow page: editor console — edit with revision, pin/urgent, cover libr
   click(d,'◧ Оформление');await tick(10);assert.equal(d.querySelector('.pane input').value,'Голос Свободы');
   const titles=[...d.querySelectorAll('.pane input')].find(x=>x.value==='Хроника фронта');assert.ok(titles,'feed titles are editable');titles.value='Лента событий';
   click(d,'Сохранить');await tick(20);assert.equal(calls.find(c=>c[0]==='site_save')[1].brandNew,'Голос Свободы');assert.equal(calls.find(c=>c[0]==='site_save')[1].eventsTitle,'Лента событий');
+ }finally{w.close();}
+});
+
+test('Shadow SQL (update 80): formatted text, videos and documents — validated, returned to the page, stale formatting dropped after an AI rewrite, copied from the original',async()=>{
+ const db=await database();try{
+  await save(db,s=>{s.articles.rich={id:'rich',title:'Оригинал с видео',lead:'Лид',createdAt:Date.now(),paragraphs:['<span class="hl-gold">Золото</span> и <strong>жирный</strong>','Второй'],
+   videos:[{id:'v1',url:'https://www.youtube.com/watch?v=dQw4w9WgXcQ',title:'Ролик'},{id:'v2',url:'data:video/mp4;base64,AAAA',title:'локальный'}],
+   docs:[{id:'d1',url:'https://docs.google.com/document/d/1AbCdEfGhIjKlMnOpQrStUv/edit',title:'Указ',tall:true},{id:'d2',url:'https://evil.example/doc',title:'чужой'}]};s.postOrder.unshift('rich');});
+  const orig=await as(db,owner,'republic_get',{id:'rich'});
+  assert.deepEqual(orig.paragraphs,['<span class="hl-gold">Золото</span> и <strong>жирный</strong>','Второй'],'formatted paragraphs for the page to clean');
+  assert.deepEqual(orig.videos,[{url:'https://www.youtube.com/watch?v=dQw4w9WgXcQ',title:'Ролик'}],'only https videos');
+  assert.deepEqual(orig.docs,[{url:'https://docs.google.com/document/d/1AbCdEfGhIjKlMnOpQrStUv/edit',title:'Указ',tall:true}],'only Google documents');
+  const html='<p><span class="hl-blood text-xl">Алый</span> текст</p><p>Второй</p>';
+  const videos=[{url:'https://rutube.ru/video/0123456789abcdef0123456789abcdef/',title:'Рутуб'}],docs=[{url:'https://docs.google.com/spreadsheets/d/1AbCdEfGhIjKlMnOpQrStUv/edit',title:'Таблица',tall:'true'}];
+  let post=(await as(db,owner,'save',{rubric:'win',title:'Оформленная передача',body:'Алый текст\n\nВторой',bodyHtml:html,videos,docs})).post;
+  assert.equal(post.bodyHtml,html);assert.deepEqual(post.videos,videos);assert.deepEqual(post.docs,[{...docs[0],tall:true}]);
+  const feed=await as(db,null,'feed');const card=feed.posts.find(x=>x.id===post.id);
+  assert.equal(card.media,true,'feed card knows about the video');assert.equal(card.bodyHtml,undefined,'feed stays light');
+  const got=(await as(db,null,'get',{id:post.id})).post;assert.equal(got.bodyHtml,html);assert.deepEqual(got.videos,videos);
+  for(const bad of [{videos:[{url:'javascript:alert(1)'}]},{videos:Array.from({length:11},()=>({url:'https://youtu.be/dQw4w9WgXcQ'}))},{docs:[{url:'https://evil.example/x'}]},{videos:'x'},{videos:[{url:'https://youtu.be/x',title:'x'.repeat(121)}]}])
+   await fails(as(db,owner,'save',{rubric:'win',title:'Плохие вложения',...bad}),'SHADOW_INVALID_MEDIA');
+  await fails(as(db,owner,'save',{rubric:'win',title:'Слишком длинно',bodyHtml:'x'.repeat(60001)}),'SHADOW_INVALID_TEXT');
+  // An older tab without these fields keeps the formatting and attachments.
+  post=(await as(db,owner,'save',{id:post.id,revision:post.revision,rubric:'win',title:'Новый заголовок',body:'Алый текст\n\nВторой'})).post;
+  assert.equal(post.bodyHtml,html);assert.deepEqual(post.videos,videos);
+  // An AI rewrite changes the plain text only: the stale formatted copy is dropped (readers see the new text).
+  await db.query("update public.voc_shadow_posts set body='Переписанный текст' where id=$1",[post.id]);
+  post=(await as(db,owner,'get',{id:post.id})).post;assert.equal(post.bodyHtml,'');assert.equal(post.body,'Переписанный текст');assert.deepEqual(post.videos,videos);
+  // Clearing attachments.
+  post=(await as(db,owner,'save',{id:post.id,revision:post.revision,rubric:'win',title:'Без вложений',body:'Текст',bodyHtml:'<p>Текст</p>',videos:[],docs:[]})).post;
+  assert.deepEqual([post.videos,post.docs,post.bodyHtml],[[],[],'<p>Текст</p>']);
+  assert.match(fs.readFileSync('cloud/shadow.sql','utf8'),/voc_shadow_video_insert on storage\.objects[\s\S]*bucket_id='voc-videos' and public\.voc_shadow_storage\(\)[\s\S]*='shadow'/,'shadow editors may upload videos into shadow/<uid>');
+ }finally{await db.close();}
+});
+
+test('Shadow rich text: whitelist sanitizer, plain-text fallback, video/document embeds only from known hosts',()=>{
+ const {JSDOM}=require('jsdom');const w=new JSDOM('<!doctype html><body></body>',{runScripts:'outside-only'}).window;
+ w.eval(fs.readFileSync('vendor/shadow-rich.js','utf8'));const R=w.VocShadowRich;
+ const dirty='<p onclick="x()">Раз <script>alert(1)</script><img src=x onerror=alert(1)><span class="hl-gold evil" style="color:red">золото</span> <b>жир</b> <i>кур</i> <a href="javascript:1">ссылка</a></p><div>Два<br>строка</div>голый текст<iframe src="https://evil"></iframe><span class="text-2xl hl-blood">крупно</span>';
+ const clean=R.sanitize(dirty);
+ assert.equal(clean,'<p>Раз <span class="hl-gold">золото</span> <strong>жир</strong> <em>кур</em> ссылка</p><p>Два<br>строка</p><p>голый текст<span class="text-2xl hl-blood">крупно</span></p>');
+ assert.equal(R.toText(clean),'Раз золото жир кур ссылка\n\nДва\nстрока\n\nголый текст крупно'.replace(' крупно','крупно'));
+ assert.equal(R.fromText('А <b>\n\nБ\nВ'),'<p>А &lt;b&gt;</p><p>Б<br>В</p>');
+ const nodes=R.render('<p><span class="hl-red">Красный</span></p>','Красный');assert.equal(nodes.length,1);assert.equal(nodes[0].querySelector('span').className,'hl-red');
+ assert.equal(R.render('<p>старый</p>','Новый текст\n\nабзац').map(n=>n.textContent).join('|'),'Новый текст|абзац','stale formatting → plain text');
+ assert.equal(R.render('','x <img src=y>')[0].querySelector('img'),null);
+ const v=u=>R.parseVideo(u);
+ assert.deepEqual({...v('https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=1')},{kind:'iframe',src:'https://www.youtube.com/embed/dQw4w9WgXcQ?rel=0',label:'YouTube'});
+ assert.equal(v('https://youtu.be/dQw4w9WgXcQ').src,'https://www.youtube.com/embed/dQw4w9WgXcQ?rel=0');
+ assert.equal(v('https://vk.com/video-22822305_456242110').src,'https://vk.com/video_ext.php?oid=-22822305&id=456242110&hd=2');
+ assert.equal(v('https://vkvideo.ru/video-1_2').src,'https://vk.com/video_ext.php?oid=-1&id=2&hd=2');
+ assert.equal(v('https://rutube.ru/video/0123456789abcdef0123456789abcdef/').src,'https://rutube.ru/play/embed/0123456789abcdef0123456789abcdef');
+ assert.equal(v('https://p.supabase.co/storage/v1/object/public/voc-videos/shadow/u/1.mp4').kind,'native');
+ assert.equal(v('https://evil.example/player').kind,'link','unknown sites are never embedded');
+ assert.equal(v('https://youtube.com.evil.example/watch?v=dQw4w9WgXcQ').kind,'link');
+ assert.equal(v('javascript:alert(1)'),null);assert.equal(v('http://youtu.be/dQw4w9WgXcQ'),null);
+ const d=u=>R.parseDoc(u);
+ assert.equal(d('https://docs.google.com/document/d/1AbCdEfGhIjKlMnOpQrStUv/edit?usp=sharing').embed,'https://docs.google.com/document/d/1AbCdEfGhIjKlMnOpQrStUv/preview');
+ assert.equal(d('https://docs.google.com/spreadsheets/d/1AbCdEfGhIjKlMnOpQrStUv/edit').kind,'ТАБЛИЦА');
+ assert.equal(d('https://docs.google.com/presentation/d/1AbCdEfGhIjKlMnOpQrStUv/edit').kind,'ПРЕЗЕНТАЦИЯ');
+ assert.equal(d('https://docs.google.com/forms/d/e/1FAIpQLSfAbCdEfGhIjKl/viewform').kind,'ФОРМА');
+ assert.equal(d('https://drive.google.com/file/d/1AbCdEfGhIjKlMnOpQrStUv/view').embed,'https://drive.google.com/file/d/1AbCdEfGhIjKlMnOpQrStUv/preview');
+ assert.equal(d('https://evil.example/document/d/1AbCdEfGhIjKlMnOpQrStUv'),null);assert.equal(d('https://docs.google.com.evil.example/document/d/1AbCdEfGhIjKlMnOpQrStUv'),null);
+ const link=R.videoBlock({url:'https://evil.example/v',title:'x'});assert.equal(link.querySelector('iframe'),null);assert.equal(link.querySelector('a').getAttribute('rel'),'noopener noreferrer');
+ // Editor: selected words get a color / size (across paragraphs); «без оформления» returns plain text.
+ const ed=R.editor({html:'',text:'Первый абзац\n\nВторой абзац',onChange:()=>{}});w.document.body.append(ed.node);
+ const ps=ed.area.querySelectorAll('p');const r=w.document.createRange();r.setStart(ps[0].firstChild,7);r.setEnd(ps[1].firstChild,6);
+ const sel=w.document.getSelection();sel.removeAllRanges();sel.addRange(r);w.document.dispatchEvent(new w.Event('selectionchange'));
+ assert.equal(ed.wrap('hl-blood'),true);
+ assert.equal(ed.html(),'<p>Первый <span class="hl-blood">абзац</span></p><p><span class="hl-blood">Второй</span> абзац</p>');assert.equal(ed.text(),'Первый абзац\n\nВторой абзац');
+ const r2=w.document.createRange();r2.selectNodeContents(ed.area.querySelector('p span'));sel.removeAllRanges();sel.addRange(r2);w.document.dispatchEvent(new w.Event('selectionchange'));
+ assert.equal(ed.wrap('text-2xl'),true);assert.match(ed.html(),/<span class="hl-blood"><span class="text-2xl">абзац<\/span><\/span>/);
+ assert.equal([...ed.node.querySelectorAll('.rt-colors button')].length,R.COLORS.length);assert.equal(ed.node.querySelectorAll('.rt-size option').length,R.SIZES.length+1);
+ const r3=w.document.createRange();r3.setStart(ed.area.querySelector('p').firstChild,0);r3.collapse(true);sel.removeAllRanges();sel.addRange(r3);w.document.dispatchEvent(new w.Event('selectionchange'));
+ assert.equal(ed.plainSelection(),true);assert.equal(ed.html(),'<p>Первый абзац</p><p><span class="hl-blood">Второй</span> абзац</p>');
+ for(const cls of R.COLORS.map(c=>c[0]).concat(R.SIZES.map(s=>s[0])))assert.ok(fs.readFileSync('signal.css','utf8').includes('.'+cls),'css for '+cls);
+ w.close();
+});
+
+test('Shadow page (update 80): formatted body, video and document embeds for readers; editor toolbar, attachments and intercept copy',async()=>{
+ const extra={bodyHtml:'<p><span class="hl-blood text-xl">Первый</span> абзац.</p><p>Второй <strong>абзац</strong>.</p>',
+  videos:[{url:'https://www.youtube.com/watch?v=dQw4w9WgXcQ',title:'Запись с фронта'},{url:'https://evil.example/v',title:'Чужое'}],
+  docs:[{url:'https://docs.google.com/document/d/1AbCdEfGhIjKlMnOpQrStUv/edit',title:'Приказ',tall:true}]};
+ let {w,d}=shadowPage('#post=sh-1',{canEdit:false,extra});await tick(40);
+ try{
+  const body=d.querySelector('.article .body');assert.equal(body.querySelector('span.hl-blood.text-xl').textContent,'Первый');assert.equal(body.querySelector('strong').textContent,'абзац');
+  const frames=[...d.querySelectorAll('.article .vid iframe')];assert.deepEqual(frames.map(f=>f.getAttribute('src')),['https://www.youtube.com/embed/dQw4w9WgXcQ?rel=0']);
+  assert.match(d.querySelector('.article .vid .vid-link').textContent,/Смотреть видео/);assert.match(d.querySelector('.article .vid figcaption').textContent,/Запись с фронта/);
+  const doc=d.querySelector('.article .doc.tall');assert.equal(doc.querySelector('iframe').getAttribute('src'),'https://docs.google.com/document/d/1AbCdEfGhIjKlMnOpQrStUv/preview');
+  assert.match(doc.textContent,/ДОКУМЕНТ.*Приказ.*Оригинал/);
+ }finally{w.close();}
+ // Old cached page without the module: plain text still works.
+ ({w,d}=shadowPage('#post=sh-1',{canEdit:false,extra,noRich:true}));await tick(40);
+ try{assert.equal(d.querySelectorAll('.article .body p').length,2);assert.equal(d.querySelector('.article .vid'),null);}finally{w.close();}
+ // Editor: toolbar, colors, attachments; save sends text + formatting + videos + documents.
+ const page=shadowPage('#editor',{canEdit:true,extra,republicGet:{id:'war1',title:'Провал операции',lead:'Лид',body:'Золото\n\nВторой',image:'',
+  paragraphs:['<span class="hl-gold">Золото</span><script>x</script>','Второй'],videos:[{url:'https://youtu.be/dQw4w9WgXcQ',title:'Оригинальный ролик'}],docs:[]}});
+ ({w,d}=page);await tick(40);
+ try{
+  click(d,'Править');await tick(30);
+  const bar=d.querySelector('.rich-bar');assert.ok(bar,'formatting toolbar');assert.deepEqual([...bar.querySelectorAll('.rt-btn.b,.rt-btn.i,.rt-btn.u,.rt-btn.s')].map(b=>b.textContent),['Ж','К','Ч','З']);
+  assert.equal(d.querySelector('.rich-area span.hl-blood').textContent,'Первый','existing formatting is editable');
+  assert.equal(d.querySelectorAll('.media-edit').length,2);assert.match(d.querySelectorAll('.media-edit')[0].textContent,/Запись с фронта.*YouTube/);
+  const [vbox,dbox]=d.querySelectorAll('.media-edit');
+  const vin=vbox.querySelectorAll('.add input');vin[0].value='https://rutube.ru/video/0123456789abcdef0123456789abcdef/';vin[1].value='Рутуб';
+  [...vbox.querySelectorAll('button')].find(b=>b.textContent==='＋ Добавить').click();
+  vbox.querySelectorAll('.btn.warn')[1].click(); // remove the non-embeddable one
+  const din=dbox.querySelectorAll('.add input');din[0].value='https://evil.example/doc';[...dbox.querySelectorAll('button')].find(b=>b.textContent==='＋ Добавить').click();
+  assert.equal(dbox.querySelectorAll('.mi').length,1,'foreign document links are refused');
+  din[0].value='https://docs.google.com/presentation/d/1AbCdEfGhIjKlMnOpQrStUv/edit';din[1].value='Брифинг';[...dbox.querySelectorAll('button')].find(b=>b.textContent==='＋ Добавить').click();
+  click(d,'Сохранить');await tick(30);
+  const saved=page.calls.filter(c=>c[0]==='save').pop()[1];
+  assert.equal(saved.body,'Первый абзац.\n\nВторой абзац.');assert.equal(saved.bodyHtml,extra.bodyHtml);
+  assert.deepEqual(JSON.parse(JSON.stringify(saved.videos)),[{url:'https://www.youtube.com/watch?v=dQw4w9WgXcQ',title:'Запись с фронта'},{url:'https://rutube.ru/video/0123456789abcdef0123456789abcdef/',title:'Рутуб'}]);
+  assert.deepEqual(JSON.parse(JSON.stringify(saved.docs)),[{url:'https://docs.google.com/document/d/1AbCdEfGhIjKlMnOpQrStUv/edit',title:'Приказ',tall:true},{url:'https://docs.google.com/presentation/d/1AbCdEfGhIjKlMnOpQrStUv/edit',title:'Брифинг',tall:false}]);
+  // «Перехватить» copies the original's formatting (cleaned) and its videos.
+  click(d,'Перехватить');await tick(30);
+  assert.equal(d.querySelector('.rich-area span.hl-gold').textContent,'Золото');assert.equal(d.querySelector('.rich-area script'),null);
+  assert.match(d.querySelectorAll('.media-edit')[0].textContent,/Оригинальный ролик/);
+  assert.match(fs.readFileSync('signal.html','utf8'),/vendor\/shadow-rich\.js\?v=[^"]+"><\/script>\n<script src="signal-page\.js/);
  }finally{w.close();}
 });

@@ -42,17 +42,19 @@
         return base.origin+'/storage/v1/object/public/'+encodeURIComponent(bucket)+'/'+path;
       } finally {clearTimeout(timer);}
     },
-    async upload(file) {
+    // {folder:'shadow'} — видео теневой страницы: папка shadow/<аккаунт>, право проверяет база (теневые редакторы).
+    async upload(file, options) {
+      const shadow=options?.folder==='shadow';
       if (!types[file?.type]) throw new Error('Поддерживаются только MP4, WebM и Ogg.');
       if (!(file.size > 0) || file.size > limit) throw new Error('Размер видео должен быть от 1 байта до '+Math.floor(limit/1024/1024)+' МБ.');
       const user=auth.user();
-      if (!(user?.accessRole ? ['owner','deputy','editor'].includes(user.accessRole) : user?.isAdmin)) throw new Error('Загрузка видео доступна редактору.');
+      if (shadow ? !user?.key : !(user?.accessRole ? ['owner','deputy','editor'].includes(user.accessRole) : user?.isAdmin)) throw new Error('Загрузка видео доступна редактору.');
       const token=await auth.token();
       if (!token) throw new Error('Сначала войдите в аккаунт редактора.');
       const base=new URL(config.url);
       if (base.protocol!=='https:') throw new Error('Нужен HTTPS адрес хранилища.');
       const bucket=config.bucket||'voc-videos';
-      const path=encodeURIComponent(user.key)+'/'+encodeURIComponent(env.random())+'.'+types[file.type];
+      const path=(shadow?'shadow/':'')+encodeURIComponent(user.key)+'/'+encodeURIComponent(env.random())+'.'+types[file.type];
       const endpoint=base.origin+'/storage/v1/object/'+encodeURIComponent(bucket)+'/'+path;
       const controller=new AbortController();
       const timer=setTimeout(()=>controller.abort(),180000);
