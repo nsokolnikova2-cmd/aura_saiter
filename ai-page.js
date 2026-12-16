@@ -1,9 +1,10 @@
 /* Dedicated editorial page. No provider key is accepted or stored in the browser. */
 (function(){
  'use strict';
- const build='20261218-shadow-67';window.VocBuildGuard?.loaded(build);
+ const build='20261220-shadow-68';window.VocBuildGuard?.loaded(build);
  if(window.VocBuildGuard&&window.VocBuildGuard.build!==build)return;
  const $=id=>document.getElementById(id),config=window.VOC_SYNC_CONFIG?.supabase;
+ let shadowCan=false,shadowBlock=null;
  let site={},workflowUI=null,calendarSupport=null,draftOpen=0,draftLoading=false;
  let user=null,client,model={items:[],media:[]},selected=null,providerReady=false,editorTopicsReady=false,backgroundReady=false,recoveryReady=false,topicDraft=null,busy=false,identity=0,loading=0;
  const databankInfo=$('aiImageProviderInfo').textContent;
@@ -212,10 +213,10 @@
   if(selected){const item=model.items.find(i=>i.id===selected.id);if(item&&item.status!=='published')openDraft(item,false);else closeDraft();}
   if(busy)lock(true);
  }
- function closeDraft(){draftOpen++;draftLoading=false;selected=null;visualEditor?.waiting();$('aiDraftEditor').hidden=true;}
+ function closeDraft(){draftOpen++;draftLoading=false;selected=null;visualEditor?.waiting();$('aiDraftEditor').hidden=true;shadowBlock?.close();}
  function openDraft(item,scroll=true){
   if(scheduleDraftId!==item.id){draftTime?.reset();scheduleDraftId=item.id;}
-  selected=item;$('aiDraftEditor').hidden=false;const body=item.body||{};const ticket=++draftOpen,generation=identity;
+  selected=item;$('aiDraftEditor').hidden=false;if(shadowCan&&shadowBlock)shadowBlock.open(item);else shadowBlock?.close();const body=item.body||{};const ticket=++draftOpen,generation=identity;
   if(linkPicker){linkPicker.set([]);linkPicker.element.hidden=true;}
   draftLoading=model.config?.draftEditorVersion>=1&&Boolean(visualEditor);
   $('aiDraftUpgrade').hidden=model.config?.draftEditorVersion>=1;$('aiVisualEditor').hidden=!visualEditor||!(model.config?.draftEditorVersion>=1);
@@ -250,7 +251,7 @@
   if(!providerReady){message('Сначала подключите ИИ.',true);return;}
   if(!editorTopicsReady){message('Нужно обновление «Темы редактора»: cloud/AI-EDITOR-TOPICS.md. Старый сервер ещё не поддерживает этот режим.',true);return;}
   if(!backgroundReady){message(translations.AI_BACKGROUND_REQUIRED,true);return;}
-  const topic=$('aiTopic').value.trim(),brief=$('aiTopicBrief').value.trim(),publish=event.submitter?.dataset.publish==='true',twin=!$('aiShadowTwinBox').hidden&&$('aiShadowTwin').checked;
+  const topic=$('aiTopic').value.trim(),brief=$('aiTopicBrief').value.trim(),publish=event.submitter?.dataset.publish==='true',twin=!$('aiShadowTwinBox').hidden&&$('aiShadowTwin').checked,shadowBrief=$('aiTopicBriefShadow').value.trim();
   if(topic.length<3||topic.length>300||brief.length>6000){message(translations.AI_INVALID_TOPIC,true);return;}
   let publishAt=null;try{if(publish)publishAt=topicTime?.read();}catch(error){message(error.message,true);return;}
   if(publishAt&&!confirm('Подготовить тему и запланировать её на '+window.VocPublicationTime.format(publishAt)+'?'))return;
@@ -289,8 +290,8 @@
      const published=await rpc('publish',{id:saved.id,revision:saved.revision});current();
      postId=published.result;if(typeof postId!=='string'||!/^ai-[0-9a-f-]+$/i.test(postId))throw Error('Проверьте список: сервер не подтвердил адрес публикации.');
     }
-    const twinNote=twin?await shadowTwin({itemId:saved.id,mode:publish||publishAt?'publish':'draft',...(postId?{postId}:{}),...(publishAt?{publishAt:new Date(publishAt).getTime()}:{})}):'';current();
-    topicDraft=null;$('aiTopic').value='';$('aiTopicBrief').value='';$('aiShadowTwin').checked=false;
+    const twinNote=twin?await shadowTwin({itemId:saved.id,mode:'wait',brief:shadowBrief,...(postId?{postId}:{})},publish||publishAt):'';current();
+    topicDraft=null;$('aiTopic').value='';$('aiTopicBrief').value='';$('aiTopicBriefShadow').value='';$('aiShadowTwin').checked=false;$('aiTopicBriefShadowLabel').hidden=true;
     $('aiTopicStatus').textContent=publishAt?'Запланировано на '+window.VocPublicationTime.format(publishAt)+'. Вкладку можно закрыть. ':publish?'Публикация создана на основном сайте. ':'Черновик создан. Проверьте текст в редакторе ниже; публикации на сайте пока нет.';
     if(twinNote)$('aiTopicStatus').append(twinNote+' ');
     if(postId){const link=element('a','Читать публикацию');link.href='index.html?post='+encodeURIComponent(postId);$('aiTopicStatus').append(link);}
@@ -378,11 +379,19 @@
  // «Одновременно для КНС»: галочка видна только теневым редакторам. КНС-версию пишет функция shadow-ai
  // по готовому тексту этой публикации; ошибка здесь никогда не мешает основной публикации.
  async function shadowAccess(generation){
-  try{const me=await request('/rest/v1/rpc/voc_shadow',{p_action:'me',p_data:{}},15000);if(generation!==identity)return;$('aiShadowTwinBox').hidden=me?.canEdit!==true;}
-  catch(_){if(generation===identity)$('aiShadowTwinBox').hidden=true;}
+  shadowCan=false;
+  try{const me=await request('/rest/v1/rpc/voc_shadow',{p_action:'me',p_data:{}},15000);if(generation!==identity)return;shadowCan=me?.canEdit===true;}
+  catch(_){if(generation!==identity)return;shadowCan=false;}
+  $('aiShadowTwinBox').hidden=!shadowCan;$('aiTopicBriefFor').hidden=!shadowCan;
+  if(selected&&!$('aiDraftEditor').hidden&&shadowCan)shadowBlock?.open(selected);else if(!shadowCan)shadowBlock?.close();
  }
- async function shadowTwin(data){
-  try{await request('/rest/v1/rpc/voc_shadow',{p_action:'twin',p_data:data},20000);return data.mode==='draft'?' КНС-версия появится в черновиках теневого редактора примерно через минуту.':' КНС-версия выйдет на «Перехваченных данных»'+(data.publishAt?' в то же время.':' примерно через минуту.');}
+ // Блок «Что увидят в Конфедерации» под черновиком (ai-shadow.js).
+ shadowBlock=window.VocShadowTwin?.create({container:$('aiShadowBlock'),signal:()=>identity,
+  call:(action,data)=>request('/rest/v1/rpc/voc_shadow',{p_action:action,p_data:data},20000),
+  readImage:file=>window.VocImageTools.read(file)})||null;
+ $('aiShadowTwin').addEventListener('change',()=>{$('aiTopicBriefShadowLabel').hidden=!$('aiShadowTwin').checked;});
+ async function shadowTwin(data,published){
+  try{await request('/rest/v1/rpc/voc_shadow',{p_action:'twin',p_data:data},20000);if(selected?.id===data.itemId)shadowBlock?.refresh();return published?' КНС-версия выйдет на «Перехваченных данных» через 5 минут после публикации.':' КНС-версия будет готова через 1–2 минуты — её видно и можно править под черновиком; выйдет через 5 минут после публикации.';}
   catch(error){return ' КНС-версию создать не удалось: '+error.message+' Её можно написать в пульте теневого редактора.';}
  }
  // Visible refresh is explicit: background polling must not erase a typed draft.

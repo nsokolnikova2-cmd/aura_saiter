@@ -19,6 +19,7 @@ async function database(){
  await db.exec(sql); // rerunnable; v1 author is renamed
  assert.deepEqual((await db.query("select author,origin from public.voc_shadow_posts where id='sh-v1'")).rows[0],{author:'Служба перехвата КНС',origin:'intercept'});
  await db.query("delete from public.voc_shadow_posts where id='sh-v1'");
+ await db.exec('update voc_private.shadow_config set daily_enabled=false'); // the daily issue has its own test
  return db;
 }
 // Calls voc_shadow as a given user (null = guest) the way PostgREST does.
@@ -32,6 +33,7 @@ const fails=async(promise,code)=>{await assert.rejects(promise,error=>String(err
 const room=async db=>(await db.query('select state from public.voc_room where id=1')).rows[0].state;
 async function save(db,change){const state=await room(db);change(state);await db.query('update public.voc_room set state=$1::jsonb where id=1',[JSON.stringify(state)]);}
 const token=async db=>(await db.query('select token from voc_private.shadow_config')).rows[0].token;
+const live=db=>db.exec("update public.voc_shadow_posts set created_at=now()-interval '1 second' where created_at>now() and status='published'");
 const due=db=>db.exec("update voc_private.shadow_queue set not_before=now()-interval '1 second'");
 
 // The AI editorial tables the shadow page reads (only the columns it uses).
@@ -131,7 +133,7 @@ test('Shadow SQL: new site posts are queued for the intercept, claimed once, pub
    s.articles.art1={id:'art1',title:'Премьера спектакля',lead:'Театр',createdAt:Date.now(),bannerImage:'data:image/png;base64,AAA',paragraphs:['Текст']};});
   assert.deepEqual((await db.query('select article_id from voc_private.shadow_queue order by 1')).rows.map(r=>r.article_id),['art1','war1']);
   const t=await token(db);
-  let claim=await as(db,null,'ai_claim',{token:t});assert.equal(claim.jobs.length,0,'30 s delay for typo fixes');assert.deepEqual(claim.tasks,[]);
+  let claim=await as(db,null,'ai_claim',{token:t});assert.equal(claim.jobs.length,0,'4 min delay for typo fixes');assert.deepEqual(claim.tasks,[]);
   await due(db);
   claim=await as(db,null,'ai_claim',{token:t});assert.equal(claim.jobs.length,1);assert.deepEqual(claim.topics,['war','politics','aftermath']);
   assert.deepEqual(claim.rubrics.map(r=>r.id),['win','shame','tx']);
@@ -140,6 +142,12 @@ test('Shadow SQL: new site posts are queued for the intercept, claimed once, pub
   await fails(as(db,null,'ai_done',{token:t,articleId:'war1',result:'published',post:{title:'',lead:'',body:'x'}}),'SHADOW_AI_INVALID');
   await as(db,null,'ai_done',{token:t,articleId:'war1',result:'published',reason:'война и армия',post:{rubric:'nope',title:'Каньоны Мар-Сары стали ловушкой',lead:'Лид',claim:'Республика: «плановый отход»',body:'А\n\nБ'}});
   await as(db,null,'ai_done',{token:t,articleId:'art1',result:'skipped',reason:'культура'});
+  // The intercept goes out 5 minutes after the original.
+  assert.equal((await as(db,null,'feed')).posts.length,0,'not yet: 5 minutes after the original');
+  const wait=(await as(db,owner,'posts')).posts.find(x=>x.sourceId==='war1');assert.equal(wait.scheduled,true);
+  const war1At=(await room(db)).articles.war1.createdAt;assert.ok(Math.abs(wait.createdAt-(war1At+300e3))<2000,'original + 5 min');
+  assert.equal(wait.claimOn,true,'a «lie» rubric with a claim shows the lie-vs-truth card');
+  await live(db);
   const feed=await as(db,null,'feed');assert.equal(feed.posts.length,1);const p=feed.posts[0];
   assert.equal(p.rubric,'shame','unknown rubric → the first «lie vs truth» rubric');assert.equal(p.claim,'Республика: «плановый отход»');
   assert.equal(p.author,'Служба перехвата КНС');assert.equal(p.ai,undefined);
@@ -270,6 +278,7 @@ test('Shadow AI function: prefilter, intercept, topic and КНС-version tasks; 
   let r=await run();assert.equal(r.status,200);assert.equal(r.data.results[0].result,'published');
   assert.equal(ai[0].system,PROMPTS.intercept);const input=JSON.parse(ai[0].prompt);assert.equal(input.label,'АРМИЯ');assert.ok(!input.text.includes('<span'));
   assert.deepEqual(input.rubrics.map(x=>x.id),['win','shame','tx']);
+  await live(db);
   let feed=await as(db,null,'feed');assert.equal(feed.posts[0].title,'Каньоны Мар-Сары стали ловушкой');assert.equal(feed.posts[0].claim,'Отход по плану');assert.equal(feed.posts[0].image,'https://example.org/war.jpg');
   // Culture: skipped by the prefilter, no AI call. The AI itself may reject sport.
   await save(db,s=>{s.articles.art={id:'art',title:'Премьера голоспектакля',lead:'Театр',createdAt:Date.now(),categoryLine:'КУЛЬТУРА',paragraphs:['Сцена']};});await due(db);
@@ -290,6 +299,15 @@ test('Shadow AI function: prefilter, intercept, topic and КНС-version tasks; 
   answer={related:true,rubric:'shame',title:'Рилот: победа ценой клонов',lead:'',claim:'Республика удержала Рилот',paragraphs:['Текст.']};
   r=await run();assert.equal(r.data.results[0].result,'done');assert.equal(ai.at(-1).system,PROMPTS.twin);
   assert.equal(JSON.parse(ai.at(-1).prompt).text,'Абзац');
+  // Rewrite and the daily issue, with the editors' canon.
+  await as(db,owner,'ai_settings',{canon:'Канцлер — тайный ситх.'});
+  const rw=await as(db,owner,'ai_rewrite',{id:post.id,notes:'Злее'});
+  answer={related:true,rubric:'win',title:'Конвой у Куата: позор Сената',lead:'Лид',claim:'Конвой дошёл',paragraphs:['Злее.']};
+  r=await run();assert.equal(r.data.results[0].result,'done');assert.equal(ai.at(-1).system,PROMPTS.rewrite);
+  let rin=JSON.parse(ai.at(-1).prompt);assert.equal(rin.notes,'Злее');assert.equal(rin.post.title,'Конвой у Куата уничтожен');assert.equal(rin.canon,'Канцлер — тайный ситх.');
+  assert.equal((await as(db,null,'get',{id:post.id})).post.title,'Конвой у Куата: позор Сената');assert.equal((await as(db,owner,'ai_task',{id:rw.id})).status,'done');
+  await as(db,owner,'ai_daily_now');answer={related:true,rubric:'win',title:'Раксус встречает новых союзников',lead:'',paragraphs:['Текст.']};
+  r=await run();assert.equal(ai.at(-1).system,PROMPTS.daily);rin=JSON.parse(ai.at(-1).prompt);assert.ok(rin.direction);assert.ok(rin.recent.includes('Конвой у Куата: позор Сената'));
   // Quota exhausted: the task waits 30 min, the error is visible to editors, nothing else is spent.
   const quotaTask=await as(db,owner,'ai_topic',{topic:'Тема при исчерпанной квоте'});
   const calls=[];const quota=createShadowHandler({...env,fetch:async(url,options)=>{if(url.includes('workers.dev')){calls.push(url);return {ok:false,status:429};}return handlerFetch(db,url,options);}});
@@ -310,6 +328,103 @@ async function handlerFetch(db,url,options){
  catch(error){return {ok:false,status:400,text:async()=>JSON.stringify({message:error.message})};}
  finally{await db.exec('reset role');}
 }
+
+test('Shadow SQL v3: КНС-version waits for the Голос Корусанта post (+5 min), same photo, lie card per post, rewrite/replace, daily issue, own media, settings',async()=>{
+ const db=await database();try{
+  const media=await aiEditorial(db);const t=await token(db);
+  await as(db,owner,'ai_config',{enabled:false,topics:['war'],dailyLimit:5});
+  // «Ложь Республики»: on/off and own label per publication, also in a normal rubric.
+  await fails(as(db,owner,'save',{rubric:'win',title:'Победа',claimLabel:'x'.repeat(41)}),'SHADOW_INVALID_TEXT');
+  let p=(await as(db,owner,'save',{rubric:'win',title:'Победа при Рилоте',claim:'Республика: «мы победили»',claimOn:true,claimLabel:'Брехня Сената'})).post;
+  assert.equal(p.claimOn,true);assert.equal(p.claimLabel,'Брехня Сената');
+  p=(await as(db,owner,'save',{id:p.id,revision:p.revision,rubric:'win',title:'Победа при Рилоте',claim:'Республика: «мы победили»',claimOn:false,claimLabel:''})).post;
+  assert.equal(p.claimOn,false);assert.equal(p.claim,'Республика: «мы победили»','the text is kept when the card is hidden');
+  // КНС-version from the AI editorial block: waits for the main post, then goes out 5 minutes after it.
+  const item=(await db.query("insert into voc_private.ai_items(body) values($1::jsonb) returning id",[JSON.stringify({title:'Республика удержала Рилот',lead:'Флот отбил атаку',paragraphs:['Абзац'],imageId:media[1].id})])).rows[0].id;
+  assert.deepEqual(JSON.parse(JSON.stringify(await as(db,owner,'twin_get',{itemId:item}))).post,null);
+  const tw=await as(db,owner,'twin',{itemId:item,mode:'wait',brief:'Злее про клонов'});
+  assert.equal((await as(db,owner,'twin',{itemId:item,mode:'wait'})).id,tw.id,'no duplicate while it is being written');
+  let claim=await as(db,null,'ai_claim',{token:t});assert.equal(claim.tasks[0].brief,'Злее про клонов');assert.equal(claim.tasks[0].article.title,'Республика удержала Рилот');
+  await as(db,null,'task_done',{token:t,taskId:tw.id,result:'done',post:{rubric:'shame',title:'Рилот: победа ценой клонов',claim:'Республика удержала Рилот',body:'Текст'}});
+  let g=await as(db,owner,'twin_get',{itemId:item});assert.equal(g.post.status,'waiting');assert.equal(g.post.imageSame,true);assert.equal(g.post.image,media[1].url);assert.equal(g.task.status,'done');
+  assert.equal(g.post.claimOn,true);assert.equal(g.post.body,'Текст');
+  assert.equal((await as(db,null,'feed')).posts.length,1,'waiting posts are hidden');await fails(as(db,null,'get',{id:g.post.id}),'SHADOW_NOT_FOUND');
+  // The editor fixes the КНС text before the main post goes out; status stays «waiting».
+  let w=(await as(db,owner,'save',{id:g.post.id,revision:g.post.revision,rubric:'shame',title:'Рилот: правда о победе',body:'Новый текст',claim:'Удержали',claimOn:true,claimLabel:'',status:'waiting',image:g.post.image})).post;
+  assert.equal(w.status,'waiting');assert.equal(w.imageSame,true);
+  await db.exec('select voc_private.shadow_tick()');assert.equal((await as(db,owner,'twin_get',{itemId:item})).post.status,'waiting','main post not out yet');
+  const at=Date.now()-60e3;
+  await save(db,s=>{s.articles['ai-1']={id:'ai-1',title:'Республика удержала Рилот',lead:'Флот отбил атаку',createdAt:at,bannerImage:'https://example.org/ryloth.jpg',categoryLine:'АРМИЯ',paragraphs:['Абзац']};});
+  await db.exec("update voc_private.ai_items set post_id='ai-1' where id='"+item+"'");
+  await db.exec('select voc_private.shadow_tick()');
+  g=await as(db,owner,'twin_get',{itemId:item});assert.equal(g.post.status,'published');assert.equal(g.post.sourceId,'ai-1');
+  assert.equal(g.post.image,'https://example.org/ryloth.jpg','same photo as the published post');assert.equal(g.post.title,'Рилот: правда о победе');
+  assert.ok(Math.abs(g.post.createdAt-(at+300e3))<2000,'5 minutes after the main post');assert.equal(g.post.scheduled,true);
+  assert.equal((await db.query("select count(*)::int n from voc_private.shadow_queue where article_id='ai-1'")).rows[0].n,0,'no auto-intercept on top');
+  // An own photo is kept (not replaced by the main photo).
+  const item2=(await db.query("insert into voc_private.ai_items(body,post_id) values($1::jsonb,null) returning id",[JSON.stringify({title:'Сенат принял бюджет',lead:'',paragraphs:['А']})])).rows[0].id;
+  const tw2=await as(db,owner,'twin',{itemId:item2,mode:'wait'});await as(db,null,'ai_claim',{token:t});
+  await as(db,null,'task_done',{token:t,taskId:tw2.id,result:'done',post:{title:'Бюджет войны',body:'Текст'}});
+  g=await as(db,owner,'twin_get',{itemId:item2});
+  await as(db,owner,'save',{id:g.post.id,revision:g.post.revision,rubric:g.post.rubric,title:g.post.title,body:'Текст',status:'waiting',image:'https://example.org/own.jpg'});
+  await save(db,s=>{s.articles['ai-2']={id:'ai-2',title:'Сенат принял бюджет',lead:'',createdAt:Date.now(),bannerImage:'https://example.org/senate.jpg',paragraphs:['А']};});
+  await db.exec("update voc_private.ai_items set post_id='ai-2' where id='"+item2+"'");await db.exec('select voc_private.shadow_tick()');
+  g=await as(db,owner,'twin_get',{itemId:item2});assert.equal(g.post.image,'https://example.org/own.jpg');assert.equal(g.post.status,'published');
+  // Asking again rewrites the same КНС-version (no second post).
+  const again=await as(db,owner,'twin',{itemId:item2,mode:'wait',brief:'Короче'});claim=await as(db,null,'ai_claim',{token:t});
+  assert.equal(claim.tasks[0].post.title,'Бюджет войны');
+  await as(db,null,'task_done',{token:t,taskId:again.id,result:'done',post:{title:'Бюджет войны: коротко',body:'Коротко'}});
+  assert.equal((await db.query("select count(*)::int n from public.voc_shadow_posts where source_item=$1",[item2])).rows[0].n,1);
+  assert.equal((await as(db,owner,'twin_get',{itemId:item2})).post.title,'Бюджет войны: коротко');
+  // «Переработать с ИИ» keeps id, photo and status; new revision.
+  await fails(as(db,owner,'ai_rewrite',{id:p.id,notes:'x'}),'SHADOW_INVALID_TEXT');
+  const rw=await as(db,owner,'ai_rewrite',{id:p.id,notes:'Добавь про дроидов'});claim=await as(db,null,'ai_claim',{token:t});
+  assert.equal(claim.tasks[0].kind,'rewrite');assert.equal(claim.tasks[0].brief,'Добавь про дроидов');assert.equal(claim.tasks[0].post.title,'Победа при Рилоте');
+  await as(db,null,'task_done',{token:t,taskId:rw.id,result:'done',post:{title:'Победа при Рилоте: дроиды',body:'Про дроидов'}});
+  let q=(await as(db,owner,'get',{id:p.id})).post;assert.equal(q.title,'Победа при Рилоте: дроиды');assert.equal(q.revision,p.revision+1);assert.equal(q.rubric,'win');assert.equal(q.claimOn,false);
+  // Daily issue: settings, the tick creates one task per day after the hour, «Заменить» gives a new topic for the same post.
+  await fails(as(db,owner,'ai_settings',{dailyHour:24}),'SHADOW_INVALID_TEXT');
+  await as(db,owner,'ai_settings',{dailyEnabled:true,dailyHour:0,dailyMode:'draft',canon:'Граф Дуку жив.'});
+  let st=await as(db,owner,'ai_status');assert.equal(st.daily.enabled,true);assert.equal(st.daily.hour,0);assert.equal(st.daily.canon,'Граф Дуку жив.');assert.equal(st.daily.today,null);
+  await db.exec('select voc_private.shadow_tick()');await db.exec('select voc_private.shadow_tick()');
+  assert.equal((await db.query("select count(*)::int n from voc_private.shadow_tasks where kind='daily'")).rows[0].n,1,'once a day');
+  claim=await as(db,null,'ai_claim',{token:t});assert.equal(claim.tasks[0].kind,'daily');assert.equal(claim.canon,'Граф Дуку жив.');assert.ok(claim.recent.includes('Победа при Рилоте: дроиды'));
+  const daily=await as(db,null,'task_done',{token:t,taskId:claim.tasks[0].taskId,result:'done',post:{rubric:'win',title:'Верфи Джеонозиса спустили новый флот',body:'Текст'}});
+  q=(await as(db,owner,'get',{id:daily.post})).post;assert.equal(q.status,'draft','daily mode «draft»');assert.equal(q.image,media[0].url,'cover from the library');
+  st=await as(db,owner,'ai_status');assert.equal(st.daily.today.post,daily.post);assert.equal(st.daily.today.status,'done');
+  const rep=await as(db,owner,'ai_replace',{id:daily.post});claim=await as(db,null,'ai_claim',{token:t});assert.equal(claim.tasks[0].replace,true);
+  await as(db,null,'task_done',{token:t,taskId:rep.id,result:'done',post:{title:'Раксус принял новых союзников',body:'Текст'}});
+  q=(await as(db,owner,'get',{id:daily.post})).post;assert.equal(q.title,'Раксус принял новых союзников');assert.equal(q.image,media[0].url);
+  assert.equal((await db.query("select count(*)::int n from voc_private.shadow_tasks where kind='daily' and post_id is null")).rows[0].n,1);
+  const now=await as(db,owner,'ai_daily_now');assert.equal(now.status,'queued');
+  // Own illustrations: add, search together with the AI library, delete.
+  await fails(as(db,helper,'media_add',{url:'https://example.org/x.jpg',title:'Дроид'}),'SHADOW_EDITOR_REQUIRED');
+  await fails(as(db,owner,'media_add',{url:'data:image/png;base64,AA',title:'Дроид'}),'SHADOW_INVALID_IMAGE');
+  await as(db,owner,'media_add',{url:'https://example.org/b2.jpg',title:'Боевой дроид B2',tags:'дроид армия'});
+  let m=await as(db,owner,'media',{q:'дроид'});assert.deepEqual(m.items.map(x=>x.url),['https://example.org/b2.jpg','https://lumiere.example/droids.jpg']);assert.equal(m.items[0].own,true);
+  assert.ok(!(await as(db,owner,'media')).items.some(x=>x.url.includes('hidden')),'only approved AI media');
+  await as(db,owner,'media_delete',{id:m.items[0].id});assert.equal((await as(db,owner,'media',{q:'дроид'})).items.length,1);
+  // Main-site publication with a «lie»: stored privately, intercepted even with the auto-intercept off, the editor's claim wins.
+  await as(db,owner,'ai_config',{enabled:false,topics:['war'],dailyLimit:5});
+  await fails(as(db,owner,'claim_set',{title:'Парад',claim:'x'.repeat(601)}),'SHADOW_INVALID_TEXT');
+  await as(db,owner,'claim_set',{title:'  Парад  на Корусанте ',claim:'Все системы ликуют',label:'Сказки Сената'});
+  await save(db,s=>{s.articles.parade={id:'parade',title:'Парад на Корусанте',lead:'Праздник',createdAt:Date.now(),paragraphs:['Текст']};
+   s.articles.other={id:'other',title:'Другая новость',lead:'',createdAt:Date.now(),paragraphs:['Текст']};});
+  assert.deepEqual((await db.query('select article_id,force from voc_private.shadow_queue order by 1')).rows,[{article_id:'parade',force:true}]);
+  assert.ok(!JSON.stringify(await room(db)).includes('Все системы ликуют'),'the claim is not in the public site state');
+  await db.exec("update voc_private.shadow_tasks set status='done' where status='queued'");
+  await due(db);claim=await as(db,null,'ai_claim',{token:t});assert.equal(claim.jobs[0].officialClaim,'Все системы ликуют');
+  await as(db,null,'ai_done',{token:t,articleId:'parade',result:'published',post:{rubric:'tx',title:'Парад на костях',claim:'другое',body:'Текст'}});
+  q=(await as(db,owner,'posts')).posts.find(x=>x.sourceId==='parade');assert.equal(q.claim,'Все системы ликуют');assert.equal(q.claimOn,true);assert.equal(q.claimLabel,'Сказки Сената');
+  // Set after publishing: queued right away.
+  await save(db,s=>{s.articles.late={id:'late',title:'Поздняя новость',lead:'',createdAt:Date.now(),paragraphs:['Текст']};});
+  await as(db,owner,'claim_set',{title:'Поздняя новость',claim:'Всё хорошо'});
+  assert.equal((await db.query("select force from voc_private.shadow_queue where article_id='late'")).rows[0].force,true);
+  // Uploads: shadow editors may write into voc-images/shadow/<uid>.
+  await db.exec('set role authenticated');await db.query("select set_config('request.jwt.claim.sub',$1,false)",[owner]);
+  assert.equal((await db.query('select public.voc_shadow_storage() ok')).rows[0].ok,true);await db.exec('reset role');
+ }finally{await db.close();}
+});
 
 test('Shadow bundle for the Supabase editor matches the sources',()=>{
  const before=fs.readFileSync('cloud/shadow-ai.ts','utf8');
@@ -340,7 +455,7 @@ function shadowMock(opts){
  const calls=[];const now=Date.now();
  const rubrics=[{id:'win',name:'Победы Конфедерации',icon:'⚔',color:'#4a6cf7',kind:'feed'},{id:'shame',name:'Позор Республики',icon:'✖',color:'#ff2a3d',kind:'lies'},{id:'r-fleet',name:'Сводки флота',icon:'🚀',color:'#35f59a',kind:'feed'}];
  const posts=[{id:'sh-1',rubric:'win',title:'Мар-Сара устояла',lead:'Лид <img src=x onerror=alert(1)>',image:'https://example.org/a.jpg',author:'Служба перехвата КНС',claim:'',sourceId:'war1',sourceTitle:'Провал операции',createdAt:now-60e3,updatedAt:now,revision:1,status:'published',pinned:true,important:true,urgent:false,scheduled:false},
-  {id:'sh-2',rubric:'shame',title:'Флот бежал с Абрегадо',lead:'Правда о бегстве',image:'',author:'Служба перехвата КНС',claim:'Флот планово перегруппировался',sourceId:'war2',sourceTitle:'Перегруппировка флота',createdAt:now-120e3,updatedAt:now,revision:3,status:'published',pinned:false,important:false,urgent:true,scheduled:false}];
+  {id:'sh-2',rubric:'shame',title:'Флот бежал с Абрегадо',lead:'Правда о бегстве',image:'',author:'Служба перехвата КНС',claim:'Флот планово перегруппировался',claimOn:true,claimLabel:'',sourceId:'war2',sourceTitle:'Перегруппировка флота',createdAt:now-120e3,updatedAt:now,revision:3,status:'published',pinned:false,important:false,urgent:true,scheduled:false}];
  const site={brandOld:'Голос Корусанта',brandNew:'Голос Свободы',kicker:'ПРЕСС-СЛУЖБА',subtitle:'Правда без цензуры.',alert:'⚠ ПЕРЕХВАТ',stamp:'',tickerLabel:'ПРАВДА',tickerText:'Сенат лжёт\nФлот бежит',author:'Служба перехвата КНС'};
  let taskPolls=0;
  const VocCloudSync=(config,hooks)=>({start:async()=>{if(opts.canEdit)hooks.user({key:owner});},shadow:async(action,data)=>{calls.push([action,data]);
@@ -348,11 +463,13 @@ function shadowMock(opts){
   if(action==='get'){const p=posts.find(x=>x.id===data.id);return {post:{...p,body:'Первый абзац.\n\nВторой абзац.',sourceLead:'Силы БСО отступают'},canEdit:opts.canEdit,rubrics};}
   if(action==='posts')return {posts:[{...posts[0]},{id:'sh-3',rubric:'win',title:'Черновик о Куате',lead:'',image:'',status:'draft',createdAt:now,revision:1}],more:false};
   if(action==='republic')return {items:[{id:'war1',title:'Провал операции',label:'АРМИЯ',createdAt:1,image:'',intercepted:true,queued:false}]};
-  if(action==='ai_status')return {enabled:true,topics:['war'],dailyLimit:10,today:1,queue:0,lastError:null,log:[],isOwner:true,tasks:[{id:'t-0',kind:'twin',topic:'Республика удержала Рилот',status:'done',mode:'publish',post:'sh-1',at:now}]};
+  if(action==='ai_status')return {enabled:true,topics:['war'],dailyLimit:10,today:1,queue:0,lastError:null,log:[],isOwner:true,
+   daily:{enabled:true,hour:8,mode:'publish',canon:'Дуку жив.',today:{id:'t-d',status:'done',post:'sh-1'}},tasks:[{id:'t-9',kind:'daily',topic:'Верфи Джеонозиса',status:'done',mode:'publish',post:'sh-1',at:now},{id:'t-0',kind:'twin',topic:'Республика удержала Рилот',status:'done',mode:'publish',post:'sh-1',at:now}]};
   if(action==='ai_topic')return {id:'t-1',status:'queued'};
   if(action==='ai_task'){taskPolls++;return taskPolls<2?{id:'t-1',status:'running'}:{id:'t-1',status:'done',post:'sh-1'};}
   if(action==='save')return {post:{...posts[0],...data,revision:2}};
-  if(action==='media')return {items:[{url:'https://lumiere.example/venator.jpg',title:'Venator'}]};
+  if(action==='media')return {items:[{url:'https://lumiere.example/venator.jpg',title:'Venator',own:false},{id:7,url:'https://example.org/b2.jpg',title:'Дроид B2',tags:'дроид',own:true}]};
+  if(action==='ai_rewrite'||action==='ai_daily_now')return {id:'t-2',status:'queued'};
   if(action.startsWith('rubric_'))return {rubrics};
   if(action==='site_save')return {site:{...site,...data}};
   if(action==='editors')return {editors:[],owner:'Dofri Sanders'};
@@ -404,22 +521,36 @@ test('Shadow page: editor console — edit with revision, pin/urgent, cover libr
  try{
   assert.ok(d.querySelector('.tab.ed'));const view=()=>d.getElementById('view').textContent;
   assert.match(view(),/Публикации Республики/);assert.match(view(),/уже перехвачено/);assert.match(view(),/ЧЕРНОВИК/);
-  assert.deepEqual([...d.querySelectorAll('.subtabs .tab')].map(b=>b.textContent),['✎ Публикации','✦ ИИ-темы','▦ Рубрики','◧ Оформление','📡 Автоперехват','🔑 Доступ']);
+  assert.deepEqual([...d.querySelectorAll('.subtabs .tab')].map(b=>b.textContent),['✎ Публикации','✦ ИИ-редакция','▦ Рубрики','◧ Оформление','📡 Автоперехват','🔑 Доступ']);
   // Edit an intercepted post: flags, cover from the library, save with its revision.
   click(d,'Править');await tick(30);
   const title=d.querySelector('.pane input[maxlength="180"]');assert.equal(title.value,'Мар-Сара устояла');
   title.value='Исправленный заголовок';title.dispatchEvent(new w.Event('input'));
   const flags=[...d.querySelectorAll('.flags input')];assert.deepEqual(flags.map(f=>f.checked),[true,true,false]);flags[2].checked=true;
-  click(d,'🖼 Из библиотеки');await tick(20);d.querySelector('.gallery button').click();
+  click(d,'🖼 Databank и библиотека');await tick(30);assert.equal(calls.filter(c=>c[0]==='media').pop()[1].q,'');d.querySelector('.gallery button').click();
   assert.equal(d.querySelector('.pane input[type=url]').value,'https://lumiere.example/venator.jpg');
   click(d,'Сохранить');await tick(30);
   const saved=calls.filter(c=>c[0]==='save').pop()[1];
-  assert.deepEqual([saved.id,saved.revision,saved.title,saved.urgent,saved.pinned,saved.status,saved.image],['sh-1',1,'Исправленный заголовок',true,true,'published','https://lumiere.example/venator.jpg']);
+  assert.deepEqual([saved.id,saved.revision,saved.title,saved.urgent,saved.pinned,saved.status,saved.image,saved.claimOn,saved.claimLabel],['sh-1',1,'Исправленный заголовок',true,true,'published','https://lumiere.example/venator.jpg',false,'']);
+  // «Ложь Республики» on any post, with its own label; «Переработать с ИИ».
+  click(d,'Править');await tick(30);
+  const lieOn=[...d.querySelectorAll('.flag-line input')][0];assert.equal(d.querySelector('.lie-edit').hidden,true);
+  lieOn.checked=true;lieOn.dispatchEvent(new w.Event('change'));assert.equal(d.querySelector('.lie-edit').hidden,false);
+  d.querySelector('.lie-edit input').value='Брехня Сената';d.querySelector('.lie-edit textarea').value='Всё по плану';
+  click(d,'Сохранить');await tick(30);
+  const lie=calls.filter(c=>c[0]==='save').pop()[1];assert.deepEqual([lie.claimOn,lie.claimLabel,lie.claim],[true,'Брехня Сената','Всё по плану']);
+  click(d,'Править');await tick(30);d.querySelector('.ai-tools textarea').value='Злее';click(d,'✦ Переработать');await tick(20);
+  assert.deepEqual(JSON.parse(JSON.stringify(calls.find(c=>c[0]==='ai_rewrite')[1])),{id:'sh-1',notes:'Злее'});
   // A "lie" rubric shows the claim field.
   click(d,'＋ Новая публикация');await tick(10);const rub=d.querySelector('.pane select');rub.value='shame';rub.dispatchEvent(new w.Event('change'));
   assert.equal(d.querySelector('.pane textarea[maxlength="600"]').closest('div').hidden,false);
   // AI topic: sent, then progress, then the published post opens.
-  click(d,'✦ ИИ-темы');await tick(20);assert.match(view(),/Республика удержала Рилот/);assert.match(view(),/КНС-версия/);
+  click(d,'✦ ИИ-редакция');await tick(30);assert.match(view(),/Республика удержала Рилот/);assert.match(view(),/КНС-версия/);
+  assert.match(view(),/Ежедневный выпуск.*включён · в 08:00 CRS/);assert.match(view(),/Верфи Джеонозиса/);assert.ok(!/14 дней/.test(view()),'no 14-day plan');
+  assert.equal(d.querySelector('.pane textarea[maxlength="6000"]').value,'Дуку жив.');
+  d.querySelector('.pane textarea[maxlength="6000"]').value='Гривус командует флотом.';click(d,'Сохранить');await tick(30);
+  assert.deepEqual(JSON.parse(JSON.stringify(calls.find(c=>c[0]==='ai_settings')[1])),{canon:'Гривус командует флотом.',dailyEnabled:true,dailyHour:8,dailyMode:'publish'});
+  await tick(20);assert.match(view(),/Дроид B2/,'own library');assert.ok(d.querySelector('.lib-item'));
   d.querySelector('.pane input[maxlength="300"]').value='Диверсия на верфях Куата';click(d,'Опубликовать сразу');await tick(30);
   assert.deepEqual(JSON.parse(JSON.stringify(calls.find(c=>c[0]==='ai_topic')[1])),{topic:'Диверсия на верфях Куата',brief:'',rubric:'',mode:'publish'});
   await tick(2200);assert.match(d.querySelector('.task-st').textContent,/пишет/);

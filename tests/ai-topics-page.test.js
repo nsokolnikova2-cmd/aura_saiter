@@ -2,13 +2,17 @@ const {test}=require('node:test');const assert=require('node:assert/strict');con
 const id='31111111-1111-4111-8111-111111111111';
 const flush=async()=>{for(let i=0;i<8;i++)await new Promise(setImmediate);};
 async function fixture({ready=true,background=true,staged=false,fail='',idle=false,idleReason='busy',confirm=true,shadow=false}={}){
- const dom=new JSDOM(fs.readFileSync('ai.html','utf8'),{url:'https://site.test/ai.html',runScripts:'outside-only'}),w=dom.window;let hooks,item=null,creates=0,generates=0,publishes=0,failMode=fail,confirmResult=confirm;const calls=[];const scheduled=[];let job=null,polls=0;w.setTimeout=(fn)=>setImmediate(fn);
+ const dom=new JSDOM(fs.readFileSync('ai.html','utf8'),{url:'https://site.test/ai.html',runScripts:'outside-only'}),w=dom.window;let hooks,item=null,creates=0,generates=0,publishes=0,failMode=fail,confirmResult=confirm;const calls=[];const scheduled=[];let job=null,polls=0,twinPost=null;w.setTimeout=(fn)=>setImmediate(fn);
  w.VocAccess=require('../vendor/access-model');w.VOC_SYNC_CONFIG={supabase:{url:'https://project.supabase.co',publishableKey:'public'}};w.AbortSignal=AbortSignal;w.HTMLElement.prototype.scrollIntoView=function(){};w.confirm=()=>confirmResult;
  w.VocCloudSync=(_cfg,h)=>(hooks=h,{accessToken:async()=> 'user-token-valid',start:async()=>h.user({key:id,username:'Editor',accessRole:'editor'}),sync:async()=>{},publications:async(action,data)=>{scheduled.push({action,data});return {id:data.requestId,status:'pending',publish_at:data.publishAt};}});
  w.fetch=async(url,opts)=>{
   const data=JSON.parse(opts.body);calls.push({url:String(url),data});
   if(data.action==='status')return Response.json({configured:true,editorialTopics:ready,backgroundJobs:background});
-  if(String(url).endsWith('/voc_shadow')){if(data.p_action==='me')return Response.json({canEdit:Boolean(shadow),isOwner:false});if(shadow==='fail')return Response.json({message:'SHADOW_TASK_LIMIT'},{status:400});return Response.json({id:'t-1',status:'queued'});}
+  if(String(url).endsWith('/voc_shadow')){if(data.p_action==='me')return Response.json({canEdit:Boolean(shadow),isOwner:false});
+   if(data.p_action==='twin_get')return Response.json({post:twinPost,task:twinPost?{id:'t-1',status:'done'}:null,rubrics:[]});
+   if(data.p_action==='save'){twinPost={...twinPost,...data.p_data,revision:twinPost.revision+1};return Response.json({post:twinPost});}
+   if(data.p_action==='media')return Response.json({items:[{url:'https://example.org/lib.jpg',title:'Флот КНС',own:true}]});
+   if(data.p_action==='twin'&&shadow!=='fail'){twinPost={id:'sh-1',rubric:'shame',title:'Фестиваль: правда КНС',lead:'Лид КНС',body:'Абзац КНС',claim:'',claimOn:false,claimLabel:'',image:'https://example.org/main.jpg',imageSame:true,status:'waiting',revision:1,author:'Служба перехвата КНС',sourceId:null,pinned:false,important:false,urgent:false};}if(shadow==='fail')return Response.json({message:'SHADOW_TASK_LIMIT'},{status:400});return Response.json({id:'t-1',status:'queued'});}
   if(String(url).endsWith('/voc_ai_topic')){creates++;item={id,owner_id:id,kind:'assistant',generation_mode:'topic',revision:1,status:'draft',notes:'Тема редактора: '+data.p_data.topic+'\n\nПожелания редактора: '+data.p_data.brief,body:null};return Response.json(item);}
   if(data.action==='generate_start'){
    generates++;assert.equal(data.id,id);assert.equal(data.notes,item.notes);
@@ -37,6 +41,7 @@ async function fixture({ready=true,background=true,staged=false,fail='',idle=fal
   throw Error('Unexpected call '+url+' '+JSON.stringify(data));
  };
  w.eval(fs.readFileSync('vendor/publication-time.js','utf8'));
+ w.eval(fs.readFileSync('ai-shadow.js','utf8'));w.VocImageTools={read:async()=> 'https://p.supabase.co/storage/v1/object/public/voc-images/u/1.webp'};
  w.eval(fs.readFileSync('ai-page.js','utf8'));await flush();const d=w.document;
  function submit(publish=false){d.getElementById('aiTopicForm').dispatchEvent(new w.SubmitEvent('submit',{bubbles:true,cancelable:true,submitter:d.getElementById(publish?'aiTopicPublish':'aiTopicPrepare')}));}
  function fill(){d.getElementById('aiTopic').value='Ночной фестиваль на Корусанте';d.getElementById('aiTopicBrief').value='<script>не HTML</script> Камерный концерт';}
@@ -154,16 +159,50 @@ test('Editor topic form: «Одновременно для КНС» is shown onl
   none.fill();none.submit(true);await flush();assert.ok(!none.calls.some(c=>c.data.p_action==='twin'));}finally{none.close();}
  const f=await fixture({shadow:true});try{
   const box=f.d.getElementById('aiShadowTwinBox');assert.equal(box.hidden,false);assert.match(box.textContent,/Одновременно написать по этой теме для КНС/);
-  f.fill();f.d.getElementById('aiShadowTwin').checked=true;f.submit(true);await flush();
+  const wish=f.d.getElementById('aiTopicBriefShadowLabel');assert.equal(wish.hidden,true);
+  f.fill();const check=f.d.getElementById('aiShadowTwin');check.checked=true;check.dispatchEvent(new f.w.Event('change'));assert.equal(wish.hidden,false,'second wish field for the КНС version');
+  f.d.getElementById('aiTopicBriefShadow').value='Злее про Сенат';f.submit(true);await flush();
   const twin=f.calls.find(c=>c.data.p_action==='twin');assert.ok(twin,'twin requested');
-  assert.deepEqual(JSON.parse(JSON.stringify(twin.data.p_data)),{itemId:id,mode:'publish',postId:'ai-'+id});
+  assert.deepEqual(JSON.parse(JSON.stringify(twin.data.p_data)),{itemId:id,mode:'wait',brief:'Злее про Сенат',postId:'ai-'+id});
+  assert.ok(!/Злее про Сенат/.test(f.calls.find(c=>c.url.endsWith('/voc_ai_topic')).data.p_data.brief),'КНС wishes are not sent to the main draft');
   assert.equal(f.counts().publishes,1);assert.match(f.d.getElementById('aiTopicStatus').textContent,/создана на основном сайте.*КНС-версия выйдет/);
   assert.equal(f.d.getElementById('aiShadowTwin').checked,false,'unchecked after use');
   f.hooks().user({key:id,username:'Editor',accessRole:'member'});assert.equal(box.hidden,true,'reset when the account changes');
  }finally{f.close();}
  const draft=await fixture({shadow:true});try{draft.fill();draft.d.getElementById('aiShadowTwin').checked=true;draft.submit();await flush();
-  assert.equal(draft.calls.find(c=>c.data.p_action==='twin').data.p_data.mode,'draft');assert.match(draft.d.getElementById('aiTopicStatus').textContent,/черновиках теневого редактора/);}finally{draft.close();}
+  assert.equal(draft.calls.find(c=>c.data.p_action==='twin').data.p_data.mode,'wait');assert.match(draft.d.getElementById('aiTopicStatus').textContent,/под черновиком.*через 5 минут после публикации/);}finally{draft.close();}
  const bad=await fixture({shadow:'fail'});try{bad.fill();bad.d.getElementById('aiShadowTwin').checked=true;bad.submit(true);await flush();
   assert.equal(bad.counts().publishes,1);assert.match(bad.d.getElementById('aiTopicStatus').textContent,/создана на основном сайте.*КНС-версию создать не удалось/);
   assert.equal(bad.d.querySelector('#aiTopicStatus a').getAttribute('href'),'index.html?post=ai-'+id);}finally{bad.close();}
+});
+
+test('AI editorial: «Что увидят в Конфедерации» under the draft — shadow editors read/edit the КНС version, lie block, photo (same / library / upload); hidden for others',async()=>{
+ const none=await fixture();try{none.fill();none.submit();await flush();assert.equal(none.d.getElementById('aiShadowBlock').hidden,true);
+  assert.ok(!none.calls.some(c=>c.data.p_action==='twin_get'));}finally{none.close();}
+ const f=await fixture({shadow:true});try{
+  f.fill();const check=f.d.getElementById('aiShadowTwin');check.checked=true;f.submit();await flush();await flush();
+  const block=f.d.getElementById('aiShadowBlock');assert.equal(block.hidden,false);
+  assert.match(block.textContent,/Что увидят в Конфедерации/);assert.match(block.textContent,/через 5 минут после публикации/);
+  const title=block.querySelector('input[maxlength="180"]');assert.equal(title.value,'Фестиваль: правда КНС');
+  assert.equal(block.querySelector('.ai-kns-lie').hidden,true);
+  title.value='Фестиваль под надзором Сената';title.dispatchEvent(new f.w.Event('input'));
+  const lie=[...block.querySelectorAll('.ai-kns-check input')][0];lie.checked=true;lie.dispatchEvent(new f.w.Event('change'));
+  block.querySelector('.ai-kns-lie input').value='Сказки Сената';block.querySelector('.ai-kns-lie textarea').value='Праздник для всех';
+  const save=()=>[...block.querySelectorAll('button')].find(b=>b.textContent==='Сохранить КНС-версию').click();
+  save();await flush();
+  let sent=f.calls.filter(c=>c.data.p_action==='save').pop().data.p_data;
+  assert.deepEqual([sent.id,sent.revision,sent.title,sent.claimOn,sent.claimLabel,sent.claim,sent.imageSame,sent.image,sent.status],['sh-1',1,'Фестиваль под надзором Сената',true,'Сказки Сената','Праздник для всех',true,'https://example.org/main.jpg','waiting']);
+  // Own photo from the library, then upload.
+  [...block.querySelectorAll('button')].find(b=>b.textContent==='🖼 Библиотека').click();await flush();
+  block.querySelector('.ai-kns-gallery button').click();save();await flush();
+  sent=f.calls.filter(c=>c.data.p_action==='save').pop().data.p_data;assert.deepEqual([sent.imageSame,sent.image,sent.revision],[false,'https://example.org/lib.jpg',2]);
+  const file=block.querySelector('input[type=file]');Object.defineProperty(file,'files',{value:[new f.w.File(['x'],'a.png',{type:'image/png'})]});file.dispatchEvent(new f.w.Event('change'));await flush();
+  save();await flush();sent=f.calls.filter(c=>c.data.p_action==='save').pop().data.p_data;assert.equal(sent.image,'https://p.supabase.co/storage/v1/object/public/voc-images/u/1.webp');
+  // Rewrite with wishes → twin again; remove.
+  block.querySelector('textarea[maxlength="4000"]').value='Короче';[...block.querySelectorAll('button')].find(b=>b.textContent==='✦ Переработать КНС-версию').click();await flush();
+  assert.deepEqual(JSON.parse(JSON.stringify(f.calls.filter(c=>c.data.p_action==='twin').pop().data.p_data)),{itemId:id,mode:'wait',brief:'Короче'});
+  [...block.querySelectorAll('button')].find(b=>b.textContent==='Убрать КНС-версию').click();await flush();
+  assert.equal(f.calls.filter(c=>c.data.p_action==='delete').pop().data.p_data.id,'sh-1');
+  f.d.getElementById('aiCloseDraft').click();assert.equal(block.hidden,true);
+ }finally{f.close();}
 });

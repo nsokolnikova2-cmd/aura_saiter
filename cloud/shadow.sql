@@ -1,9 +1,11 @@
--- «Перехваченные данные» — теневая (взломанная КНС) версия сайта по отдельной ссылке signal.html. Версия 2.
+-- «Перехваченные данные» — теневая (взломанная КНС) версия сайта по отдельной ссылке signal.html. Версия 3.
 -- Читают все, у кого есть ссылка. Пишут и правят: владелец сайта и люди, которых он добавил.
 -- • Рубрики, шапка, бегущая строка, «Сводка с фронта», закреп, «Самое важное», «СРОЧНО» — из пульта редактора.
 -- • «Ложь против правды»: рубрики такого вида показывают, что заявляет Республика и что «перехвачено».
 -- • ИИ-перехват новых публикаций «Голоса Корусанта», ИИ-темы теневого редактора и галочка «Одновременно для КНС»
 --   в ИИ-редакции основного сайта. ИИ — тот же Cloudflare Workers AI, что у ИИ-редакции (функция shadow-ai).
+-- • Версия 3: свой ежедневный выпуск КНС, «Переработать с ИИ», КНС-версия под черновиком ИИ-редакции (выходит через 5 минут
+--   после публикации «Голоса Корусанта»), «Ложь Республики» в любой публикации со своей надписью, своя медиатека и загрузка фото.
 -- Обычный сайт и его публикации этот файл не меняет. Повторный запуск безопасен (данные сохраняются).
 begin;
 create schema if not exists voc_private;
@@ -39,8 +41,15 @@ alter table public.voc_shadow_posts add column if not exists origin text not nul
 update public.voc_shadow_posts set origin='intercept' where ai and origin='manual';
 -- Версия 1 подписывала автоперехват «ИИ-перехват КНС»: для читателей это живой канал, подпись нейтральная.
 update public.voc_shadow_posts set author='Служба перехвата КНС' where author='ИИ-перехват КНС';
+-- «Ложь Республики»: показывать ли блок и своя надпись плашки (пусто — «РЕСПУБЛИКА ЗАЯВЛЯЕТ»).
+alter table public.voc_shadow_posts add column if not exists claim_on boolean;
+alter table public.voc_shadow_posts add column if not exists claim_label text not null default '';
+-- КНС-версия из ИИ-редакции: фото как у публикации «Голоса Корусанта» (пока редактор не выбрал своё).
+alter table public.voc_shadow_posts add column if not exists image_same boolean not null default false;
+-- waiting — КНС-версия ждёт публикации «Голоса Корусанта» и выйдет через 5 минут после неё.
 alter table public.voc_shadow_posts drop constraint if exists voc_shadow_posts_status_check;
-alter table public.voc_shadow_posts add constraint voc_shadow_posts_status_check check (status in ('published','draft'));
+alter table public.voc_shadow_posts add constraint voc_shadow_posts_status_check check (status in ('published','draft','waiting'));
+create index if not exists voc_shadow_posts_item on public.voc_shadow_posts(source_item);
 create index if not exists voc_shadow_posts_created on public.voc_shadow_posts(created_at desc);
 create index if not exists voc_shadow_posts_source on public.voc_shadow_posts(source_id);
 alter table public.voc_shadow_posts enable row level security;
@@ -63,6 +72,14 @@ create table if not exists voc_private.shadow_config(
   updated_at timestamptz not null default now()
 );
 alter table voc_private.shadow_config add column if not exists site jsonb not null default '{}';
+-- Ежедневный выпуск КНС (как «Сегодняшний выпуск» ИИ-редакции) и правила мира для всех текстов ИИ.
+alter table voc_private.shadow_config add column if not exists daily_enabled boolean not null default true;
+alter table voc_private.shadow_config add column if not exists daily_hour int not null default 8;
+alter table voc_private.shadow_config add column if not exists daily_mode text not null default 'publish';
+alter table voc_private.shadow_config add column if not exists canon text not null default '';
+alter table voc_private.shadow_config drop constraint if exists shadow_config_daily_check;
+alter table voc_private.shadow_config add constraint shadow_config_daily_check
+  check (daily_hour between 0 and 23 and daily_mode in ('publish','draft') and char_length(canon)<=6000);
 insert into voc_private.shadow_config(id) values(1) on conflict (id) do nothing;
 
 -- Рубрики: kind 'feed' — обычная лента, 'lies' — карточки «Ложь против правды».
@@ -79,6 +96,11 @@ insert into voc_private.shadow_rubrics(id,name,icon,color,kind,position) values
   ('shame','Позор Республики','✖','#ff2a3d','lies',2),
   ('tx','Перехваченные передачи','📡','#ffb020','feed',3)
 on conflict (id) do nothing;
+-- Версия 2 показывала «ложь» только в рубриках «Ложь против правды»: так и остаётся, дальше — переключатель в публикации.
+update public.voc_shadow_posts s set claim_on=(s.claim<>'' and exists(select 1 from voc_private.shadow_rubrics r where r.id=s.rubric and r.kind='lies'))
+  where claim_on is null;
+alter table public.voc_shadow_posts alter column claim_on set default false;
+alter table public.voc_shadow_posts alter column claim_on set not null;
 
 -- «Сводка с фронта»: короткие строки в боковой колонке.
 create table if not exists voc_private.shadow_front(
@@ -96,6 +118,17 @@ create table if not exists voc_private.shadow_queue(
   last_error text not null default '',
   queued_at timestamptz not null default now()
 );
+-- «Ложь Республики» из обычной публикации сайта: редактор при публикации указывает, что КНС опровергнет.
+-- Хранится здесь (не в публичном состоянии сайта) и связывается с публикацией по заголовку.
+create table if not exists voc_private.shadow_claims(
+  id bigserial primary key,
+  title_key text not null,
+  claim text not null,
+  label text not null default '',
+  created_by uuid,
+  created_at timestamptz not null default now()
+);
+create index if not exists shadow_claims_title on voc_private.shadow_claims(title_key);
 -- Задания для ИИ: «topic» — тема теневого редактора, «twin» — КНС-версия публикации ИИ-редакции.
 create table if not exists voc_private.shadow_tasks(
   id uuid primary key default gen_random_uuid(),
@@ -116,7 +149,23 @@ create table if not exists voc_private.shadow_tasks(
   created_by uuid,
   created_at timestamptz not null default now()
 );
+-- daily — ежедневный выпуск (или замена текста публикации post_id), rewrite — «Переработать с ИИ» публикации post_id.
+alter table voc_private.shadow_tasks add column if not exists post_id text;
+alter table voc_private.shadow_tasks drop constraint if exists shadow_tasks_kind_check;
+alter table voc_private.shadow_tasks add constraint shadow_tasks_kind_check check (kind in ('topic','twin','daily','rewrite'));
+alter table voc_private.shadow_tasks drop constraint if exists shadow_tasks_mode_check;
+alter table voc_private.shadow_tasks add constraint shadow_tasks_mode_check check (mode in ('publish','draft','wait'));
 create index if not exists shadow_tasks_due on voc_private.shadow_tasks(status,not_before);
+create index if not exists shadow_tasks_item on voc_private.shadow_tasks(item_id);
+-- Своя медиатека теневой редакции (вместе с одобренной библиотекой ИИ-редакции).
+create table if not exists voc_private.shadow_media(
+  id bigserial primary key,
+  url text not null,
+  title text not null default '',
+  tags text not null default '',
+  added_by uuid,
+  created_at timestamptz not null default now()
+);
 create table if not exists voc_private.shadow_ai_log(
   id bigserial primary key,
   at timestamptz not null default now(),
@@ -169,6 +218,7 @@ language sql stable set search_path='' as $$
   select jsonb_build_object('id',p.id,'rubric',p.rubric,'title',p.title,'lead',p.lead,'image',p.image,'author',p.author,
     'claim',p.claim,'sourceId',p.source_id,'sourceTitle',p.source_title,'createdAt',voc_private.shadow_ms(p.created_at),'updatedAt',voc_private.shadow_ms(p.updated_at),
     'revision',p.revision,'status',p.status,'pinned',p.pinned,'important',p.important,
+    'claimOn',p.claim_on,'claimLabel',p.claim_label,'imageSame',p.image_same,
     'urgent',coalesce(p.urgent_until>now(),false),'scheduled',p.created_at>now())
   || case when full_text then jsonb_build_object('body',p.body,'sourceLead',p.source_lead) else '{}'::jsonb end
 $$;
@@ -194,17 +244,19 @@ $$;
 -- Обложка из библиотеки ИИ-редакции (уже сохранённые кадры Star Wars Databank): по словам темы, реже использованная.
 create or replace function voc_private.shadow_pick_cover(p_text text) returns text
 language plpgsql stable security definer set search_path='' as $$
-declare v_url text;
+declare v_url text; v_lib text:='select url,title,tags from voc_private.shadow_media';
 begin
-  if to_regclass('voc_private.ai_media') is null then return ''; end if;
-  execute $q$
-    select m.url from voc_private.ai_media m
-    where m.approved and m.url ~ '^https://'
+  if to_regclass('voc_private.ai_media') is not null then
+    v_lib:=v_lib||' union all select url,title,tags from voc_private.ai_media where approved';
+  end if;
+  execute format($q$
+    select m.url from (%s) m
+    where m.url ~ '^https://'
     order by (select count(*) from regexp_split_to_table(lower(m.tags||' '||m.title),'[^[:alnum:]]+') w
               where char_length(w)>3 and position(w in lower($1))>0) desc,
              (select count(*) from public.voc_shadow_posts s where s.image=m.url),
              random()
-    limit 1$q$ into v_url using coalesce(p_text,'');
+    limit 1$q$,v_lib) into v_url using coalesce(p_text,'');
   return coalesce(v_url,'');
 exception when others then return '';
 end $$;
@@ -222,18 +274,63 @@ begin
 exception when others then return null;
 end $$;
 
--- Новые публикации сайта → очередь ИИ-перехвата (через 30 секунд, чтобы успели поправить опечатки).
+-- Время публикации на сайте (createdAt в миллисекундах), иначе — сейчас.
+create or replace function voc_private.shadow_article_time(a jsonb) returns timestamptz
+language sql stable set search_path='' as $$
+  select case when coalesce(a->>'createdAt','') ~ '^[0-9]{10,15}(\.[0-9]+)?$'
+    then least(to_timestamp((a->>'createdAt')::numeric/1000),now()+interval '1 day') else now() end
+$$;
+create or replace function voc_private.shadow_title_key(v text) returns text
+language sql immutable set search_path='' as $$ select left(lower(regexp_replace(btrim(coalesce(v,'')),'\s+',' ','g')),300) $$;
+create or replace function voc_private.shadow_claim_for(v_title text) returns jsonb
+language sql stable security definer set search_path='' as $$
+  select jsonb_build_object('claim',x.claim,'label',x.label) from voc_private.shadow_claims x
+  where x.title_key=voc_private.shadow_title_key(v_title) and x.created_at>now()-interval '14 days'
+  order by x.created_at desc limit 1
+$$;
+-- КНС-версии из ИИ-редакции: когда «Голос Корусанта» опубликовал материал, его КНС-версия выходит через 5 минут.
+create or replace function voc_private.shadow_link_twins() returns int
+language plpgsql security definer set search_path='' as $$
+declare n int:=0; r record; v_arts jsonb; v_art jsonb; v_img text; v_site text;
+begin
+  if to_regclass('voc_private.ai_items') is null
+    or not exists(select 1 from public.voc_shadow_posts where source_item is not null and (status='waiting' or source_id is null)) then
+    return 0;
+  end if;
+  select site_url into v_site from voc_private.shadow_config where id=1;
+  select state->'articles' into v_arts from public.voc_room where id=1;
+  for r in execute $q$select s.id,s.status,s.image_same,i.post_id from public.voc_shadow_posts s
+      join voc_private.ai_items i on i.id=s.source_item
+      where i.post_id is not null and (s.status='waiting' or s.source_id is null)$q$ loop
+    v_art:=case when jsonb_typeof(v_arts)='object' then v_arts->r.post_id end;
+    continue when v_art is null or jsonb_typeof(v_art)<>'object';
+    v_img:=voc_private.shadow_image(v_art->>'bannerImage',v_site);
+    update public.voc_shadow_posts set source_id=r.post_id,
+      source_title=left(coalesce(v_art->>'title',''),300),source_lead=left(voc_private.shadow_plain(v_art->>'lead'),1000),
+      image=case when r.image_same and v_img<>'' then v_img else image end,
+      status=case when r.status='waiting' then 'published' else status end,
+      created_at=case when r.status='waiting' then greatest(now(),voc_private.shadow_article_time(v_art)+interval '5 minutes') else created_at end
+    where id=r.id;
+    delete from voc_private.shadow_queue where article_id=r.post_id and (locked_until is null or locked_until<now());
+    n:=n+1;
+  end loop;
+  return n;
+end $$;
+
+-- Новые публикации сайта → очередь ИИ-перехвата. Перехват выходит через 5 минут после оригинала
+-- (ИИ берёт текст через 4 минуты — успеют поправить опечатки).
 create or replace function voc_private.shadow_enqueue() returns trigger
 language plpgsql security definer set search_path='' as $$
 begin
   delete from voc_private.shadow_queue q
   where q.locked_until is null and not coalesce(jsonb_typeof(new.state->'articles')='object' and new.state->'articles' ? q.article_id,false);
-  if not coalesce((select ai_enabled from voc_private.shadow_config where id=1),false) then return null; end if;
-  insert into voc_private.shadow_queue(article_id,not_before)
-  select n.key,now()+interval '30 seconds'
+  -- Публикации с указанной «ложью» перехватываются всегда (даже если автоперехват выключен).
+  insert into voc_private.shadow_queue(article_id,not_before,force)
+  select n.key,now()+interval '4 minutes',voc_private.shadow_claim_for(n.value->>'title') is not null
   from jsonb_each(case when jsonb_typeof(new.state->'articles')='object' then new.state->'articles' else '{}' end) n
   where not coalesce(jsonb_typeof(old.state->'articles')='object' and old.state->'articles' ? n.key,false)
     and not exists(select 1 from public.voc_shadow_posts s where s.source_id=n.key)
+    and (coalesce((select ai_enabled from voc_private.shadow_config where id=1),false) or voc_private.shadow_claim_for(n.value->>'title') is not null)
   on conflict (article_id) do nothing;
   return null;
 exception when others then
@@ -252,7 +349,7 @@ declare
   c voc_private.shadow_config; r public.voc_room; p public.voc_shadow_posts; q voc_private.shadow_queue; t voc_private.shadow_tasks;
   v_offset int; v_rubric text; v_list jsonb; v_more boolean; v_id text; v_title text; v_lead text; v_body text; v_claim text;
   v_image text; v_author text; v_source text; v_art jsonb; v_target uuid; v_name text; v_today int; v_left int;
-  v_wait int; v_topics text[]; v_status text; v_at timestamptz; v_item jsonb; v_site jsonb; v_key text; v_val text; v_n int;
+  v_wait int; v_topics text[]; v_status text; v_at timestamptz; v_item jsonb; v_site jsonb; v_key text; v_val text; v_n int; v_post jsonb; v_label text; v_on boolean; v_same boolean;
 begin
   select * into c from voc_private.shadow_config where id=1;
   -- Служебные действия Edge Function shadow-ai: только по закрытому токену из shadow_config.
@@ -265,13 +362,7 @@ begin
     select * into r from public.voc_room where id=1;
     if p_action='ai_claim' then
       -- Опубликованные черновики ИИ-редакции связываются со своими КНС-версиями; перехват их не дублирует.
-      if to_regclass('voc_private.ai_items') is not null then
-        begin
-          execute $q$update public.voc_shadow_posts s set source_id=i.post_id
-            from voc_private.ai_items i where s.source_item=i.id and s.source_id is null and i.post_id is not null$q$;
-        exception when others then null;
-        end;
-      end if;
+      perform voc_private.shadow_link_twins();
       delete from voc_private.shadow_queue sq where not sq.force and (sq.locked_until is null or sq.locked_until<now())
         and (exists(select 1 from public.voc_shadow_posts s where s.source_id=sq.article_id)
           or exists(select 1 from voc_private.shadow_tasks st where st.source_id=sq.article_id and st.status in ('queued','running')));
@@ -283,28 +374,35 @@ begin
       if found then
         update voc_private.shadow_tasks set status='running',locked_until=now()+interval '4 minutes' where id=t.id;
         v_item:=case when t.kind='twin' then voc_private.shadow_ai_item(t.item_id) end;
+        -- Для «Переработать» и «Заменить»: текущий текст публикации.
+        select jsonb_build_object('title',x.title,'lead',x.lead,'body',x.body,'claim',x.claim,'rubric',x.rubric) into v_post
+          from public.voc_shadow_posts x where x.id=t.post_id;
+        select coalesce(jsonb_agg(y.title),'[]') into v_list from (select title from public.voc_shadow_posts order by created_at desc limit 15) y;
         return jsonb_build_object('enabled',c.ai_enabled,'topics',to_jsonb(c.topics),'rubrics',voc_private.shadow_rubrics_json(),'jobs','[]'::jsonb,
+          'canon',c.canon,'recent',v_list,
           'tasks',jsonb_build_array(jsonb_build_object('taskId',t.id,'kind',t.kind,'topic',t.topic,'brief',t.brief,'rubric',t.rubric,'attempts',t.attempts,
-            'article',case when v_item is null then null else jsonb_build_object('title',v_item->>'title','lead',v_item->>'lead','paragraphs',v_item->'paragraphs') end)));
+            'post',v_post,'replace',t.kind='daily' and t.post_id is not null,
+            'article',case when v_item is null then null else jsonb_build_object('title',v_item->>'title','lead',v_item->>'lead','paragraphs',v_item->'paragraphs','planet',v_item->>'planet') end)));
       end if;
       select count(*) into v_today from public.voc_shadow_posts where origin='intercept' and created_at>=voc_private.shadow_day_start();
       v_left:=c.daily_limit-v_today;
-      if not c.ai_enabled or v_left<=0 then
+      if (not c.ai_enabled or v_left<=0) and not exists(select 1 from voc_private.shadow_queue where force and not_before<=now()) then
         return jsonb_build_object('enabled',c.ai_enabled,'limitReached',v_left<=0,'jobs','[]'::jsonb,'tasks','[]'::jsonb,'rubrics',voc_private.shadow_rubrics_json());
       end if;
       with picked as (
         select q2.article_id from voc_private.shadow_queue q2
-        where q2.not_before<=now() and (q2.locked_until is null or q2.locked_until<now())
+        where q2.not_before<=now() and (q2.locked_until is null or q2.locked_until<now()) and (q2.force or (c.ai_enabled and v_left>0))
         order by q2.queued_at limit 1 for update skip locked
       ), locked as (
         update voc_private.shadow_queue q3 set locked_until=now()+interval '3 minutes'
         from picked where q3.article_id=picked.article_id returning q3.*
       )
       select coalesce(jsonb_agg(jsonb_build_object('articleId',l.article_id,'force',l.force,'attempts',l.attempts,
+          'officialClaim',voc_private.shadow_claim_for(r.state->'articles'->l.article_id->>'title')->>'claim',
           'label',voc_private.shadow_label(r.state->'articles'->l.article_id,r.state->'navItems'),
           'article',r.state->'articles'->l.article_id) order by l.queued_at),'[]')
         into v_list from locked l;
-      return jsonb_build_object('enabled',true,'topics',to_jsonb(c.topics),'rubrics',voc_private.shadow_rubrics_json(),'jobs',v_list,'tasks','[]'::jsonb);
+      return jsonb_build_object('enabled',true,'topics',to_jsonb(c.topics),'rubrics',voc_private.shadow_rubrics_json(),'jobs',v_list,'tasks','[]'::jsonb,'canon',c.canon);
     end if;
 
     if p_action='task_done' then
@@ -330,23 +428,41 @@ begin
       if char_length(v_title) not between 3 and 180 or char_length(v_lead)>800 or char_length(v_body)>12000 or char_length(v_claim)>600 then
         raise exception 'SHADOW_AI_INVALID';
       end if;
-      v_item:=case when t.kind='twin' then voc_private.shadow_ai_item(t.item_id) end;
-      v_source:=coalesce(t.source_id,v_item->>'postId');
-      v_art:=case when v_source is null then null else r.state->'articles'->v_source end;
-      v_image:=coalesce(nullif(voc_private.shadow_image(v_art->>'bannerImage',c.site_url),''),nullif(v_item->>'image',''),
-        voc_private.shadow_pick_cover(t.topic||' '||t.brief||' '||v_title||' '||coalesce(v_item->>'planet','')));
-      insert into public.voc_shadow_posts(id,rubric,title,lead,body,claim,image,author,source_id,source_item,source_title,source_lead,ai,status,created_at,created_by,origin)
-      values('sh-'||replace(gen_random_uuid()::text,'-',''),
-        voc_private.shadow_rubric_or_default(coalesce(t.rubric,p_data#>>'{post,rubric}')),v_title,v_lead,v_body,v_claim,v_image,
-        left(voc_private.shadow_site()->>'author',60),v_source,t.item_id,
-        left(coalesce(v_art->>'title',v_item->>'title',''),300),left(voc_private.shadow_plain(coalesce(v_art->>'lead',v_item->>'lead')),1000),
-        true,case when t.mode='publish' then 'published' else 'draft' end,greatest(coalesce(t.publish_at,now()),now()),t.created_by,t.kind)
-      returning * into p;
-      update voc_private.shadow_tasks set status='done',locked_until=null,error='',result_post=p.id where id=t.id;
-      if v_source is not null then delete from voc_private.shadow_queue where article_id=v_source and locked_until is null; end if;
+      if t.post_id is not null then
+        select * into p from public.voc_shadow_posts where id=t.post_id for update;
+        if not found then
+          update voc_private.shadow_tasks set status='failed',locked_until=null,error='публикацию удалили' where id=t.id;
+          return jsonb_build_object('ok',true,'stale',true);
+        end if;
+        -- «Переработать» и «Заменить»: тот же адрес, фото, статус и плашки; новый текст — новая версия.
+        update public.voc_shadow_posts set title=v_title,lead=v_lead,body=v_body,claim=v_claim,
+          rubric=case when t.kind='rewrite' then rubric else voc_private.shadow_rubric_or_default(coalesce(t.rubric,p_data#>>'{post,rubric}',rubric)) end,
+          updated_at=now(),revision=revision+1 where id=p.id returning * into p;
+      else
+        v_item:=case when t.kind='twin' then voc_private.shadow_ai_item(t.item_id) end;
+        v_source:=coalesce(t.source_id,v_item->>'postId');
+        v_art:=case when v_source is null then null else r.state->'articles'->v_source end;
+        v_image:=coalesce(nullif(voc_private.shadow_image(v_art->>'bannerImage',c.site_url),''),nullif(v_item->>'image',''),
+          voc_private.shadow_pick_cover(t.topic||' '||t.brief||' '||v_title||' '||coalesce(v_item->>'planet','')));
+        v_rubric:=voc_private.shadow_rubric_or_default(coalesce(t.rubric,p_data#>>'{post,rubric}'));
+        insert into public.voc_shadow_posts(id,rubric,title,lead,body,claim,claim_on,image,image_same,author,source_id,source_item,source_title,source_lead,ai,status,created_at,created_by,origin)
+        values('sh-'||replace(gen_random_uuid()::text,'-',''),v_rubric,v_title,v_lead,v_body,v_claim,
+          v_claim<>'' and exists(select 1 from voc_private.shadow_rubrics where id=v_rubric and kind='lies'),
+          v_image,t.kind='twin',left(voc_private.shadow_site()->>'author',60),case when t.mode='wait' then null else v_source end,t.item_id,
+          left(coalesce(v_art->>'title',v_item->>'title',''),300),left(voc_private.shadow_plain(coalesce(v_art->>'lead',v_item->>'lead')),1000),
+          true,case t.mode when 'publish' then 'published' when 'wait' then 'waiting' else 'draft' end,
+          greatest(coalesce(t.publish_at,now()),now()),t.created_by,t.kind)
+        returning * into p;
+        if v_source is not null then delete from voc_private.shadow_queue where article_id=v_source and locked_until is null; end if;
+        -- Материал «Голоса Корусанта» уже вышел, пока ИИ писал КНС-версию: она выйдет через 5 минут после него.
+        if t.mode='wait' then perform voc_private.shadow_link_twins(); select * into p from public.voc_shadow_posts where id=p.id; end if;
+      end if;
+      update voc_private.shadow_tasks set status='done',locked_until=null,error='',result_post=p.id,
+        topic=case when t.kind='daily' and t.post_id is null then left(v_title,300) else topic end where id=t.id;
       insert into voc_private.shadow_ai_log(article_id,title,result,detail)
-        values(coalesce(v_source,''),left(v_title,300),case when p.status='draft' then 'draft' else 'published' end,
-          case when t.kind='twin' then 'КНС-версия публикации ИИ-редакции' else 'тема: '||left(t.topic,200) end);
+        values(coalesce(p.source_id,''),left(v_title,300),case when t.post_id is not null then 'rewritten' when p.status='draft' then 'draft' when p.status='waiting' then 'waiting' else 'published' end,
+          case t.kind when 'twin' then 'КНС-версия публикации ИИ-редакции' when 'daily' then 'ежедневный выпуск' when 'rewrite' then 'переработка: '||left(t.brief,200)
+            else 'тема: '||left(t.topic,200) end);
       delete from voc_private.shadow_ai_log where id<(select max(id)-300 from voc_private.shadow_ai_log);
       update voc_private.shadow_config set last_error='' where id=1 and last_error<>'';
       return jsonb_build_object('ok',true,'post',p.id);
@@ -375,10 +491,21 @@ begin
         raise exception 'SHADOW_AI_INVALID';
       end if;
       if v_art is not null and not exists(select 1 from public.voc_shadow_posts where source_id=v_id) then
-        insert into public.voc_shadow_posts(id,rubric,title,lead,body,claim,image,author,source_id,source_title,source_lead,ai,origin)
-        values('sh-'||replace(gen_random_uuid()::text,'-',''),voc_private.shadow_rubric_or_default(p_data#>>'{post,rubric}'),v_title,v_lead,v_body,v_claim,
+        v_rubric:=voc_private.shadow_rubric_or_default(p_data#>>'{post,rubric}');
+        -- «Ложь», указанная редактором при публикации на сайте, — главнее версии ИИ.
+        v_post:=voc_private.shadow_claim_for(v_art->>'title');
+        if v_post is not null then v_claim:=left(v_post->>'claim',600); end if;
+        -- Перехват выходит через 5 минут после оригинала.
+        insert into public.voc_shadow_posts(id,rubric,title,lead,body,claim,claim_on,image,author,source_id,source_title,source_lead,ai,origin,created_at)
+        values('sh-'||replace(gen_random_uuid()::text,'-',''),v_rubric,v_title,v_lead,v_body,v_claim,
+          v_claim<>'' and exists(select 1 from voc_private.shadow_rubrics where id=v_rubric and kind='lies'),
           voc_private.shadow_image(v_art->>'bannerImage',c.site_url),left(voc_private.shadow_site()->>'author',60),v_id,
-          left(coalesce(v_art->>'title',''),300),left(voc_private.shadow_plain(v_art->>'lead'),1000),true,'intercept');
+          left(coalesce(v_art->>'title',''),300),left(voc_private.shadow_plain(v_art->>'lead'),1000),true,'intercept',
+          greatest(now(),voc_private.shadow_article_time(v_art)+interval '5 minutes'))
+        returning * into p;
+        if v_post is not null then
+          update public.voc_shadow_posts set claim_on=true,claim_label=left(coalesce(v_post->>'label',''),40) where id=p.id;
+        end if;
       end if;
     elsif p_data->>'result' is distinct from 'skipped' then
       raise exception 'SHADOW_AI_RESULT';
@@ -424,8 +551,8 @@ begin
   if p_action='posts' then
     -- Для пульта: все публикации, включая черновики и запланированные.
     v_offset:=least(greatest(coalesce((p_data->>'offset')::int,0),0),100000);
-    select coalesce(jsonb_agg(voc_private.shadow_post_json(x,false) order by (x.status='draft') desc,x.created_at desc,x.id),'[]') into v_list
-    from (select * from public.voc_shadow_posts order by (status='draft') desc,created_at desc,id limit 24 offset v_offset) x;
+    select coalesce(jsonb_agg(voc_private.shadow_post_json(x,false) order by (x.status<>'published') desc,x.created_at desc,x.id),'[]') into v_list
+    from (select * from public.voc_shadow_posts order by (status<>'published') desc,created_at desc,id limit 24 offset v_offset) x;
     return jsonb_build_object('posts',v_list,'more',(select count(*) from public.voc_shadow_posts)>v_offset+24);
   elsif p_action='republic' then
     v_offset:=least(greatest(coalesce((p_data->>'offset')::int,0),0),100000);
@@ -448,22 +575,41 @@ begin
         case when jsonb_typeof(v_art->'paragraphs')='array' then v_art->'paragraphs' else '[]' end) x where voc_private.shadow_plain(x)<>''),''),
       'image',voc_private.shadow_image(v_art->>'bannerImage',c.site_url),'label',voc_private.shadow_label(v_art,r.state->'navItems'));
   elsif p_action='media' then
-    -- Библиотека обложек ИИ-редакции (только чтение).
+    -- Медиатека: свои иллюстрации теневой редакции + одобренная библиотека ИИ-редакции (только чтение). q — поиск по словам.
+    v_val:=lower(btrim(coalesce(p_data->>'q','')));
     v_list:='[]'::jsonb;
-    if to_regclass('voc_private.ai_media') is not null then
-      begin
-        execute $q$select coalesce(jsonb_agg(jsonb_build_object('url',m.url,'title',m.title) order by m.created_at desc),'[]')
-          from (select * from voc_private.ai_media where approved and url ~ '^https://' order by created_at desc limit 80) m$q$ into v_list;
-      exception when others then v_list:='[]'::jsonb;
-      end;
-    end if;
-    return jsonb_build_object('items',v_list);
+    begin
+      execute format($q$select coalesce(jsonb_agg(m.j order by m.own desc,m.at desc),'[]') from (
+          select jsonb_build_object('id',x.id,'url',x.url,'title',x.title,'tags',x.tags,'own',true) j,true own,x.created_at at
+            from voc_private.shadow_media x
+          %s) m
+        where $1='' or position($1 in lower(m.j->>'title'||' '||(m.j->>'tags')))>0
+          or exists(select 1 from regexp_split_to_table($1,'[^[:alnum:]]+') w where char_length(w)>2 and position(w in lower(m.j->>'title'||' '||(m.j->>'tags')))>0)$q$,
+        case when to_regclass('voc_private.ai_media') is null then '' else
+          'union all select jsonb_build_object(''url'',a.url,''title'',a.title,''tags'',a.tags,''own'',false),false,a.created_at
+             from voc_private.ai_media a where a.approved and a.url ~ ''^https://''' end)
+        into v_list using v_val;
+    exception when others then v_list:='[]'::jsonb;
+    end;
+    return jsonb_build_object('items',(select coalesce(jsonb_agg(e),'[]') from (select e from jsonb_array_elements(v_list) e limit 120) z));
+  elsif p_action='media_add' then
+    v_image:=btrim(coalesce(p_data->>'url','')); v_title:=btrim(coalesce(p_data->>'title','')); v_val:=btrim(coalesce(p_data->>'tags',''));
+    if char_length(v_image)>2000 or v_image !~ '^https://[^\s]+$' then raise exception 'SHADOW_INVALID_IMAGE'; end if;
+    if char_length(v_title) not between 2 and 120 or char_length(v_val)>300 or v_title ~ '[[:cntrl:]]' then raise exception 'SHADOW_INVALID_TEXT'; end if;
+    if (select count(*) from voc_private.shadow_media)>=500 then raise exception 'SHADOW_INVALID_IMAGE'; end if;
+    insert into voc_private.shadow_media(url,title,tags,added_by) values(v_image,v_title,v_val,v_uid);
+    return jsonb_build_object('ok',true);
+  elsif p_action='media_delete' then
+    delete from voc_private.shadow_media where id=(p_data->>'id')::bigint;
+    return jsonb_build_object('ok',true);
   elsif p_action='save' then
     v_rubric:=p_data->>'rubric'; v_title:=btrim(coalesce(p_data->>'title','')); v_lead:=btrim(coalesce(p_data->>'lead',''));
     v_body:=btrim(coalesce(p_data->>'body','')); v_image:=btrim(coalesce(p_data->>'image',''));
     v_claim:=btrim(coalesce(p_data->>'claim',''));
     v_author:=coalesce(nullif(btrim(coalesce(p_data->>'author','')),''),voc_private.shadow_site()->>'author');
-    v_status:=case when p_data->>'status'='draft' then 'draft' else 'published' end;
+    v_status:=case when p_data->>'status' in ('draft','waiting') then p_data->>'status' else 'published' end;
+    v_label:=btrim(coalesce(p_data->>'claimLabel',''));
+    if char_length(v_label)>40 or v_label ~ '[[:cntrl:]]' then raise exception 'SHADOW_INVALID_TEXT'; end if;
     if v_rubric is null or not exists(select 1 from voc_private.shadow_rubrics where id=v_rubric) then raise exception 'SHADOW_INVALID_RUBRIC'; end if;
     if char_length(v_title) not between 3 and 180 or char_length(v_lead)>800 or char_length(v_body)>12000 or char_length(v_author)>60 or char_length(v_claim)>600
       or v_title ~ '[[:cntrl:]]' or v_author ~ '[[:cntrl:]]' then raise exception 'SHADOW_INVALID_TEXT'; end if;
@@ -471,18 +617,24 @@ begin
     v_at:=case when coalesce(p_data->>'publishAt','') ~ '^[0-9]{10,15}$' then to_timestamp((p_data->>'publishAt')::numeric/1000) end;
     if nullif(p_data->>'id','') is null then
       v_source:=nullif(p_data->>'sourceId',''); v_art:=case when v_source is null then null else r.state->'articles'->v_source end;
+      if v_status='waiting' then v_status:='published'; end if;
       insert into public.voc_shadow_posts(id,rubric,title,lead,body,claim,image,author,source_id,source_title,source_lead,created_by,updated_by,status,
-        created_at,pinned,important,urgent_until)
+        created_at,pinned,important,urgent_until,claim_on,claim_label)
       values('sh-'||replace(gen_random_uuid()::text,'-',''),v_rubric,v_title,v_lead,v_body,v_claim,v_image,v_author,v_source,
         left(coalesce(v_art->>'title',''),300),left(voc_private.shadow_plain(v_art->>'lead'),1000),v_uid,v_uid,v_status,
         greatest(coalesce(v_at,now()),now()),coalesce((p_data->>'pinned')::boolean,false),coalesce((p_data->>'important')::boolean,false),
-        case when coalesce((p_data->>'urgent')::boolean,false) then voc_private.shadow_day_start()+interval '1 day' end) returning * into p;
+        case when coalesce((p_data->>'urgent')::boolean,false) then voc_private.shadow_day_start()+interval '1 day' end,
+        coalesce((p_data->>'claimOn')::boolean,v_claim<>'' and exists(select 1 from voc_private.shadow_rubrics where id=v_rubric and kind='lies')),v_label)
+        returning * into p;
       if v_source is not null then delete from voc_private.shadow_queue where article_id=v_source and locked_until is null; end if;
     else
       select * into p from public.voc_shadow_posts where id=p_data->>'id' for update;
       if not found then raise exception 'SHADOW_NOT_FOUND'; end if;
       if p.revision is distinct from coalesce((p_data->>'revision')::int,-1) then raise exception 'SHADOW_CONFLICT'; end if;
-      update public.voc_shadow_posts set rubric=v_rubric,title=v_title,lead=v_lead,body=v_body,claim=v_claim,image=v_image,author=v_author,status=v_status,
+      -- «Ждёт публикации» остаётся только у КНС-версии, которая ещё ждёт «Голос Корусанта».
+      if v_status='waiting' and p.status<>'waiting' then v_status:='draft'; end if;
+      update public.voc_shadow_posts set rubric=v_rubric,claim_on=coalesce((p_data->>'claimOn')::boolean,claim_on),claim_label=v_label,
+        image_same=case when p_data ? 'imageSame' then coalesce((p_data->>'imageSame')::boolean,false) when v_image is distinct from image then false else image_same end,title=v_title,lead=v_lead,body=v_body,claim=v_claim,image=v_image,author=v_author,status=v_status,
         -- Черновик при первой публикации получает текущее время (или выбранное).
         created_at=case when v_at is not null and v_at>now() then v_at when p.status='draft' and v_status='published' and p.created_at<now() then now() else created_at end,
         pinned=coalesce((p_data->>'pinned')::boolean,pinned),important=coalesce((p_data->>'important')::boolean,important),
@@ -563,10 +715,19 @@ begin
     else
       v_item:=voc_private.shadow_ai_item(nullif(p_data->>'itemId','')::uuid);
       if v_item is null or coalesce(v_item->>'title','')='' then raise exception 'SHADOW_NOT_FOUND'; end if;
+      v_body:=btrim(coalesce(p_data->>'brief',''));
+      if char_length(v_body)>4000 then raise exception 'SHADOW_INVALID_TEXT'; end if;
+      -- Уже готовится — не дублируем.
+      select * into t from voc_private.shadow_tasks where item_id=(p_data->>'itemId')::uuid and kind='twin' and status in ('queued','running')
+        order by created_at desc limit 1;
+      if found then return jsonb_build_object('id',t.id,'status',t.status); end if;
       v_source:=coalesce(nullif(p_data->>'postId',''),v_item->>'postId');
       if v_source is not null and not coalesce(r.state->'articles' ? v_source,false) then v_source:=null; end if;
-      insert into voc_private.shadow_tasks(kind,topic,item_id,source_id,mode,publish_at,created_by)
-        values('twin',left(v_item->>'title',300),(p_data->>'itemId')::uuid,v_source,case when p_data->>'mode'='draft' then 'draft' else 'publish' end,v_at,v_uid)
+      -- Повторный запрос («Переработать» под черновиком ИИ-редакции) переписывает уже созданную КНС-версию.
+      select id into v_id from public.voc_shadow_posts where source_item=(p_data->>'itemId')::uuid order by created_at desc limit 1;
+      insert into voc_private.shadow_tasks(kind,topic,brief,item_id,source_id,post_id,mode,publish_at,created_by)
+        values('twin',left(v_item->>'title',300),v_body,(p_data->>'itemId')::uuid,v_source,v_id,
+          case when p_data->>'mode' in ('draft','wait') then p_data->>'mode' else 'publish' end,v_at,v_uid)
         returning * into t;
       if v_source is not null then delete from voc_private.shadow_queue where article_id=v_source and locked_until is null; end if;
     end if;
@@ -575,6 +736,50 @@ begin
     select * into t from voc_private.shadow_tasks where id=(p_data->>'id')::uuid;
     if not found then raise exception 'SHADOW_NOT_FOUND'; end if;
     return jsonb_build_object('id',t.id,'status',t.status,'post',t.result_post,'error',nullif(t.error,''),'attempts',t.attempts);
+  elsif p_action='claim_set' then
+    -- Публикация на сайте: «ложь», которую разоблачит КНС (claim пустой — убрать).
+    v_title:=voc_private.shadow_title_key(p_data->>'title'); v_claim:=btrim(coalesce(p_data->>'claim','')); v_label:=btrim(coalesce(p_data->>'label',''));
+    if char_length(v_title)<3 or char_length(v_claim)>600 or char_length(v_label)>40 or v_label ~ '[[:cntrl:]]' then raise exception 'SHADOW_INVALID_TEXT'; end if;
+    delete from voc_private.shadow_claims where title_key=v_title or created_at<now()-interval '14 days';
+    if v_claim<>'' then
+      insert into voc_private.shadow_claims(title_key,claim,label,created_by) values(v_title,v_claim,v_label,v_uid);
+      -- Публикация уже на сайте — ставим её в перехват.
+      insert into voc_private.shadow_queue as sq(article_id,force,not_before)
+      select a.key,true,greatest(now(),voc_private.shadow_article_time(a.value)+interval '4 minutes')
+      from jsonb_each(case when jsonb_typeof(r.state->'articles')='object' then r.state->'articles' else '{}' end) a
+      where voc_private.shadow_title_key(a.value->>'title')=v_title and voc_private.shadow_article_time(a.value)>now()-interval '1 day'
+        and not exists(select 1 from public.voc_shadow_posts s where s.source_id=a.key)
+      on conflict (article_id) do update set force=true where sq.locked_until is null or sq.locked_until<now();
+    end if;
+    return jsonb_build_object('ok',true);
+  elsif p_action='twin_get' then
+    -- Блок «Что увидят в Конфедерации» под черновиком ИИ-редакции.
+    select * into p from public.voc_shadow_posts where source_item=nullif(p_data->>'itemId','')::uuid order by created_at desc limit 1;
+    select * into t from voc_private.shadow_tasks where item_id=nullif(p_data->>'itemId','')::uuid and kind='twin' order by created_at desc limit 1;
+    return jsonb_build_object('post',case when p.id is null then null else voc_private.shadow_post_json(p,true) end,
+      'task',case when t.id is null then null else jsonb_build_object('id',t.id,'status',t.status,'error',nullif(t.error,'')) end,
+      'rubrics',voc_private.shadow_rubrics_json());
+  elsif p_action in ('ai_rewrite','ai_replace','ai_daily_now') then
+    if (select count(*) from voc_private.shadow_tasks where created_at>=voc_private.shadow_day_start())>=40 then raise exception 'SHADOW_TASK_LIMIT'; end if;
+    if p_action='ai_daily_now' then
+      insert into voc_private.shadow_tasks(kind,topic,mode,created_by) values('daily','Выпуск КНС',c.daily_mode,v_uid) returning * into t;
+    else
+      select * into p from public.voc_shadow_posts where id=p_data->>'id';
+      if not found then raise exception 'SHADOW_NOT_FOUND'; end if;
+      v_body:=btrim(coalesce(p_data->>'notes',''));
+      if (p_action='ai_rewrite' and char_length(v_body)<3) or char_length(v_body)>4000 then raise exception 'SHADOW_INVALID_TEXT'; end if;
+      insert into voc_private.shadow_tasks(kind,topic,brief,post_id,created_by)
+        values(case when p_action='ai_rewrite' then 'rewrite' else 'daily' end,left(p.title,300),v_body,p.id,v_uid) returning * into t;
+    end if;
+    return jsonb_build_object('id',t.id,'status',t.status);
+  elsif p_action='ai_settings' then
+    -- «Правила и расписание» теневой ИИ-редакции.
+    v_val:=coalesce(p_data->>'canon',c.canon);
+    if char_length(v_val)>6000 or coalesce((p_data->>'dailyHour')::int,c.daily_hour) not between 0 and 23
+      or coalesce(p_data->>'dailyMode',c.daily_mode) not in ('publish','draft') then raise exception 'SHADOW_INVALID_TEXT'; end if;
+    update voc_private.shadow_config set canon=btrim(v_val),daily_enabled=coalesce((p_data->>'dailyEnabled')::boolean,daily_enabled),
+      daily_hour=coalesce((p_data->>'dailyHour')::int,daily_hour),daily_mode=coalesce(p_data->>'dailyMode',daily_mode),updated_at=now() where id=1;
+    return jsonb_build_object('ok',true);
   elsif p_action='ai_run' then
     v_art:=r.state->'articles'->(p_data->>'id');
     if v_art is null or jsonb_typeof(v_art)<>'object' then raise exception 'SHADOW_NOT_FOUND'; end if;
@@ -587,7 +792,10 @@ begin
       into v_list from (select * from voc_private.shadow_ai_log order by id desc limit 20) l;
     return jsonb_build_object('enabled',c.ai_enabled,'topics',to_jsonb(c.topics),'dailyLimit',c.daily_limit,'today',v_today,
       'queue',(select count(*) from voc_private.shadow_queue),'lastError',nullif(c.last_error,''),'log',v_list,'isOwner',v_is_owner,
-      'tasks',(select coalesce(jsonb_agg(jsonb_build_object('id',x.id,'kind',x.kind,'topic',x.topic,'status',x.status,'mode',x.mode,'post',x.result_post,
+      'daily',jsonb_build_object('enabled',c.daily_enabled,'hour',c.daily_hour,'mode',c.daily_mode,'canon',c.canon,
+        'today',(select jsonb_build_object('id',x.id,'status',x.status,'post',x.result_post,'error',nullif(x.error,''))
+          from voc_private.shadow_tasks x where x.kind='daily' and x.post_id is null and x.created_at>=voc_private.shadow_day_start() order by x.created_at desc limit 1)),
+      'tasks',(select coalesce(jsonb_agg(jsonb_build_object('id',x.id,'kind',x.kind,'topic',x.topic,'status',x.status,'mode',x.mode,'post',coalesce(x.result_post,x.post_id),
           'error',nullif(x.error,''),'at',voc_private.shadow_ms(x.created_at)) order by x.created_at desc),'[]')
         from (select * from voc_private.shadow_tasks order by created_at desc limit 15) x));
   end if;
@@ -635,6 +843,13 @@ declare c voc_private.shadow_config;
 begin
   select * into c from voc_private.shadow_config where id=1;
   if c.id is null then return; end if;
+  -- КНС-версии из ИИ-редакции выходят через 5 минут после публикации «Голоса Корусанта».
+  perform voc_private.shadow_link_twins();
+  -- Ежедневный выпуск КНС: один раз в сутки, начиная с выбранного часа по Корусанту.
+  if c.daily_enabled and extract(hour from (now() at time zone 'UTC')+interval '3 hours')>=c.daily_hour
+    and not exists(select 1 from voc_private.shadow_tasks where kind='daily' and post_id is null and created_at>=voc_private.shadow_day_start()) then
+    insert into voc_private.shadow_tasks(kind,topic,mode) values('daily','Сегодняшний выпуск КНС',c.daily_mode);
+  end if;
   if not exists(select 1 from voc_private.shadow_tasks where status in ('queued','running') and not_before<=now() and (locked_until is null or locked_until<now()))
     and not (c.ai_enabled and exists(select 1 from voc_private.shadow_queue where not_before<=now() and (locked_until is null or locked_until<now()))
       and (select count(*) from public.voc_shadow_posts where origin='intercept' and created_at>=voc_private.shadow_day_start())<c.daily_limit) then
@@ -644,6 +859,23 @@ begin
     headers:='{"Content-Type":"application/json"}'::jsonb,timeout_milliseconds:=20000);
 end $$;
 revoke all on function voc_private.shadow_tick() from public,anon,authenticated;
+revoke all on function voc_private.shadow_link_twins(),voc_private.shadow_article_time(jsonb),voc_private.shadow_claim_for(text) from public,anon,authenticated;
+
+-- Загрузка своих фото теневыми редакторами: в общее хранилище фото сайта (voc-images), в папку shadow/<аккаунт>.
+create or replace function public.voc_shadow_storage() returns boolean
+language sql stable security definer set search_path='' as $$ select voc_private.shadow_can_edit(auth.uid()) $$;
+revoke all on function public.voc_shadow_storage() from public,anon;
+grant execute on function public.voc_shadow_storage() to authenticated;
+do $$
+begin
+  if to_regclass('storage.objects') is not null and exists(select 1 from storage.buckets where id='voc-images') then
+    execute 'drop policy if exists voc_shadow_photo_insert on storage.objects';
+    execute $p$create policy voc_shadow_photo_insert on storage.objects for insert to authenticated
+      with check (bucket_id='voc-images' and public.voc_shadow_storage()
+        and (storage.foldername(name))[1]='shadow' and (storage.foldername(name))[2]=auth.uid()::text)$p$;
+  end if;
+exception when others then raise warning 'shadow: загрузка фото не подключена (%)',sqlerrm;
+end $$;
 commit;
 
 -- SCHEDULER-BEGIN: pg_net + pg_cron (уже используются ИИ-редакцией и ботом новостей).
@@ -655,5 +887,6 @@ select cron.schedule('voc-shadow-ai','30 seconds','select voc_private.shadow_tic
 select jsonb_build_object('публикаций',(select count(*) from public.voc_shadow_posts),
   'рубрик',(select count(*) from voc_private.shadow_rubrics),
   'ии_включён',(select ai_enabled from voc_private.shadow_config where id=1),
+  'ежедневный_выпуск',(select case when daily_enabled then 'в '||daily_hour||':00 CRS' else 'выключен' end from voc_private.shadow_config where id=1),
   'расписание',exists(select 1 from cron.job where jobname='voc-shadow-ai'),
-  'версия',2) as "перехваченные данные";
+  'версия',3) as "перехваченные данные";

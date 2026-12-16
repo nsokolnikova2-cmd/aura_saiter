@@ -14,17 +14,19 @@
   return {
     maximumBytes:limit,
     // Compressed article photo (see image-tools.js). Immutable object, cached by browsers for a year.
-    async uploadPhoto(blob) {
+    // {folder:'shadow'} — фото теневой страницы: папка shadow/<аккаунт>, право проверяет база (теневые редакторы).
+    async uploadPhoto(blob, options) {
+      const shadow=options?.folder==='shadow';
       if (!photoTypes[blob?.type]) throw new Error('Фото должно быть JPEG, WebP или PNG.');
       if (!(blob.size > 0) || blob.size > photoLimit) throw new Error('Сжатое фото должно быть не больше 5 МБ.');
       const user=auth.user();
-      if (!(user?.accessRole ? ['owner','deputy','editor'].includes(user.accessRole) : user?.isAdmin)) throw new Error('Загрузка фото доступна редактору.');
+      if (shadow ? !user?.key : !(user?.accessRole ? ['owner','deputy','editor'].includes(user.accessRole) : user?.isAdmin)) throw new Error('Загрузка фото доступна редактору.');
       const token=await auth.token();
       if (!token) throw new Error('Сначала войдите в аккаунт редактора.');
       const base=new URL(config.url);
       if (base.protocol!=='https:') throw new Error('Нужен HTTPS адрес хранилища.');
       const bucket=config.photoBucket||'voc-images';
-      const path=encodeURIComponent(user.key)+'/'+encodeURIComponent(env.random())+'.'+photoTypes[blob.type];
+      const path=(shadow?'shadow/':'')+encodeURIComponent(user.key)+'/'+encodeURIComponent(env.random())+'.'+photoTypes[blob.type];
       const controller=new AbortController();
       const timer=setTimeout(()=>controller.abort(),60000);
       try {
