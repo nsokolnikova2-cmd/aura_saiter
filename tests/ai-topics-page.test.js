@@ -1,13 +1,14 @@
 const {test}=require('node:test');const assert=require('node:assert/strict');const fs=require('node:fs');const {JSDOM}=require('jsdom');
 const id='31111111-1111-4111-8111-111111111111';
 const flush=async()=>{for(let i=0;i<8;i++)await new Promise(setImmediate);};
-async function fixture({ready=true,background=true,staged=false,fail='',idle=false,idleReason='busy',confirm=true}={}){
+async function fixture({ready=true,background=true,staged=false,fail='',idle=false,idleReason='busy',confirm=true,shadow=false}={}){
  const dom=new JSDOM(fs.readFileSync('ai.html','utf8'),{url:'https://site.test/ai.html',runScripts:'outside-only'}),w=dom.window;let hooks,item=null,creates=0,generates=0,publishes=0,failMode=fail,confirmResult=confirm;const calls=[];const scheduled=[];let job=null,polls=0;w.setTimeout=(fn)=>setImmediate(fn);
  w.VocAccess=require('../vendor/access-model');w.VOC_SYNC_CONFIG={supabase:{url:'https://project.supabase.co',publishableKey:'public'}};w.AbortSignal=AbortSignal;w.HTMLElement.prototype.scrollIntoView=function(){};w.confirm=()=>confirmResult;
  w.VocCloudSync=(_cfg,h)=>(hooks=h,{accessToken:async()=> 'user-token-valid',start:async()=>h.user({key:id,username:'Editor',accessRole:'editor'}),sync:async()=>{},publications:async(action,data)=>{scheduled.push({action,data});return {id:data.requestId,status:'pending',publish_at:data.publishAt};}});
  w.fetch=async(url,opts)=>{
   const data=JSON.parse(opts.body);calls.push({url:String(url),data});
   if(data.action==='status')return Response.json({configured:true,editorialTopics:ready,backgroundJobs:background});
+  if(String(url).endsWith('/voc_shadow')){if(data.p_action==='me')return Response.json({canEdit:Boolean(shadow),isOwner:false});if(shadow==='fail')return Response.json({message:'SHADOW_TASK_LIMIT'},{status:400});return Response.json({id:'t-1',status:'queued'});}
   if(String(url).endsWith('/voc_ai_topic')){creates++;item={id,owner_id:id,kind:'assistant',generation_mode:'topic',revision:1,status:'draft',notes:'Тема редактора: '+data.p_data.topic+'\n\nПожелания редактора: '+data.p_data.brief,body:null};return Response.json(item);}
   if(data.action==='generate_start'){
    generates++;assert.equal(data.id,id);assert.equal(data.notes,item.notes);
@@ -146,4 +147,23 @@ test('Editor topic: explicit seconds schedule saves checked source revision and 
  const f=await fixture();try{f.fill();f.d.getElementById('aiTopicPublishAt').value=new Date(Math.floor((Date.now()+86400000)/1000)*1000+10800000).toISOString().slice(0,19);f.submit(true);await flush();
  assert.deepEqual(f.counts(),{creates:1,generates:1,publishes:0});assert.equal(f.scheduled.length,1);assert.equal(f.scheduled[0].data.kind,'ai');assert.equal(f.scheduled[0].data.sourceRevision,2);assert.match(f.d.getElementById('aiTopicStatus').textContent,/Запланировано/);
  }finally{f.close();}
+});
+
+test('Editor topic form: «Одновременно для КНС» is shown only to shadow editors and queues a КНС-version after publishing; its failure never blocks the main post',async()=>{
+ const none=await fixture();try{assert.equal(none.d.getElementById('aiShadowTwinBox').hidden,true,'hidden without shadow access');
+  none.fill();none.submit(true);await flush();assert.ok(!none.calls.some(c=>c.data.p_action==='twin'));}finally{none.close();}
+ const f=await fixture({shadow:true});try{
+  const box=f.d.getElementById('aiShadowTwinBox');assert.equal(box.hidden,false);assert.match(box.textContent,/Одновременно написать по этой теме для КНС/);
+  f.fill();f.d.getElementById('aiShadowTwin').checked=true;f.submit(true);await flush();
+  const twin=f.calls.find(c=>c.data.p_action==='twin');assert.ok(twin,'twin requested');
+  assert.deepEqual(JSON.parse(JSON.stringify(twin.data.p_data)),{itemId:id,mode:'publish',postId:'ai-'+id});
+  assert.equal(f.counts().publishes,1);assert.match(f.d.getElementById('aiTopicStatus').textContent,/создана на основном сайте.*КНС-версия выйдет/);
+  assert.equal(f.d.getElementById('aiShadowTwin').checked,false,'unchecked after use');
+  f.hooks().user({key:id,username:'Editor',accessRole:'member'});assert.equal(box.hidden,true,'reset when the account changes');
+ }finally{f.close();}
+ const draft=await fixture({shadow:true});try{draft.fill();draft.d.getElementById('aiShadowTwin').checked=true;draft.submit();await flush();
+  assert.equal(draft.calls.find(c=>c.data.p_action==='twin').data.p_data.mode,'draft');assert.match(draft.d.getElementById('aiTopicStatus').textContent,/черновиках теневого редактора/);}finally{draft.close();}
+ const bad=await fixture({shadow:'fail'});try{bad.fill();bad.d.getElementById('aiShadowTwin').checked=true;bad.submit(true);await flush();
+  assert.equal(bad.counts().publishes,1);assert.match(bad.d.getElementById('aiTopicStatus').textContent,/создана на основном сайте.*КНС-версию создать не удалось/);
+  assert.equal(bad.d.querySelector('#aiTopicStatus a').getAttribute('href'),'index.html?post=ai-'+id);}finally{bad.close();}
 });
