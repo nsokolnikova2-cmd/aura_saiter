@@ -114,6 +114,9 @@
         if(String(rawMessage).includes('voc_editorial_appeals')&&(response.status===404||data.code==='PGRST202'))throw new Error('Обращения в редакцию ещё не подключены. Владельцу нужно запустить единое обновление docs/reader-editor-install.txt в Supabase.');
         const appealMessages={APPEAL_INVALID:'Выберите тему, укажите заголовок 3–140 символов и текст 10–4000 символов.',APPEAL_LIMIT:'Слишком много обращений подряд. Попробуйте позже (до 3 в час с одного адреса; до 5 в сутки на аккаунт).',APPEAL_COOLDOWN:'Подождите 30 секунд перед следующим обращением.',APPEAL_BUSY:'Редакция получила слишком много обращений от гостей. Войдите в аккаунт или попробуйте позже.',APPEAL_CONFLICT:'Обращение уже изменено. Обновите список; ваш текст оставлен в форме.',APPEAL_NOT_FOUND:'Обращение не найдено или уже удалено.',APPEAL_STAFF_REQUIRED:'Входящие обращения видит только редакция.',APPEAL_HANDLER_REQUIRED:'Отвечать на обращения могут главный редактор и помощники.'};
         const appealCode=path.includes('voc_editorial_appeals')&&Object.keys(appealMessages).find(key=>String(rawMessage).includes(key));if(appealCode)throw new Error(appealMessages[appealCode]);
+        if(path.includes('voc_shadow')&&(response.status===404||data.code==='PGRST202'))throw new Error('Теневая страница ещё не подключена. Владельцу нужно выполнить cloud/shadow.sql в Supabase → SQL Editor.');
+        const shadowMessages={SHADOW_EDITOR_REQUIRED:'Редактировать «Перехваченные данные» могут только теневые редакторы. Попросите владельца выдать доступ.',SHADOW_OWNER_REQUIRED:'Это может только владелец сайта.',SHADOW_NOT_FOUND:'Публикация не найдена — возможно, её уже удалили.',SHADOW_INVALID_RUBRIC:'Выберите рубрику.',SHADOW_INVALID_TEXT:'Заголовок 3–180 символов, лид до 800, текст до 12000, подпись до 60 символов.',SHADOW_INVALID_IMAGE:'Фото: только ссылка, начинающаяся с https://.',SHADOW_CONFLICT:'Публикацию уже изменили в другой вкладке или другой редактор. Ваш текст остался в форме — обновите и повторите.',SHADOW_USER_NOT_FOUND:'Не найден аккаунт или персонаж с таким именем.',SHADOW_ACTION:'Неизвестное действие. Обновите страницу (Ctrl+F5).',SHADOW_FORBIDDEN:'Нет доступа.'};
+        const shadowCode=path.includes('voc_shadow')&&Object.keys(shadowMessages).find(key=>String(rawMessage).includes(key));if(shadowCode)throw new Error(shadowMessages[shadowCode]);
         if(String(rawMessage).includes('voc_suggestion_lifecycle')&&(response.status===404||data.code==='PGRST202'))throw new Error('Для отзыва и удаления предложений установите suggestion-lifecycle.sql в Supabase.');
         if(String(rawMessage).includes('voc_post_suggestions')&&(response.status===404||data.code==='PGRST202'))throw new Error('Предложения постов ещё не подключены. Владельцу нужно установить SQL post-suggestions.sql.');
         if(String(rawMessage).includes('PACKET_TOO_LARGE'))throw new Error('PACKET_TOO_LARGE: изменения больше 2,5 МБ за одну отправку. Если сайт ещё не обновлён — запустите единый SQL-установщик и обновите сайт; иначе в статье слишком тяжёлая картинка: вставьте её ссылкой или уменьшите.');
@@ -396,6 +399,13 @@
       const result=action==='notification_delete'?await rpc('voc_notification_delete',{p_id:data.id||null,p_all:data.all===true},true):await rpc('voc_editorial',{p_action:action,p_data:data},true);
       if(generation!==activeGeneration||user?.key!==owner)throw new Error('Аккаунт изменился во время операции');
       if(action==='announcement_save'||action==='announcement_clear'){if(hooks.committed)hooks.committed();try{await sync();}catch(_){}}
+      return result;
+    },
+    // «Перехваченные данные»: reading is public; editing is checked by the database (shadow editors / owner).
+    async shadow(action,data={}) {
+      const owner=user?.key||null,activeGeneration=generation;
+      const result=await rpc('voc_shadow',{p_action:action,p_data:data},Boolean(owner&&session));
+      if(generation!==activeGeneration||(user?.key||null)!==owner)throw new Error('Аккаунт изменился во время операции');
       return result;
     },
     // «Обращение в редакцию»: guests call anonymously, signed-in users with their session.
