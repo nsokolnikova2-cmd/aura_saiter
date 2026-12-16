@@ -7,7 +7,7 @@
 (function () {
   "use strict";
 
-  const APP_BUILD = "20261218-shadow-67";
+  const APP_BUILD = "20261220-shadow-68";
   window.VocBuildGuard?.loaded(APP_BUILD);
   if (window.VocBuildGuard && window.VocBuildGuard.build !== APP_BUILD) return;
   const Portal = window.VocPortal;
@@ -5011,6 +5011,11 @@
         <input type="text" id="npGdocUrl" class="voc-input" style="width:100%;" placeholder="https://docs.google.com/document/d/.../edit?usp=sharing" />
       </div>
       <div id="npLinksHost" class="portal-links-editor"><div class="modal-label">СВЯЗАННЫЕ ПУБЛИКАЦИИ (НЕОБЯЗАТЕЛЬНО)</div></div>
+      <div id="npShadowClaimBox" hidden style="border:1px dashed #4a6cf7;border-radius:8px;padding:8px 10px;">
+        <div class="modal-label">⬢ «ЛОЖЬ» ДЛЯ КНС (НЕОБЯЗАТЕЛЬНО — ВИДЯТ ТОЛЬКО ТЕНЕВЫЕ РЕДАКТОРЫ)</div>
+        <input type="text" id="npShadowClaim" class="voc-input" style="width:100%;" maxlength="600" placeholder="Что «Перехваченные данные» разоблачат: например, «Потерь нет, всё по плану»" />
+        <input type="text" id="npShadowLabel" class="voc-input" style="width:100%;margin-top:6px;" maxlength="40" placeholder="Подпись блока (пусто — «Республика заявляет»)" />
+      </div>
       <fieldset class="portal-poll-editor">
         <legend>Опрос к публикации</legend>
         <label class="modal-label" for="npPollQuestion">ВОПРОС</label>
@@ -5025,6 +5030,11 @@
       `,
       (body) => {
         const readNewPoll=bindPollEditor(body,"npPoll");
+        // «Ложь» для КНС: поле видят только теневые редакторы; хранится в закрытой таблице, не в публикации.
+        if(CLOUD_ENABLED&&cloudClient?.shadow)void cloudClient.shadow('me').then(me=>{if(me?.canEdit)body.querySelector('#npShadowClaimBox').hidden=false;}).catch(()=>{});
+        const shadowClaim=async title=>{const box=body.querySelector('#npShadowClaimBox'),claim=body.querySelector('#npShadowClaim').value.trim();
+          if(box.hidden||!claim)return;
+          try{await cloudClient.shadow('claim_set',{title,claim,label:body.querySelector('#npShadowLabel').value.trim()});}catch(error){showToast('«Ложь» для КНС не сохранена: '+error.message);}};
         const linkPicker=window.VocLinkPicker?.create({container:body.querySelector('#npLinksHost'),getState:()=>state});
         const prev = body.querySelector("#npPreview");
         const sync = () => applyBannerStyleToElement(prev, bannerUrl, { saturate: 50, brightness: 90, contrast: 105, posY: 36 });
@@ -5129,11 +5139,13 @@
               const result=await cloudClient.publications('schedule',scheduleMemo.packet);
               if(owner!==currentUser?.key||character!==currentUser?.characterId)return;
               if(!result?.id||result.status!=='pending')throw Error('Проверьте расписание в кабинете: нет подтверждения ожидающей публикации.');
+              await shadowClaim(article.title);
               closeModal('utilityModal');showToast('Запланировано: '+window.VocPublicationTime.format(result.publish_at)+'. Вкладку можно закрыть.');
             }catch(error){if(owner===currentUser?.key)showToast(error.message);}
             finally{publishing=false;send.disabled=false;}
             return;
           }
+          if(!body.querySelector('#npShadowClaimBox').hidden&&body.querySelector('#npShadowClaim').value.trim()){publishing=true;try{await shadowClaim(title);}finally{publishing=false;}}
           pushUndoBeforeMutation();
           state.articles[newId]=article;
           state.postOrder.unshift(newId);

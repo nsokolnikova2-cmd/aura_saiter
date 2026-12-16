@@ -3,16 +3,18 @@
    Весь текст выводится только через textContent. */
 (function(){
  'use strict';
- const build='20261218-shadow-67';window.VocBuildGuard?.loaded(build);
+ const build='20261220-shadow-68';window.VocBuildGuard?.loaded(build);
  if(window.VocBuildGuard&&window.VocBuildGuard.build!==build)return;
  const config=window.VOC_SYNC_CONFIG?.supabase;
  const SITE='index.html?post=';
  const TOPICS={war:'Война и армия',politics:'Политика и власть',aftermath:'Беженцы и последствия войны'};
- const RESULTS={published:'✅ опубликовано',draft:'📝 в черновики',skipped:'⏭ пропущено',failed:'⚠ не удалось'};
+ const RESULTS={published:'✅ опубликовано',draft:'📝 в черновики',waiting:'⏳ ждёт «Голос Корусанта»',rewritten:'✎ переработано',skipped:'⏭ пропущено',failed:'⚠ не удалось'};
+ const KINDS={topic:['✦','Помощник'],twin:['⇆','КНС-версия'],daily:['☀','Ежедневный выпуск'],rewrite:['✎','Переработка']};
+ const LIE_LABEL='Республика заявляет';
  const TASK_STATUS={queued:'в очереди',running:'пишется…',done:'готово',failed:'не удалось'};
  const SITE_FIELDS=[['brandNew','Название канала (крупно)'],['brandOld','Зачёркнутое название'],['kicker','Строка над названием'],['subtitle','Подзаголовок'],
   ['alert','Тревожная полоса сверху'],['stamp','Штамп'],['tickerLabel','Ярлык бегущей строки'],['author','Подпись по умолчанию (для автоматических публикаций)']];
- let client=null,known=false,signedIn=false,identity=0;
+ let client=null,known=false,signedIn=false,identity=0,me=null,bank=null;
  let canEdit=false,isOwner=false,tab='all',edTab='posts';
  let site={},rubrics=[],posts=[],more=false,feedTab=null,ticker=[],urgent=null,important=[],front=[];
  let editing=null,dirty=false,busy=false,opened=null;
@@ -43,6 +45,9 @@
  const fromInput=v=>{if(!v)return null;const t=Date.parse(v.length===16?v+':00Z':v+'Z');return Number.isFinite(t)?t-3*3600e3:null;};
  const rubric=id=>rubrics.find(r=>r.id===id)||{id,name:'Передача',icon:'•',color:'#4a6cf7',kind:'feed'};
  const isLies=p=>rubric(p.rubric).kind==='lies';
+ // Блок «Ложь Республики» включается у каждой публикации отдельно, со своей подписью.
+ const hasLie=p=>Boolean(p.claimOn);
+ const lieLabel=p=>(p.claimLabel||LIE_LABEL).toUpperCase();
  const state=(text,error=false)=>{const node=byId('state');node.textContent=text||'';node.classList.toggle('error',Boolean(error));node.hidden=!text;};
  function toast(text,error=false){const node=$('div',{class:'toast'+(error?' bad':''),role:'status'},text);document.body.append(node);setTimeout(()=>node.remove(),error?5200:2800);}
  async function call(action,data={}){
@@ -92,12 +97,12 @@
   const r=rubric(p.rubric);
   return $('div',{class:'meta'},$('span',{class:'badge rub',rc:r.color},((r.icon?r.icon+' ':'')+r.name).toUpperCase()),
    p.urgent?$('span',{class:'badge',style:'color:#fff;background:var(--red);border-color:var(--red)'},'СРОЧНО'):null,
-   p.sourceId&&!isLies(p)?$('span',{class:'badge b-int'},'ПЕРЕХВАЧЕНО'):null,...extra,$('span',{},when(p.createdAt)+' CRS'));
+   p.sourceId&&!hasLie(p)?$('span',{class:'badge b-int'},'ПЕРЕХВАЧЕНО'):null,...extra,$('span',{},when(p.createdAt)+' CRS'));
  }
  function lieCard(p){
   const said=p.claim||p.sourceTitle||'«Всё идёт по плану», — уверяет Голонет.';
   return clickable($('article',{class:'lie'},
-   $('div',{class:'said'},$('div',{class:'lab'},'РЕСПУБЛИКА ЗАЯВЛЯЕТ'),$('p',{},said),
+   $('div',{class:'said'},$('div',{class:'lab'},lieLabel(p)),$('p',{},said),
     p.sourceId?$('a',{class:'src',href:SITE+encodeURIComponent(p.sourceId),target:'_blank',rel:'noopener',onclick:e=>e.stopPropagation()},'«Голос Корусанта» ↗'):null,
     $('span',{class:'x'},'ЛОЖЬ')),
    $('div',{class:'truth'},$('div',{class:'lab'},'ПЕРЕХВАЧЕНО'),p.image?$('div',{class:'th2',bg:p.image}):null,badges(p),$('h3',{},p.title),p.lead?$('p',{class:'leadtxt'},p.lead):null)),p.id);
@@ -106,14 +111,14 @@
   if(feedTab!==tab)return [$('p',{class:'state'},'Загрузка…')];
   if(!posts.length)return [$('div',{class:'empty'},tab==='all'?'Перехваченных передач пока нет. Ждите сигнала.':'Передач в этой рубрике пока нет.')];
   const view=[];let rest=posts;
-  if(!isLies(posts[0])){
+  if(!hasLie(posts[0])){
    const top=posts[0];rest=posts.slice(1);
    view.push(clickable($('article',{class:'lead-card'},$('div',{class:'img',bg:top.image}),
     $('div',{class:'txt'},badges(top,top.pinned?[$('span',{class:'badge',style:'color:var(--amber);border-color:var(--amber)'},'📌 ГЛАВНОЕ')]:[]),$('h2',{},top.title),$('p',{class:'leadtxt'},top.lead),$('div',{class:'meta'},'ЧИТАТЬ ПЕРЕДАЧУ →'))),top.id));
   }
   if(rest.length){
    view.push($('div',{class:'section-h'},tab==='all'?'ПОСЛЕДНИЕ ПЕРЕХВАТЫ':(rubric(tab).name||'').toUpperCase()));
-   view.push($('div',{class:'grid'},rest.map(p=>isLies(p)?lieCard(p):clickable($('article',{class:'card'},$('div',{class:'img',bg:p.image}),$('div',{class:'txt'},badges(p),$('h3',{},p.title),$('p',{class:'leadtxt'},p.lead))),p.id))));
+   view.push($('div',{class:'grid'},rest.map(p=>hasLie(p)?lieCard(p):clickable($('article',{class:'card'},$('div',{class:'img',bg:p.image}),$('div',{class:'txt'},badges(p),$('h3',{},p.title),$('p',{class:'leadtxt'},p.lead))),p.id))));
   }
   if(more)view.push($('div',{class:'more'},$('button',{class:'btn ghost',onclick:()=>void task(async()=>{await loadFeed(false);render();})},'Показать ещё')));
   return view;
@@ -147,15 +152,15 @@
    return [$('p',{class:'state'},'Расшифровка передачи…')];
   }
   if(opened.missing)return [$('div',{class:'article'},$('button',{class:'back',onclick:()=>go('')},'← к перехваченным данным'),$('div',{class:'empty'},'Передача не найдена — возможно, её удалили.'))];
-  const p=opened.post,lies=isLies(p);
+  const p=opened.post,lies=hasLie(p);
   const tools=opened.canEdit?$('div',{class:'art-tools'},
-   p.status==='draft'?$('span',{class:'tag draft'},'ЧЕРНОВИК — читатели не видят'):p.scheduled?$('span',{class:'tag draft'},'ЗАПЛАНИРОВАНО'):null,
+   p.status==='draft'?$('span',{class:'tag draft'},'ЧЕРНОВИК — читатели не видят'):p.status==='waiting'?$('span',{class:'tag draft'},'ЖДЁТ ПУБЛИКАЦИИ «ГОЛОСА КОРУСАНТА»'):p.scheduled?$('span',{class:'tag draft'},'ЗАПЛАНИРОВАНО'):null,
    $('button',{class:'btn ghost',onclick:()=>{editing={...p};dirty=false;edTab='posts';go('#editor');}},'✎ Править'),
    $('button',{class:'btn warn',onclick:()=>removePost(p,()=>{opened=null;go('');})},'Удалить')):null;
   return [$('div',{class:'article'},
    $('button',{class:'back',onclick:()=>go('')},'← к перехваченным данным'),tools,
    badges(p),$('h1',{},p.title),$('div',{class:'byline'},'✍ '+(p.author||site.author||'Редакция')+' · '+when(p.createdAt)+' по Корусанту'),
-   lies?$('div',{class:'lie-head'},$('div',{class:'said'},$('div',{class:'lab'},'РЕСПУБЛИКА ЗАЯВЛЯЕТ'),$('p',{},p.claim||p.sourceTitle||'«Всё идёт по плану»'),$('span',{class:'x'},'ЛОЖЬ')),
+   lies?$('div',{class:'lie-head'},$('div',{class:'said'},$('div',{class:'lab'},lieLabel(p)),$('p',{},p.claim||p.sourceTitle||'«Всё идёт по плану»'),$('span',{class:'x'},'ЛОЖЬ')),
     $('div',{class:'truth'},$('div',{class:'lab'},'ПЕРЕХВАЧЕНО'),$('p',{},p.lead||p.title))):null,
    p.image?$('img',{class:'cover',src:p.image,alt:'',loading:'lazy',referrerpolicy:'no-referrer'}):null,
    p.lead&&!lies?$('p',{class:'ld'},p.lead):null,
@@ -176,26 +181,54 @@
   if(dirty&&!window.confirm('Несохранённые изменения в форме будут потеряны. Уйти?'))return false;
   dirty=false;return true;
  }
- const blank=()=>({id:null,rubric:rubrics[0]?.id||'',title:'',lead:'',body:'',claim:'',image:'',author:site.author||'',sourceId:null,pinned:false,important:false,urgent:false});
+ const blank=()=>({id:null,rubric:rubrics[0]?.id||'',title:'',lead:'',body:'',claim:'',claimOn:false,claimLabel:'',image:'',author:site.author||'',sourceId:null,pinned:false,important:false,urgent:false});
  function editorView(){
   if(!known)return [$('p',{class:'state'},'Проверка доступа…')];
   if(!canEdit)return [$('div',{class:'lock'},$('div',{class:'kick'},'ДОСТУП ОГРАНИЧЕН'),$('h2',{},'Пульт редактора'),
    $('p',{class:'leadtxt'},signedIn?'У вашего аккаунта нет доступа к этому каналу. Доступ выдаёт владелец сайта.':'Войдите в свой аккаунт на основном сайте в этом же браузере, затем обновите эту страницу.'),
    $('div',{class:'row-btns',style:'justify-content:center'},$('a',{class:'btn amber',href:'index.html',target:'_blank',rel:'noopener'},'Открыть основной сайт ↗'),$('button',{class:'btn ghost',onclick:()=>location.reload()},'Обновить страницу')))];
   const sub=(id,text)=>$('button',{type:'button',class:'tab'+(edTab===id?' on':''),onclick:()=>{if(edTab===id)return;if(edTab==='posts'&&!leaveEditor())return;edTab=id;render();}},text);
-  const switcher=$('div',{class:'subtabs'},sub('posts','✎ Публикации'),sub('topics','✦ ИИ-темы'),sub('rubrics','▦ Рубрики'),sub('look','◧ Оформление'),sub('ai','📡 Автоперехват'),isOwner?sub('access','🔑 Доступ'):null);
+  const switcher=$('div',{class:'subtabs'},sub('posts','✎ Публикации'),sub('topics','✦ ИИ-редакция'),sub('rubrics','▦ Рубрики'),sub('look','◧ Оформление'),sub('ai','📡 Автоперехват'),isOwner?sub('access','🔑 Доступ'):null);
   const panes={posts:postsPane,topics:topicsPane,rubrics:rubricsPane,look:lookPane,ai:aiPane,access:isOwner?accessPane:postsPane};
   return [switcher,...[].concat((panes[edTab]||postsPane)())];
  }
 
+ // ===== Иллюстрации: Databank, общая библиотека (ИИ-редакция + своя), ссылка, загрузка своего фото =====
+ const norm=v=>String(v||'').toLowerCase().replace(/ё/g,'е').replace(/[^a-zа-я0-9]+/g,' ').trim();
+ async function databank(query){
+  if(!bank){const r=await fetch('supabase/functions/ai-editor/databank-catalog.json',{cache:'force-cache'});if(!r.ok)throw Error('Databank недоступен');bank=(await r.json()).filter(x=>/^https:\/\//.test(x?.image||''));}
+  const words=norm(query).split(' ').filter(w=>w.length>2);
+  return bank.map((row,i)=>({row,i,score:words.filter(w=>norm(row.title+' '+row.terms+' '+row.slug+' '+(row.placeRu||'')).includes(w)).length}))
+   .filter(x=>!words.length||x.score).sort((a,b)=>b.score-a.score||a.i-b.i).slice(0,24).map(({row})=>({url:row.image+'&width=1280',title:row.title,source:'Databank'}));
+ }
+ async function uploadOwn(file){
+  if(!window.VocImageTools||!window.VocMediaStorage)throw Error('Загрузка фото недоступна в этом браузере — вставьте ссылку.');
+  if(!me)throw Error('Войдите в аккаунт на основном сайте.');
+  const storage=window.VocMediaStorage(config,{user:()=>me,token:()=>client.accessToken()});let failure=null;
+  window.VocImageTools.configure({upload:blob=>storage.uploadPhoto(blob,{folder:'shadow'}),fallback:error=>{failure=error;}});
+  const url=await window.VocImageTools.read(file);
+  if(!/^https:\/\//.test(url||''))throw Error('Фото не загружено'+(failure?': '+failure.message:'')+' Вставьте ссылку на фото или выберите из библиотеки.');
+  return url;
+ }
+ const fileButton=(text,onUrl)=>{
+  const inputFile=$('input',{type:'file',accept:'image/jpeg,image/png,image/webp',hidden:true,onchange:()=>{const file=inputFile.files[0];inputFile.value='';if(!file)return;
+   void task(async()=>{const url=await uploadOwn(file);await onUrl(url,file);},'Фото загружено');}});
+  return [$('button',{type:'button',class:'btn ghost',onclick:()=>inputFile.click()},text),inputFile];
+ };
  function coverPicker(onPick){
-  const box=$('div',{});
-  const open=()=>{
-   if(!media){box.replaceChildren($('p',{class:'hint'},'Загрузка библиотеки…'));void call('media').then(r=>{media=r.items||[];open();},e=>box.replaceChildren($('p',{class:'hint'},e.message)));return;}
-   if(!media.length){box.replaceChildren($('p',{class:'hint'},'Библиотека ИИ-редакции пока пуста — вставьте ссылку на фото.'));return;}
-   box.replaceChildren($('div',{class:'gallery'},media.map(m=>$('button',{type:'button',title:m.title||'',bg:m.url,onclick:()=>{onPick(m.url);box.replaceChildren();}}))));
-  };
-  return {button:$('button',{type:'button',class:'btn ghost',onclick:open},'🖼 Из библиотеки'),box};
+  const box=$('div',{});let shown=false;
+  const q=$('input',{maxlength:'100',placeholder:'Поиск: дроиды, Корусант, флот, Джеонозис…'});
+  const results=$('div',{});
+  const tile=m=>$('button',{type:'button',title:(m.title||'')+(m.source?' · '+m.source:m.own?' · своя библиотека':' · библиотека ИИ-редакции'),bg:m.url,onclick:()=>{onPick(m.url);box.replaceChildren();shown=false;}});
+  const search=()=>{const text=q.value.trim();results.replaceChildren($('p',{class:'hint'},'Поиск…'));
+   void Promise.all([call('media',{q:text}).then(r=>r.items||[],()=>[]),databank(text).catch(()=>[])]).then(([lib,db])=>{
+    results.replaceChildren(
+     $('div',{class:'hint'},'БИБЛИОТЕКА'),lib.length?$('div',{class:'gallery'},lib.map(tile)):$('p',{class:'hint'},'Ничего не найдено.'),
+     $('div',{class:'hint',style:'margin-top:8px'},'DATABANK «ЗВЁЗДНЫХ ВОЙН»'),db.length?$('div',{class:'gallery'},db.map(tile)):$('p',{class:'hint'},'Ничего не найдено.'));});};
+  q.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();search();}});
+  const open=()=>{if(shown){box.replaceChildren();shown=false;return;}shown=true;
+   box.replaceChildren($('div',{class:'picker'},$('div',{class:'row-btns',style:'margin:0 0 8px'},q,$('button',{type:'button',class:'btn ghost',onclick:search},'Найти')),results));search();};
+  return {button:$('button',{type:'button',class:'btn ghost',onclick:open},'🖼 Databank и библиотека'),upload:fileButton('⬆ Загрузить своё',url=>{onPick(url);}),box};
  }
  function postsPane(){
   const p=editing||blank();const f={};
@@ -203,47 +236,58 @@
   const input=(key,node)=>{f[key]=node;if(node.type==='checkbox')node.checked=Boolean(p[key]);else node.value=p[key]||'';node.addEventListener('input',mark);node.addEventListener('change',mark);return node;};
   const preview=$('img',{class:'cover-preview',alt:'',hidden:!p.image,referrerpolicy:'no-referrer'});if(p.image)preview.src=p.image;
   const rub=input('rubric',$('select',{},rubrics.map(r=>$('option',{value:r.id},(r.icon?r.icon+' ':'')+r.name+(r.kind==='lies'?' (ложь против правды)':'')))));
-  const claimWrap=$('div',{},$('label',{},'ЧТО ЗАЯВЛЯЕТ РЕСПУБЛИКА (для «лжи против правды»)'),input('claim',$('textarea',{rows:'2',maxlength:'600',style:'min-height:64px',placeholder:'Например: «Войска планово отходят на заранее подготовленные позиции»'})));
-  const showClaim=()=>{claimWrap.hidden=rubric(rub.value).kind!=='lies';};rub.addEventListener('change',showClaim);showClaim();
+  // Блок «Ложь Республики»: добавить/убрать у любой публикации, подпись — своя.
+  const claimOn=input('claimOn',$('input',{type:'checkbox'}));
+  const claimWrap=$('div',{class:'lie-edit'},$('label',{},'ПОДПИСЬ БЛОКА (пусто — «'+LIE_LABEL+'»)'),input('claimLabel',$('input',{maxlength:'40',placeholder:LIE_LABEL})),
+   $('label',{},'ЧТО ЗАЯВЛЯЕТ РЕСПУБЛИКА (ложь, которую разоблачаем)'),input('claim',$('textarea',{rows:'2',maxlength:'600',style:'min-height:64px',placeholder:'Например: «Войска планово отходят на заранее подготовленные позиции»'})));
+  const showClaim=()=>{claimWrap.hidden=!claimOn.checked;};claimOn.addEventListener('change',showClaim);showClaim();
+  rub.addEventListener('change',()=>{if(!p.id&&rubric(rub.value).kind==='lies'&&!claimOn.checked){claimOn.checked=true;showClaim();}});
   const image=input('image',$('input',{type:'url',placeholder:'https://…',maxlength:'2000'}));
   const updatePreview=()=>{const v=image.value.trim();preview.hidden=!/^https:\/\//.test(v);if(!preview.hidden)preview.src=v;};
   image.addEventListener('input',updatePreview);
   const picker=coverPicker(url=>{image.value=url;dirty=true;updatePreview();});
+  const waiting=p.status==='waiting';
   const at=$('input',{type:'datetime-local',step:'1'});if(p.scheduled&&p.createdAt)at.value=toInput(p.createdAt);at.addEventListener('input',mark);
   const save=status=>{
+   if(waiting&&status==='published')status='waiting';
    const data={id:p.id||'',revision:p.revision,rubric:f.rubric.value,title:f.title.value.trim(),lead:f.lead.value.trim(),body:f.body.value.trim(),claim:f.claim.value.trim(),
+    claimOn:f.claimOn.checked,claimLabel:f.claimLabel.value.trim(),
     image:f.image.value.trim(),author:f.author.value.trim(),sourceId:p.sourceId||'',pinned:f.pinned.checked,important:f.important.checked,urgent:f.urgent.checked,status};
+   if(data.claimOn&&!data.claim){toast('Напишите, что заявляет Республика, или уберите блок «Ложь Республики»',true);f.claim.focus();return;}
    const publishAt=fromInput(at.value);if(publishAt&&publishAt>Date.now())data.publishAt=publishAt;
    if([...data.title].length<3){toast('Нужен заголовок (от 3 символов)',true);f.title.focus();return;}
    if(data.image&&!/^https:\/\//.test(data.image)){toast('Фото: ссылка должна начинаться с https://',true);f.image.focus();return;}
    void task(async()=>{const result=await call('save',data);editing=null;dirty=false;opened=null;await Promise.all([loadMine(true),loadFeed(true)]);republicLoaded=false;render();
     if(!p.id&&status==='published'&&!data.publishAt)openPost(result.post.id);},
-    status==='draft'?'Сохранено в черновики':data.publishAt?'Запланировано на '+when(data.publishAt)+' CRS':p.id&&p.status!=='draft'?'Изменения сохранены':'Опубликовано');
+    status==='draft'?'Сохранено в черновики':status==='waiting'?'Сохранено — выйдет через 5 минут после «Голоса Корусанта»':data.publishAt?'Запланировано на '+when(data.publishAt)+' CRS':p.id&&p.status!=='draft'?'Изменения сохранены':'Опубликовано');
   };
   const form=$('div',{class:'pane'},
-   $('h2',{},p.id?(p.status==='draft'?'📝 Черновик':'✎ Правка публикации'):p.sourceId?'⚡ Перехват публикации Республики':'＋ Новая публикация'),
+   $('h2',{},p.id?(p.status==='draft'?'📝 Черновик':waiting?'⏳ КНС-версия (ждёт)':'✎ Правка публикации'):p.sourceId?'⚡ Перехват публикации Республики':'＋ Новая публикация'),
    p.sourceId?$('p',{class:'hint'},'Оригинал: «'+(p.sourceTitle||'')+'». На сайте Республики он не изменится.'):null,
+   waiting?$('p',{class:'hint'},'Выйдет автоматически через 5 минут после того, как «Голос Корусанта» опубликует свой материал.'):null,
    $('label',{},'РУБРИКА'),rub,
    $('label',{},'ЗАГОЛОВОК'),input('title',$('input',{maxlength:'180',placeholder:'Например: Мар-Сара устояла'})),
-   claimWrap,
+   $('label',{class:'flag-line'},claimOn,'Блок «Ложь Республики» в этой публикации'),claimWrap,
    $('label',{},'ЛИД (1–2 предложения)'),input('lead',$('textarea',{rows:'3',maxlength:'800',style:'min-height:80px'})),
    $('label',{},'ТЕКСТ (абзацы — через пустую строку)'),input('body',$('textarea',{rows:'10',maxlength:'12000'})),
-   $('label',{},'ФОТО'),image,$('div',{class:'row-btns',style:'margin-top:8px'},picker.button),picker.box,preview,
+   $('label',{},'ФОТО (ссылка https://…)'),image,$('div',{class:'row-btns',style:'margin-top:8px'},picker.button,...picker.upload,
+    $('button',{type:'button',class:'btn ghost',title:'Сохранить это фото в свою библиотеку',onclick:()=>saveToLibrary(image.value.trim(),f.title.value.trim())},'＋ В библиотеку')),picker.box,preview,
    $('div',{class:'two'},$('div',{},$('label',{},'ПОДПИСЬ'),input('author',$('input',{maxlength:'60',placeholder:site.author||'Служба перехвата КНС'}))),
     $('div',{},$('label',{},'ВРЕМЯ ВЫХОДА, CRS (пусто — сейчас)'),at)),
    $('div',{class:'flags'},$('label',{},input('pinned',$('input',{type:'checkbox'})),'📌 Главное (наверху ленты)'),
     $('label',{},input('important',$('input',{type:'checkbox'})),'★ В «Самое важное»'),
     $('label',{},input('urgent',$('input',{type:'checkbox'})),'● СРОЧНО (плашка до конца суток)')),
    $('div',{class:'row-btns'},
-    $('button',{class:'btn',onclick:()=>save('published')},p.id&&p.status!=='draft'?'Сохранить':'Опубликовать'),
+    $('button',{class:'btn',onclick:()=>save('published')},waiting||p.id&&p.status!=='draft'?'Сохранить':'Опубликовать'),
     $('button',{class:'btn ghost',onclick:()=>save('draft')},p.id&&p.status!=='draft'?'Снять в черновики':'В черновики'),
     (editing?$('button',{class:'btn ghost',onclick:()=>{if(!leaveEditor())return;editing=null;render();}},'Отмена'):null),
-    (p.id?$('button',{class:'btn warn',onclick:()=>removePost(p)},'Удалить'):null)));
+    (p.id?$('button',{class:'btn warn',onclick:()=>removePost(p)},'Удалить'):null)),
+   p.id?aiTools(p):null);
 
   const list=$('div',{class:'pane'},$('h2',{},'Публикации канала'),$('p',{class:'hint'},'Все публикации, черновики и запланированные — правка и удаление.'),
    !mine.length?$('p',{class:'hint'},mineLoaded?'Пока пусто.':'Загрузка…'):null,
    $('div',{class:'list'},mine.map(x=>$('div',{class:'li'},$('div',{class:'th',bg:x.image}),$('div',{class:'t'},
-     x.status==='draft'?$('span',{class:'tag draft'},'ЧЕРНОВИК'):x.scheduled?$('span',{class:'tag draft'},'ЗАПЛАН.'):null,x.urgent?$('span',{class:'tag urg'},'СРОЧНО'):null,
+     x.status==='draft'?$('span',{class:'tag draft'},'ЧЕРНОВИК'):x.status==='waiting'?$('span',{class:'tag draft'},'ЖДЁТ'):x.scheduled?$('span',{class:'tag draft'},'ЗАПЛАН.'):null,x.urgent?$('span',{class:'tag urg'},'СРОЧНО'):null,
      (x.pinned?'📌 ':'')+(x.important?'★ ':'')+x.title,$('small',{},rubric(x.rubric).name+' · '+when(x.createdAt))),
     $('button',{class:'btn ghost',onclick:()=>void openForEdit(x.id)},'Править'),$('button',{class:'btn warn',title:'Удалить',onclick:()=>removePost(x)},'✕')))),
    mineMore?$('div',{class:'more'},$('button',{class:'btn ghost',onclick:()=>void task(async()=>{await loadMine(false);render();})},'Ещё')):null);
@@ -252,7 +296,7 @@
    $('p',{class:'hint'},'«Перехватить» — копия в форму, перепишите сами. «✦» — переписать автоматически (появится примерно через минуту). На сайте Республики ничего не меняется.'),
    !republic.length?$('p',{class:'hint'},republicLoaded?'Публикаций нет.':'Загрузка…'):null,
    $('div',{class:'list'},republic.map(r=>$('div',{class:'li'+(r.intercepted?' done':'')},$('div',{class:'th',bg:r.image}),$('div',{class:'t'},r.title||'(без заголовка)',$('small',{},r.label+' · '+when(r.createdAt)+(r.intercepted?' · уже перехвачено':r.queued?' · в очереди':''))),
-    $('button',{class:'btn amber',onclick:()=>{if(!leaveEditor())return;void task(async()=>{const o=await call('republic_get',{id:r.id});editing={...blank(),rubric:(rubrics.find(x=>x.kind==='lies')||rubrics[0]||{}).id,claim:o.title,lead:o.lead,body:o.body,image:o.image,sourceId:o.id,sourceTitle:o.title,title:o.title};dirty=true;render();window.scrollTo({top:0,behavior:'smooth'});});}},'Перехватить'),
+    $('button',{class:'btn amber',onclick:()=>{if(!leaveEditor())return;void task(async()=>{const o=await call('republic_get',{id:r.id});editing={...blank(),rubric:(rubrics.find(x=>x.kind==='lies')||rubrics[0]||{}).id,claim:o.title,claimOn:true,lead:o.lead,body:o.body,image:o.image,sourceId:o.id,sourceTitle:o.title,title:o.title};dirty=true;render();window.scrollTo({top:0,behavior:'smooth'});});}},'Перехватить'),
     $('button',{class:'btn ghost',title:'Переписать автоматически',onclick:()=>void task(async()=>{await call('ai_run',{id:r.id});r.queued=true;render();},'Принято — публикация появится примерно через минуту')},'✦')))),
    republicMore?$('div',{class:'more'},$('button',{class:'btn ghost',onclick:()=>void task(async()=>{await loadRepublic(false);render();})},'Ещё')):null);
   if(!mineLoaded)void loadMine(true).then(render,error=>toast(error.message,true));
@@ -260,52 +304,106 @@
   return [$('div',{class:'row-btns',style:'margin:0 0 14px'},$('button',{class:'btn',onclick:()=>{if(!leaveEditor())return;editing=null;render();window.scrollTo({top:0,behavior:'smooth'});}},'＋ Новая публикация')),
    $('div',{class:'ed-grid'},form,$('div',{style:'display:grid;gap:20px;align-content:start'},list,rep))];
  }
+ // ✦ Переработать с ИИ / ↻ Заменить — для сохранённой публикации (ИИ берёт сохранённый текст).
+ function aiTools(p){
+  const notes=$('textarea',{rows:'3',maxlength:'4000',style:'min-height:70px',placeholder:'Что изменить: «злее», «короче», «добавь про дроидов на Джеонозисе», «смени заголовок»…'});
+  const run=(action,data,text)=>{if(dirty&&!window.confirm('Несохранённые правки в форме пропадут — ИИ берёт сохранённый текст. Продолжить?'))return;
+   void task(async()=>{const r=await call(action,data);dirty=false;watchTask(r.id,'rewrite',p.id);render();},text);};
+  return $('div',{class:'ai-tools'},$('h3',{},'✦ Переработать с ИИ'),notes,$('p',{class:'task-st',role:'status'},taskWatch?.post===p.id?taskWatch.text:''),
+   $('div',{class:'row-btns'},
+    $('button',{class:'btn amber',onclick:()=>{const t=notes.value.trim();if([...t].length<3){toast('Напишите, что изменить',true);notes.focus();return;}run('ai_rewrite',{id:p.id,notes:t},'ИИ переписывает публикацию…');}},'✦ Переработать'),
+    $('button',{class:'btn ghost',title:'ИИ напишет новую новость на другую тему в эту же публикацию',onclick:()=>{if(!window.confirm('Заменить текст публикации новой новостью на другую тему?'))return;run('ai_replace',{id:p.id,notes:notes.value.trim()},'ИИ пишет замену…');}},'↻ Заменить')));
+ }
+ function saveToLibrary(url,title){
+  if(!/^https:\/\//.test(url)){toast('Сначала выберите фото или вставьте ссылку https://',true);return;}
+  const name=window.prompt('Название фото для библиотеки:',(title||'').slice(0,120));if(name===null)return;
+  const tags=window.prompt('Слова для поиска (через пробел):','');if(tags===null)return;
+  void task(async()=>{await call('media_add',{url,title:name.trim()||'Фото',tags:tags.trim()});},'Добавлено в библиотеку');
+ }
  async function loadMine(reset){const result=await call('posts',{offset:reset?0:mine.length});mine=reset?result.posts:mine.concat(result.posts);mineMore=Boolean(result.more);mineLoaded=true;}
  async function loadRepublic(reset){republicOffset=reset?0:republicOffset+30;const result=await call('republic',{offset:republicOffset});republic=reset?result.items:republic.concat(result.items);republicMore=result.items.length===30;republicLoaded=true;}
  async function openForEdit(id){if(!leaveEditor())return;edTab='posts';await task(async()=>{const result=await call('get',{id});editing={...result.post};dirty=false;if(location.hash!=='#editor')location.hash='#editor';render();window.scrollTo({top:0,behavior:'smooth'});});}
 
- // ✦ ИИ-темы: редактор задаёт тему — получается публикация канала КНС.
+ // ✦ ИИ-редакция КНС: ежедневный выпуск, помощник, правила и расписание, иллюстрации, последние выпуски.
  function topicsPane(){
   const topic=$('input',{maxlength:'300',placeholder:'Например: диверсия на верфях Куата сорвала спуск нового «Венатора»'});
-  const brief=$('textarea',{rows:'5',maxlength:'4000',style:'min-height:110px',placeholder:'Планета, участники, настроение, что обязательно упомянуть и чего нельзя менять.'});
+  const brief=$('textarea',{rows:'4',maxlength:'4000',style:'min-height:96px',placeholder:'Планета, участники, настроение, что обязательно упомянуть и чего нельзя менять.'});
   const rub=$('select',{},$('option',{value:''},'Выберет сам'),rubrics.map(r=>$('option',{value:r.id},(r.icon?r.icon+' ':'')+r.name)));
   const at=$('input',{type:'datetime-local',step:'1'});
-  const status=$('p',{class:'task-st',role:'status'},taskWatch?.text||'');
+  const status=$('p',{class:'task-st',role:'status'},taskWatch&&!taskWatch.post?taskWatch.text:'');
   const send=mode=>{
    const t=topic.value.trim();if([...t].length<3){toast('Напишите тему (от 3 символов)',true);topic.focus();return;}
    const publishAt=fromInput(at.value);
    void task(async()=>{const r=await call('ai_topic',{topic:t,brief:brief.value.trim(),rubric:rub.value,mode,...(publishAt&&publishAt>Date.now()?{publishAt}:{})});
     topic.value='';brief.value='';at.value='';ai=null;watchTask(r.id,mode);render();},'Задание принято');
   };
-  if(!ai)void call('ai_status').then(r=>{ai=r;if(edTab==='topics')render();},()=>{});
-  const tasks=ai?.tasks||[];
-  return $('div',{class:'ed-grid'},
-   $('div',{class:'pane'},$('h2',{},'✦ Новая тема'),
-    $('p',{class:'hint'},'Напишите тему — ИИ подготовит передачу канала КНС: заголовок, лид, текст и обложку из библиотеки ИИ-редакции. Читатели не видят, что текст написан ИИ. Обычно готово за 1–2 минуты.'),
-    $('label',{},'ТЕМА'),topic,$('label',{},'ПОЖЕЛАНИЯ (необязательно)'),brief,
-    $('div',{class:'two'},$('div',{},$('label',{},'РУБРИКА'),rub),$('div',{},$('label',{},'ВРЕМЯ ВЫХОДА, CRS (пусто — сразу)'),at)),
-    $('div',{class:'row-btns'},$('button',{class:'btn',onclick:()=>send('publish')},'Опубликовать сразу'),$('button',{class:'btn ghost',onclick:()=>send('draft')},'Подготовить черновик')),status),
-   $('div',{class:'pane'},$('h2',{},'Последние задания'),
-    $('p',{class:'hint'},'Сюда же попадают КНС-версии из ИИ-редакции основного сайта (галочка «Одновременно для КНС»).'),
-    !ai?$('p',{class:'hint'},'Загрузка…'):!tasks.length?$('p',{class:'hint'},'Заданий ещё не было.'):
-    $('div',{class:'list'},tasks.map(x=>$('div',{class:'li',style:'padding:8px 10px'},$('div',{class:'t'},(x.kind==='twin'?'⇆ ':'✦ ')+x.topic,
-      $('small',{},when(x.at)+' · '+(x.kind==='twin'?'КНС-версия · ':'')+(TASK_STATUS[x.status]||x.status)+(x.mode==='draft'?' · черновик':'')+(x.error&&x.status!=='done'?' · '+x.error:''))),
-     x.post?$('button',{class:'btn ghost',onclick:()=>void openForEdit(x.post)},'Открыть'):null))),
-    $('div',{class:'row-btns'},$('button',{class:'btn ghost',onclick:()=>void task(async()=>{ai=await call('ai_status');render();})},'Обновить'))));
+  if(!ai){void call('ai_status').then(r=>{ai=r;if(edTab==='topics')render();},()=>{});return $('p',{class:'state'},'Загрузка…');}
+  const tasks=ai.tasks||[],d=ai.daily||{enabled:false,hour:8,mode:'publish',canon:''};
+  const today=d.today;
+  const daily=$('div',{class:'pane'},$('h2',{},'☀ Ежедневный выпуск'),
+   $('p',{class:'hint'},'Раз в сутки ИИ сам пишет новость КНС на тему из мира Конфедерации (фронт, верфи, Раксус, провалы Республики…) с иллюстрацией из библиотеки. Не нравится — «↻ Заменить» в публикации.'),
+   $('div',{class:'kv'},$('b',{},'Статус'),$('span',{},d.enabled?'🟢 включён · в '+pad(d.hour)+':00 CRS · '+(d.mode==='draft'?'в черновики':'сразу в ленту'):'⚪ выключен'),
+    $('b',{},'Сегодня'),$('span',{},today?(TASK_STATUS[today.status]||today.status)+(today.error&&today.status!=='done'?' · '+today.error:''):d.enabled?'ещё не выходил':'—')),
+   $('div',{class:'row-btns'},today?.post?$('button',{class:'btn',onclick:()=>void openForEdit(today.post)},'Открыть сегодняшний'):null,
+    $('button',{class:'btn ghost',onclick:()=>void task(async()=>{const r=await call('ai_daily_now');ai=null;watchTask(r.id,d.mode);render();},'Выпуск готовится')},'＋ Выпустить ещё один сейчас')));
+  const helper=$('div',{class:'pane'},$('h2',{},'✦ Помощник'),
+   $('p',{class:'hint'},'Тема и пожелания — ИИ подготовит передачу КНС: заголовок, лид, текст и обложку. Обычно готово за 1–2 минуты. Черновик откроется в редакторе: правка, «Переработать с ИИ», фото, публикация.'),
+   $('label',{},'ТЕМА'),topic,$('label',{},'ПОЖЕЛАНИЯ (необязательно)'),brief,
+   $('div',{class:'two'},$('div',{},$('label',{},'РУБРИКА'),rub),$('div',{},$('label',{},'ВРЕМЯ ВЫХОДА, CRS (пусто — сразу)'),at)),
+   $('div',{class:'row-btns'},$('button',{class:'btn',onclick:()=>send('publish')},'Опубликовать сразу'),$('button',{class:'btn ghost',onclick:()=>send('draft')},'Подготовить черновик')),status);
+  const box={};
+  const rules=$('div',{class:'pane'},$('h2',{},'⚙ Правила и расписание'),
+   $('label',{},'КАНОН КНС — правила мира для ИИ (кто жив, кто где, что нельзя писать)'),
+   box.canon=$('textarea',{rows:'6',maxlength:'6000',style:'min-height:120px',placeholder:'Например: Граф Дуку — глава КНС. Генерал Гривус командует флотом. Не упоминать гибель Нута Ганрея.'}),
+   $('div',{class:'checks'},$('label',{},box.on=$('input',{type:'checkbox'}),'Ежедневный выпуск включён')),
+   $('div',{class:'two'},$('div',{},$('label',{},'ЧАС ВЫХОДА (CRS)'),box.hour=$('select',{},Array.from({length:24},(_,h)=>$('option',{value:String(h)},pad(h)+':00')))),
+    $('div',{},$('label',{},'ВЫПУСК'),box.mode=$('select',{},$('option',{value:'publish'},'Сразу в ленту'),$('option',{value:'draft'},'В черновики (проверю сам)')))),
+   $('p',{class:'hint'},'Лимит автоперехвата и его темы — во вкладке «📡 Автоперехват». Заданий для ИИ — до 40 в сутки.'),
+   $('div',{class:'row-btns'},$('button',{class:'btn',onclick:()=>void task(async()=>{
+    await call('ai_settings',{canon:box.canon.value.trim(),dailyEnabled:box.on.checked,dailyHour:Number(box.hour.value),dailyMode:box.mode.value});ai=await call('ai_status');render();},'Правила сохранены')},'Сохранить')));
+  box.canon.value=d.canon||'';box.on.checked=Boolean(d.enabled);box.hour.value=String(d.hour??8);box.mode.value=d.mode||'publish';
+  const recent=$('div',{class:'pane'},$('h2',{},'🗞 Последние выпуски и задания'),
+   $('p',{class:'hint'},'Сюда же попадают КНС-версии из ИИ-редакции основного сайта.'),
+   !tasks.length?$('p',{class:'hint'},'Заданий ещё не было.'):
+   $('div',{class:'list'},tasks.map(x=>{const k=KINDS[x.kind]||['✦',''];return $('div',{class:'li',style:'padding:8px 10px'},$('div',{class:'t'},k[0]+' '+x.topic,
+     $('small',{},when(x.at)+' · '+k[1]+' · '+(TASK_STATUS[x.status]||x.status)+(x.mode==='draft'?' · черновик':x.mode==='wait'?' · ждёт оригинал':'')+(x.error&&x.status!=='done'?' · '+x.error:''))),
+    x.post?$('button',{class:'btn ghost',onclick:()=>void openForEdit(x.post)},'Открыть'):null);})),
+   $('div',{class:'row-btns'},$('button',{class:'btn ghost',onclick:()=>void task(async()=>{ai=await call('ai_status');render();})},'Обновить')));
+  return $('div',{class:'ed-grid'},$('div',{class:'col'},daily,helper,libraryPane()),$('div',{class:'col'},rules,recent));
+ }
+ // 🖼 Своя библиотека иллюстраций (общая библиотека ИИ-редакции видна в поиске, но меняется там).
+ let library=null;
+ function libraryPane(){
+  const pane=$('div',{class:'pane'},$('h2',{},'🖼 Иллюстрации'));
+  if(!library){void call('media',{q:''}).then(r=>{library=(r.items||[]).filter(x=>x.own);if(edTab==='topics')render();},()=>{library=[];});pane.append($('p',{class:'hint'},'Загрузка…'));return pane;}
+  const url=$('input',{type:'url',maxlength:'2000',placeholder:'https://… ссылка на фото'}),title=$('input',{maxlength:'120',placeholder:'Название: «Дроиды B2 на марше»'}),tags=$('input',{maxlength:'300',placeholder:'Слова для поиска: дроиды армия марш'});
+  const add=u=>{const name=title.value.trim();if([...name].length<2){toast('Название фото — от 2 символов',true);title.focus();return Promise.resolve();}
+   return call('media_add',{url:u,title:name,tags:tags.value.trim()}).then(()=>{library=null;url.value='';title.value='';tags.value='';render();toast('Добавлено в библиотеку');},e=>toast(e.message,true));};
+  pane.append($('p',{class:'hint'},'Свои фото канала — ИИ подбирает их к публикациям вместе с библиотекой ИИ-редакции. Поиск в редакторе публикации ищет и в Databank.'),
+   $('label',{},'НАЗВАНИЕ'),title,$('label',{},'СЛОВА ДЛЯ ПОИСКА'),tags,$('label',{},'ССЫЛКА'),url,
+   $('div',{class:'row-btns'},$('button',{class:'btn',onclick:()=>{const u=url.value.trim();if(!/^https:\/\//.test(u)){toast('Ссылка должна начинаться с https://',true);return;}void add(u);}},'Добавить по ссылке'),
+    ...fileButton('⬆ Загрузить файл',u=>add(u))),
+   library.length?$('div',{class:'gallery lib'},library.map(m=>$('div',{class:'lib-item',title:m.title+(m.tags?' · '+m.tags:''),bg:m.url},$('span',{},m.title),
+    $('button',{type:'button',class:'btn warn',title:'Убрать из библиотеки',onclick:()=>{if(!window.confirm('Убрать «'+m.title+'» из библиотеки? В уже вышедших публикациях фото останется.'))return;
+     void task(async()=>{await call('media_delete',{id:m.id});library=null;render();},'Убрано');}},'✕')))):$('p',{class:'hint'},'Своих фото пока нет.'));
+  return pane;
  }
  // Следит за заданием, пока открыта страница: показывает ход и итог.
- function watchTask(id,mode){
-  const started=Date.now(),mine={id,text:'Задание в очереди…'};taskWatch=mine;
+ function watchTask(id,mode,post){
+  const started=Date.now(),mine={id,post:post||null,text:'Задание в очереди…'};taskWatch=mine;
   const step=async()=>{
    if(taskWatch!==mine)return;
    let r;try{r=await call('ai_task',{id});}catch(_){setTimeout(step,5000);return;}
    if(taskWatch!==mine)return;
    const el=document.querySelector('.task-st');const show=t=>{mine.text=t;if(el)el.textContent=t;};
-   if(r.status==='done'){taskWatch=null;ai=null;mineLoaded=false;show('Готово!');toast(mode==='draft'?'Черновик готов — открываю':'Опубликовано');
-    await loadFeed(true).catch(()=>{});if(mode==='draft'&&r.post)void openForEdit(r.post);else if(r.post)openPost(r.post);return;}
-   if(r.status==='failed'){taskWatch=null;ai=null;show('Не удалось: '+(r.error||'ошибка ИИ'));if(edTab==='topics')render();return;}
-   show((r.status==='running'?'ИИ пишет передачу…':'В очереди…')+' '+Math.round((Date.now()-started)/1000)+' с'+(r.error?' · повтор после ошибки: '+r.error:''));
-   if(Date.now()-started<6*60e3)setTimeout(step,3000);else{taskWatch=null;show('Задание ещё выполняется — результат появится в «Последних заданиях».');}
+   if(r.status==='done'){taskWatch=null;ai=null;mineLoaded=false;show('Готово!');
+    await loadFeed(true).catch(()=>{});
+    if(mode==='rewrite'){toast('Готово — текст обновлён');if(editing?.id===post&&!dirty&&route().editor)void openForEdit(post);else render();return;}
+    toast(mode==='draft'?'Черновик готов — открываю':'Опубликовано');
+    if(mode==='draft'&&r.post)void openForEdit(r.post);else if(r.post)openPost(r.post);return;}
+   if(r.status==='failed'){taskWatch=null;ai=null;show('Не удалось: '+(r.error||'ошибка ИИ'));toast('Не удалось: '+(r.error||'ошибка ИИ'),true);if(route().editor)render();return;}
+   show((r.status==='running'?'ИИ пишет…':'В очереди…')+' '+Math.round((Date.now()-started)/1000)+' с'+(r.error?' · повтор после ошибки: '+r.error:''));
+   if(Date.now()-started<6*60e3)setTimeout(step,3000);else{taskWatch=null;show('Задание ещё выполняется — результат появится в «Последних выпусках».');}
   };
   setTimeout(step,2000);
  }
@@ -363,7 +461,7 @@
  function aiPane(){
   if(!ai){void task(async()=>{ai=await call('ai_status');render();});return $('p',{class:'state'},'Загрузка…');}
   const status=$('div',{class:'pane'},$('h2',{},'📡 Автоперехват'),
-   $('p',{class:'hint'},'Каждая новая публикация «Голоса Корусанта» про войну, политику или беженцев автоматически переписывается зло, в пользу КНС, и сразу выходит здесь. Фото — то же, что у оригинала. Любую такую публикацию можно поправить или удалить.'),
+   $('p',{class:'hint'},'Каждая новая публикация «Голоса Корусанта» про войну, политику или беженцев автоматически переписывается зло, в пользу КНС, и выходит здесь через 5 минут после оригинала. Фото — то же, что у оригинала. Любую такую публикацию можно поправить или удалить.'),
    $('div',{class:'kv'},$('b',{},'Статус'),$('span',{},ai.enabled?'🟢 включён':'⚪ выключен'),$('b',{},'Сегодня'),$('span',{},ai.today+' из '+ai.dailyLimit+' перехватов'),
     $('b',{},'В очереди'),$('span',{},String(ai.queue)),$('b',{},'Темы'),$('span',{},(ai.topics||[]).map(t=>TOPICS[t]||t).join(', ')||'нет')),
    ai.lastError?$('p',{class:'state error'},'Последняя ошибка: '+ai.lastError):null,
@@ -426,11 +524,12 @@
  async function refresh(){
   state('');
   try{await loadFeed(true);}catch(error){state(error.message,true);}
-  mineLoaded=republicLoaded=false;mine=[];republic=[];ai=null;access=null;opened=null;media=null;
+  mineLoaded=republicLoaded=false;mine=[];republic=[];ai=null;access=null;opened=null;media=null;library=null;
   render();
  }
  function identityChanged(user){
   const next=Boolean(user);
+  me=user||null;
   if(known&&next===signedIn)return;
   known=true;signedIn=next;identity++;
   void refresh();

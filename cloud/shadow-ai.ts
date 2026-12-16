@@ -1,9 +1,11 @@
 // ИИ-перехват «Перехваченные данные». Вставьте ВЕСЬ этот файл в index.ts функции shadow-ai.
 // Собрано из supabase/functions/shadow-ai (scripts/build-news-bot.py). Не редактируйте вручную.
-// ИИ для теневой страницы «Перехваченные данные» (RP-канал КНС). Три вида работы:
+// ИИ для теневой страницы «Перехваченные данные» (RP-канал КНС). Виды работы:
 //  • перехват: новая публикация «Голоса Корусанта» про войну/политику → версия КНС (фото — от оригинала);
 //  • тема: теневой редактор задаёт тему → новая публикация КНС (обложка — из библиотеки ИИ-редакции);
-//  • КНС-версия: галочка «Одновременно для КНС» в ИИ-редакции → та же тема глазами КНС.
+//  • КНС-версия: галочка «Одновременно для КНС» в ИИ-редакции → та же тема глазами КНС (выходит через 5 минут после оригинала);
+//  • ежедневный выпуск: своя новость КНС раз в сутки (темы про Конфедерацию), «Заменить» — новая тема для той же публикации;
+//  • «Переработать с ИИ»: редактор пишет, что изменить, — ИИ переписывает текст публикации.
 // ИИ — тот же Cloudflare Worker, что у ИИ-редакции (секреты CLOUDFLARE_AI_URL / CLOUDFLARE_AI_SECRET).
 // Без зависимостей: этот же код собирается в cloud/shadow-ai.ts для вставки в редактор Supabase.
 const STYLE = `Ты — пресс-служба Конфедерации Независимых Систем (КНС) в ролевом мире «Звёздных войн» (эпоха Войн клонов).
@@ -17,7 +19,9 @@ const STYLE = `Ты — пресс-служба Конфедерации Нез�
 • без мата, без оскорблений реальных людей и народов, без призывов к насилию в реальном мире.
 Заголовок — до 120 знаков, броский; лид — 1–2 предложения; текст — 3–5 абзацев.
 "claim" — одно предложение: как это событие подаёт официальная пропаганда Республики (её версия, которую ты разоблачаешь).
-"rubric" — id одной рубрики из списка rubrics во входных данных (рубрики вида "lies" — «ложь против правды»: разоблачения Республики).`;
+"rubric" — id одной рубрики из списка rubrics во входных данных (рубрики вида "lies" — «ложь против правды»: разоблачения Республики).
+Если во входных данных есть "canon" — это правила мира от редакции КНС: соблюдай их строго.
+Если есть "officialClaim" — это ложь Республики, которую выбрал редактор: разоблачай именно её, а "claim" = officialClaim дословно.`;
 const FORMAT = '\nОтвет — только JSON: {"related":true,"rubric":"…","title":"…","lead":"…","claim":"…","paragraphs":["…","…"]}';
 const PROMPTS = {
   intercept: STYLE + `
@@ -30,12 +34,38 @@ const PROMPTS = {
 СОХРАНЯЙ факты оригинала: места, имена, события и их итог. НЕ выдумывай новых потерь, чисел, имён, цитат и событий.` + FORMAT,
   twin: STYLE + `
 Тебе дают материал, который республиканский «Голос Корусанта» выпускает об этом событии. Напиши СВОЙ репортаж КНС о том же событии (related = true).
-Те же места, имена, участники и итог — но подача и выводы КНС. НЕ выдумывай новых потерь, чисел, имён и цитат.` + FORMAT,
+Те же места, имена, участники и итог — но подача и выводы КНС. НЕ выдумывай новых потерь, чисел, имён и цитат.
+Если есть "brief" — это пожелания редактора КНС к этой версии: выполни их.` + FORMAT,
   topic: STYLE + `
 Редактор канала КНС даёт тему и пожелания (topic, brief). Напиши по ним новую передачу КНС (related = true).
 Строго следуй теме и пожеланиям. Можно придумать локальные подробности события (место, свидетелей, детали), но не меняй известный канон «Звёздных войн»
-и не объявляй гибель или пленение известных канонических персонажей, если этого нет в пожеланиях.` + FORMAT
+и не объявляй гибель или пленение известных канонических персонажей, если этого нет в пожеланиях.` + FORMAT,
+  daily: STYLE + `
+Это ежедневный выпуск канала КНС. Напиши одну свежую новость на тему "direction" (related = true): событие сегодняшнего дня в мире Конфедерации
+или провал Республики глазами КНС. Придумай конкретное место, участников и детали, но не меняй известный канон «Звёздных войн»
+и не объявляй гибель или пленение известных канонических персонажей. Не повторяй темы из "recent" (недавние заголовки канала) и "replaceTitle".` + FORMAT,
+  rewrite: STYLE + `
+Тебе дают публикацию канала КНС ("post") и указания редактора ("notes"). Перепиши публикацию по указаниям (related = true):
+меняй то, о чём просят, остальное сохраняй по смыслу. Если указания про "claim" — измени его.` + FORMAT
 };
+
+// Темы ежедневного выпуска — про Конфедерацию (у «Голоса Корусанта» свои направления).
+const DIRECTIONS = [
+  'победа дроидной армии или флота КНС на одном из фронтов',
+  'верфи и заводы Конфедерации: новые корабли и дроиды',
+  'Сепаратистский парламент на Раксусе: решения и речи',
+  'новая система выходит из Республики и присоединяется к КНС',
+  'жизнь простых граждан в мирах Конфедерации',
+  'разоблачение коррупции и лжи Сената',
+  'беженцы из Республики находят дом в мирах КНС',
+  'торговля, экономика и Торговая федерация',
+  'наука и техника Конфедерации',
+  'провал или скандал в армии Республики',
+  'дипломатия: переговоры и союзы КНС',
+  'культура и праздники свободных миров',
+  'сводка с фронта: оборона и контрнаступление',
+  'голоса клонов и солдат, уставших от войны Сената'
+];
 
 const TOPICS = {
   war: {name: 'война и армия', sections: ['army'], labels: /АРМИ|ВОЙН|ФРОНТ|ФЛОТ/, re: /арми|войн|(?:^|[^а-яё])фронт|операци|бригад|флот|битв|осад|штурм|отступ|клон|солдат|ветеран|оборон|сепаратист|конфедерац|кнс|сад(?:$|[^а-яё])|вар(?:$|[^а-яё])|джед|генерал|адмирал|крейсер|венатор|плен/i},
@@ -129,11 +159,22 @@ function createShadowHandler({supabaseUrl, serviceKey, workerUrl, workerSecret, 
         if (stop) { await done({result: 'retry', reason: stop.message, retryAfter: stop.retryAfter}); continue; }
         const fixed = task.rubric ? rubrics.filter(r => r.id === task.rubric) : rubrics;
         let answer;
+        const canon = claim.canon ? {canon: cut(claim.canon, 6000)} : {};
+        const brief = task.brief ? {brief: cut(task.brief, 4000)} : {};
         if (task.kind === 'twin') {
           if (!task.article?.title) { await done({result: 'failed', reason: 'черновик ИИ-редакции не найден'}); continue; }
-          answer = await ask(PROMPTS.twin, {...articleInput(task.article), rubrics: fixed});
+          answer = await ask(PROMPTS.twin, {...articleInput(task.article), ...brief, rubrics: fixed, ...canon});
+        } else if (task.kind === 'rewrite') {
+          if (!task.post?.title) { await done({result: 'failed', reason: 'публикацию удалили'}); continue; }
+          answer = await ask(PROMPTS.rewrite, {post: {title: task.post.title, lead: task.post.lead, claim: task.post.claim, text: cut(task.post.body, 8000)},
+            notes: cut(task.brief, 4000), rubrics: fixed, ...canon});
+        } else if (task.kind === 'daily') {
+          const recent = (Array.isArray(claim.recent) ? claim.recent : []).map(t => cut(plain(t), 160)).slice(0, 15);
+          const direction = DIRECTIONS[Math.floor(Math.random() * DIRECTIONS.length)];
+          answer = await ask(PROMPTS.daily, {direction, recent, ...(task.replace && task.post?.title ? {replaceTitle: task.post.title} : {}),
+            ...brief, rubrics: fixed, ...canon});
         } else {
-          answer = await ask(PROMPTS.topic, {topic: cut(task.topic, 300), brief: cut(task.brief, 4000), rubrics: fixed});
+          answer = await ask(PROMPTS.topic, {topic: cut(task.topic, 300), brief: cut(task.brief, 4000), rubrics: fixed, ...canon});
         }
         if (!answer.related) throw Error('ИИ отказался писать: ' + answer.reason);
         await done({result: 'done', post: answer.post});
@@ -150,7 +191,8 @@ function createShadowHandler({supabaseUrl, serviceKey, workerUrl, workerSecret, 
         if (!job.article || typeof job.article !== 'object') { await done({result: 'skipped', reason: 'публикацию удалили с сайта'}); continue; }
         const check = job.force ? {related: true, topic: 'выбрано редактором'} : prefilter(job.article, job.label, claim.topics);
         if (!check.related) { await done({result: 'skipped', reason: check.reason}); continue; }
-        const answer = await ask(job.force ? PROMPTS.force : PROMPTS.intercept, {...articleInput(job.article, job.label), rubrics});
+        const answer = await ask(job.force ? PROMPTS.force : PROMPTS.intercept, {...articleInput(job.article, job.label), rubrics,
+          ...(job.officialClaim ? {officialClaim: cut(plain(job.officialClaim), 600)} : {}), ...(claim.canon ? {canon: cut(claim.canon, 6000)} : {})});
         if (!answer.related) { await done({result: 'skipped', reason: 'ИИ: ' + answer.reason}); continue; }
         await done({result: 'published', reason: check.topic, post: answer.post});
       } catch (error) {

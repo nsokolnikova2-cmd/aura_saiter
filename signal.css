@@ -206,3 +206,37 @@ body.busy .btn{opacity:.7}
 .task-st{font:12px var(--mono);color:var(--amber);margin-top:10px;min-height:18px}
 @media (max-width:980px){.layout{grid-template-columns:minmax(0,1fr)}.side{position:static;padding-top:0}}
 @media (max-width:820px){.lie,.lie-head{grid-template-columns:1fr}.lie .said,.lie-head .said{border-right:0;border-bottom:1px dashed #3a2a30}.rub-row{grid-template-columns:44px 1fr 40px}.rub-row select,.rub-row .acts{grid-column:1/-1}.two{grid-template-columns:1fr}}
+
+/* ===== v3: светлее — голографическая карта на фоне, полупрозрачные панели ===== */
+:root{--bg:#141d33;--panel:rgba(30,42,72,.72);--line:#34497a;--ink:#e8eefb;--dim:#9fb0d0}
+html{background:#141d33}
+body{background:linear-gradient(180deg,rgba(20,29,51,.55),rgba(20,29,51,.82) 60%,rgba(20,29,51,.92)),url("assets/signal-bg.jpg") center top/cover fixed #141d33}
+body::before{background:repeating-linear-gradient(0deg,rgba(255,255,255,.025) 0 1px,transparent 1px 4px)}
+body::after{background:radial-gradient(ellipse at center,transparent 65%,rgba(5,8,18,.35))}
+header.mast{background:linear-gradient(180deg,rgba(74,108,247,.18),transparent)}
+.ticker{background:rgba(16,24,44,.85)}
+.lead-card,.card,.pane,.side-box,.lie,.lock,.lie-head{background:var(--panel);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);box-shadow:0 10px 30px rgba(4,8,20,.25)}
+.lead-card .img,.card .img,.lie .th2{filter:saturate(.8) contrast(1.05)}
+.article .cover{filter:none}
+.img::after{background:linear-gradient(transparent 65%,rgba(20,29,51,.7)),repeating-linear-gradient(0deg,rgba(74,108,247,.06) 0 2px,transparent 2px 4px)}
+.lie .said,.lie-head .said{background:repeating-linear-gradient(135deg,rgba(18,24,40,.75) 0 10px,rgba(24,31,52,.75) 10px 20px)}
+.leadtxt{color:#c3cde2}
+.li,.rub-row{background:rgba(18,27,50,.7)}
+input,textarea,select{background:rgba(10,16,32,.8)}
+.tab{background:rgba(20,30,56,.6)}
+.article{background:rgba(20,29,51,.55);border:1px solid var(--line);border-radius:16px;padding:22px 26px;backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px)}
+.empty{background:rgba(20,29,51,.55)}
+footer{background:rgba(12,18,34,.7)}
+/* блок «Ложь Республики» в форме, ИИ-инструменты, библиотека */
+.flag-line{display:flex;gap:8px;align-items:center;font:600 13px var(--sans);letter-spacing:0;color:var(--ink);margin:14px 0 4px}
+.flag-line input{width:auto}
+.lie-edit{border-left:3px solid var(--red);padding:2px 0 4px 12px;margin:4px 0 6px}
+.ai-tools{margin-top:18px;padding-top:12px;border-top:1px dashed var(--line)}
+.ai-tools h3{margin:0 0 8px;font:800 13px var(--mono);letter-spacing:.12em;color:var(--amber)}
+.picker{margin-top:8px;padding:10px;border:1px solid var(--line);border-radius:10px;background:rgba(10,16,32,.6)}
+.picker input{flex:1;min-width:180px;width:auto}
+.col{display:grid;gap:20px;align-content:start}
+.gallery.lib{max-height:360px}
+.lib-item{position:relative;height:84px;border-radius:6px;background-size:cover;background-position:center;border:1px solid var(--line);overflow:hidden}
+.lib-item span{position:absolute;left:0;right:0;bottom:0;padding:2px 6px;background:rgba(5,8,18,.75);font:11px/1.4 var(--sans);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lib-item .btn{position:absolute;top:4px;right:4px;padding:1px 6px;font-size:11px;background:rgba(5,8,18,.75)}
