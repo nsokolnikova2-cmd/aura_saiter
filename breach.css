@@ -54,3 +54,10 @@ input[type=range]{width:100%;accent-color:var(--g);height:28px}
 .mode-main{--g:#9db1ff;--g2:#4a6cf7;--dim:#26386a;--bg:#03050c}
 .mode-main .crt{text-shadow:0 0 6px rgba(157,177,255,.45)}
 .mode-main .scope{background:rgba(74,108,247,.05)}
+/* обновление 74: звук и трассировка */
+.snd{position:fixed;top:12px;right:14px;z-index:6;font:700 12px var(--mono);padding:5px 10px;border:1px solid var(--dim);border-radius:4px;background:rgba(0,0,0,.6);color:var(--g);cursor:pointer}
+.snd:focus-visible{outline:2px dashed var(--g);outline-offset:2px}
+.th-r{display:flex;gap:16px;flex-wrap:wrap}
+.trace.hot{color:var(--red);animation:br-blink .5s steps(1) infinite}
+@keyframes br-blink{50%{opacity:.35}}
+@media (prefers-reduced-motion:reduce){.trace.hot{animation:none}}

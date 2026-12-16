@@ -9,8 +9,9 @@
  const TICKET='voc_breach_ticket',RUN='voc_breach_run',LOCK='voc_breach_lock',LOCK_MS=30000,TICKET_MS=10*60*1000;
  const WORDS=['КОРПУС','ДРОИДЫ','ЛЕГИОН','ВЕКТОР','ПРОТОН','ФАНТОМ','ГРАНИТ','КОМПАС','СИГНАЛ','КОНВОЙ','МАЯЧОК','ОРБИТА','КОМЕТА','ЗАСЛОН',
   'ТРИБУН','ДЖЕДАЙ','ПИЛОТЫ','РАДАРЫ','ЛАЗЕРЫ','ПЛАЗМА','ФРЕГАТ','КАТЕРА','ЭСКОРТ','ДЕСАНТ','ЗАСАДА','РЕЙДЕР','ПРИКАЗ','ПАРОЛЬ','ТРОФЕЙ'].filter(w=>w.length===6);
- const ROUNDS=[{tol:42,time:25,drift:0},{tol:28,time:22,drift:0},{tol:18,time:20,drift:1}];
- const HOLD_MS=1500,ATTEMPTS=4,LINES=16,WIDTH=12,JUNK='!@#$%^&*-_=+;:\'",./?|\\~`';
+ // Сложность (обновление 74): 4 раунда, узкое окно, ложные всплески, «плывущий» канал; в терминале 14 слов, 3 попытки и трассировка СБ.
+ const ROUNDS=[{tol:24,time:20,drift:0,width:220,decoys:1},{tol:17,time:18,drift:0,width:200,decoys:2},{tol:12,time:17,drift:1.8,width:180,decoys:2},{tol:9,time:16,drift:2.8,width:160,decoys:3}];
+ const HOLD_MS=2000,ATTEMPTS=3,WORD_COUNT=14,BRACKETS=3,RESTORE_CHANCE=.12,TRACE_MS=60000,LINES=16,WIDTH=12,JUNK='!@#$%^&*-_=+;:\'",./?|\\~`';
  const test=window.__VOC_BREACH_TEST__||null;
  const random=test?.random||Math.random;
  const root=document.getElementById('breach');
@@ -37,6 +38,45 @@
  };
  const T=TEXT[mode];
  const lockLeft=()=>Math.max(0,Number(store.get(ls,LOCK_KEY)||0)-Date.now());
+ // ---------- звук: всё синтезируется в браузере (Web Audio), без файлов; кнопка «🔊» справа сверху ----------
+ const sfx=(()=>{
+  const AC=window.AudioContext||window.webkitAudioContext;
+  let ctx=null,muted=store.get(ls,'voc_breach_mute')==='1',tune=null;
+  const ok=()=>Boolean(ctx&&!muted);
+  function unlock(){if(!AC)return;try{if(!ctx)ctx=new AC();if(ctx.state==='suspended')void ctx.resume();}catch(_){ctx=null;}}
+  function tone(freq,dur,{type='square',vol=.05,at=0,slide=0}={}){
+   if(!ok())return;
+   try{const t=ctx.currentTime+at,o=ctx.createOscillator(),g=ctx.createGain();o.type=type;o.frequency.setValueAtTime(freq,t);
+    if(slide)o.frequency.exponentialRampToValueAtTime(Math.max(30,freq+slide),t+dur);
+    g.gain.setValueAtTime(vol,t);g.gain.exponentialRampToValueAtTime(.0001,t+dur);o.connect(g);g.connect(ctx.destination);o.start(t);o.stop(t+dur+.03);}catch(_){}
+  }
+  function startTune(){
+   if(!ctx||tune)return;
+   try{const len=ctx.sampleRate,buffer=ctx.createBuffer(1,len,ctx.sampleRate),data=buffer.getChannelData(0);for(let i=0;i<len;i++)data[i]=Math.random()*2-1;
+    const src=ctx.createBufferSource();src.buffer=buffer;src.loop=true;const filter=ctx.createBiquadFilter();filter.type='bandpass';filter.frequency.value=1700;filter.Q.value=.6;
+    const ng=ctx.createGain();ng.gain.value=0;src.connect(filter);filter.connect(ng);ng.connect(ctx.destination);
+    const o=ctx.createOscillator();o.type='sine';const og=ctx.createGain();og.gain.value=0;o.connect(og);og.connect(ctx.destination);src.start();o.start();tune={src,o,ng,og};}catch(_){tune=null;}
+  }
+  // Шум эфира стихает, а тон сигнала нарастает по мере приближения к частоте.
+  function setTune(close,value,locked){
+   if(!ctx)return;if(!tune)startTune();if(!tune)return;
+   const t=ctx.currentTime,m=muted?0:1;
+   tune.ng.gain.setTargetAtTime(m*(.012+.1*(1-close)),t,.05);tune.og.gain.setTargetAtTime(m*.07*close*close,t,.05);
+   tune.o.frequency.setTargetAtTime(locked?880:240+value*.55,t,.04);
+  }
+  function stopTune(){if(!tune)return;try{tune.src.stop();tune.o.stop();}catch(_){}tune=null;}
+  return {unlock,setTune,stopTune,isMuted:()=>muted,
+   toggle(){muted=!muted;store.set(ls,'voc_breach_mute',muted?'1':'0');if(muted&&tune&&ctx){tune.ng.gain.value=0;tune.og.gain.value=0;}return muted;},
+   type:()=>tone(1300+Math.random()*600,.025,{vol:.022}),
+   tick:()=>tone(2300,.014,{vol:.018}),
+   hold:p=>tone(480+p*760,.05,{type:'sine',vol:.035}),
+   captured:()=>{tone(660,.12,{type:'triangle',vol:.08});tone(990,.2,{type:'triangle',vol:.08,at:.1});},
+   wrong:()=>{tone(160,.34,{type:'sawtooth',vol:.08,slide:-70});tone(120,.3,{type:'square',vol:.04,at:.05});},
+   bracket:()=>tone(820,.13,{type:'triangle',vol:.06,slide:760}),
+   warn:()=>tone(1760,.07,{vol:.045}),
+   win:()=>[523,659,784,1047,1319].forEach((f,i)=>tone(f,.24,{type:'triangle',vol:.08,at:i*.1})),
+   fail:()=>{for(let i=0;i<3;i++)tone(900,.34,{type:'sawtooth',vol:.07,at:i*.38,slide:-520});}};
+ })();
  const timers=new Set();
  const later=(fn,ms)=>{const id=setTimeout(()=>{timers.delete(id);fn();},ms);timers.add(id);return id;};
  const every=(fn,ms)=>{const id=setInterval(fn,ms);timers.add(id);return id;};
@@ -47,12 +87,19 @@
   for(const kid of kids.flat())if(kid!=null&&kid!==false)node.append(kid.nodeType?kid:document.createTextNode(String(kid)));
   return node;
  }
- const screen=(...kids)=>{stopAll();root.replaceChildren(...kids);const focus=root.querySelector('[autofocus],button,input,[tabindex="0"]');focus?.focus({preventScroll:true});};
+ const screen=(...kids)=>{stopAll();sfx.stopTune();root.replaceChildren(...kids);const focus=root.querySelector('[autofocus],button,input,[tabindex="0"]');focus?.focus({preventScroll:true});};
  const go=url=>test?.go?test.go(url):window.location.replace(url);
  const out=()=>go(T.home);
 
  // ---------- вход ----------
+ function soundButton(){
+  const button=$('button',{type:'button',class:'snd'});
+  const label=()=>{button.textContent=sfx.isMuted()?'🔇 Звук выкл.':'🔊 Звук вкл.';button.setAttribute('aria-pressed',String(!sfx.isMuted()));};
+  button.addEventListener('click',()=>{sfx.unlock();sfx.toggle();label();});label();document.body.append(button);
+  for(const type of ['pointerdown','keydown'])document.addEventListener(type,()=>sfx.unlock(),{passive:true});
+ }
  function start(){
+  soundButton();
   if(mode==='main'){document.body.classList.add('mode-main');document.title=T.doc;}
   if(lockLeft()>0){failScreen('');return;}
   if(!ticketAt||Date.now()-ticketAt>TICKET_MS){out();return;}
@@ -64,7 +111,7 @@
  function intro(){
   screen($('section',{class:'term intro'},$('h1',{},T.title),
    T.lines.map((t,i)=>$('p',{class:'type',style:'animation-delay:'+(i*.3)+'s'},t)),
-   $('div',{class:'acts'},$('button',{class:'btn',type:'button',autofocus:true,onclick:()=>frequency(0)},'Начать взлом'),$('a',{class:'btn ghost',href:T.home,onclick:abandon},'Отключиться'))));
+   $('div',{class:'acts'},$('button',{class:'btn',type:'button',autofocus:true,onclick:()=>{sfx.unlock();sfx.type();frequency(0);}},'Начать взлом'),$('a',{class:'btn ghost',href:T.home,onclick:abandon},'Отключиться'))));
  }
  function abandon(){store.del(ss,RUN);store.del(ss,TICKET);}
 
@@ -72,28 +119,33 @@
  function frequency(round){
   const cfg=ROUNDS[round];
   let target=120+Math.floor(random()*760),held=0,left=cfg.time*1000,phase=0;
-  if(test)test.target=()=>target;
+  // Ложные всплески: дают до ~80% сигнала, но не захватываются.
+  const decoys=[];
+  for(let guard=0;decoys.length<cfg.decoys&&guard<2000;guard++){const d=40+Math.floor(random()*920);if(Math.abs(d-target)>=230&&decoys.every(x=>Math.abs(x-d)>=150))decoys.push(d);}
+  if(test){test.target=()=>target;test.decoys=()=>decoys.slice();}
   const slider=$('input',{type:'range',min:'0',max:'1000',step:'1',value:String(round%2?900:100),'aria-label':'Частота','aria-describedby':'brQuality'});
   const bars=Array.from({length:36},()=>$('i',{}));
   const quality=$('b',{id:'brQuality'}),mhz=$('span',{class:'mhz'}),timer=$('span',{class:'timer'}),hold=$('div',{class:'hold'},$('span',{}));
   const nudge=d=>{slider.value=String(Math.min(1000,Math.max(0,Number(slider.value)+d)));};
   screen($('section',{class:'term freq'},
    $('header',{class:'th'},$('span',{},'ЭТАП 1/2 · ЧАСТОТА · РАУНД '+(round+1)+'/'+ROUNDS.length),timer),
-   $('p',{class:'hint'},'Крутите настройку, пока шум не станет ровной волной, и удержите сигнал полторы секунды.'+(cfg.drift?' Внимание: канал «плывёт».':'')),
+   $('p',{class:'hint'},'Крутите настройку, пока шум не станет ровной волной, и удержите захват 2 секунды. В эфире ложные всплески — они дают сигнал, но не захватываются.'+(cfg.drift?' Внимание: канал «плывёт».':'')),
    $('div',{class:'scope',role:'img','aria-label':'Осциллограф'},bars),
    $('div',{class:'readout'},mhz,$('span',{},'сигнал: ',quality)),hold,
    $('div',{class:'tune'},$('button',{class:'btn ghost',type:'button','aria-label':'Ниже',onclick:()=>nudge(-5)},'‹'),slider,$('button',{class:'btn ghost',type:'button','aria-label':'Выше',onclick:()=>nudge(5)},'›'))));
   slider.focus({preventScroll:true});
   const step=80;
   const frame=()=>{
-   if(cfg.drift){target+=Math.sin(Date.now()/900)*1.6;target=Math.min(960,Math.max(40,target));}
-   const value=Number(slider.value),gap=Math.abs(value-target),close=Math.max(0,1-gap/260);
+   if(cfg.drift){target+=Math.sin(Date.now()/700)*cfg.drift;target=Math.min(960,Math.max(40,target));}
+   const value=Number(slider.value),gap=Math.abs(value-target);
+   const close=Math.max(Math.max(0,1-gap/cfg.width),...decoys.map(d=>.8*Math.max(0,1-Math.abs(value-d)/110)));
    phase+=.55;
    bars.forEach((bar,i)=>{const wave=.5+.45*Math.sin(i*.55+phase),noise=random();bar.style.height=Math.round(8+86*(wave*close+noise*(1-close)))+'%';});
    quality.textContent=Math.round(close*100)+'%';mhz.textContent=(118+value/10).toFixed(1)+' МГц';
    held=gap<=cfg.tol?held+step:0;hold.firstChild.style.width=Math.min(100,held/HOLD_MS*100)+'%';root.classList.toggle('locked-on',gap<=cfg.tol);
+   sfx.setTune(close,value,gap<=cfg.tol);if(held&&held%240===0)sfx.hold(held/HOLD_MS);
    left-=step;timer.textContent='0:'+String(Math.max(0,Math.ceil(left/1000))).padStart(2,'0');
-   if(held>=HOLD_MS){stopAll();root.classList.remove('locked-on');
+   if(held>=HOLD_MS){stopAll();sfx.stopTune();sfx.captured();root.classList.remove('locked-on');
     if(round+1<ROUNDS.length){screen($('section',{class:'term ok'},$('p',{class:'big'},'> частота '+(118+value/10).toFixed(1)+' МГц захвачена'),$('p',{},'> следующий канал…')));later(()=>frequency(round+1),1100);}
     else{screen($('section',{class:'term ok'},$('p',{class:'big'},T.opened),$('p',{},'> подключение к терминалу Пресс-службы…')));later(terminal,1300);}
     return;}
@@ -106,16 +158,18 @@
  function terminal(){
   const password=pick(WORDS);
   const others=shuffle(WORDS.filter(w=>w!==password));
-  const close=others.filter(w=>likeness(w,password)>0).slice(0,6),rest=others.filter(w=>!close.includes(w));
-  const words=shuffle([password,...close,...rest].slice(0,10));
+  // Похожие слова (больше совпадающих букв) — так пароль труднее вычислить.
+  const close=others.slice().sort((a,b)=>likeness(b,password)-likeness(a,password)).slice(0,WORD_COUNT-5),rest=others.filter(w=>!close.includes(w));
+  const words=shuffle([password,...close,...rest].slice(0,WORD_COUNT));
   if(test)test.password=()=>password;
   let attempts=ATTEMPTS,done=false;
   const total=LINES*2;
   const wordLines=new Set(shuffle([...Array(total).keys()]).slice(0,words.length));
   const free=[...Array(total).keys()].filter(i=>!wordLines.has(i));
-  const bracketLines=new Set(shuffle(free).slice(0,5));
+  const bracketLines=new Set(shuffle(free).slice(0,BRACKETS));
   const junk=n=>Array.from({length:n},()=>JUNK[Math.floor(random()*JUNK.length)]).join('');
-  const log=$('div',{class:'log','aria-live':'polite'});
+  const log=$('div',{class:'log','aria-live':'polite'}),trace=$('span',{class:'trace'});
+  let traceLeft=TRACE_MS;
   const left=$('span',{class:'tries'});
   const showTries=()=>{left.textContent='Осталось попыток: '+'■ '.repeat(attempts).trim()+(attempts<ATTEMPTS?' '+'□ '.repeat(ATTEMPTS-attempts).trim():'');};
   const say=(...lines)=>{for(const t of lines)log.append($('p',{},'> '+t));while(log.children.length>14)log.firstChild.remove();log.scrollTop=log.scrollHeight;};
@@ -142,37 +196,43 @@
    if(done||node.classList.contains('dud')||node.classList.contains('used'))return;
    const word=node.dataset.word;
    if(word===password){done=true;say(word,'Пароль принят.');win();return;}
-   attempts--;node.classList.add('used');showTries();
+   attempts--;node.classList.add('used');showTries();sfx.wrong();
    say(word,'Отказ в доступе.','Совпадений: '+likeness(word,password)+'/'+password.length);
-   if(attempts<=0){done=true;say('Терминал заблокирован.');later(()=>fail('Терминал заблокирован: пароль не подобран.'),1200);}
+   if(attempts<=0){done=true;stopAll();say('Терминал заблокирован.');later(()=>fail('Терминал заблокирован: пароль не подобран.'),1200);}
    else if(attempts===1)say('!!! ВНИМАНИЕ: ПОСЛЕДНЯЯ ПОПЫТКА !!!');
   }
   function bracket(node){
    if(done||node.classList.contains('spent'))return;
-   node.classList.add('spent');node.textContent='.'.repeat(node.textContent.length);
+   node.classList.add('spent');node.textContent='.'.repeat(node.textContent.length);sfx.bracket();
    const duds=wordNodes.filter(n=>n.dataset.word!==password&&!n.classList.contains('dud'));
-   if((random()<.25&&attempts<ATTEMPTS)||!duds.length){attempts=ATTEMPTS;showTries();say('Попытки восстановлены.');return;}
+   if((random()<RESTORE_CHANCE&&attempts<ATTEMPTS)||!duds.length){attempts=ATTEMPTS;showTries();say('Попытки восстановлены.');return;}
    const dud=pick(duds);dud.classList.add('dud');dud.textContent='.'.repeat(dud.dataset.word.length);dud.removeAttribute('tabindex');say('Заглушка удалена.');
   }
   showTries();
   screen($('section',{class:'term pw'},
-   $('header',{class:'th'},$('span',{},'ЭТАП 2/2 · ТЕРМИНАЛ ПРЕСС-СЛУЖБЫ РЕСПУБЛИКИ HN-7'),left),
-   $('p',{class:'hint'},'Выберите пароль. После ошибки терминал покажет, сколько букв стоят на своих местах. Скобки вроде [..] или (..) убирают ложное слово или восстанавливают попытки.'),
+   $('header',{class:'th'},$('span',{},'ЭТАП 2/2 · ТЕРМИНАЛ ПРЕСС-СЛУЖБЫ РЕСПУБЛИКИ HN-7'),$('span',{class:'th-r'},trace,left)),
+   $('p',{class:'hint'},'Выберите пароль. После ошибки терминал покажет, сколько букв стоят на своих местах. Скобки вроде [..] или (..) убирают ложное слово, изредка — восстанавливают попытки. Служба безопасности уже ведёт трассировку.'),
    $('div',{class:'dump'},$('div',{class:'cols'},columns),log)));
   say('Введите пароль.');
+  for(const n of root.querySelectorAll('.w,.b')){n.addEventListener('mouseenter',()=>sfx.tick());n.addEventListener('focus',()=>sfx.tick());}
+  // Трассировка СБ: минута на подбор пароля; последние 10 секунд — сигнал тревоги.
+  const traceTick=()=>{if(done)return;const sec=Math.max(0,Math.ceil(traceLeft/1000));trace.textContent='Трассировка СБ: '+Math.floor(sec/60)+':'+String(sec%60).padStart(2,'0');
+   trace.classList.toggle('hot',sec<=10);if(sec<=10&&sec>0)sfx.warn();
+   if(traceLeft<=0){done=true;stopAll();say('Трассировка завершена.');later(()=>fail('Трассировка завершена: СБ Республики вычислила канал.'),900);}traceLeft-=1000;};
+  traceTick();every(traceTick,1000);
   wordNodes[0]?.focus({preventScroll:true});
  }
 
  // ---------- итог ----------
  function win(){
-  store.del(ss,RUN);store.del(ss,TICKET);if(mode==='signal')store.set(ss,'voc_shadow_boot','1');
+  stopAll();sfx.win();store.del(ss,RUN);store.del(ss,TICKET);if(mode==='signal')store.set(ss,'voc_shadow_boot','1');
   later(()=>{
    screen($('section',{class:'term ok final'},$('p',{class:'big'},'█ ДОСТУП РАЗРЕШЁН █'),T.win.map(t=>$('p',{},t))));
    later(()=>go(T.target),1900);
   },700);
  }
  function fail(reason){
-  store.del(ss,RUN);store.del(ss,TICKET);store.set(ls,LOCK_KEY,String(Date.now()+LOCK_MS));
+  sfx.fail();store.del(ss,RUN);store.del(ss,TICKET);store.set(ls,LOCK_KEY,String(Date.now()+LOCK_MS));
   failScreen(reason);
  }
  function failScreen(reason){
