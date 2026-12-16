@@ -4,7 +4,7 @@ const {JSDOM}=require('jsdom');
 const tick=ms=>new Promise(r=>setTimeout(r,ms));
 
 function mainPage(){
- const dom=new JSDOM('<!doctype html><body><span id="siteTitle">VOICE OF CORUSCANT</span><button id="archiveSearchBtn" class="holonet-pill">🔍 Поиск</button></body>',{runScripts:'outside-only',url:'https://x.test/index.html',pretendToBeVisual:true});
+ const dom=new JSDOM('<!doctype html><body><span id="siteTitle">VOICE OF CORUSCANT</span><footer class="voc-ticker-bar"><div class="voc-ticker-viewport" id="tickerViewport"><div class="voc-ticker-track" id="tickerTrack"></div></div></footer></body>',{runScripts:'outside-only',url:'https://x.test/index.html',pretendToBeVisual:true});
  const w=dom.window;w.eval(fs.readFileSync('vendor/signal-egg.js','utf8'));
  const logo=w.document.getElementById('siteTitle');
  return {w,logo,click:()=>logo.dispatchEvent(new w.MouseEvent('click',{bubbles:true,cancelable:true})),egg:()=>w.document.querySelector('.voc-egg')};
@@ -21,46 +21,28 @@ function breachPage({ticket=true,run=false,lock=0}={}){
  return {w,d,hook,button,text:()=>d.getElementById('breach').textContent};
 }
 
-test('Easter egg: the logo glitches for ~10 s every minute; one click then opens the way to the breach game; locked for 30 s after a loss',()=>{
+test('Easter egg: a «перехват» runs through the ЭКСТРЕННЫЕ НОВОСТИ ticker every minute, the logo glitches for ~10 s every 2 minutes; locked for 30 s after a loss; no search egg',()=>{
  const src=fs.readFileSync('vendor/signal-egg.js','utf8');
- assert.match(src,/FLICKER_MS=10000,GAP_MIN=55000,GAP_SPREAD=10000,FIRST_MS=30000/);
- const {w,logo,click,egg}=mainPage();
+ assert.match(src,/LOGO_MS=10000,LOGO_GAP=120000/);assert.match(src,/TICKER_PASS_MS=16000,TICKER_GAP=60000/);
+ assert.ok(!/archiveSearchBtn|reader-search|voc-egg-result/.test(src),'nothing in the archive search');
+ const {w,logo,click,egg}=mainPage();const d=w.document;
  try{
-  click();assert.equal(egg(),null,'a single normal click does nothing');
-  w.VocSignalEgg.flicker();assert.ok(logo.classList.contains('voc-egg-flicker'),'header glitch is on');
-  click();assert.ok(egg(),'a click during the glitch reveals the egg');
+  // Ticker.
+  w.VocSignalEgg.intercept();const item=d.querySelector('#tickerViewport .voc-egg-intercept');assert.ok(item,'the intercept runs through the ticker');
+  assert.match(item.textContent,/ПЕРЕХВАЧЕНО/);w.VocSignalEgg.intercept();assert.equal(d.querySelectorAll('.voc-egg-intercept').length,1,'one at a time');
+  item.click();assert.equal(d.querySelector('.voc-egg-intercept'),null);assert.ok(egg(),'a click opens the egg');
   const link=egg().querySelector('a');assert.equal(link.getAttribute('href'),'breach.html');
   link.addEventListener('click',e=>e.preventDefault());link.click();
   assert.ok(Number(w.sessionStorage.getItem('voc_breach_ticket'))>0,'ticket for the game');
   egg().querySelector('button').click();
+  // Logo.
+  click();assert.equal(egg(),null,'a single normal click does nothing');
+  w.VocSignalEgg.flicker();assert.ok(logo.classList.contains('voc-egg-flicker'),'header glitch is on');
+  click();assert.ok(egg(),'a click during the glitch reveals the egg');egg().querySelector('button').click();
   // After a loss the channel is closed.
   w.localStorage.setItem('voc_breach_lock',String(Date.now()+30000));
   for(let i=0;i<5;i++)click();
   assert.ok(egg());assert.equal(egg().querySelector('a'),null,'no link while locked');assert.match(egg().textContent,/канал закрыт СБ Республики · повтор через 0:(30|29)/);
- }finally{w.close();}
-});
-
-test('Easter egg in search: the «🔍 Поиск» button and the archive search field glitch too; secret queries show a «посторонний сигнал»',async()=>{
- const {w,click,egg}=mainPage();const d=w.document;
- try{
-  let opened=0;const pill=d.getElementById('archiveSearchBtn');pill.addEventListener('click',()=>opened++);
-  pill.click();assert.equal(opened,1);assert.equal(egg(),null,'normally the button just opens the search');
-  // Archive search panel (as built by reader-ui.js).
-  const panel=d.createElement('div');panel.innerHTML='<form class="reader-search"><input type="search" placeholder="Слова из заголовка или текста"></form><p></p><ol class="reader-results"></ol>';d.body.append(panel);
-  const field=panel.querySelector('input');
-  w.VocSignalEgg.flicker();
-  assert.ok(pill.classList.contains('voc-egg-flicker'));assert.ok(field.classList.contains('voc-egg-flicker-field'));assert.match(field.placeholder,/ПЕРЕХВАТ/);
-  pill.click();assert.equal(opened,1,'during the glitch the search does not open');assert.ok(egg(),'…the egg does');
-  egg().querySelector('button').click();
-  field.click();assert.ok(egg(),'a click on the glitching search field also reveals it');egg().querySelector('button').click();
-  // Secret query.
-  const type=v=>{field.value=v;field.dispatchEvent(new w.Event('input',{bubbles:true}));};
-  type('Абрегадо');assert.equal(panel.querySelector('.voc-egg-result'),null);
-  type('КНС');const hit=panel.querySelector('.voc-egg-result');assert.ok(hit);assert.match(hit.textContent,/ПОСТОРОННИЙ СИГНАЛ/);
-  assert.equal(hit.nextElementSibling,panel.querySelector('.reader-results'),'above the real results, which stay');
-  type('перехват ');assert.equal(panel.querySelectorAll('.voc-egg-result').length,1);
-  hit.click();assert.ok(egg());assert.equal(egg().querySelector('a').getAttribute('href'),'breach.html');egg().querySelector('button').click();
-  type('Флот');assert.equal(panel.querySelector('.voc-egg-result'),null);
  }finally{w.close();}
 });
 
