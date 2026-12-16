@@ -13,7 +13,7 @@ function breachPage({ticket=true,run=false,lock=0}={}){
  const html=fs.readFileSync('breach.html','utf8').replace(/<script[^>]*src=[^>]*><\/script>/g,'');
  const dom=new JSDOM(html,{runScripts:'outside-only',url:'https://x.test/breach.html',pretendToBeVisual:true});
  const w=dom.window;const hook={went:[]};hook.go=url=>hook.went.push(url);w.__VOC_BREACH_TEST__=hook;
- if(ticket)w.sessionStorage.setItem('voc_breach_ticket',String(Date.now()));
+ if(ticket)w.sessionStorage.setItem('voc_breach_ticket',ticket===true?String(Date.now()):ticket);
  if(run)w.sessionStorage.setItem('voc_breach_run','1');
  if(lock)w.localStorage.setItem('voc_breach_lock',String(Date.now()+lock));
  w.eval(fs.readFileSync('breach.js','utf8'));
@@ -91,4 +91,26 @@ test('Breach game: losing shows «У вас ничего не вышло, поп
  try{assert.match(p.text(),/У вас ничего не вышло.*Канал закрыт: 0:1[12]/);assert.deepEqual(p.hook.went,[]);}finally{p.w.close();}
  p=breachPage({run:true});
  try{assert.match(p.text(),/Соединение прервано/);assert.ok(Number(p.w.localStorage.getItem('voc_breach_lock'))>Date.now());}finally{p.w.close();}
+});
+
+test('Reverse breach from the КНС channel: an open «ВЗЛОМ СЕТИ РЕСПУБЛИКИ» on signal.html leads to the same game; win → index.html, loss → own 30 s lock, back to the КНС channel',async()=>{
+ const html=fs.readFileSync('signal.html','utf8');
+ assert.match(html,/<a class="hack-strip" id="hackMain" href="breach.html" data-breach="main">.*ВЗЛОМ СЕТИ РЕСПУБЛИКИ/);
+ assert.ok(!/href="index.html" target="_blank"/.test(html),'the footer link also goes through the breach');
+ assert.match(fs.readFileSync('signal-page.js','utf8'),/sessionStorage\.setItem\('voc_breach_ticket','main:'\+Date\.now\(\)\)/);
+ let p=breachPage({ticket:'main:'+Date.now()});
+ try{
+  assert.equal(p.hook.mode,'main');assert.ok(p.d.body.classList.contains('mode-main'));
+  assert.match(p.text(),/ВЗЛОМ СЕТИ РЕСПУБЛИКИ.*источник: ретранслятор КНС/);assert.equal(p.button('Отключиться').getAttribute('href'),'signal.html');
+  p.hook.terminal();const pw=p.hook.password();[...p.d.querySelectorAll('.w')].find(x=>x.dataset.word===pw).click();
+  await tick(900);assert.match(p.text(),/ДОСТУП РАЗРЕШЁН.*вы в сети Республики/);
+  await tick(2000);assert.deepEqual(p.hook.went,['index.html']);
+ }finally{p.w.close();}
+ p=breachPage({ticket:'main:'+Date.now()});
+ try{
+  p.hook.fail('Терминал заблокирован: пароль не подобран.');
+  assert.match(p.text(),/У вас ничего не вышло, попробуйте ещё\..*Канал закрыт: 0:(30|29).*начните взлом снова из канала КНС/i);
+  assert.equal(p.button('← Вернуться в канал КНС').getAttribute('href'),'signal.html');
+  assert.ok(Number(p.w.localStorage.getItem('voc_breach_lock_main'))>Date.now());assert.equal(p.w.localStorage.getItem('voc_breach_lock'),null,'the hidden egg is not locked by it');
+ }finally{p.w.close();}
 });

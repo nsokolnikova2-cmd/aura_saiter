@@ -50,3 +50,7 @@ input[type=range]{width:100%;accent-color:var(--g);height:28px}
 .note{color:#ff9aa4}
 @media (max-width:760px){.dump{grid-template-columns:1fr}.cols{grid-template-columns:1fr;gap:0}.log{border-left:0;border-top:1px solid var(--dim);padding:8px 0 0;max-height:none}.ln{font-size:13px}.scope{height:140px}}
 @media (prefers-reduced-motion:reduce){.type{animation:none;opacity:1}.scope i{transition:none}}
+/* режим «main»: взлом «Голоса Корусанта» из канала КНС — цвета Конфедерации */
+.mode-main{--g:#9db1ff;--g2:#4a6cf7;--dim:#26386a;--bg:#03050c}
+.mode-main .crt{text-shadow:0 0 6px rgba(157,177,255,.45)}
+.mode-main .scope{background:rgba(74,108,247,.05)}
