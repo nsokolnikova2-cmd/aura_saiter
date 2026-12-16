@@ -46,26 +46,33 @@ test('Easter egg: a «перехват» runs through the ЭКСТРЕННЫЕ �
  }finally{w.close();}
 });
 
-test('Breach game: only via the egg; frequency (3 rounds) then a Fallout-style password terminal; win → signal.html',async()=>{
+test('Breach game: only via the egg; harder frequency (4 rounds, decoys, 2 s hold) then a Fallout-style terminal (14 words, 3 attempts, SB trace); sounds; win → signal.html',async()=>{
+ const src=fs.readFileSync('breach.js','utf8');
+ assert.match(src,/HOLD_MS=2000,ATTEMPTS=3,WORD_COUNT=14,BRACKETS=3,RESTORE_CHANCE=\.12,TRACE_MS=60000/);
+ assert.match(src,/AudioContext\|\|window\.webkitAudioContext/);assert.ok(!/\.(mp3|wav|ogg)['"]/.test(src),'synthesized sounds, no files');
  let p=breachPage({ticket:false});
  try{assert.deepEqual(p.hook.went,['index.html'],'no ticket — back to the main site');}finally{p.w.close();}
  p=breachPage();const {w,d,hook,button,text}=p;
  try{
   assert.match(text(),/ПОПЫТКА ДОСТУПА/);assert.equal(w.sessionStorage.getItem('voc_breach_run'),'1');
   button('Начать взлом').click();
-  for(let round=1;round<=3;round++){
-   assert.match(text(),new RegExp('РАУНД '+round+'/3'));
-   const until=Date.now()+4000;
+  assert.match(d.querySelector('.snd').textContent,/Звук вкл/);d.querySelector('.snd').click();assert.match(d.querySelector('.snd').textContent,/Звук выкл/);
+  assert.equal(w.localStorage.getItem('voc_breach_mute'),'1');d.querySelector('.snd').click();
+  for(let round=1;round<=4;round++){
+   assert.match(text(),new RegExp('РАУНД '+round+'/4'));
+   const decoys=hook.decoys();assert.ok(decoys.length>=1&&decoys.every(x=>Math.abs(x-hook.target())>=200),'decoys away from the real signal');
+   if(round===1){const s=d.querySelector('input[type=range]');s.value=String(decoys[0]);await tick(400);assert.equal(d.querySelector('.hold span').style.width,'0%','a decoy never locks');}
+   const until=Date.now()+5000;
    while(/ЧАСТОТА · РАУНД /.test(text())&&Date.now()<until){const s=d.querySelector('input[type=range]');if(s)s.value=String(Math.round(hook.target()));await tick(40);}
-   assert.match(text(),round<3?/захвачена/:/канал ретранслятора открыт/);
-   await tick(round<3?1200:1400);
+   assert.match(text(),round<4?/захвачена/:/канал ретранслятора открыт/);
+   await tick(round<4?1200:1400);
   }
-  assert.match(text(),/ЭТАП 2\/2 · ТЕРМИНАЛ/);assert.match(text(),/Осталось попыток: ■ ■ ■ ■/);
-  const words=[...d.querySelectorAll('.w')];assert.equal(words.length,10);assert.ok(words.every(x=>x.textContent.length===6));
+  assert.match(text(),/ЭТАП 2\/2 · ТЕРМИНАЛ/);assert.match(text(),/Осталось попыток: ■ ■ ■(?! ■)/);assert.match(text(),/Трассировка СБ: 1:00/);
+  const words=[...d.querySelectorAll('.w')];assert.equal(words.length,14);assert.equal(d.querySelectorAll('.b').length,3);assert.ok(words.every(x=>x.textContent.length===6));
   assert.equal(d.querySelectorAll('.ln').length,32);assert.ok([...d.querySelectorAll('.ln .code')].every(x=>x.textContent.length===12));
   const pw=hook.password();const wrong=words.find(x=>x.dataset.word!==pw);
   wrong.click();assert.match(d.querySelector('.log').textContent,new RegExp('Отказ в доступе.*Совпадений: '+w.VocBreach.likeness(wrong.dataset.word,pw)+'/6'));
-  assert.match(text(),/Осталось попыток: ■ ■ ■ □/);
+  assert.match(text(),/Осталось попыток: ■ ■ □/);
   d.querySelector('.b').click();assert.ok(d.querySelector('.b.spent'));assert.match(d.querySelector('.log').textContent,/Заглушка удалена|Попытки восстановлены/);
   words.find(x=>x.dataset.word===pw).click();assert.match(d.querySelector('.log').textContent,/Пароль принят/);
   await tick(900);assert.match(text(),/ДОСТУП РАЗРЕШЁН/);
@@ -79,7 +86,7 @@ test('Breach game: losing shows «У вас ничего не вышло, поп
  try{
   p.hook.terminal();const pw=p.hook.password();
   const wrong=[...p.d.querySelectorAll('.w')].filter(x=>x.dataset.word!==pw);
-  for(let i=0;i<4;i++)wrong[i].click();
+  for(let i=0;i<3;i++)wrong[i].click();
   assert.match(p.d.querySelector('.log').textContent,/ПОСЛЕДНЯЯ ПОПЫТКА.*Терминал заблокирован/);
   await tick(1300);
   assert.match(p.text(),/ДОСТУП ЗАПРЕЩЁН.*У вас ничего не вышло, попробуйте ещё\..*Терминал заблокирован.*Канал закрыт: 0:(30|29)/);
