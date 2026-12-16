@@ -1,13 +1,17 @@
 /* Скрытая пасхалка: ведёт через мини-игру «взлом» (breach.html) на теневую страницу «Перехваченные данные» (signal.html).
    Как найти: 5 быстрых нажатий на логотип «VOICE OF CORUSCANT», набрать на клавиатуре «кнс» / «cis»
-   или нажать на логотип, пока он «сбоит» помехой (раз в 1–3 минуты, примерно 10 секунд).
+   или нажать на логотип / кнопку «🔍 Поиск» / строку поиска, пока они «сбоят» помехой (раз в минуту, примерно 10 секунд),
+   или найти в «Поиске по архиву» «кнс», «перехват» или «сигнал» — сверху появится «посторонний сигнал».
    В режиме редактирования шапки и в полях ввода не срабатывает. После проигрыша канал закрыт на 30 секунд. */
 (function(){
  'use strict';
  if(window.VocSignalEgg)return;
  let clicks=[],typed='',shown=null,flickerUntil=0,flickerTimer=null;
  const TICKET='voc_breach_ticket',LOCK='voc_breach_lock';
- const FLICKER_MS=10000,GAP_MIN=60000,GAP_SPREAD=120000;
+ const FLICKER_MS=10000,GAP_MIN=55000,GAP_SPREAD=10000,FIRST_MS=30000,FIELD_DELAY=5000;
+ const SECRET=['кнс','cis','ryc','перехват','сигнал','перехваченные данные','конфедерация независимых систем'];
+ const FIELD='.reader-search input[type=search]',TARGETS='#siteTitle,#archiveSearchBtn,'+FIELD;
+ const fieldSeen=new WeakSet();
  const lockLeft=()=>{try{return Math.max(0,Number(localStorage.getItem(LOCK)||0)-Date.now());}catch(_){return 0;}};
  const style=`
 .voc-egg{position:fixed;right:18px;bottom:64px;z-index:9999;width:min(340px,calc(100vw - 36px));background:#020403;border:1px solid #35f59a;color:#35f59a;
@@ -22,10 +26,15 @@
 @keyframes voc-egg-glitch{0%{filter:none;transform:none}25%{filter:hue-rotate(160deg) saturate(3);transform:translateX(-3px) skewX(-8deg)}50%{filter:invert(1);transform:translateX(3px)}75%{filter:hue-rotate(-90deg);transform:skewX(6deg)}100%{filter:none;transform:none}}
 .voc-egg .lock{color:#ff2a3d;font-weight:700}
 .voc-egg-flicker{position:relative;cursor:crosshair;animation:voc-egg-flick 1.7s steps(1) infinite}
+.voc-egg-flicker.holonet-pill,.voc-egg-flicker-field{animation:voc-egg-pill 1.7s steps(1) infinite;border-color:#ff2a3d!important;cursor:crosshair}
+.voc-egg-flicker-field::placeholder{color:#ff6b78;letter-spacing:.12em}
+@keyframes voc-egg-pill{0%,100%{box-shadow:none;filter:none}8%{box-shadow:-3px 0 0 #ff2a3d,3px 0 0 #35f59a;transform:translateX(2px)}12%{filter:hue-rotate(150deg) saturate(3);transform:none}16%{filter:none}41%{box-shadow:2px 0 0 #ff2a3d,-2px 0 0 #35f59a;transform:skewX(-8deg)}46%{box-shadow:none;transform:none}72%{opacity:.6}76%{opacity:1}}
+.voc-egg-result{margin:0 0 10px;padding:10px 12px;border:1px dashed #ff2a3d;border-radius:8px;background:#020403;color:#35f59a;font:13px/1.5 ui-monospace,Consolas,monospace;cursor:pointer;animation:voc-egg-glitch .6s steps(2) 2}
+.voc-egg-result b{color:#ff2a3d;letter-spacing:.08em}
 .voc-egg-flicker::after{content:"▚ ПЕРЕХВАТ ▞";position:absolute;left:0;top:100%;font:700 9px/1.4 ui-monospace,Consolas,monospace;letter-spacing:.3em;color:#ff2a3d;opacity:0;animation:voc-egg-tag 1.7s steps(1) infinite;pointer-events:none;white-space:nowrap}
 @keyframes voc-egg-flick{0%,100%{text-shadow:none;transform:skewX(-11deg)}8%{text-shadow:-3px 0 #ff2a3d,3px 0 #35f59a;transform:skewX(-11deg) translateX(2px)}12%{text-shadow:none;opacity:.55}16%{opacity:1}41%{text-shadow:2px 0 #ff2a3d,-2px 0 #35f59a;transform:skewX(-19deg)}46%{text-shadow:none;transform:skewX(-11deg)}72%{filter:hue-rotate(150deg) saturate(3);transform:skewX(-11deg) translateX(-3px)}76%{filter:none;transform:skewX(-11deg)}}
 @keyframes voc-egg-tag{0%,100%{opacity:0}8%,14%{opacity:1}41%,47%{opacity:.8}72%,78%{opacity:1}}
-@media (prefers-reduced-motion:reduce){.voc-egg,.voc-egg-glitch{animation:none}.voc-egg-flicker{animation:none;text-shadow:-2px 0 #ff2a3d,2px 0 #35f59a}.voc-egg-flicker::after{animation:none;opacity:1}}`;
+@media (prefers-reduced-motion:reduce){.voc-egg,.voc-egg-glitch{animation:none}.voc-egg-flicker{animation:none;text-shadow:-2px 0 #ff2a3d,2px 0 #35f59a}.voc-egg-flicker::after{animation:none;opacity:1}.voc-egg-flicker.holonet-pill,.voc-egg-flicker-field,.voc-egg-result{animation:none;box-shadow:-2px 0 0 #ff2a3d,2px 0 0 #35f59a}}`;
  function addStyle(){if(!document.getElementById('vocEggStyle')){const s=document.createElement('style');s.id='vocEggStyle';s.textContent=style;document.head.append(s);}}
  function editable(node){return Boolean(node&&(node.isContentEditable||/^(INPUT|TEXTAREA|SELECT)$/.test(node.tagName)));}
  function reveal(){
@@ -54,17 +63,43 @@
   setTimeout(()=>{if(box.isConnected&&!box.matches(':hover'))box.remove();},20000);
  }
  // Сбой в шапке: раз в 1–3 минуты логотип ~10 секунд «мерцает» помехой; нажатие в это время открывает переход.
- function flicker(){
-  const logo=document.getElementById('siteTitle');
-  if(!logo||logo.isContentEditable||document.hidden||(shown&&shown.isConnected)){schedule();return;}
-  addStyle();flickerUntil=Date.now()+FLICKER_MS;logo.classList.add('voc-egg-flicker');
-  setTimeout(()=>{logo.classList.remove('voc-egg-flicker');flickerUntil=0;schedule();},FLICKER_MS);
+ // Сбоят сразу логотип, кнопка «🔍 Поиск» и (если открыт «Поиск по архиву») строка поиска.
+ function glitch(nodes,again){
+  nodes=nodes.filter(n=>n&&!n.isContentEditable&&!n.classList.contains('voc-egg-flicker')&&!n.classList.contains('voc-egg-flicker-field'));
+  if(!nodes.length||document.hidden||(shown&&shown.isConnected)){if(again)schedule();return;}
+  addStyle();flickerUntil=Math.max(flickerUntil,Date.now()+FLICKER_MS);
+  const fields=[];
+  for(const n of nodes){if(n.matches(FIELD)){n.classList.add('voc-egg-flicker-field');fields.push([n,n.placeholder]);n.placeholder='▚ ПЕРЕХВАТ ▞ посторонний сигнал — нажмите';}else n.classList.add('voc-egg-flicker');}
+  setTimeout(()=>{for(const n of nodes)n.classList.remove('voc-egg-flicker','voc-egg-flicker-field');for(const [n,text] of fields)n.placeholder=text;
+   if(flickerUntil<=Date.now()+50)flickerUntil=0;if(again)schedule();},FLICKER_MS);
  }
- function schedule(){clearTimeout(flickerTimer);flickerTimer=setTimeout(flicker,GAP_MIN+Math.random()*GAP_SPREAD);}
+ function flicker(){glitch([document.getElementById('siteTitle'),document.getElementById('archiveSearchBtn'),document.querySelector(FIELD)],true);}
+ function schedule(ms){clearTimeout(flickerTimer);flickerTimer=setTimeout(flicker,ms??(GAP_MIN+Math.random()*GAP_SPREAD));}
+ // Открыли «Поиск по архиву» — строка поиска сбоит через несколько секунд (один раз за открытие).
+ document.addEventListener('focusin',event=>{
+  const field=event.target;if(!field.matches||!field.matches(FIELD)||fieldSeen.has(field))return;fieldSeen.add(field);
+  setTimeout(()=>{if(field.isConnected)glitch([field],false);},FIELD_DELAY);
+ });
+ // Секретный запрос в поиске: над результатами — «посторонний сигнал».
+ function secret(field){
+  const form=field.closest('form'),panel=form&&form.parentElement,list=panel&&panel.querySelector('.reader-results');if(!list)return;
+  const old=panel.querySelector('.voc-egg-result');const hit=SECRET.includes(field.value.trim().toLowerCase().replace(/ё/g,'е').replace(/\s+/g,' '));
+  if(!hit){if(old)old.remove();return;}if(old)return;
+  addStyle();const item=document.createElement('div');item.className='voc-egg-result';item.setAttribute('role','button');item.tabIndex=0;
+  const b=document.createElement('b');b.textContent='▚ ПОСТОРОННИЙ СИГНАЛ ▞';item.append(b,document.createElement('br'),'> в архиве найдена перехваченная передача КНС · открыть');
+  item.onclick=()=>reveal();item.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();reveal();}};list.before(item);
+ }
+ document.addEventListener('input',event=>{if(event.target.matches&&event.target.matches(FIELD))secret(event.target);});
+ document.addEventListener('submit',event=>{const field=event.target.querySelector&&event.target.querySelector(FIELD);if(field)secret(field);});
+ // Нажатие на сбоящий элемент (в фазе перехвата — кнопка «Поиск» при этом не открывает поиск).
+ document.addEventListener('click',event=>{
+  const node=event.target.closest&&event.target.closest('.voc-egg-flicker,.voc-egg-flicker-field');
+  if(!node||!node.matches(TARGETS)||flickerUntil<=Date.now())return;
+  clicks=[];if(!node.matches(FIELD)){event.preventDefault();event.stopPropagation();}reveal();
+ },true);
  document.addEventListener('click',event=>{
   const logo=event.target.closest&&event.target.closest('#siteTitle');
-  if(!logo||logo.isContentEditable)return;
-  if(flickerUntil>Date.now()){clicks=[];event.preventDefault();reveal();return;}
+  if(!logo||logo.isContentEditable||logo.classList.contains('voc-egg-flicker'))return;
   const now=Date.now();clicks=clicks.filter(t=>now-t<2500);clicks.push(now);
   if(clicks.length>=5){clicks=[];reveal();}
  });
@@ -74,6 +109,6 @@
   // «кнс» в русской раскладке, «cis» в английской и «ryc» — «кнс», набранное в английской раскладке.
   if(['кнс','cis','ryc'].includes(typed)){typed='';reveal();}
  });
- schedule();
+ schedule(FIRST_MS);
  window.VocSignalEgg={reveal,flicker,lockLeft};
 })();
