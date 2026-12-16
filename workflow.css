@@ -39,3 +39,6 @@
 .appeal-item{cursor:default}button.appeal-item{cursor:pointer}.appeal-item.is-new{border-left:4px solid #e6bb62}
 .appeal-body{white-space:pre-wrap;line-height:1.5;margin:0;overflow-wrap:anywhere}
 .appeal-reply{display:grid;gap:4px;padding:10px 12px;border-left:3px solid #6fb3e8;background:#0b1625;border-radius:4px}.appeal-reply p{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+.voc-header-left #cantinaLink{display:inline-flex;align-items:center;justify-content:center;min-height:34px;padding:7px 16px;font-size:13px;font-weight:700;letter-spacing:.3px;color:#bfe0ff;background:#101d32cc;border:1px solid #5aa9ff99;border-radius:8px;text-decoration:none;white-space:nowrap;transition:border-color .15s,background .15s}
+.voc-header-left #cantinaLink:hover{border-color:#bfe0ff;background:#1a2c48}.voc-header-left #cantinaLink:focus-visible{outline:3px solid #a4d5ff;outline-offset:3px}
+@media(max-width:760px){.voc-header-left #cantinaLink{min-height:40px;font-size:14px}}

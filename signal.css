@@ -281,3 +281,5 @@ footer{background:rgba(12,18,34,.7)}
 @keyframes hack-jit{50%{text-shadow:-2px 0 var(--red),2px 0 var(--green)}}
 @media (max-width:620px){.hack-strip .hack-sub{display:none}}
 @media (prefers-reduced-motion:reduce){.hack-strip:hover b{animation:none}}
+.games-strip{background:linear-gradient(90deg,rgba(255,75,75,.28),rgba(12,18,34,.85) 60%)}
+.games-strip .hack-ic{color:#ff8a6a}
