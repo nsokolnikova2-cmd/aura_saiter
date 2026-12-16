@@ -90,7 +90,7 @@ const fill=(d,values)=>Object.entries(values).forEach(([id,value])=>{d.getElemen
 
 test('Header: «Обращение в редакцию» sits right under «Предложить пост»',()=>{
  const d=new JSDOM(fs.readFileSync('index.html','utf8')).window.document;const left=d.querySelector('.voc-header-left');
- assert.deepEqual([...left.children].map(x=>x.id),['suggestPostBtn','appealBtn','cantinaLink']);assert.equal(d.getElementById('cantinaLink').getAttribute('href'),'cantina.html');assert.equal(d.getElementById('appealBtn').getAttribute('href'),'appeal.html');
+ assert.deepEqual([...left.children].map(x=>x.id),['suggestPostBtn','appealBtn']);assert.equal(d.getElementById('appealBtn').getAttribute('href'),'appeal.html');
  assert.match(fs.readFileSync('workflow.css','utf8'),/\.voc-header-left\{flex-direction:column/);
  assert.ok(fs.readFileSync('server.js','utf8').includes('"/appeal-page.js"'));
 });
