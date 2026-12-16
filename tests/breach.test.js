@@ -4,7 +4,7 @@ const {JSDOM}=require('jsdom');
 const tick=ms=>new Promise(r=>setTimeout(r,ms));
 
 function mainPage(){
- const dom=new JSDOM('<!doctype html><body><span id="siteTitle">VOICE OF CORUSCANT</span><footer class="voc-ticker-bar"><div class="voc-ticker-viewport" id="tickerViewport"><div class="voc-ticker-track" id="tickerTrack"></div></div></footer></body>',{runScripts:'outside-only',url:'https://x.test/index.html',pretendToBeVisual:true});
+ const dom=new JSDOM('<!doctype html><body><span id="siteTitle">VOICE OF CORUSCANT</span><footer class="voc-ticker-bar"><div class="voc-ticker-viewport" id="tickerViewport"><div class="voc-ticker-track" id="tickerTrack"><div><span class="voc-ticker-segment">Первая новость<span class="voc-ticker-sep">•</span></span><span class="voc-ticker-segment">Вторая новость<span class="voc-ticker-sep">•</span></span></div><div><span class="voc-ticker-segment">Первая новость<span class="voc-ticker-sep">•</span></span><span class="voc-ticker-segment">Вторая новость<span class="voc-ticker-sep">•</span></span></div></div></div></footer></body>',{runScripts:'outside-only',url:'https://x.test/index.html',pretendToBeVisual:true});
  const w=dom.window;w.eval(fs.readFileSync('vendor/signal-egg.js','utf8'));
  const logo=w.document.getElementById('siteTitle');
  return {w,logo,click:()=>logo.dispatchEvent(new w.MouseEvent('click',{bubbles:true,cancelable:true})),egg:()=>w.document.querySelector('.voc-egg')};
@@ -21,16 +21,22 @@ function breachPage({ticket=true,run=false,lock=0}={}){
  return {w,d,hook,button,text:()=>d.getElementById('breach').textContent};
 }
 
-test('Easter egg: a «перехват» runs through the ЭКСТРЕННЫЕ НОВОСТИ ticker every minute, the logo glitches for ~10 s every 2 minutes; locked for 30 s after a loss; no search egg',()=>{
+test('Easter egg: once a minute an inconspicuous «news item» about a stray signal runs inside the ЭКСТРЕННЫЕ НОВОСТИ ticker; the logo only flickers/glitches for ~10 s every 2 minutes (no red caption); locked for 30 s after a loss; no search egg',()=>{
  const src=fs.readFileSync('vendor/signal-egg.js','utf8');
- assert.match(src,/LOGO_MS=10000,LOGO_GAP=120000/);assert.match(src,/TICKER_PASS_MS=16000,TICKER_GAP=60000/);
+ assert.match(src,/LOGO_MS=10000,LOGO_GAP=120000/);assert.match(src,/TICKER_GAP=60000/);
+ assert.ok(!/::after|ПЕРЕХВАТ ▞|ПЕРЕХВАЧЕНО/.test(src),'no caption on the logo, no red plate in the ticker');
  assert.ok(!/archiveSearchBtn|reader-search|voc-egg-result/.test(src),'nothing in the archive search');
  const {w,logo,click,egg}=mainPage();const d=w.document;
  try{
   // Ticker.
-  w.VocSignalEgg.intercept();const item=d.querySelector('#tickerViewport .voc-egg-intercept');assert.ok(item,'the intercept runs through the ticker');
-  assert.match(item.textContent,/ПЕРЕХВАЧЕНО/);w.VocSignalEgg.intercept();assert.equal(d.querySelectorAll('.voc-egg-intercept').length,1,'one at a time');
-  item.click();assert.equal(d.querySelector('.voc-egg-intercept'),null);assert.ok(egg(),'a click opens the egg');
+  const before=d.getElementById('tickerTrack').innerHTML;
+  w.VocSignalEgg.intercept();const items=[...d.querySelectorAll('#tickerTrack .voc-egg-intercept')];
+  assert.equal(items.length,2,'in both copies of the looping ticker');
+  for(const item of items){assert.ok(item.classList.contains('voc-ticker-segment'),'looks like a normal ticker item');assert.equal(item.parentElement.parentElement.id,'tickerTrack','inside the track, moving with the news');
+   assert.match(item.textContent,/HN-7|сигнал|помех|эфир/i);assert.ok(item.querySelector('.voc-ticker-sep'),'keeps the • separator');assert.equal(item.getAttribute('role'),null);assert.equal(item.getAttribute('aria-label'),null);}
+  assert.equal(items[0].textContent,items[1].textContent);
+  w.VocSignalEgg.intercept();assert.equal(d.querySelectorAll('.voc-egg-intercept').length,2,'one at a time');
+  items[1].click();assert.equal(d.querySelector('.voc-egg-intercept'),null);assert.equal(d.getElementById('tickerTrack').innerHTML,before,'original news restored');assert.ok(egg(),'a click opens the egg');
   const link=egg().querySelector('a');assert.equal(link.getAttribute('href'),'breach.html');
   link.addEventListener('click',e=>e.preventDefault());link.click();
   assert.ok(Number(w.sessionStorage.getItem('voc_breach_ticket'))>0,'ticket for the game');

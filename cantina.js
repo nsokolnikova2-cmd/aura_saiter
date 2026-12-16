@@ -221,7 +221,7 @@
  function closeGame(){if(current?.destroy)try{current.destroy();}catch(_){}current=null;for(const fn of cleanups)fn();cleanups=[];}
  function openGame(id,invite){
   const game=games.find(g=>g.id===id);if(!game)return;
-  closeGame();sfx.click();history.replaceState(null,'','#'+id+(invite?'/'+invite:''));pendingInvite=invite||null;
+  closeGame();sfx.click();history.replaceState(null,'','#'+id+(invite?'/'+invite:''));pendingInvite=invite||null;warBar.hidden=true;
   const host=$('div',{class:'game-host'});
   app.replaceChildren($('div',{class:'game-top'},$('button',{class:'btn ghost',type:'button',onclick:()=>{closeGame();history.replaceState(null,'',location.pathname+location.search);renderMenu();}},'← Кантина'),
    $('h2',{},game.icon+' '+game.title)),host);
@@ -232,7 +232,7 @@
    ['rep','cis'].map(s=>$('button',{type:'button',class:'side-btn '+s+(side===s?' on':''),'aria-pressed':String(side===s),onclick:()=>{side=s;store.set('voc_cantina_side',s);sfx.click();renderMenu();}},s==='rep'?'⬡ Республика':'⬢ КНС')));
  }
  function renderMenu(){
-  closeGame();document.body.dataset.side=side;
+  closeGame();document.body.dataset.side=side;warBar.hidden=false;
   app.replaceChildren(lock?$('p',{class:'side-fixed'},'Вы играете за ',$('b',{},SIDES[side].name),' — каждая победа добавляет очки вашей стороне в «Войне за эфир».'):sideToggle(),
    $('div',{class:'menu'},games.map(g=>$('button',{type:'button',class:'game-card',onclick:()=>openGame(g.id)},
     $('span',{class:'gc-ic','aria-hidden':'true'},g.icon),$('b',{},g.title),$('p',{},g.desc),$('span',{class:'gc-modes'},g.modes)))),

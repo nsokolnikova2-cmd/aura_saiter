@@ -2586,7 +2586,7 @@ body.is-editing [contenteditable="true"]:focus {
 .editorial-reading .editorial-credit a:hover,.editorial-reading .editorial-credit a:focus-visible{color:#d8e6f7}
 
 /* Reader submissions entry stays next to account controls in the top-right header. */
-.suggest-post-link,.cantina-link{text-decoration:none;white-space:nowrap}
+.suggest-post-link{text-decoration:none;white-space:nowrap}
 @media (min-width:761px){
   .voc-header{padding-top:50px}
   .voc-header-right{max-width:calc(100% - 36px);justify-content:flex-end;gap:6px}

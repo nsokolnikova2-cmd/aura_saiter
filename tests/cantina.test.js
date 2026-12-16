@@ -40,7 +40,9 @@ test('Кантина: two pages — Republic (from «Голос Корусант
    assert.equal(d.querySelectorAll('.game-card').length,4);assert.deepEqual(errors,[]);
   }finally{w.close();}
  }
- assert.match(fs.readFileSync('index.html','utf8'),/<a href="cantina\.html" id="cantinaLink"/);
+ const main=new JSDOM(fs.readFileSync('index.html','utf8')).window.document;
+ const tab=main.getElementById('cantinaLink');assert.equal(tab.getAttribute('href'),'cantina.html');
+ assert.equal(tab.previousElementSibling.id,'leftNav','a separate button right under «Разделы»');assert.ok(!tab.closest('header'),'not in the header — «Поиск» stays in place');
  assert.match(fs.readFileSync('signal.html','utf8'),/id="cantinaLink" href="cantina-cis\.html"/);
  assert.ok(!fs.readFileSync('index.html','utf8').includes('cantina-cis'),'the КНС cantina is not linked from the main site');
 });
@@ -51,6 +53,9 @@ test('Кантина: menu with 4 games, «Война за эфир» bar, toggl
   const cards=[...d.querySelectorAll('.game-card')].map(c=>c.querySelector('b').textContent);
   assert.deepEqual(cards.slice(),['Прорыв блокады','Дуэль на световых мечах','Догфайт','Сабакк']);
   assert.match(d.getElementById('cantinaBar').textContent,/ВОЙНА ЗА ЭФИР/);
+  const bar=d.querySelector('#cantinaBar .war');assert.equal(bar.hidden,false,'score on the menu');
+  d.querySelector('.game-card').click();assert.equal(bar.hidden,true,'no score during a game');
+  btn('Кантина').click();assert.equal(bar.hidden,false,'score back on the menu');
   assert.equal(d.body.dataset.side,'rep');
   btn('КНС').click();assert.equal(d.body.dataset.side,'cis');assert.equal(w.localStorage.getItem('voc_cantina_side'),'cis');
   C.award('cis',3,'тест');assert.match(d.getElementById('cantinaBar').textContent,/КНС/);
