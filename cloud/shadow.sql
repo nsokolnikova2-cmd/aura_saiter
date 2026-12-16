@@ -96,6 +96,15 @@ insert into voc_private.shadow_rubrics(id,name,icon,color,kind,position) values
   ('shame','Позор Республики','✖','#ff2a3d','lies',2),
   ('tx','Перехваченные передачи','📡','#ffb020','feed',3)
 on conflict (id) do nothing;
+-- Версия 3: главная делится как у «Голоса Корусанта» — блок рубрики: «Сводка» (summary) или «Лента событий» (events).
+do $$ begin
+  if not exists(select 1 from information_schema.columns where table_schema='voc_private' and table_name='shadow_rubrics' and column_name='block') then
+    alter table voc_private.shadow_rubrics add column block text not null default 'events';
+    update voc_private.shadow_rubrics set block='summary' where id='win';
+  end if;
+end $$;
+alter table voc_private.shadow_rubrics drop constraint if exists shadow_rubrics_block_check;
+alter table voc_private.shadow_rubrics add constraint shadow_rubrics_block_check check (block in ('summary','events'));
 -- Версия 2 показывала «ложь» только в рубриках «Ложь против правды»: так и остаётся, дальше — переключатель в публикации.
 update public.voc_shadow_posts s set claim_on=(s.claim<>'' and exists(select 1 from voc_private.shadow_rubrics r where r.id=s.rubric and r.kind='lies'))
   where claim_on is null;
@@ -210,7 +219,7 @@ language sql stable security definer set search_path='' as $$
     'subtitle','Правда, которую скрывает Республика.',
     'alert','⚠ НЕСАНКЦИОНИРОВАННАЯ ПЕРЕДАЧА · РЕТРАНСЛЯТОР ГОЛОНЕТА ЗАХВАЧЕН · КАНАЛ ВЕДЁТ КОНФЕДЕРАЦИЯ НЕЗАВИСИМЫХ СИСТЕМ ⚠',
     'stamp','ВЗЛОМАНО · КНС','tickerLabel','ПОЗОР РЕСПУБЛИКИ','tickerText','',
-    'author','Служба перехвата КНС')
+    'author','Служба перехвата КНС','summaryTitle','Сводка редакций','eventsTitle','Лента событий')
   || coalesce((select site from voc_private.shadow_config where id=1),'{}')
 $$;
 create or replace function voc_private.shadow_post_json(p public.voc_shadow_posts,full_text boolean) returns jsonb
@@ -224,7 +233,7 @@ language sql stable set search_path='' as $$
 $$;
 create or replace function voc_private.shadow_rubrics_json() returns jsonb
 language sql stable security definer set search_path='' as $$
-  select coalesce(jsonb_agg(jsonb_build_object('id',id,'name',name,'icon',icon,'color',color,'kind',kind) order by position,id),'[]')
+  select coalesce(jsonb_agg(jsonb_build_object('id',id,'name',name,'icon',icon,'color',color,'kind',kind,'block',block) order by position,id),'[]')
   from voc_private.shadow_rubrics
 $$;
 -- Рубрика из ответа ИИ: только существующая; иначе — первая рубрика «Ложь против правды» или первая вообще.
@@ -651,17 +660,18 @@ begin
   elsif p_action='rubric_save' then
     v_name:=btrim(coalesce(p_data->>'name','')); v_id:=nullif(p_data->>'id','');
     if char_length(v_name) not between 2 and 40 or v_name ~ '[[:cntrl:]]' or char_length(coalesce(p_data->>'icon',''))>8
-      or coalesce(p_data->>'color','#4a6cf7') !~ '^#[0-9a-fA-F]{6}$' or coalesce(p_data->>'kind','feed') not in ('feed','lies') then
+      or coalesce(p_data->>'color','#4a6cf7') !~ '^#[0-9a-fA-F]{6}$' or coalesce(p_data->>'kind','feed') not in ('feed','lies')
+      or coalesce(p_data->>'block','events') not in ('summary','events') then
       raise exception 'SHADOW_INVALID_RUBRIC';
     end if;
     if v_id is null then
       if (select count(*) from voc_private.shadow_rubrics)>=20 then raise exception 'SHADOW_INVALID_RUBRIC'; end if;
-      insert into voc_private.shadow_rubrics(id,name,icon,color,kind,position)
+      insert into voc_private.shadow_rubrics(id,name,icon,color,kind,position,block)
       values('r-'||left(replace(gen_random_uuid()::text,'-',''),10),v_name,btrim(coalesce(p_data->>'icon','')),coalesce(p_data->>'color','#4a6cf7'),
-        coalesce(p_data->>'kind','feed'),coalesce((select max(position) from voc_private.shadow_rubrics),0)+1);
+        coalesce(p_data->>'kind','feed'),coalesce((select max(position) from voc_private.shadow_rubrics),0)+1,coalesce(p_data->>'block','events'));
     else
       update voc_private.shadow_rubrics set name=v_name,icon=btrim(coalesce(p_data->>'icon','')),color=coalesce(p_data->>'color',color),
-        kind=coalesce(p_data->>'kind',kind) where id=v_id;
+        kind=coalesce(p_data->>'kind',kind),block=coalesce(p_data->>'block',block) where id=v_id;
       if not found then raise exception 'SHADOW_NOT_FOUND'; end if;
     end if;
     return jsonb_build_object('rubrics',voc_private.shadow_rubrics_json());
@@ -682,11 +692,11 @@ begin
   elsif p_action='site_save' then
     -- Только известные поля оформления, разумной длины.
     v_site:='{}'::jsonb;
-    for v_key in select unnest(array['brandOld','brandNew','kicker','subtitle','alert','stamp','tickerLabel','tickerText','author']) loop
+    for v_key in select unnest(array['brandOld','brandNew','kicker','subtitle','alert','stamp','tickerLabel','tickerText','author','summaryTitle','eventsTitle']) loop
       if p_data ? v_key then
         v_val:=btrim(coalesce(p_data->>v_key,''));
         if char_length(v_val)>(case when v_key='tickerText' then 2000 else 300 end) then raise exception 'SHADOW_INVALID_TEXT'; end if;
-        if v_key in ('brandNew','author') and char_length(v_val)<2 then raise exception 'SHADOW_INVALID_TEXT'; end if;
+        if v_key in ('brandNew','author','summaryTitle','eventsTitle') and char_length(v_val)<2 then raise exception 'SHADOW_INVALID_TEXT'; end if;
         v_site:=v_site||jsonb_build_object(v_key,v_val);
       end if;
     end loop;
