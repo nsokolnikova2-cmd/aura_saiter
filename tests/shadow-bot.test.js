@@ -1,0 +1,204 @@
+const {test}=require('node:test');const assert=require('node:assert/strict');const fs=require('node:fs');
+const {PGlite}=require('@electric-sql/pglite');
+const cut=(text)=>text.slice(0,text.indexOf('-- SCHEDULER-BEGIN'));
+const shadowSql=cut(fs.readFileSync('cloud/shadow.sql','utf8'));
+const botAll=fs.readFileSync('cloud/shadow-bot.sql','utf8');
+const sql=cut(botAll)+'commit;';
+const WEBHOOK='https://discord.com/api/webhooks/123456789012345678/'+'S'.repeat(68);
+const owner='a1111111-1111-4111-8111-111111111111';
+let handlerModule;const load=async()=>handlerModule||=await import('../supabase/functions/shadow-bot/handler.mjs');
+
+async function database({withShadow=true}={}){
+ const db=new PGlite();
+ await db.exec("create role anon;create role authenticated;create role service_role;create schema auth;create table auth.users(id uuid primary key);create function auth.uid() returns uuid language sql as $$select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid$$;");
+ await db.exec(fs.readFileSync('cloud/schema.sql','utf8'));
+ await db.query('insert into auth.users values($1)',[owner]);await db.query("insert into public.voc_profiles(id,username,is_admin) values($1,'Dofri Sanders',true)",[owner]);
+ await db.exec(fs.readFileSync('cloud/roles.sql','utf8'));
+ const state=JSON.parse(fs.readFileSync('state.json','utf8'));state.discussionTopicsInitialized=true;
+ await db.query('update public.voc_room set state=$1::jsonb where id=1',[JSON.stringify(state)]);
+ await db.exec("create schema net;create table net.calls(url text,body jsonb);create function net.http_post(url text,body jsonb,headers jsonb,timeout_milliseconds int) returns bigint language sql as $$insert into net.calls values(url,body) returning 1::bigint$$;");
+ if(!withShadow)return db;
+ await db.exec(shadowSql);
+ await db.exec('update voc_private.shadow_config set daily_enabled=false,ai_enabled=false');
+ // Already on the page before the bot: never announced.
+ await db.exec("insert into public.voc_shadow_posts(id,rubric,title) values('old-1','win','Старая публикация'),('old-2','tx','Ещё одна старая')");
+ await db.exec("insert into public.voc_shadow_posts(id,rubric,title,status) values('draft-1','win','Черновик до бота','draft')");
+ await db.exec(sql);
+ return db;
+}
+async function as(db,action,data={}){
+ await db.exec('set role authenticated');await db.query("select set_config('request.jwt.claim.sub',$1,false)",[owner]);
+ try{return (await db.query('select public.voc_shadow($1,$2::jsonb) r',[action,JSON.stringify(data)])).rows[0].r;}
+ finally{await db.exec('reset role');await db.query("select set_config('request.jwt.claim.sub','',false)");}
+}
+const queue=async db=>(await db.query('select post_id,action from voc_private.shadow_bot_queue order by post_id')).rows.map(r=>[r.post_id,r.action]);
+const due=db=>db.exec("update voc_private.shadow_bot_queue set not_before=now()-interval '1 second' where not_before<=now()+interval '20 seconds'");
+const token=async db=>(await db.query('select token from voc_private.shadow_bot_config')).rows[0].token;
+function discord(){
+ const messages=new Map(),log=[];let next=900000000000000001n;let fail=null;
+ return {messages,log,failNext(value){fail=value;},async fetch(url,options){
+  const u=new URL(url),method=options.method,body=options.body?JSON.parse(options.body):null;log.push({method,path:u.pathname,body});
+  const json=(status,data,headers={})=>({ok:status<300,status,headers:{get:k=>headers[k.toLowerCase()]??null},json:async()=>data});
+  if(fail){const f=fail;fail=null;return json(f.status,f.data||{},f.headers||{});}
+  if(body&&body.flags&32768&&(u.searchParams.get('with_components')!=='true'||'content' in body||'embeds' in body))return json(400,{code:50035});
+  const id=u.pathname.split('/messages/')[1];
+  if(method==='POST'){const mid=String(next++);messages.set(mid,body);return json(200,{id:mid});}
+  if(!messages.has(id))return json(404,{code:10008,message:'Unknown Message'});
+  if(method==='PATCH'){messages.set(id,{...messages.get(id),...body});return json(200,{id});}
+  if(method==='DELETE'){messages.delete(id);return {ok:true,status:204,headers:{get:()=>null},json:async()=>null};}
+ }};
+}
+function bot(db,channel,webhook=WEBHOOK){
+ return load().then(({createHandler})=>createHandler({supabaseUrl:'https://project.supabase.co',serviceKey:'service-key',webhook,fetch:async(url,options)=>{
+  if(url.startsWith('https://project.supabase.co/rest/v1/rpc/voc_shadow_bot')){
+   const body=JSON.parse(options.body);
+   await db.exec('set role service_role');
+   try{const row=(await db.query('select public.voc_shadow_bot($1,$2::jsonb) r',[body.p_action,JSON.stringify(body.p_data)])).rows[0].r;return {ok:true,status:200,text:async()=>JSON.stringify(row)};}
+   catch(error){return {ok:false,status:400,text:async()=>JSON.stringify({message:error.message})};}
+   finally{await db.exec('reset role');}
+  }
+  return channel.fetch(url,options);
+ }}));
+}
+function view(m){
+ const [head,box]=m.components;const items=box.components;const t=items.filter(c=>c.type===10).map(c=>c.content);
+ return {header:head.content,color:box.accent_color,kicker:t.find(x=>x.startsWith('-# **')&&!x.includes('❌')),lie:t.find(x=>x.includes('❌')),
+  title:t.find(x=>x.startsWith('## '))?.slice(3),lead:t.find(x=>!x.startsWith('-# ')&&!x.startsWith('## ')),image:items.find(c=>c.type===12)?.items[0].media.url,
+  signature:t.filter(x=>x.startsWith('-# ')&&!x.startsWith('-# **'))[0],button:items.find(c=>c.type===1)?.components[0]};
+}
+const run=async(handler,db)=>{const response=await handler(new Request('https://x/functions/v1/shadow-bot',{method:'POST',body:JSON.stringify({token:await token(db)})}));return {status:response.status,data:await response.json()};};
+const link=async(db,id)=>(await db.query('select message_id from voc_private.shadow_bot_messages where post_id=$1',[id])).rows[0]?.message_id;
+
+test('КНС bot SQL: requires shadow.sql, old posts ignored, only visible card fields queued, private RPC, cron wakes only for due work',async()=>{
+ const bare=await database({withShadow:false});try{await assert.rejects(bare.exec(sql),/shadow\.sql/);}finally{await bare.close();}
+ const db=await database();try{
+  assert.deepEqual(await queue(db),[],'existing posts are not announced');
+  assert.deepEqual((await db.query('select post_id from voc_private.shadow_bot_messages order by 1')).rows.map(r=>r.post_id),['old-1','old-2'],'visible posts marked old, drafts not');
+  const saved=await as(db,'save',{rubric:'win',title:'Республика отступает',lead:'Лид',body:'Текст'});const id=saved.post.id;
+  assert.deepEqual(await queue(db),[[id,'upsert']]);
+  assert.ok((await db.query("select not_before>now()+interval '10 seconds' later from voc_private.shadow_bot_queue")).rows[0].later,'short delay for typo fixes');
+  await db.exec('delete from voc_private.shadow_bot_queue');
+  // Body, pin and revision changes do not touch Discord.
+  await as(db,'save',{id,revision:saved.post.revision,rubric:'win',title:'Республика отступает',lead:'Лид',body:'Новый текст',pinned:true});
+  assert.deepEqual(await queue(db),[],'body edit is not a card change');
+  // Draft saves are silent; draft → published is announced; published → draft removes the message.
+  const draft=await as(db,'save',{rubric:'tx',title:'Черновик',status:'draft'});assert.deepEqual(await queue(db),[]);
+  await as(db,'save',{id:draft.post.id,revision:draft.post.revision,rubric:'tx',title:'Черновик',status:'published'});
+  assert.deepEqual(await queue(db),[[draft.post.id,'upsert']]);
+  const cur=(await db.query('select revision from public.voc_shadow_posts where id=$1',[draft.post.id])).rows[0].revision;
+  await as(db,'save',{id:draft.post.id,revision:cur,rubric:'tx',title:'Черновик',status:'draft'});
+  assert.deepEqual(await queue(db),[[draft.post.id,'delete']]);
+  await db.exec('delete from voc_private.shadow_bot_queue');
+  await as(db,'delete',{id});assert.deepEqual(await queue(db),[[id,'delete']]);
+  // Scheduled post waits for its time (and the tick does not wake the function for it).
+  await db.exec('delete from voc_private.shadow_bot_queue;delete from net.calls');
+  await as(db,'save',{rubric:'win',title:'Отложенная',publishAt:String(Date.now()+3600e3)});
+  assert.ok((await db.query("select not_before>now()+interval '50 minutes' later from voc_private.shadow_bot_queue")).rows[0].later);
+  await db.exec("update voc_private.shadow_bot_queue set not_before=now()-interval '1 second';select voc_private.shadow_bot_tick();");
+  assert.equal((await db.query('select count(*)::int n from net.calls')).rows[0].n,0,'still in the future → deferred, no call');
+  assert.ok((await db.query("select not_before>now()+interval '50 minutes' later from voc_private.shadow_bot_queue")).rows[0].later,'deferred to publish time');
+  // Disabled: nothing queued.
+  await db.exec("update voc_private.shadow_bot_config set enabled=false;delete from voc_private.shadow_bot_queue;");
+  await as(db,'save',{rubric:'win',title:'Пока бот выключен'});assert.deepEqual(await queue(db),[]);
+  await db.exec("update voc_private.shadow_bot_config set enabled=true;select voc_private.shadow_bot_ping();select voc_private.shadow_bot_tick();");
+  const call=(await db.query('select * from net.calls')).rows[0];assert.match(call.url,/\/functions\/v1\/shadow-bot$/);assert.equal(call.body.token,await token(db));
+  await db.exec('set role service_role');await assert.rejects(db.query("select public.voc_shadow_bot('claim','{\"token\":\"wrong-token-wrong-token-wrong-token-xx\"}')"),/FORBIDDEN/);await db.exec('reset role');
+  for(const role of ['anon','authenticated']){await db.exec('set role '+role);await assert.rejects(db.query("select public.voc_shadow_bot('claim','{}')"),/permission denied/);await db.exec('reset role');}
+  assert.equal((await db.query('select voc_private.shadow_bot_status() s')).rows[0].s['включён'],true);
+  // Repeatable install keeps the queue and settings; the shadow API still works with the trigger installed.
+  await db.exec("update voc_private.shadow_bot_config set bot_name='Своё имя'");await db.exec(sql);
+  assert.ok((await db.query("select 1 from voc_private.shadow_bot_queue where post_id='__ping__'")).rows.length);
+  assert.equal((await db.query('select bot_name from voc_private.shadow_bot_config')).rows[0].bot_name,'Своё имя');
+  // A broken trigger never blocks saving.
+  await db.exec('alter table voc_private.shadow_bot_queue rename to shadow_bot_queue_x');
+  assert.ok((await as(db,'save',{rubric:'win',title:'Сохраняется всегда'})).post.id);
+  await db.exec('alter table voc_private.shadow_bot_queue_x rename to shadow_bot_queue');
+ }finally{await db.close();}
+});
+
+test('КНС bot end-to-end: publish → КНС card, edit → same message, «Ложь Республики», draft/delete → removed, no pings, no AI labels',async()=>{
+ const db=await database();const channel=discord();const handler=await bot(db,channel);try{
+  await db.exec("update voc_private.shadow_rubrics set color='#ff2a3d' where id='shame'");
+  await db.query(`insert into public.voc_shadow_posts(id,rubric,title,lead,image,author,claim,claim_on,claim_label,source_title,ai,origin,created_at,urgent_until)
+    values('lie','shame','Флот Республики <b>бежал</b> из Фондора','Пресс-служба молчит @everyone','https://project.supabase.co/storage/v1/object/public/voc-images/x.webp','Служба перехвата КНС','«Мы удержали Фондор»',true,'','Республика удержала Фондор',true,'intercept','2026-12-13T15:33:00Z',now()+interval '1 hour'),
+    ('plain','win','Победа у Ринна','','assets/signal-bg.jpg','Теневой редактор','',false,'','',false,'manual',now(),null),
+    ('own','tx','Своя плашка','Лид','','Агент','',true,'Сенат утверждает','Сенат: «потерь нет»',false,'manual',now(),null)`);
+  assert.equal((await run(handler,db)).data.processed,0,'nothing before the short delay');
+  await due(db);const result=await run(handler,db);assert.equal(result.status,200);assert.equal(result.data.processed,3);assert.equal(channel.messages.size,3);
+  const lieMsg=channel.messages.get(await link(db,'lie')),lie=view(lieMsg);
+  assert.equal(lie.header,'# ⬢ ПЕРЕХВАЧЕННЫЕ ДАННЫЕ ⬢\n\nПравда, которую скрывает Республика.');
+  assert.equal(lieMsg.username,'Перехваченные данные');assert.equal(lieMsg.avatar_url,'https://voice-of-coruscant.github.io/assets/cis-bot.png');
+  assert.deepEqual(lieMsg.allowed_mentions.parse,[],'never pings');assert.doesNotMatch(JSON.stringify(lieMsg),/@here|announcement_badge|ИИ|AI/);
+  assert.equal(lie.color,0xff2a3d);assert.equal(lie.kicker,'-# **🔴 СРОЧНО · ✖ ПОЗОР РЕСПУБЛИКИ**');
+  assert.equal(lie.lie,'-# **❌ РЕСПУБЛИКА ЗАЯВЛЯЕТ**\n~~«Мы удержали Фондор»~~ — **ЛОЖЬ**');
+  assert.equal(lie.title,'Флот Республики бежал из Фондора');assert.equal(lie.lead,'Пресс-служба молчит @\u200beveryone');
+  assert.equal(lie.image,'https://project.supabase.co/storage/v1/object/public/voc-images/x.webp');
+  assert.equal(lie.signature,'-# 📡 Служба перехвата КНС · 🕒 18:33 по Корусанту');
+  assert.deepEqual(lie.button,{type:2,style:5,label:'Открыть перехват',url:'https://voice-of-coruscant.github.io/signal.html#post=lie',emoji:{name:'📡'}});
+  const plain=view(channel.messages.get(await link(db,'plain')));
+  assert.equal(plain.kicker,'-# **⬢ ПОБЕДЫ КНС**');assert.equal(plain.lie,undefined);assert.equal(plain.lead,undefined);
+  assert.equal(plain.image,'https://voice-of-coruscant.github.io/assets/signal-bg.jpg');assert.equal(plain.color,0x4a6cf7);
+  const own=view(channel.messages.get(await link(db,'own')));
+  assert.equal(own.lie,'-# **❌ СЕНАТ УТВЕРЖДАЕТ**\n~~Сенат: «потерь нет»~~ — **ЛОЖЬ**','own label, claim falls back to the original headline');
+  // Edit title → PATCH the same message.
+  channel.log.length=0;await db.exec("update public.voc_shadow_posts set title='Победа у Ринна: подробности' where id='plain'");await due(db);await run(handler,db);
+  assert.deepEqual(channel.log.map(x=>x.method),['PATCH']);assert.equal(channel.messages.size,3);assert.equal(view(channel.messages.get(await link(db,'plain'))).title,'Победа у Ринна: подробности');
+  // Unchanged card → no Discord call.
+  channel.log.length=0;await db.exec("insert into voc_private.shadow_bot_queue(post_id,action) values('plain','upsert')");await run(handler,db);assert.equal(channel.log.length,0);
+  // Back to draft → message removed; published again → new message.
+  const ownId=await link(db,'own');await db.exec("update public.voc_shadow_posts set status='draft' where id='own'");await due(db);await run(handler,db);
+  assert.equal(channel.messages.has(ownId),false);assert.equal(await link(db,'own'),undefined);
+  await db.exec("update public.voc_shadow_posts set status='published' where id='own'");await due(db);await run(handler,db);
+  assert.ok(await link(db,'own'));assert.notEqual(await link(db,'own'),ownId);
+  // Deleted → message removed.
+  const lieId=await link(db,'lie');await as(db,'delete',{id:'lie'});await due(db);await run(handler,db);
+  assert.equal(channel.messages.has(lieId),false);assert.equal(await link(db,'lie'),undefined);
+  // Old posts edited / deleted / drafted → Discord untouched.
+  channel.log.length=0;await db.exec("update public.voc_shadow_posts set title='Старая, новый заголовок' where id='old-1';delete from public.voc_shadow_posts where id='old-2'");await due(db);await run(handler,db);
+  assert.equal(channel.log.length,0);
+  // Draft from before the bot gets published → announced.
+  await db.exec("update public.voc_shadow_posts set status='published' where id='draft-1'");await due(db);await run(handler,db);assert.ok(await link(db,'draft-1'));
+  // Moderator deleted the message in Discord → edit 404 → forgotten, never re-posted.
+  channel.messages.delete(await link(db,'plain'));await db.exec("update public.voc_shadow_posts set lead='новый лид' where id='plain'");await due(db);await run(handler,db);
+  assert.equal(await link(db,'plain'),null);const size=channel.messages.size;
+  await db.exec("update public.voc_shadow_posts set lead='ещё лид' where id='plain'");await due(db);await run(handler,db);assert.equal(channel.messages.size,size);
+  // «waiting» КНС-version (status change to published by shadow.sql) is announced like any other.
+  await db.exec("insert into public.voc_shadow_posts(id,rubric,title,status) values('twin','win','КНС-версия','waiting')");assert.equal((await queue(db)).length,0);
+  await db.exec("update public.voc_shadow_posts set status='published',created_at=now() where id='twin'");await due(db);await run(handler,db);assert.ok(await link(db,'twin'));
+  // Own header / name from the config.
+  await db.exec("update voc_private.shadow_bot_config set header=E'# <a:cis:1234567890123456789> КНС\\nПравда',bot_name='Discord bot'");
+  await db.exec("insert into public.voc_shadow_posts(id,rubric,title) values('hdr','win','Своя шапка')");await due(db);await run(handler,db);
+  const hdr=channel.messages.get(await link(db,'hdr'));assert.equal(view(hdr).header,'# <a:cis:1234567890123456789> КНС\nПравда');assert.equal(hdr.username,'Перехваченные данные','name with «discord» is refused by Discord → default');
+  // Test message.
+  await db.exec('select voc_private.shadow_bot_ping()');await run(handler,db);const ping=[...channel.messages.values()].at(-1);
+  assert.match(ping.content,/Перехваченные данные.*подключён/);assert.deepEqual(ping.allowed_mentions.parse,[]);
+ }finally{await db.close();}
+});
+
+test('КНС bot failures: missing secret keeps the queue, rate limit waits, broken webhook reported, classic fallback',async()=>{
+ const db=await database();const channel=discord();try{
+  await db.exec("insert into public.voc_shadow_posts(id,rubric,title) values('n1','win','Первая'),('n2','tx','Вторая')");await due(db);
+  const missing=await bot(db,channel,'');let result=await run(missing,db);
+  assert.equal(result.status,500);assert.match((await db.query('select last_error from voc_private.shadow_bot_config')).rows[0].last_error,/DISCORD_SHADOW_WEBHOOK/);
+  assert.equal((await queue(db)).length,2,'posts wait for the secret');
+  const handler=await bot(db,channel);await db.exec("update voc_private.shadow_bot_queue set not_before=now()-interval '1 second'");
+  channel.failNext({status:429,data:{retry_after:7.2}});await run(handler,db);
+  assert.ok((await db.query("select bool_and(not_before>now()+interval '5 seconds') b from voc_private.shadow_bot_queue")).rows[0].b);assert.equal(channel.messages.size,0);
+  await db.exec("update voc_private.shadow_bot_queue set not_before=now()-interval '1 second'");channel.failNext({status:404,data:{code:10015,message:'Unknown Webhook'}});await run(handler,db);
+  assert.match(JSON.stringify((await db.query('select voc_private.shadow_bot_status() s')).rows[0].s),/Вебхук Discord удалён/);
+  // Discord refuses the new layout → classic embed with the same content.
+  channel.failNext({status:400,data:{code:50035}});await db.exec("update voc_private.shadow_bot_queue set not_before=now()-interval '1 second'");await run(handler,db);
+  assert.equal(channel.messages.size,2);const classic=[...channel.messages.values()].find(m=>m.embeds);
+  assert.ok(classic,'fallback used once');assert.match(classic.embeds[0].url,/signal\.html#post=n\d$/);assert.equal(classic.content,'# ⬢ ПЕРЕХВАЧЕННЫЕ ДАННЫЕ ⬢\n\nПравда, которую скрывает Республика.');
+ }finally{await db.close();}
+});
+
+test('КНС bot bundle for the Supabase editor is up to date; Verify JWT off; guide covers every step',()=>{
+ const {execFileSync}=require('node:child_process');const before=fs.readFileSync('cloud/shadow-bot.ts','utf8');
+ execFileSync('python3',['scripts/build-news-bot.py']);assert.equal(fs.readFileSync('cloud/shadow-bot.ts','utf8'),before,'run python3 scripts/build-news-bot.py');
+ assert.doesNotMatch(before,/^\s*(import|export)\s/m);assert.match(before,/Deno\.serve\(handler\)/);assert.match(before,/DISCORD_SHADOW_WEBHOOK/);
+ assert.match(fs.readFileSync('supabase/config.toml','utf8'),/\[functions\.shadow-bot\]\nverify_jwt = false/);
+ assert.ok(fs.statSync('assets/cis-bot.png').size>1000);
+ const guide=fs.readFileSync('cloud/SHADOW-BOT.md','utf8');
+ for(const s of ['cloud/shadow-bot.sql','cloud/shadow-bot.ts','shadow-bot','DISCORD_SHADOW_WEBHOOK','Verify JWT','shadow_bot_ping','shadow_bot_status'])assert.ok(guide.includes(s),s);
+});

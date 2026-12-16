@@ -9,3 +9,7 @@ verify_jwt = false
 # Shadow page AI: called by pg_cron with a private DB-generated token (checked by voc_shadow).
 [functions.shadow-ai]
 verify_jwt = false
+
+# КНС bot: called by pg_cron with a private DB-generated token (checked by voc_shadow_bot).
+[functions.shadow-bot]
+verify_jwt = false
