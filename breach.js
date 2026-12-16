@@ -38,44 +38,103 @@
  };
  const T=TEXT[mode];
  const lockLeft=()=>Math.max(0,Number(store.get(ls,LOCK_KEY)||0)-Date.now());
- // ---------- звук: всё синтезируется в браузере (Web Audio), без файлов; кнопка «🔊» справа сверху ----------
+ // ---------- звук: синтез «настоящей аппаратуры» в браузере (Web Audio), без файлов; кнопка «🔊» справа сверху ----------
+ // Эфир — шипение с треском и гетеродинным свистом (как у коротковолнового приёмника: свист понижается к нулю у станции),
+ // у станции — несущая с телеметрией; клавиши — механические щелчки; реле, гул ЭЛТ-терминала, модемное рукопожатие, сирена.
+ // Общая цепочка: всё → компрессор → выход, плюс немного «комнатной» реверберации.
  const sfx=(()=>{
   const AC=window.AudioContext||window.webkitAudioContext;
-  let ctx=null,muted=store.get(ls,'voc_breach_mute')==='1',tune=null;
-  const ok=()=>Boolean(ctx&&!muted);
-  function unlock(){if(!AC)return;try{if(!ctx)ctx=new AC();if(ctx.state==='suspended')void ctx.resume();}catch(_){ctx=null;}}
-  function tone(freq,dur,{type='square',vol=.05,at=0,slide=0}={}){
-   if(!ok())return;
-   try{const t=ctx.currentTime+at,o=ctx.createOscillator(),g=ctx.createGain();o.type=type;o.frequency.setValueAtTime(freq,t);
-    if(slide)o.frequency.exponentialRampToValueAtTime(Math.max(30,freq+slide),t+dur);
-    g.gain.setValueAtTime(vol,t);g.gain.exponentialRampToValueAtTime(.0001,t+dur);o.connect(g);g.connect(ctx.destination);o.start(t);o.stop(t+dur+.03);}catch(_){}
+  let ctx=null,master=null,verb=null,white=null,muted=store.get(ls,'voc_breach_mute')==='1',tune=null,hum=null;
+  function unlock(){
+   if(!AC)return;
+   try{
+    if(!ctx){
+     ctx=new AC();master=ctx.createGain();master.gain.value=muted?0:.9;
+     const comp=ctx.createDynamicsCompressor();comp.threshold.value=-18;comp.ratio.value=4;master.connect(comp);comp.connect(ctx.destination);
+     // Короткая «комната»: импульс из затухающего шума.
+     const len=Math.floor(ctx.sampleRate*.45),ir=ctx.createBuffer(2,len,ctx.sampleRate);
+     for(let c=0;c<2;c++){const d=ir.getChannelData(c);for(let i=0;i<len;i++)d[i]=(Math.random()*2-1)*Math.pow(1-i/len,3);}
+     const conv=ctx.createConvolver();conv.buffer=ir;verb=ctx.createGain();verb.gain.value=.18;verb.connect(conv);conv.connect(master);
+     white=ctx.createBuffer(1,ctx.sampleRate*2,ctx.sampleRate);const w=white.getChannelData(0);for(let i=0;i<w.length;i++)w[i]=Math.random()*2-1;
+    }
+    if(ctx.state==='suspended')void ctx.resume();
+   }catch(_){ctx=null;}
   }
+  const live=()=>Boolean(ctx&&master);
+  const out=(node,wet=true)=>{node.connect(master);if(wet&&verb)node.connect(verb);};
+  function env(gain,t,vol,attack,dur){gain.gain.setValueAtTime(.0001,t);gain.gain.exponentialRampToValueAtTime(Math.max(.0002,vol),t+attack);gain.gain.exponentialRampToValueAtTime(.0001,t+dur);}
+  function osc(freq,dur,{type='sine',vol=.05,at=0,slide=0,attack=.004,detune=0,lp=0,wet=true}={}){
+   if(!live())return;
+   try{const t=ctx.currentTime+at,o=ctx.createOscillator(),g=ctx.createGain();o.type=type;o.detune.value=detune;o.frequency.setValueAtTime(freq,t);
+    if(slide)o.frequency.exponentialRampToValueAtTime(Math.max(20,freq+slide),t+dur);
+    let last=o;if(lp){const f=ctx.createBiquadFilter();f.type='lowpass';f.frequency.value=lp;o.connect(f);last=f;}
+    last.connect(g);env(g,t,vol,attack,dur);out(g,wet);o.start(t);o.stop(t+dur+.05);}catch(_){}
+  }
+  function burst(dur,{freq=3000,q=1.5,vol=.08,at=0,type='bandpass',attack=.001,wet=true}={}){
+   if(!live())return;
+   try{const t=ctx.currentTime+at,s=ctx.createBufferSource(),f=ctx.createBiquadFilter(),g=ctx.createGain();s.buffer=white;f.type=type;f.frequency.value=freq;f.Q.value=q;
+    s.connect(f);f.connect(g);env(g,t,vol,attack,dur);out(g,wet);s.start(t,Math.random()*1.5,dur+.05);}catch(_){}
+  }
+  // Механическая клавиша: щелчок + глухой удар + тихий отпуск.
+  function key(at=0,soft=1){const p=.85+Math.random()*.3;burst(.028,{freq:3200*p,q:2.2,vol:.07*soft,at});osc(150*p,.03,{vol:.05*soft,at,wet:false});burst(.018,{freq:4200*p,q:3,vol:.025*soft,at:at+.07+Math.random()*.03});}
+  function relay(at=0){burst(.012,{freq:1500,q:1,vol:.14,at,wet:false});burst(.02,{freq:700,q:1.2,vol:.1,at:at+.028});osc(90,.05,{vol:.05,at:at+.028,wet:false});}
   function startTune(){
-   if(!ctx||tune)return;
-   try{const len=ctx.sampleRate,buffer=ctx.createBuffer(1,len,ctx.sampleRate),data=buffer.getChannelData(0);for(let i=0;i<len;i++)data[i]=Math.random()*2-1;
-    const src=ctx.createBufferSource();src.buffer=buffer;src.loop=true;const filter=ctx.createBiquadFilter();filter.type='bandpass';filter.frequency.value=1700;filter.Q.value=.6;
-    const ng=ctx.createGain();ng.gain.value=0;src.connect(filter);filter.connect(ng);ng.connect(ctx.destination);
-    const o=ctx.createOscillator();o.type='sine';const og=ctx.createGain();og.gain.value=0;o.connect(og);og.connect(ctx.destination);src.start();o.start();tune={src,o,ng,og};}catch(_){tune=null;}
+   if(!live()||tune)return;
+   try{
+    const src=ctx.createBufferSource();src.buffer=white;src.loop=true;
+    const hp=ctx.createBiquadFilter();hp.type='highpass';hp.frequency.value=350;const lp=ctx.createBiquadFilter();lp.type='lowpass';lp.frequency.value=3800;
+    const hiss=ctx.createGain();hiss.gain.value=0;src.connect(hp);hp.connect(lp);lp.connect(hiss);out(hiss,false);
+    const crackle=ctx.createGain();crackle.gain.value=0;const cf=ctx.createBiquadFilter();cf.type='bandpass';cf.frequency.value=900;cf.Q.value=.8;lp.connect(cf);cf.connect(crackle);out(crackle,false);
+    const whistle=ctx.createOscillator();whistle.type='sine';const wg=ctx.createGain();wg.gain.value=0;whistle.connect(wg);out(wg,false);
+    const carrier=ctx.createOscillator();carrier.type='square';carrier.frequency.value=720;const cl=ctx.createBiquadFilter();cl.type='lowpass';cl.frequency.value=1400;
+    const cg=ctx.createGain();cg.gain.value=0;carrier.connect(cl);cl.connect(cg);out(cg);
+    src.start();whistle.start();carrier.start();tune={src,whistle,carrier,hiss,crackle,wg,cg,lp};
+   }catch(_){tune=null;}
   }
-  // Шум эфира стихает, а тон сигнала нарастает по мере приближения к частоте.
-  function setTune(close,value,locked){
-   if(!ctx)return;if(!tune)startTune();if(!tune)return;
-   const t=ctx.currentTime,m=muted?0:1;
-   tune.ng.gain.setTargetAtTime(m*(.012+.1*(1-close)),t,.05);tune.og.gain.setTargetAtTime(m*.07*close*close,t,.05);
-   tune.o.frequency.setTargetAtTime(locked?880:240+value*.55,t,.04);
+  // close — сила сигнала (0..1), beat — расстояние до ближайшей станции (настоящей или ложной), locked — захват.
+  function setTune(close,beat,locked){
+   if(!live())return;if(!tune)startTune();if(!tune)return;
+   const t=ctx.currentTime,r=Math.random();
+   tune.hiss.gain.setTargetAtTime(.015+.11*(1-close),t,.06);
+   tune.crackle.gain.setTargetAtTime(r<.18?.35*(1-close):.0001,t,.008);
+   tune.lp.frequency.setTargetAtTime(1800+2400*(1-close),t,.08);
+   const whistleHz=Math.min(3800,60+beat*14);
+   tune.whistle.frequency.setTargetAtTime(whistleHz,t,.03);
+   tune.wg.gain.setTargetAtTime(beat<260?.045*(1-beat/260)*(locked?.3:1):.0001,t,.05);
+   // У станции — телеметрия: несущая «пакетами», при захвате — ровная.
+   const gate=locked?1:(r<.55?1:.15);
+   tune.cg.gain.setTargetAtTime(.05*close*close*gate,t,.015);
   }
-  function stopTune(){if(!tune)return;try{tune.src.stop();tune.o.stop();}catch(_){}tune=null;}
-  return {unlock,setTune,stopTune,isMuted:()=>muted,
-   toggle(){muted=!muted;store.set(ls,'voc_breach_mute',muted?'1':'0');if(muted&&tune&&ctx){tune.ng.gain.value=0;tune.og.gain.value=0;}return muted;},
-   type:()=>tone(1300+Math.random()*600,.025,{vol:.022}),
-   tick:()=>tone(2300,.014,{vol:.018}),
-   hold:p=>tone(480+p*760,.05,{type:'sine',vol:.035}),
-   captured:()=>{tone(660,.12,{type:'triangle',vol:.08});tone(990,.2,{type:'triangle',vol:.08,at:.1});},
-   wrong:()=>{tone(160,.34,{type:'sawtooth',vol:.08,slide:-70});tone(120,.3,{type:'square',vol:.04,at:.05});},
-   bracket:()=>tone(820,.13,{type:'triangle',vol:.06,slide:760}),
-   warn:()=>tone(1760,.07,{vol:.045}),
-   win:()=>[523,659,784,1047,1319].forEach((f,i)=>tone(f,.24,{type:'triangle',vol:.08,at:i*.1})),
-   fail:()=>{for(let i=0;i<3;i++)tone(900,.34,{type:'sawtooth',vol:.07,at:i*.38,slide:-520});}};
+  function stopTune(){
+   for(const node of [tune&&tune.src,tune&&tune.whistle,tune&&tune.carrier,hum&&hum.a,hum&&hum.b])if(node)try{node.stop();}catch(_){}
+   tune=null;hum=null;
+  }
+  // Гул ЭЛТ-терминала (сеть 50 Гц + гармоника) — пока открыт терминал.
+  function startHum(){
+   if(!live()||hum)return;
+   try{const g=ctx.createGain();g.gain.value=.018;const a=ctx.createOscillator(),b=ctx.createOscillator();a.frequency.value=50;b.frequency.value=100;b.type='triangle';
+    const bg=ctx.createGain();bg.gain.value=.5;a.connect(g);b.connect(bg);bg.connect(g);out(g,false);a.start();b.start();hum={a,b};}catch(_){hum=null;}
+  }
+  function modem(at,len){for(let i=0;i<len;i++){const f=[1270,1070,2225,2025][Math.floor(Math.random()*4)];osc(f,.06,{type:'square',vol:.03,at:at+i*.055,lp:2600,wet:false});}}
+  return {unlock,setTune,stopTune,startHum,isMuted:()=>muted,
+   toggle(){muted=!muted;store.set(ls,'voc_breach_mute',muted?'1':'0');if(master)master.gain.setTargetAtTime(muted?0:.9,ctx.currentTime,.02);return muted;},
+   type:()=>key(),
+   typeLine:(n,at=0)=>{for(let i=0;i<Math.min(n,14);i++)key(at+i*(.045+Math.random()*.03),.7);},
+   tick:()=>burst(.008,{freq:5200,q:4,vol:.03,wet:false}),
+   hold:p=>{burst(.006,{freq:2600,q:2,vol:.09,wet:false});osc(600+p*900,.04,{vol:.02,wet:false});},
+   captured:()=>{relay();osc(1200,.07,{type:'square',vol:.03,at:.08,slide:1200,lp:3000});osc(1200,.07,{type:'square',vol:.03,at:.18,slide:1200,lp:3000});osc(1000,.22,{vol:.06,at:.3});},
+   wrong:()=>{relay();osc(220,.34,{type:'square',vol:.06,at:.03,lp:1600});osc(223,.34,{type:'square',vol:.05,at:.03,lp:1600,detune:12});osc(110,.3,{type:'sawtooth',vol:.03,at:.05,lp:900});},
+   bracket:()=>{key();modem(.04,4);},
+   warn:()=>{osc(1000,.09,{type:'square',vol:.035,lp:2500});osc(1250,.09,{type:'square',vol:.035,at:.11,lp:2500});},
+   win:()=>{relay();modem(.1,12);[523,659,784,1047].forEach((f,i)=>osc(f,.6,{vol:.05,at:.85+i*.09,attack:.01}));osc(2093,.9,{vol:.015,at:1.25,attack:.02});},
+   fail:()=>{
+    if(!live())return;
+    try{const t=ctx.currentTime;for(const det of [0,7]){const o=ctx.createOscillator(),lfo=ctx.createOscillator(),depth=ctx.createGain(),f=ctx.createBiquadFilter(),g=ctx.createGain();
+     o.type='sawtooth';o.frequency.value=620;o.detune.value=det;lfo.frequency.value=1.6;depth.gain.value=170;lfo.connect(depth);depth.connect(o.frequency);
+     f.type='lowpass';f.frequency.value=2200;o.connect(f);f.connect(g);g.gain.setValueAtTime(.0001,t);g.gain.exponentialRampToValueAtTime(.05,t+.05);g.gain.setValueAtTime(.05,t+1.9);g.gain.exponentialRampToValueAtTime(.0001,t+2.3);
+     out(g);o.start(t);lfo.start(t);o.stop(t+2.4);lfo.stop(t+2.4);}
+     relay(2.35);osc(400,.9,{type:'sawtooth',vol:.04,at:2.4,slide:-360,lp:1200});}catch(_){}
+   }};
  })();
  const timers=new Set();
  const later=(fn,ms)=>{const id=setTimeout(()=>{timers.delete(id);fn();},ms);timers.add(id);return id;};
@@ -143,7 +202,7 @@
    bars.forEach((bar,i)=>{const wave=.5+.45*Math.sin(i*.55+phase),noise=random();bar.style.height=Math.round(8+86*(wave*close+noise*(1-close)))+'%';});
    quality.textContent=Math.round(close*100)+'%';mhz.textContent=(118+value/10).toFixed(1)+' МГц';
    held=gap<=cfg.tol?held+step:0;hold.firstChild.style.width=Math.min(100,held/HOLD_MS*100)+'%';root.classList.toggle('locked-on',gap<=cfg.tol);
-   sfx.setTune(close,value,gap<=cfg.tol);if(held&&held%240===0)sfx.hold(held/HOLD_MS);
+   sfx.setTune(close,Math.min(gap,...decoys.map(d=>Math.abs(value-d))),gap<=cfg.tol);if(held&&held%240===0)sfx.hold(held/HOLD_MS);
    left-=step;timer.textContent='0:'+String(Math.max(0,Math.ceil(left/1000))).padStart(2,'0');
    if(held>=HOLD_MS){stopAll();sfx.stopTune();sfx.captured();root.classList.remove('locked-on');
     if(round+1<ROUNDS.length){screen($('section',{class:'term ok'},$('p',{class:'big'},'> частота '+(118+value/10).toFixed(1)+' МГц захвачена'),$('p',{},'> следующий канал…')));later(()=>frequency(round+1),1100);}
@@ -172,7 +231,7 @@
   let traceLeft=TRACE_MS;
   const left=$('span',{class:'tries'});
   const showTries=()=>{left.textContent='Осталось попыток: '+'■ '.repeat(attempts).trim()+(attempts<ATTEMPTS?' '+'□ '.repeat(ATTEMPTS-attempts).trim():'');};
-  const say=(...lines)=>{for(const t of lines)log.append($('p',{},'> '+t));while(log.children.length>14)log.firstChild.remove();log.scrollTop=log.scrollHeight;};
+  const say=(...lines)=>{lines.forEach((t,i)=>{log.append($('p',{},'> '+t));sfx.typeLine(t.length,i*.55);});while(log.children.length>14)log.firstChild.remove();log.scrollTop=log.scrollHeight;};
   const wordNodes=[];let wi=0;
   const base=0xF4A0+Math.floor(random()*0x300)*4;
   const line=i=>{
@@ -213,7 +272,7 @@
    $('header',{class:'th'},$('span',{},'ЭТАП 2/2 · ТЕРМИНАЛ ПРЕСС-СЛУЖБЫ РЕСПУБЛИКИ HN-7'),$('span',{class:'th-r'},trace,left)),
    $('p',{class:'hint'},'Выберите пароль. После ошибки терминал покажет, сколько букв стоят на своих местах. Скобки вроде [..] или (..) убирают ложное слово, изредка — восстанавливают попытки. Служба безопасности уже ведёт трассировку.'),
    $('div',{class:'dump'},$('div',{class:'cols'},columns),log)));
-  say('Введите пароль.');
+  sfx.startHum();say('Введите пароль.');
   for(const n of root.querySelectorAll('.w,.b')){n.addEventListener('mouseenter',()=>sfx.tick());n.addEventListener('focus',()=>sfx.tick());}
   // Трассировка СБ: минута на подбор пароля; последние 10 секунд — сигнал тревоги.
   const traceTick=()=>{if(done)return;const sec=Math.max(0,Math.ceil(traceLeft/1000));trace.textContent='Трассировка СБ: '+Math.floor(sec/60)+':'+String(sec%60).padStart(2,'0');

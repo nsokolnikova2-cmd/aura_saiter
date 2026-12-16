@@ -121,3 +121,29 @@ test('Reverse breach from the КНС channel: an open «ВЗЛОМ СЕТИ РЕ
   assert.ok(Number(p.w.localStorage.getItem('voc_breach_lock_main'))>Date.now());assert.equal(p.w.localStorage.getItem('voc_breach_lock'),null,'the hidden egg is not locked by it');
  }finally{p.w.close();}
 });
+
+test('Breach sounds: realistic synthesized radio/terminal sounds (static + heterodyne whistle, key clicks, relay, CRT hum, modem, siren) with a valid Web Audio graph',async()=>{
+ const src=fs.readFileSync('breach.js','utf8');
+ for(const part of ['whistle','crackle','function key(','function relay(','startHum','function modem(','createConvolver','createDynamicsCompressor'])assert.ok(src.includes(part),part);
+ const errors=[],count={start:0};
+ const param=v=>({value:v,setValueAtTime(x,t){if(!Number.isFinite(x)||!Number.isFinite(t))errors.push('setValue '+x);},exponentialRampToValueAtTime(x){if(!(x>0))errors.push('exp ramp to '+x);},setTargetAtTime(x,t,c){if(!Number.isFinite(x)||!(c>0))errors.push('target '+x);}});
+ const node=props=>new Proxy({connect(d){if(!d||(typeof d.connect!=='function'&&!('setTargetAtTime' in d)))errors.push('connect');return d;},start(){count.start++;},stop(){},...props},
+  {get(o,k){if(k in o||typeof k==='symbol')return o[k];errors.push('unknown '+String(k));},set(o,k,v){if(!(k in o))errors.push('set '+String(k));o[k]=v;return true;}});
+ class AC{constructor(){Object.assign(this,{currentTime:0,sampleRate:48000,state:'running',destination:{connect(){}}});}resume(){return Promise.resolve();}
+  createGain(){return node({gain:param(1)});}createOscillator(){return node({type:'sine',frequency:param(440),detune:param(0)});}
+  createBiquadFilter(){return node({type:'lowpass',frequency:param(350),Q:param(1)});}createBufferSource(){return node({buffer:null,loop:false});}
+  createConvolver(){return node({buffer:null});}createDynamicsCompressor(){return node({threshold:param(-24),ratio:param(12)});}
+  createBuffer(c,l){if(!(l>0)||!Number.isInteger(l))errors.push('buffer '+l);const d=Array.from({length:c},()=>new Float32Array(l));return {getChannelData:i=>d[i]};}}
+ const html=fs.readFileSync('breach.html','utf8').replace(/<script[^>]*src=[^>]*><\/script>/g,'');
+ const dom=new JSDOM(html,{runScripts:'outside-only',url:'https://x.test/breach.html',pretendToBeVisual:true});
+ const w=dom.window;w.AudioContext=AC;const hook={went:[],go:u=>hook.went.push(u)};w.__VOC_BREACH_TEST__=hook;w.sessionStorage.setItem('voc_breach_ticket',String(Date.now()));
+ w.eval(fs.readFileSync('breach.js','utf8'));const d=w.document;
+ try{
+  [...d.querySelectorAll('button')].find(b=>b.textContent.trim()==='Начать взлом').click();
+  for(let i=0;i<12;i++){const s=d.querySelector('input[type=range]');if(s)s.value=String(Math.round(hook.target()));await tick(80);}
+  hook.terminal();const pw=hook.password(),words=[...d.querySelectorAll('.w')];
+  words[0].dispatchEvent(new w.Event('mouseenter'));words.find(x=>x.dataset.word!==pw).click();d.querySelector('.b').click();
+  words.find(x=>x.dataset.word===pw).click();await tick(800);hook.fail('x');d.querySelector('.snd').click();
+  assert.deepEqual([...new Set(errors)],[]);assert.ok(count.start>100,'sounds were actually scheduled');
+ }finally{w.close();}
+});
