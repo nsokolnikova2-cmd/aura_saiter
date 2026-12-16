@@ -43,13 +43,25 @@
    const box=$('div',{class:'stage-box'}),lobbyBox=$('div',{hidden:true});
    const raceBtn=$('button',{type:'button',class:'btn'},'🌐 Гонка с другом по сети'),soloBtn=$('button',{type:'button',class:'btn ghost',hidden:true},'← Одиночный полёт');
    host.append($('div',{class:'acts-row'},raceBtn,soloBtn),box,lobbyBox,info);
+   // Общая таблица рекордов обеих Кантин (только зарегистрированные; на сервер уходит лучший результат).
+   let runP=null;
+   const table=api.board?api.board(host,'blockade',{onData:data=>{const s=data&&data.me&&data.me.score|0;if(s>best)best=s;}}):null;
+   const beginRun=()=>{runP=api.records?api.records.begin('blockade'):null;};
+   function sendRun(final){
+    const p=runP;runP=null;if(!p||!api.records||final<1)return;
+    api.records.finish('blockade',p,final).then(res=>{
+     if(!res)return;if(res.best>best)best=res.best|0;
+     if(res.improved)api.toast('🏆 Новый личный рекорд в таблице: '+final+(res.place?' · место №'+res.place:''));
+     table?.refresh();
+    },err=>{if(/GAME_SCORE_REJECTED/.test(String(err&&err.message)))api.toast('Результат не принят таблицей рекордов');});
+   }
    const {canvas,ctx}=api.makeCanvas(box,W,H);
    if(!ctx){box.append(api.$('p',{class:'state'},'Холст не поддерживается этим браузером.'));return {};}
    const bestKey='voc_cantina_blockade_best_'+side;
    let best=Number(localStorage.getItem(bestKey)||0),state='ready',score=0,ship,pipes,parts,stars,shake=0,deadAt=0,clock=0,rand=Math.random;
    // Гонка: room — комната, friend — что известно о полёте друга, countAt — когда старт.
    let room=null,friend=null,countAt=0,posT=0,raceDone=false,wantAgain=false,seq=0;
-   const reset=()=>{ship={x:120,y:H/2,vy:0};pipes=[];parts=[];score=0;state='ready';shake=0;clock=0;rand=Math.random;};
+   const reset=()=>{runP=null;ship={x:120,y:H/2,vy:0};pipes=[];parts=[];score=0;state='ready';shake=0;clock=0;rand=Math.random;};
    stars=[1,2,3].map(layer=>Array.from({length:30},()=>({x:Math.random()*W,y:Math.random()*H,l:layer})));
    reset();
    const spawn=()=>{const n=pipes.idx=(pipes.idx||0)+1,lvl=room?n-1:score,gap=gapFor(lvl),gy=80+rand()*(H-160-gap);const mine=lvl>=10&&rand()<.35;const moving=lvl>=6&&rand()<.4,ph=rand()*6;pipes.push({x:W+20,gy,gap,w:72,passed:false,moving,ph,mine,my:0});};
@@ -57,6 +69,7 @@
    function die(){
     if(state!=='play')return;state='dead';deadAt=performance.now();shake=14;boom();sfx.boom(true);
     if(score>best){best=score;try{localStorage.setItem(bestKey,String(best));}catch(_){}}
+    sendRun(score);
     const pts=Math.floor(score/10);if(pts)api.award(side,pts,'Прорыв блокады: '+score+' пролётов');
     if(room){room.send('pos',{y:Math.round(ship.y),s:score,dead:1,q:seq});checkRace();}
    }
@@ -74,7 +87,7 @@
      if(state!=='play')return;
     }
     if(state==='dead'){if(performance.now()-deadAt>600)reset();return;}
-    if(state==='ready'){state='play';spawn();}
+    if(state==='ready'){state='play';spawn();beginRun();}
     ship.vy=FLAP;sfx.flap();for(let i=0;i<6;i++)parts.push({x:ship.x-18,y:ship.y,vx:-120-Math.random()*120,vy:(Math.random()-.5)*60,life:.3,c:side==='rep'?'#8fd0ff':'#ffb36b'});
    }
    const hostGo=()=>{const seed=Math.floor(Math.random()*2**31),n=seq+1;room.send('go',{seed,n});startRace(seed,n);};
@@ -94,7 +107,7 @@
    const stop=api.loop(dt=>{
     const speed=speedFor(score);
     for(const s of stars.flat()){s.x-=speed*.12*s.l*dt;if(s.x<0){s.x=W;s.y=Math.random()*H;}}
-    if(state==='count'&&performance.now()>=countAt){state='play';spawn();ship.vy=FLAP;sfx.flap();}
+    if(state==='count'&&performance.now()>=countAt){state='play';spawn();beginRun();ship.vy=FLAP;sfx.flap();}
     if(room&&friend){friend.y+=(friend.ty-friend.y)*Math.min(1,dt*12);if(state==='play'){posT-=dt;if(posT<=0){posT=.1;room.send('pos',{y:Math.round(ship.y),s:score,dead:0,q:seq});}}}
     if(state==='play'){
      clock+=dt;ship.vy+=G*dt;ship.y+=ship.vy*dt;

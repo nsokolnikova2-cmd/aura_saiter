@@ -401,6 +401,19 @@
       if(action==='announcement_save'||action==='announcement_clear'){if(hooks.committed)hooks.committed();try{await sync();}catch(_){}}
       return result;
     },
+    // Кантина: restore the signed-in account (and chosen character) WITHOUT downloading the whole site snapshot.
+    async identify() {
+      if (session && !user) { try { await profile(); } catch (error) { if (!user) return null; } }
+      return user ? {...user} : null;
+    },
+    // Кантина: shared record tables. Reading is public; results are accepted only from signed-in accounts.
+    async games(action,data={}) {
+      const owner=user?.key||null,activeGeneration=generation;
+      const result=await rpc('voc_games',{p_action:action,p_data:data},Boolean(owner&&session));
+      if(generation!==activeGeneration||(user?.key||null)!==owner)throw new Error('Аккаунт изменился во время операции');
+      return result;
+    },
+    get user() { return user ? {...user} : null; },
     // «Перехваченные данные»: reading is public; editing is checked by the database (shadow editors / owner).
     async shadow(action,data={}) {
       const owner=user?.key||null,activeGeneration=generation;

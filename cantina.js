@@ -204,6 +204,67 @@
    $('div',{class:'lobby-join'},$('span',{},'Есть код от друга?'),input,$('button',{type:'button',class:'btn ghost',onclick:tryJoin},'Войти')),err,
    $('div',{class:'acts-row'},back));
  }
+ // ---------- рекорды: одна таблица для Кантин Республики и КНС, только зарегистрированные пользователи ----------
+ // Вход — общий с «Голосом Корусанта» (тот же аккаунт в этом браузере). Сервер сам засекает время полёта и хранит
+ // у каждого аккаунта лучший (максимальный) результат; места — от первого до последнего (cloud/games.sql).
+ const records=(()=>{
+  const cfg=()=>root.VOC_SYNC_CONFIG&&root.VOC_SYNC_CONFIG.supabase;
+  let client=null,booting=null,me=null;
+  function boot(){
+   if(booting)return booting;
+   const factory=root.__VOC_CANTINA_CLOUD__||root.VocCloudSync;
+   if(typeof factory!=='function'||!cfg()||!cfg().url||!cfg().publishableKey)return booting=Promise.resolve(null);
+   try{client=factory(cfg(),{status(){},snapshot(){},user:u=>{me=u||null;}});}catch(_){client=null;return booting=Promise.resolve(null);}
+   return booting=Promise.resolve().then(()=>client.identify()).then(u=>{me=u||null;return me;},()=>null);
+  }
+  async function top(game,offset=0){await boot();if(!client)throw Error('offline');return client.games('top',{game,offset,limit:50});}
+  // Старт полёта: номер забега от сервера (гостям — null, их результат никуда не уходит).
+  async function begin(game){const u=await boot();if(!u||!client)return null;try{const r=await client.games('start',{game});return r&&r.run||null;}catch(_){return null;}}
+  async function finish(game,runPromise,score){
+   const run=await runPromise;if(!run||!client)return null;
+   return client.games('finish',{game,run,score:Math.max(0,score|0),side,character:me&&me.characterId||''});
+  }
+  return {boot,top,begin,finish,get me(){return me;},get online(){return Boolean(client);}};
+ })();
+ const MEDAL=['🥇','🥈','🥉'];
+ const signInHint=()=>side==='cis'
+  ?$('span',{},'Войдите в аккаунт на «Голосе Корусанта» (канал КНС → ',$('a',{href:'signal.html'},'«⚡ Взлом сети Республики»'),') — тогда рекорды попадут в таблицу.')
+  :$('span',{},$('a',{href:'index.html'},'Войдите на «Голосе Корусанта»'),' (кнопка входа вверху сайта) — тогда рекорды попадут в таблицу.');
+ // Панель «Таблица рекордов». refresh() — перечитать после полёта.
+ function board(host,game,{onData}={}){
+  const list=$('ol',{class:'rec-list'}),mine=$('p',{class:'rec-me'}),status=$('p',{class:'rec-status',role:'status','aria-live':'polite'});
+  const more=$('button',{type:'button',class:'btn ghost rec-more',hidden:true},'Показать ещё');
+  const reload=$('button',{type:'button',class:'rec-reload',title:'Обновить таблицу','aria-label':'Обновить таблицу'},'⟳');
+  host.append($('section',{class:'records','aria-label':'Таблица рекордов'},
+   $('div',{class:'rec-head'},$('h3',{},'🏆 Таблица рекордов'),reload),
+   $('p',{class:'rec-note'},'Общая для Кантин Республики и КНС · у каждого игрока его лучший результат · только зарегистрированные'),
+   mine,status,list,more));
+  let shown=0,alive=true,ticket=0;cleanups.push(()=>{alive=false;});
+  const row=it=>$('li',{class:'rec-row'+(it.me?' me':'')+(it.place<=3?' podium':'')},
+   $('span',{class:'rec-place'},it.place<=3?MEDAL[it.place-1]:String(it.place)),
+   $('span',{class:'rec-name'},String(it.name||'—'),it.me?$('small',{},' · вы'):null),
+   $('span',{class:'rec-side '+(it.side==='cis'?'cis':'rep'),title:'Где поставлен рекорд'},it.side==='cis'?'⬢ КНС':'⬡ Республика'),
+   $('b',{class:'rec-score'},String(it.score|0)));
+  async function load(reset){
+   const my=++ticket;status.textContent=reset?'Загрузка таблицы…':'';more.disabled=true;
+   try{
+    const data=await records.top(game,reset?0:shown);if(!alive||my!==ticket)return;
+    const items=Array.isArray(data&&data.items)?data.items:[];
+    if(reset){list.replaceChildren();shown=0;}
+    list.append(...items.map(row));shown+=items.length;
+    const total=(data&&data.total)|0;
+    status.textContent=total?'':'Пока пусто — станьте первым!';
+    more.hidden=shown>=total;more.disabled=false;
+    const me=data&&data.me;if(onData)try{onData(data);}catch(_){}
+    mine.replaceChildren(me?$('span',{},'Ваше место: ',$('b',{},'№'+me.place),' из '+total+' · рекорд ',$('b',{},String(me.score))):
+     records.me?$('span',{},'Вас пока нет в таблице — пролетите хотя бы один корпус.'):signInHint());
+   }catch(_){if(alive&&my===ticket){status.textContent='Таблица рекордов сейчас недоступна. Попробуйте позже.';more.disabled=false;}}
+  }
+  more.addEventListener('click',()=>void load(false));reload.addEventListener('click',()=>{sfx.click();void load(true);});
+  void load(true);
+  return {refresh:()=>load(true)};
+ }
+
  // Общая заставка «друг отключился» для игр.
  const peerName=room=>'Друг ('+SIDES[room.peer?.side||'rep'].name+')';
 
@@ -213,7 +274,7 @@
  const app=document.getElementById('cantina');
  function api(){
   const invite=pendingInvite;pendingInvite=null;
-  return {side,other:other(side),SIDES,sfx,award,$,makeCanvas,loop,toast,invite,netAvailable:net.available,peerName,
+  return {side,other:other(side),SIDES,sfx,award,$,makeCanvas,loop,toast,invite,netAvailable:net.available,peerName,records,board,
    lobby:(host,gameId,opts)=>lobby(host,gameId,{...opts,invite:opts.invite}),
    listen(target,type,fn,opts){target.addEventListener(type,fn,opts);cleanups.push(()=>target.removeEventListener(type,fn,opts));}};
  }
@@ -252,5 +313,5 @@
   const [id,code]=location.hash.slice(1).split('/');const inv=net.normCode(code);
   if(games.some(g=>g.id===id))openGame(id,inv&&net.gameOfCode(inv)===id?inv:null);else renderMenu();
  }
- root.VocCantina={register,start,SIDES,other,award,sfx,$,get side(){return side;},get war(){return {...war};},games,net};
+ root.VocCantina={register,start,SIDES,other,award,sfx,$,get side(){return side;},get war(){return {...war};},games,net,records};
 })();

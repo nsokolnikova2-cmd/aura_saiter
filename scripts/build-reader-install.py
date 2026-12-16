@@ -11,7 +11,7 @@ parts=[
  ('STEP 6/7: photos as files in Storage (voc-images): small fast site data, better photo quality (repeatable)','cloud/photo-storage-upgrade.sql'),
  ('STEP 7/7: AI draft formatting and polls (repeatable; needs the AI editor already installed)','cloud/ai-formatting-upgrade.sql'),
 ]
-head='''-- ГОЛОС КОРУСАНТА · ЕДИНОЕ ОБНОВЛЕНИЕ (сборка 20261231-shadow-81)
+head='''-- ГОЛОС КОРУСАНТА · ЕДИНОЕ ОБНОВЛЕНИЕ (сборка 20261231-shadow-82)
 -- Как установить: Supabase → SQL Editor → New query → вставить ВЕСЬ этот текст → Run.
 -- Затем запустить обновление сайта (GitHub Actions → static.yml → Run workflow).
 -- Повторный запуск безопасен. Аккаунты, персонажи, статьи, голоса и настройки сохраняются.
