@@ -49,6 +49,11 @@ alter table public.voc_shadow_posts add column if not exists image_same boolean 
 -- waiting — КНС-версия ждёт публикации «Голоса Корусанта» и выйдет через 5 минут после неё.
 alter table public.voc_shadow_posts drop constraint if exists voc_shadow_posts_status_check;
 alter table public.voc_shadow_posts add constraint voc_shadow_posts_status_check check (status in ('published','draft','waiting'));
+-- Обновление 80: оформленный текст (размер и цвет), видео и документы — как у «Голоса Корусанта».
+-- body — простой текст (для ИИ, поиска и Discord); body_html — тот же текст с оформлением (страница очищает его по белому списку).
+alter table public.voc_shadow_posts add column if not exists body_html text not null default '';
+alter table public.voc_shadow_posts add column if not exists videos jsonb not null default '[]';
+alter table public.voc_shadow_posts add column if not exists docs jsonb not null default '[]';
 create index if not exists voc_shadow_posts_item on public.voc_shadow_posts(source_item);
 create index if not exists voc_shadow_posts_created on public.voc_shadow_posts(created_at desc);
 create index if not exists voc_shadow_posts_source on public.voc_shadow_posts(source_id);
@@ -210,6 +215,33 @@ language sql immutable set search_path='' as $$
   select case when char_length(v)<=2000 and v ~ '^https://[^\s]+$' then v
     when v ~ '^assets/[A-Za-z0-9._/-]{1,200}$' then site||v else '' end
 $$;
+-- Видео и документы публикации: до 10 штук, только https-ссылки; документы — Google Документы/Таблицы/Презентации/Формы/Диск.
+create or replace function voc_private.shadow_attachments(v jsonb,kind text) returns jsonb
+language plpgsql immutable set search_path='' as $$
+declare e jsonb; v_out jsonb:='[]'; u text; t text;
+begin
+  if v is null or jsonb_typeof(v)='null' then return '[]'; end if;
+  if jsonb_typeof(v)<>'array' or jsonb_array_length(v)>10 then raise exception 'SHADOW_INVALID_MEDIA'; end if;
+  for e in select x from jsonb_array_elements(v) x loop
+    if jsonb_typeof(e)<>'object' then raise exception 'SHADOW_INVALID_MEDIA'; end if;
+    u:=btrim(coalesce(e->>'url','')); t:=btrim(coalesce(e->>'title',''));
+    if char_length(u)>2000 or u !~ '^https://[^\s]+$' or char_length(t)>120 or t ~ '[[:cntrl:]]' then raise exception 'SHADOW_INVALID_MEDIA'; end if;
+    if kind='doc' and u !~ '^https://(docs|drive)\.google\.com/' then raise exception 'SHADOW_INVALID_MEDIA'; end if;
+    v_out:=v_out||jsonb_build_array(jsonb_build_object('url',u,'title',t)
+      ||case when kind='doc' then jsonb_build_object('tall',coalesce(e->>'tall','')='true') else '{}'::jsonb end);
+  end loop;
+  return v_out;
+end $$;
+-- Текст изменили без оформления (ИИ переписал, старая вкладка) — оформленная копия устарела: показывать простой текст.
+create or replace function voc_private.shadow_body_sync() returns trigger
+language plpgsql set search_path='' as $$
+begin
+  if new.body is distinct from old.body and new.body_html is not distinct from old.body_html then new.body_html:=''; end if;
+  return new;
+end $$;
+drop trigger if exists voc_shadow_body_sync on public.voc_shadow_posts;
+create trigger voc_shadow_body_sync before update on public.voc_shadow_posts
+for each row execute function voc_private.shadow_body_sync();
 -- Оформление страницы: значения по умолчанию + то, что поменял редактор.
 create or replace function voc_private.shadow_site() returns jsonb
 language sql stable security definer set search_path='' as $$
@@ -229,7 +261,8 @@ language sql stable set search_path='' as $$
     'revision',p.revision,'status',p.status,'pinned',p.pinned,'important',p.important,
     'claimOn',p.claim_on,'claimLabel',p.claim_label,'imageSame',p.image_same,
     'urgent',coalesce(p.urgent_until>now(),false),'scheduled',p.created_at>now())
-  || case when full_text then jsonb_build_object('body',p.body,'sourceLead',p.source_lead) else '{}'::jsonb end
+  || case when full_text then jsonb_build_object('body',p.body,'sourceLead',p.source_lead,'bodyHtml',p.body_html,'videos',p.videos,'docs',p.docs)
+       else jsonb_build_object('media',jsonb_array_length(p.videos)>0) end
 $$;
 create or replace function voc_private.shadow_rubrics_json() returns jsonb
 language sql stable security definer set search_path='' as $$
@@ -359,6 +392,7 @@ declare
   v_offset int; v_rubric text; v_list jsonb; v_more boolean; v_id text; v_title text; v_lead text; v_body text; v_claim text;
   v_image text; v_author text; v_source text; v_art jsonb; v_target uuid; v_name text; v_today int; v_left int;
   v_wait int; v_topics text[]; v_status text; v_at timestamptz; v_item jsonb; v_site jsonb; v_key text; v_val text; v_n int; v_post jsonb; v_label text; v_on boolean; v_same boolean;
+  v_html text; v_videos jsonb; v_docs jsonb;
 begin
   select * into c from voc_private.shadow_config where id=1;
   -- Служебные действия Edge Function shadow-ai: только по закрытому токену из shadow_config.
@@ -582,7 +616,13 @@ begin
     return jsonb_build_object('id',p_data->>'id','title',coalesce(v_art->>'title',''),'lead',voc_private.shadow_plain(v_art->>'lead'),
       'body',coalesce((select string_agg(voc_private.shadow_plain(x),E'\n\n') from jsonb_array_elements_text(
         case when jsonb_typeof(v_art->'paragraphs')='array' then v_art->'paragraphs' else '[]' end) x where voc_private.shadow_plain(x)<>''),''),
-      'image',voc_private.shadow_image(v_art->>'bannerImage',c.site_url),'label',voc_private.shadow_label(v_art,r.state->'navItems'));
+      'image',voc_private.shadow_image(v_art->>'bannerImage',c.site_url),'label',voc_private.shadow_label(v_art,r.state->'navItems'),
+      -- Оформленные абзацы, видео и документы оригинала: страница очищает их сама, сохраняются только https-ссылки.
+      'paragraphs',case when jsonb_typeof(v_art->'paragraphs')='array' then v_art->'paragraphs' else '[]' end,
+      'videos',coalesce((select jsonb_agg(jsonb_build_object('url',x->>'url','title',coalesce(x->>'title',''))) from jsonb_array_elements(
+        case when jsonb_typeof(v_art->'videos')='array' then v_art->'videos' else '[]' end) x where x->>'url' ~ '^https://[^\s]+$' and char_length(x->>'url')<=2000),'[]'),
+      'docs',coalesce((select jsonb_agg(jsonb_build_object('url',x->>'url','title',coalesce(x->>'title',''),'tall',coalesce(x->>'tall','')='true')) from jsonb_array_elements(
+        case when jsonb_typeof(v_art->'docs')='array' then v_art->'docs' else '[]' end) x where x->>'url' ~ '^https://(docs|drive)\.google\.com/[^\s]+$' and char_length(x->>'url')<=2000),'[]'));
   elsif p_action='media' then
     -- Медиатека: свои иллюстрации теневой редакции + одобренная библиотека ИИ-редакции (только чтение). q — поиск по словам.
     v_val:=lower(btrim(coalesce(p_data->>'q','')));
@@ -624,16 +664,19 @@ begin
       or v_title ~ '[[:cntrl:]]' or v_author ~ '[[:cntrl:]]' then raise exception 'SHADOW_INVALID_TEXT'; end if;
     if v_image<>'' and (char_length(v_image)>2000 or v_image !~ '^https://[^\s]+$') then raise exception 'SHADOW_INVALID_IMAGE'; end if;
     v_at:=case when coalesce(p_data->>'publishAt','') ~ '^[0-9]{10,15}$' then to_timestamp((p_data->>'publishAt')::numeric/1000) end;
+    v_html:=coalesce(p_data->>'bodyHtml','');
+    if char_length(v_html)>60000 then raise exception 'SHADOW_INVALID_TEXT'; end if;
+    v_videos:=voc_private.shadow_attachments(p_data->'videos','video'); v_docs:=voc_private.shadow_attachments(p_data->'docs','doc');
     if nullif(p_data->>'id','') is null then
       v_source:=nullif(p_data->>'sourceId',''); v_art:=case when v_source is null then null else r.state->'articles'->v_source end;
       if v_status='waiting' then v_status:='published'; end if;
       insert into public.voc_shadow_posts(id,rubric,title,lead,body,claim,image,author,source_id,source_title,source_lead,created_by,updated_by,status,
-        created_at,pinned,important,urgent_until,claim_on,claim_label)
+        created_at,pinned,important,urgent_until,claim_on,claim_label,body_html,videos,docs)
       values('sh-'||replace(gen_random_uuid()::text,'-',''),v_rubric,v_title,v_lead,v_body,v_claim,v_image,v_author,v_source,
         left(coalesce(v_art->>'title',''),300),left(voc_private.shadow_plain(v_art->>'lead'),1000),v_uid,v_uid,v_status,
         greatest(coalesce(v_at,now()),now()),coalesce((p_data->>'pinned')::boolean,false),coalesce((p_data->>'important')::boolean,false),
         case when coalesce((p_data->>'urgent')::boolean,false) then voc_private.shadow_day_start()+interval '1 day' end,
-        coalesce((p_data->>'claimOn')::boolean,v_claim<>'' and exists(select 1 from voc_private.shadow_rubrics where id=v_rubric and kind='lies')),v_label)
+        coalesce((p_data->>'claimOn')::boolean,v_claim<>'' and exists(select 1 from voc_private.shadow_rubrics where id=v_rubric and kind='lies')),v_label,v_html,v_videos,v_docs)
         returning * into p;
       if v_source is not null then delete from voc_private.shadow_queue where article_id=v_source and locked_until is null; end if;
     else
@@ -649,6 +692,8 @@ begin
         pinned=coalesce((p_data->>'pinned')::boolean,pinned),important=coalesce((p_data->>'important')::boolean,important),
         urgent_until=case when not coalesce((p_data->>'urgent')::boolean,coalesce(urgent_until>now(),false)) then null
           when urgent_until>now() then urgent_until else voc_private.shadow_day_start()+interval '1 day' end,
+        body_html=case when p_data ? 'bodyHtml' then v_html else body_html end,
+        videos=case when p_data ? 'videos' then v_videos else videos end,docs=case when p_data ? 'docs' then v_docs else docs end,
         updated_by=v_uid,updated_at=now(),revision=revision+1 where id=p.id returning * into p;
     end if;
     -- Закреп один: новая закреплённая публикация снимает закреп с остальных.
@@ -882,6 +927,13 @@ begin
     execute 'drop policy if exists voc_shadow_photo_insert on storage.objects';
     execute $p$create policy voc_shadow_photo_insert on storage.objects for insert to authenticated
       with check (bucket_id='voc-images' and public.voc_shadow_storage()
+        and (storage.foldername(name))[1]='shadow' and (storage.foldername(name))[2]=auth.uid()::text)$p$;
+  end if;
+  -- Обновление 80: видеофайлы теневых редакторов (до 50 МБ) — в общее хранилище видео сайта, папка shadow/<аккаунт>.
+  if to_regclass('storage.objects') is not null and exists(select 1 from storage.buckets where id='voc-videos') then
+    execute 'drop policy if exists voc_shadow_video_insert on storage.objects';
+    execute $p$create policy voc_shadow_video_insert on storage.objects for insert to authenticated
+      with check (bucket_id='voc-videos' and public.voc_shadow_storage()
         and (storage.foldername(name))[1]='shadow' and (storage.foldername(name))[2]=auth.uid()::text)$p$;
   end if;
 exception when others then raise warning 'shadow: загрузка фото не подключена (%)',sqlerrm;

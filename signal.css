@@ -283,3 +283,37 @@ footer{background:rgba(12,18,34,.7)}
 @media (prefers-reduced-motion:reduce){.hack-strip:hover b{animation:none}}
 .games-strip{background:linear-gradient(90deg,rgba(255,75,75,.28),rgba(12,18,34,.85) 60%)}
 .games-strip .hack-ic{color:#ff8a6a}
+/* Обновление 80: оформленный текст (размер, цвет), видео и документы — как у «Голоса Корусанта». */
+.hl-blood{color:#ff2a3d}.hl-red{color:#f87171}.hl-orange{color:#fdba74}.hl-gold{color:#f5c451}.hl-lime{color:#bef264}.hl-green{color:#4ade80}
+.hl-teal{color:#5eead4}.hl-cyan{color:#67e8f9}.hl-prefix{color:#63a4ff}.hl-purple{color:#c4b5fd}.hl-pink{color:#f9a8d4}.hl-white{color:#f8fafc}.hl-silver{color:#b8c8dc}.hl-default{color:inherit}
+.article .body .text-xs,.rich-area .text-xs{font-size:12px}.article .body .text-sm,.rich-area .text-sm{font-size:14px}.article .body .text-base,.rich-area .text-base{font-size:16px}
+.article .body .text-lg,.rich-area .text-lg{font-size:20px}.article .body .text-xl,.rich-area .text-xl{font-size:24px;line-height:1.35}.article .body .text-2xl,.rich-area .text-2xl{font-size:32px;line-height:1.25}
+.article .body u,.rich-area u{text-decoration-color:currentColor}.article .body s,.rich-area s{text-decoration-color:var(--red);text-decoration-thickness:2px}
+.rich-editor{border:1px solid var(--line);border-radius:8px;background:#060a14;overflow:hidden}
+.rich-editor:focus-within{outline:2px solid var(--cis);border-color:transparent}
+.rich-bar{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:8px;border-bottom:1px solid var(--line);background:#0a1020;position:sticky;top:0;z-index:2}
+.rt-btn{min-width:32px;height:32px;border:1px solid var(--line);background:#0d1424;color:var(--ink);border-radius:6px;font:700 14px var(--sans);padding:0 8px;cursor:pointer}
+.rt-btn:hover{border-color:var(--cis2)}.rt-btn.i{font-style:italic}.rt-btn.u{text-decoration:underline}.rt-btn.s{text-decoration:line-through;text-decoration-color:var(--red)}
+.rt-sep{width:1px;height:24px;background:var(--line);margin:0 2px}
+.rich-bar .rt-size{width:auto;min-width:150px;height:32px;padding:0 8px;font-size:13px}
+.rt-colors{display:flex;flex-wrap:wrap;gap:4px}
+.rt-btn.sw{min-width:22px;width:22px;height:22px;padding:0;border-radius:50%;border:2px solid #0a1020;box-shadow:0 0 0 1px var(--line)}
+.rt-btn.sw.none{background:transparent;color:var(--ink);font-size:11px}
+.rt-note{font:12px var(--mono);color:var(--amber)}
+.rich-area{min-height:260px;max-height:70vh;overflow:auto;padding:12px 14px;font:16px/1.65 var(--sans);color:var(--ink);outline:none}
+.rich-area p{margin:0 0 12px}.rich-area:empty::before{content:'Текст передачи… Выделите слова — и выберите размер или цвет.';color:var(--dim)}
+.media-edit{border:1px dashed var(--line);border-radius:8px;padding:10px 12px;margin-top:6px;display:grid;gap:8px}
+.media-edit .mi{display:flex;gap:8px;align-items:center;background:#0a1020;border:1px solid var(--line);border-radius:6px;padding:6px 8px;font-size:14px}
+.media-edit .mi span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.media-edit .mi small{color:var(--dim);font:11px var(--mono)}
+.media-edit .add{display:grid;grid-template-columns:2fr 1fr auto;gap:8px}
+@media (max-width:640px){.media-edit .add{grid-template-columns:1fr}}
+.article .vid,.article .doc{margin:20px 0;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:#05080f}
+.vid-frame{position:relative;aspect-ratio:16/9;background:#000}.vid-frame iframe,.vid-frame video{position:absolute;inset:0;width:100%;height:100%;border:0}
+.vid-frame.link{aspect-ratio:auto;padding:18px;text-align:center}.vid-link{color:var(--amber);font-weight:700}
+.article .vid figcaption{padding:8px 12px;font:12px var(--mono);color:var(--dim);letter-spacing:.04em}
+.doc-head{display:flex;gap:10px;align-items:center;padding:8px 12px;border-bottom:1px solid var(--line);font-size:13px}
+.doc-kind{font:700 11px var(--mono);color:var(--amber);letter-spacing:.08em;flex:none}.doc-title{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.doc-head a{color:var(--cis2);flex:none}
+.doc-frame iframe{display:block;width:100%;height:520px;border:0;background:#fff}.doc.tall .doc-frame iframe{height:860px}
+@media (max-width:640px){.doc-frame iframe{height:420px}.doc.tall .doc-frame iframe{height:640px}}

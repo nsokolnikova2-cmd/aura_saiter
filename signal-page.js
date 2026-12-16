@@ -3,7 +3,7 @@
    Весь текст выводится только через textContent. */
 (function(){
  'use strict';
- const build='20261231-shadow-79';window.VocBuildGuard?.loaded(build);
+ const build='20261231-shadow-80';window.VocBuildGuard?.loaded(build);
  if(window.VocBuildGuard&&window.VocBuildGuard.build!==build)return;
  const config=window.VOC_SYNC_CONFIG?.supabase;
  const SITE='index.html?post=';
@@ -19,7 +19,9 @@
  let site={},rubrics=[],posts=[],more=false,feedTab=null,ticker=[],urgent=null,important=[],front=[];
  let editing=null,dirty=false,busy=false,opened=null;
  let republic=[],republicOffset=0,republicMore=false,republicLoaded=false,mine=[],mineMore=false,mineLoaded=false;
- let ai=null,access=null,media=null,taskWatch=null;
+ let ai=null,access=null,media=null,taskWatch=null,richEditor=null;
+ // Оформленный текст, видео и документы (vendor/shadow-rich.js). Без него — простой текст.
+ const Rich=window.VocShadowRich||null;
 
  const $=(tag,attrs={},...kids)=>{
   const node=document.createElement(tag);
@@ -98,7 +100,7 @@
   const r=rubric(p.rubric);
   return $('div',{class:'meta'},$('span',{class:'badge rub',rc:r.color},((r.icon?r.icon+' ':'')+r.name).toUpperCase()),
    p.urgent?$('span',{class:'badge',style:'color:#fff;background:var(--red);border-color:var(--red)'},'СРОЧНО'):null,
-   p.sourceId&&!hasLie(p)?$('span',{class:'badge b-int'},'ПЕРЕХВАЧЕНО'):null,...extra,$('span',{},when(p.createdAt)+' CRS'));
+   p.sourceId&&!hasLie(p)?$('span',{class:'badge b-int'},'ПЕРЕХВАЧЕНО'):null,p.media?$('span',{class:'badge'},'▶ ВИДЕО'):null,...extra,$('span',{},when(p.createdAt)+' CRS'));
  }
  function lieCard(p){
   const said=p.claim||p.sourceTitle||'«Всё идёт по плану», — уверяет Голонет.';
@@ -194,7 +196,8 @@
     $('div',{class:'truth'},$('div',{class:'lab'},'ПЕРЕХВАЧЕНО'),$('p',{},p.lead||p.title))):null,
    p.image?$('img',{class:'cover',src:p.image,alt:'',loading:'lazy',referrerpolicy:'no-referrer'}):null,
    p.lead&&!lies?$('p',{class:'ld'},p.lead):null,
-   $('div',{class:'body'},String(p.body||'').split(/\n\s*\n/).filter(Boolean).map(t=>$('p',{},t))),
+   $('div',{class:'body'},Rich?Rich.render(p.bodyHtml,p.body):String(p.body||'').split(/\n\s*\n/).filter(Boolean).map(t=>$('p',{},t))),
+   ...(Rich?(p.videos||[]).map(Rich.videoBlock):[]),...(Rich?(p.docs||[]).map(Rich.docBlock):[]),
    p.sourceId?$('details',{class:'cmp'},$('summary',{},'⚠ ЧТО НАПИСАЛ «ГОЛОС КОРУСАНТА» — СРАВНИТЬ С ОРИГИНАЛОМ'),
     $('div',{class:'lab'},'ОФИЦИАЛЬНАЯ ВЕРСИЯ'),$('h3',{class:'was'},p.sourceTitle||'(без заголовка)'),p.sourceLead?$('p',{class:'was'},p.sourceLead):null,
     $('a',{href:SITE+encodeURIComponent(p.sourceId),target:'_blank',rel:'noopener'},'Открыть оригинал на сайте Республики ↗')):null,
@@ -277,12 +280,20 @@
   image.addEventListener('input',updatePreview);
   const picker=coverPicker(url=>{image.value=url;dirty=true;updatePreview();});
   const waiting=p.status==='waiting';
+  // Текст с оформлением: Ж К Ч З, размер, цвет. Без модуля оформления — обычное поле.
+  richEditor?.destroy?.();richEditor=Rich?Rich.editor({html:p.bodyHtml,text:p.body,onChange:mark}):null;
+  const bodyField=richEditor?richEditor.node:input('body',$('textarea',{rows:'10',maxlength:'12000'}));
+  const videos=(p.videos||[]).map(v=>({...v})),docs=(p.docs||[]).map(d=>({...d}));
+  const videoBox=Rich?mediaEditor('video',videos,mark):null,docBox=Rich?mediaEditor('doc',docs,mark):null;
   const at=$('input',{type:'datetime-local',step:'1'});if(p.scheduled&&p.createdAt)at.value=toInput(p.createdAt);at.addEventListener('input',mark);
   const save=status=>{
    if(waiting&&status==='published')status='waiting';
-   const data={id:p.id||'',revision:p.revision,rubric:f.rubric.value,title:f.title.value.trim(),lead:f.lead.value.trim(),body:f.body.value.trim(),claim:f.claim.value.trim(),
+   const body=richEditor?richEditor.text():f.body.value.trim();
+   const data={id:p.id||'',revision:p.revision,rubric:f.rubric.value,title:f.title.value.trim(),lead:f.lead.value.trim(),body,claim:f.claim.value.trim(),
     claimOn:f.claimOn.checked,claimLabel:f.claimLabel.value.trim(),
     image:f.image.value.trim(),author:f.author.value.trim(),sourceId:p.sourceId||'',pinned:f.pinned.checked,important:f.important.checked,urgent:f.urgent.checked,status};
+   if(richEditor){data.bodyHtml=richEditor.html();data.videos=videos;data.docs=docs;}
+   if([...body].length>12000){toast('Текст длиннее 12000 символов — сократите',true);return;}
    if(data.claimOn&&!data.claim){toast('Напишите, что заявляет Республика, или уберите блок «Ложь Республики»',true);f.claim.focus();return;}
    const publishAt=fromInput(at.value);if(publishAt&&publishAt>Date.now())data.publishAt=publishAt;
    if([...data.title].length<3){toast('Нужен заголовок (от 3 символов)',true);f.title.focus();return;}
@@ -299,7 +310,9 @@
    $('label',{},'ЗАГОЛОВОК'),input('title',$('input',{maxlength:'180',placeholder:'Например: Мар-Сара устояла'})),
    $('label',{class:'flag-line'},claimOn,'Блок «Ложь Республики» в этой публикации'),claimWrap,
    $('label',{},'ЛИД (1–2 предложения)'),input('lead',$('textarea',{rows:'3',maxlength:'800',style:'min-height:80px'})),
-   $('label',{},'ТЕКСТ (абзацы — через пустую строку)'),input('body',$('textarea',{rows:'10',maxlength:'12000'})),
+   $('label',{},richEditor?'ТЕКСТ (Enter — новый абзац; выделите слова, чтобы изменить размер или цвет)':'ТЕКСТ (абзацы — через пустую строку)'),bodyField,
+   videoBox?$('label',{},'🎬 ВИДЕО (YouTube, VK Видео, RuTube или файл до 50 МБ)'):null,videoBox,
+   docBox?$('label',{},'📄 ДОКУМЕНТЫ (Google Документ, Таблица, Презентация, Форма, файл Диска)'):null,docBox,
    $('label',{},'ФОТО (ссылка https://…)'),image,$('div',{class:'row-btns',style:'margin-top:8px'},picker.button,...picker.upload,
     $('button',{type:'button',class:'btn ghost',title:'Сохранить это фото в свою библиотеку',onclick:()=>saveToLibrary(image.value.trim(),f.title.value.trim())},'＋ В библиотеку')),picker.box,preview,
    $('div',{class:'two'},$('div',{},$('label',{},'ПОДПИСЬ'),input('author',$('input',{maxlength:'60',placeholder:site.author||'Служба перехвата КНС'}))),
@@ -326,7 +339,9 @@
    $('p',{class:'hint'},'«Перехватить» — копия в форму, перепишите сами. «✦» — переписать автоматически (появится примерно через минуту). На сайте Республики ничего не меняется.'),
    !republic.length?$('p',{class:'hint'},republicLoaded?'Публикаций нет.':'Загрузка…'):null,
    $('div',{class:'list'},republic.map(r=>$('div',{class:'li'+(r.intercepted?' done':'')},$('div',{class:'th',bg:r.image}),$('div',{class:'t'},r.title||'(без заголовка)',$('small',{},r.label+' · '+when(r.createdAt)+(r.intercepted?' · уже перехвачено':r.queued?' · в очереди':''))),
-    $('button',{class:'btn amber',onclick:()=>{if(!leaveEditor())return;void task(async()=>{const o=await call('republic_get',{id:r.id});editing={...blank(),rubric:(rubrics.find(x=>x.kind==='lies')||rubrics[0]||{}).id,claim:o.title,claimOn:true,lead:o.lead,body:o.body,image:o.image,sourceId:o.id,sourceTitle:o.title,title:o.title};dirty=true;render();window.scrollTo({top:0,behavior:'smooth'});});}},'Перехватить'),
+    $('button',{class:'btn amber',onclick:()=>{if(!leaveEditor())return;void task(async()=>{const o=await call('republic_get',{id:r.id});editing={...blank(),rubric:(rubrics.find(x=>x.kind==='lies')||rubrics[0]||{}).id,claim:o.title,claimOn:true,lead:o.lead,body:o.body,image:o.image,sourceId:o.id,sourceTitle:o.title,title:o.title,
+      bodyHtml:Rich&&Array.isArray(o.paragraphs)?Rich.sanitize(o.paragraphs.map(x=>'<p>'+String(x)+'</p>').join('')):'',videos:(o.videos||[]).slice(0,10),docs:(o.docs||[]).slice(0,10)};
+     if(editing.bodyHtml)editing.body=Rich.toText(editing.bodyHtml);dirty=true;render();window.scrollTo({top:0,behavior:'smooth'});});}},'Перехватить'),
     $('button',{class:'btn ghost',title:'Переписать автоматически',onclick:()=>void task(async()=>{await call('ai_run',{id:r.id});r.queued=true;render();},'Принято — публикация появится примерно через минуту')},'✦')))),
    republicMore?$('div',{class:'more'},$('button',{class:'btn ghost',onclick:()=>void task(async()=>{await loadRepublic(false);render();})},'Ещё')):null);
   if(!mineLoaded)void loadMine(true).then(render,error=>toast(error.message,true));
@@ -343,6 +358,44 @@
    $('div',{class:'row-btns'},
     $('button',{class:'btn amber',onclick:()=>{const t=notes.value.trim();if([...t].length<3){toast('Напишите, что изменить',true);notes.focus();return;}run('ai_rewrite',{id:p.id,notes:t},'ИИ переписывает публикацию…');}},'✦ Переработать'),
     $('button',{class:'btn ghost',title:'ИИ напишет новую новость на другую тему в эту же публикацию',onclick:()=>{if(!window.confirm('Заменить текст публикации новой новостью на другую тему?'))return;run('ai_replace',{id:p.id,notes:notes.value.trim()},'ИИ пишет замену…');}},'↻ Заменить')));
+ }
+ // Список видео / документов публикации: добавить по ссылке (или загрузить видеофайл), переставить, удалить.
+ function mediaEditor(kind,list,mark){
+  const isVideo=kind==='video';const box=$('div',{class:'media-edit'});
+  const url=$('input',{type:'text',inputmode:'url',autocomplete:'off',maxlength:'2000',placeholder:isVideo?'https://www.youtube.com/watch?v=… · https://vk.com/video… · https://rutube.ru/video/…':'https://docs.google.com/document/d/…/edit'});
+  const title=$('input',{maxlength:'120',placeholder:isVideo?'Подпись к видео':'Название документа'});
+  const tall=isVideo?null:$('input',{type:'checkbox'});
+  const draw=()=>{box.replaceChildren(
+   ...list.map((m,i)=>{const parsed=isVideo?Rich.parseVideo(m.url):Rich.parseDoc(m.url);
+    return $('div',{class:'mi'},$('span',{title:m.url},(isVideo?'🎬 ':(parsed?.icon||'📄')+' ')+(m.title||m.url)),$('small',{},isVideo?parsed?.label||'':(parsed?.kind||'')+(m.tall?' · высокий':'')),
+     $('button',{type:'button',class:'btn ghost',title:'Выше',disabled:i===0,onclick:()=>{[list[i-1],list[i]]=[list[i],list[i-1]];mark();draw();}},'↑'),
+     $('button',{type:'button',class:'btn warn',title:'Убрать',onclick:()=>{list.splice(i,1);mark();draw();}},'✕'));}),
+   $('div',{class:'add'},url,title,$('button',{type:'button',class:'btn ghost',onclick:add},'＋ Добавить')),
+   tall?$('label',{class:'flag-line'},tall,'Высокое окно (для длинных документов)'):null,
+   isVideo?$('div',{class:'row-btns'},...videoUpload(u=>{url.value=u;add();})):
+    $('p',{class:'hint'},'В Google: «Поделиться» → «Все, у кого есть ссылка» → «Читатель», затем скопируйте ссылку.'),
+   !list.length?$('p',{class:'hint'},isVideo?'Видео пока нет.':'Документов пока нет.'):null);};
+  function add(){
+   const v=url.value.trim();if(!v){toast(isVideo?'Вставьте ссылку на видео':'Вставьте ссылку на документ Google',true);url.focus();return;}
+   if(list.length>=10){toast('Не больше 10',true);return;}
+   const parsed=isVideo?Rich.parseVideo(v):Rich.parseDoc(v);
+   if(!parsed){toast(isVideo?'Ссылка должна начинаться с https://':'Нужна ссылка на Google Документ, Таблицу, Презентацию, Форму или файл Диска',true);url.focus();return;}
+   if(isVideo&&parsed.kind==='link'&&!window.confirm('Этот сайт нельзя встроить в страницу — читатели увидят кнопку «Смотреть видео». Добавить?'))return;
+   list.push(isVideo?{url:v,title:title.value.trim()}:{url:v,title:title.value.trim(),tall:tall.checked});mark();draw();url.value='';title.value='';if(tall)tall.checked=false;
+  }
+  draw();return box;
+ }
+ // Загрузка видеофайла (MP4/WebM, до 50 МБ) в хранилище видео сайта, папка shadow/<аккаунт>.
+ function videoUpload(onUrl){
+  const file=$('input',{type:'file',accept:'video/mp4,video/webm,video/ogg',hidden:true,onchange:()=>{const v=file.files[0];file.value='';if(!v)return;
+   void task(async()=>{
+    if(!window.VocMediaStorage)throw Error('Загрузка видео недоступна в этом браузере — вставьте ссылку.');
+    if(!me)throw Error('Войдите в аккаунт на основном сайте.');
+    if(v.size>50*1024*1024)throw Error('Видео больше 50 МБ — выложите его на YouTube / VK / RuTube и вставьте ссылку.');
+    toast('Загрузка видео… не закрывайте страницу');
+    const storage=window.VocMediaStorage({...config,bucket:'voc-videos',maximumBytes:50*1024*1024},{user:()=>me,token:()=>client.accessToken()});
+    onUrl(await storage.upload(v,{folder:'shadow'}));},'Видео загружено');}});
+  return [$('button',{type:'button',class:'btn ghost',onclick:()=>file.click()},'⬆ Загрузить видеофайл (до 50 МБ)'),file];
  }
  function saveToLibrary(url,title){
   if(!/^https:\/\//.test(url)){toast('Сначала выберите фото или вставьте ссылку https://',true);return;}
