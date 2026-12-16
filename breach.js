@@ -9,8 +9,8 @@
  const TICKET='voc_breach_ticket',RUN='voc_breach_run',LOCK='voc_breach_lock',LOCK_MS=30000,TICKET_MS=10*60*1000;
  const WORDS=['КОРПУС','ДРОИДЫ','ЛЕГИОН','ВЕКТОР','ПРОТОН','ФАНТОМ','ГРАНИТ','КОМПАС','СИГНАЛ','КОНВОЙ','МАЯЧОК','ОРБИТА','КОМЕТА','ЗАСЛОН',
   'ТРИБУН','ДЖЕДАЙ','ПИЛОТЫ','РАДАРЫ','ЛАЗЕРЫ','ПЛАЗМА','ФРЕГАТ','КАТЕРА','ЭСКОРТ','ДЕСАНТ','ЗАСАДА','РЕЙДЕР','ПРИКАЗ','ПАРОЛЬ','ТРОФЕЙ'].filter(w=>w.length===6);
- // Сложность (обновление 74): 4 раунда, узкое окно, ложные всплески, «плывущий» канал; в терминале 14 слов, 3 попытки и трассировка СБ.
- const ROUNDS=[{tol:24,time:20,drift:0,width:220,decoys:1},{tol:17,time:18,drift:0,width:200,decoys:2},{tol:12,time:17,drift:1.8,width:180,decoys:2},{tol:9,time:16,drift:2.8,width:160,decoys:3}];
+ // Сложность (обновление 74, 3–4 раунды смягчены в 75): 4 раунда, узкое окно, ложные всплески, «плывущий» канал; в терминале 14 слов, 3 попытки и трассировка СБ.
+ const ROUNDS=[{tol:24,time:20,drift:0,width:220,decoys:1},{tol:17,time:18,drift:0,width:200,decoys:2},{tol:16,time:20,drift:.8,width:200,decoys:2},{tol:14,time:20,drift:1.1,width:190,decoys:2}];
  const HOLD_MS=2000,ATTEMPTS=3,WORD_COUNT=14,BRACKETS=3,RESTORE_CHANCE=.12,TRACE_MS=60000,LINES=16,WIDTH=12,JUNK='!@#$%^&*-_=+;:\'",./?|\\~`';
  const test=window.__VOC_BREACH_TEST__||null;
  const random=test?.random||Math.random;
