@@ -3,7 +3,7 @@
    Весь текст выводится только через textContent. */
 (function(){
  'use strict';
- const build='20261224-shadow-72';window.VocBuildGuard?.loaded(build);
+ const build='20261225-shadow-73';window.VocBuildGuard?.loaded(build);
  if(window.VocBuildGuard&&window.VocBuildGuard.build!==build)return;
  const config=window.VOC_SYNC_CONFIG?.supabase;
  const SITE='index.html?post=';
@@ -542,6 +542,10 @@
  window.addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue='';}});
  if(window.VocBuildGuard)window.VocBuildGuard.safeToReload=()=>!dirty&&!busy&&!taskWatch;
 
+ // Взлом в обратную сторону: из канала КНС на «Голос Корусанта» — открыто, через ту же мини-игру (breach.html, режим «main»).
+ document.querySelectorAll('[data-breach="main"]').forEach(link=>link.addEventListener('click',()=>{
+  try{sessionStorage.setItem('voc_breach_ticket','main:'+Date.now());sessionStorage.removeItem('voc_breach_run');}catch(_){}
+ }));
  // Заставка «взлома» — один раз за сеанс браузера.
  (function bootSplash(){
   const boot=byId('boot');let seen=false;try{seen=sessionStorage.getItem('voc_shadow_boot')==='1';}catch(_){}

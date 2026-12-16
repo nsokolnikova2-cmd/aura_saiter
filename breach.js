@@ -2,7 +2,8 @@
    Открывается только по пасхалке с «Голоса Корусанта» (vendor/signal-egg.js кладёт «билет» в sessionStorage).
    Этап 1 — поймать частоту ретранслятора (3 раунда). Этап 2 — подобрать пароль терминала, как в Fallout (4 попытки).
    Проигрыш — экран «У вас ничего не вышло, попробуйте ещё» и закрытый на 30 секунд канал; пасхалку надо найти заново.
-   Прямая ссылка signal.html (для КНС и редакторов) работает без игры. */
+   Прямая ссылка signal.html (для КНС и редакторов) работает без игры.
+   Режим «main» (билет 'main:<время>'): открытый взлом в обратную сторону — из канала КНС на «Голос Корусанта» (index.html). */
 (function(){
  'use strict';
  const TICKET='voc_breach_ticket',RUN='voc_breach_run',LOCK='voc_breach_lock',LOCK_MS=30000,TICKET_MS=10*60*1000;
@@ -18,7 +19,24 @@
  const pick=list=>list[Math.floor(random()*list.length)];
  const shuffle=list=>{const a=list.slice();for(let i=a.length-1;i>0;i--){const j=Math.floor(random()*(i+1));[a[i],a[j]]=[a[j],a[i]];}return a;};
  const likeness=(a,b)=>[...a].filter((ch,i)=>b[i]===ch).length;
- const lockLeft=()=>Math.max(0,Number(store.get(ls,LOCK)||0)-Date.now());
+ const rawTicket=String(store.get(ss,TICKET)||'');
+ const mode=rawTicket.startsWith('main:')?'main':'signal';
+ const ticketAt=Number(mode==='main'?rawTicket.slice(5):rawTicket)||0;
+ const LOCK_KEY=mode==='main'?LOCK+'_main':LOCK;
+ const TEXT={
+  signal:{title:'▚ ПОПЫТКА ДОСТУПА ▞',doc:'Посторонний сигнал',
+   lines:['> цель: ретранслятор Голонета HN-7 · «Голос Корусанта»','> защита: шифр Пресс-службы Республики, уровень 3','> этап 1: поймать частоту канала','> этап 2: подобрать пароль терминала','> предупреждение: при провале СБ Республики закроет канал'],
+   opened:'> канал ретранслятора открыт',win:['> подпись «Голоса Корусанта» подменена','> перенаправление в канал Конфедерации Независимых Систем…'],
+   target:'signal.html',home:'index.html',back:'← Вернуться на «Голос Корусанта»',
+   wait:'Когда отсчёт закончится, ищите сигнал на «Голосе Корусанта» заново.',open:'Канал снова открыт. Ищите сигнал на «Голосе Корусанта» — пасхалку придётся найти заново.'},
+  main:{title:'▚ ВЗЛОМ СЕТИ РЕСПУБЛИКИ ▞',doc:'Взлом сети Республики',
+   lines:['> источник: ретранслятор КНС · канал «Перехваченные данные»','> цель: сеть Пресс-службы Республики · «Голос Корусанта»','> этап 1: поймать частоту Голонета Республики','> этап 2: подобрать пароль терминала','> предупреждение: при провале СБ Республики отследит канал'],
+   opened:'> узел Голонета Республики открыт',win:['> вы в сети Республики под чужой подписью','> открываю «Голос Корусанта»…'],
+   target:'index.html',home:'signal.html',back:'← Вернуться в канал КНС',
+   wait:'Когда отсчёт закончится, начните взлом снова из канала КНС.',open:'Канал снова открыт. Начните взлом заново из канала КНС.'}
+ };
+ const T=TEXT[mode];
+ const lockLeft=()=>Math.max(0,Number(store.get(ls,LOCK_KEY)||0)-Date.now());
  const timers=new Set();
  const later=(fn,ms)=>{const id=setTimeout(()=>{timers.delete(id);fn();},ms);timers.add(id);return id;};
  const every=(fn,ms)=>{const id=setInterval(fn,ms);timers.add(id);return id;};
@@ -31,23 +49,22 @@
  }
  const screen=(...kids)=>{stopAll();root.replaceChildren(...kids);const focus=root.querySelector('[autofocus],button,input,[tabindex="0"]');focus?.focus({preventScroll:true});};
  const go=url=>test?.go?test.go(url):window.location.replace(url);
- const out=()=>go('index.html');
+ const out=()=>go(T.home);
 
  // ---------- вход ----------
  function start(){
+  if(mode==='main'){document.body.classList.add('mode-main');document.title=T.doc;}
   if(lockLeft()>0){failScreen('');return;}
-  const ticket=Number(store.get(ss,TICKET)||0);
-  if(!ticket||Date.now()-ticket>TICKET_MS){out();return;}
+  if(!ticketAt||Date.now()-ticketAt>TICKET_MS){out();return;}
   // Обновили страницу посреди взлома — соединение «оборвалось».
   if(store.get(ss,RUN)==='1'){fail('Соединение прервано посреди взлома.');return;}
   store.set(ss,RUN,'1');
   intro();
  }
  function intro(){
-  const lines=['> цель: ретранслятор Голонета HN-7 · «Голос Корусанта»','> защита: шифр Пресс-службы Республики, уровень 3','> этап 1: поймать частоту канала','> этап 2: подобрать пароль терминала','> предупреждение: при провале СБ Республики закроет канал'];
-  screen($('section',{class:'term intro'},$('h1',{},'▚ ПОПЫТКА ДОСТУПА ▞'),
-   lines.map((t,i)=>$('p',{class:'type',style:'animation-delay:'+(i*.3)+'s'},t)),
-   $('div',{class:'acts'},$('button',{class:'btn',type:'button',autofocus:true,onclick:()=>frequency(0)},'Начать взлом'),$('a',{class:'btn ghost',href:'index.html',onclick:abandon},'Отключиться'))));
+  screen($('section',{class:'term intro'},$('h1',{},T.title),
+   T.lines.map((t,i)=>$('p',{class:'type',style:'animation-delay:'+(i*.3)+'s'},t)),
+   $('div',{class:'acts'},$('button',{class:'btn',type:'button',autofocus:true,onclick:()=>frequency(0)},'Начать взлом'),$('a',{class:'btn ghost',href:T.home,onclick:abandon},'Отключиться'))));
  }
  function abandon(){store.del(ss,RUN);store.del(ss,TICKET);}
 
@@ -78,7 +95,7 @@
    left-=step;timer.textContent='0:'+String(Math.max(0,Math.ceil(left/1000))).padStart(2,'0');
    if(held>=HOLD_MS){stopAll();root.classList.remove('locked-on');
     if(round+1<ROUNDS.length){screen($('section',{class:'term ok'},$('p',{class:'big'},'> частота '+(118+value/10).toFixed(1)+' МГц захвачена'),$('p',{},'> следующий канал…')));later(()=>frequency(round+1),1100);}
-    else{screen($('section',{class:'term ok'},$('p',{class:'big'},'> канал ретранслятора открыт'),$('p',{},'> подключение к терминалу Пресс-службы…')));later(terminal,1300);}
+    else{screen($('section',{class:'term ok'},$('p',{class:'big'},T.opened),$('p',{},'> подключение к терминалу Пресс-службы…')));later(terminal,1300);}
     return;}
    if(left<=0){root.classList.remove('locked-on');fail('Сигнал потерян: частота не поймана вовремя.');}
   };
@@ -148,27 +165,27 @@
 
  // ---------- итог ----------
  function win(){
-  store.del(ss,RUN);store.del(ss,TICKET);store.set(ss,'voc_shadow_boot','1');
+  store.del(ss,RUN);store.del(ss,TICKET);if(mode==='signal')store.set(ss,'voc_shadow_boot','1');
   later(()=>{
-   screen($('section',{class:'term ok final'},$('p',{class:'big'},'█ ДОСТУП РАЗРЕШЁН █'),$('p',{},'> подпись «Голоса Корусанта» подменена'),$('p',{},'> перенаправление в канал Конфедерации Независимых Систем…')));
-   later(()=>go('signal.html'),1900);
+   screen($('section',{class:'term ok final'},$('p',{class:'big'},'█ ДОСТУП РАЗРЕШЁН █'),T.win.map(t=>$('p',{},t))));
+   later(()=>go(T.target),1900);
   },700);
  }
  function fail(reason){
-  store.del(ss,RUN);store.del(ss,TICKET);store.set(ls,LOCK,String(Date.now()+LOCK_MS));
+  store.del(ss,RUN);store.del(ss,TICKET);store.set(ls,LOCK_KEY,String(Date.now()+LOCK_MS));
   failScreen(reason);
  }
  function failScreen(reason){
   const count=$('b',{}),note=$('p',{class:'note'});
   screen($('section',{class:'term fail'},$('p',{class:'stamp'},'ДОСТУП ЗАПРЕЩЁН'),$('h1',{},'У вас ничего не вышло, попробуйте ещё.'),
    reason?$('p',{},'> '+reason):null,$('p',{},'> Служба безопасности Республики засекла вторжение. Канал закрыт: ',count),note,
-   $('div',{class:'acts'},$('a',{class:'btn',href:'index.html'},'← Вернуться на «Голос Корусанта»'))));
+   $('div',{class:'acts'},$('a',{class:'btn',href:T.home},T.back))));
   const tick=()=>{const s=Math.ceil(lockLeft()/1000);count.textContent=s>0?'0:'+String(s).padStart(2,'0'):'открыт';
-   note.textContent=s>0?'Когда отсчёт закончится, ищите сигнал на «Голосе Корусанта» заново.':'Канал снова открыт. Ищите сигнал на «Голосе Корусанта» — пасхалку придётся найти заново.';
+   note.textContent=s>0?T.wait:T.open;
    if(s<=0){stopAll();}};
   tick();every(tick,500);
  }
  window.VocBreach={likeness,words:WORDS.slice()};
- if(test)Object.assign(test,{terminal,fail});
+ if(test)Object.assign(test,{terminal,fail,mode});
  start();
 })();
