@@ -21,9 +21,11 @@ function breachPage({ticket=true,run=false,lock=0}={}){
  return {w,d,hook,button,text:()=>d.getElementById('breach').textContent};
 }
 
-test('Easter egg: once a minute an inconspicuous «news item» about a stray signal runs inside the ЭКСТРЕННЫЕ НОВОСТИ ticker; the logo only flickers/glitches for ~10 s every 2 minutes (no red caption); locked for 30 s after a loss; no search egg',()=>{
+test('Easter egg: every 3 ticker loops an inconspicuous «news item» about a stray signal runs inside the ЭКСТРЕННЫЕ НОВОСТИ ticker; the logo only flickers/glitches for ~10 s every 2 minutes (no red caption); locked for 30 s after a loss; no search egg',async()=>{
  const src=fs.readFileSync('vendor/signal-egg.js','utf8');
- assert.match(src,/LOGO_MS=10000,LOGO_GAP=120000/);assert.match(src,/TICKER_GAP=60000/);
+ assert.match(src,/LOGO_MS=10000,LOGO_GAP=120000,LOGO_FIRST=60000/);assert.match(src,/TICKER_CYCLES=3/);assert.match(src,/animationiteration/);
+ assert.doesNotMatch(src,/TICKER_GAP|isContentEditable/,'no fixed minute timer; flickers in edit mode too');
+ assert.doesNotMatch(src.match(/prefers-reduced-motion[^}]*\}[^}]*\}/)[0],/voc-egg-flicker/,'the logo still flickers with reduced motion');
  assert.ok(!/::after|ПЕРЕХВАТ ▞|ПЕРЕХВАЧЕНО/.test(src),'no caption on the logo, no red plate in the ticker');
  assert.ok(!/archiveSearchBtn|reader-search|voc-egg-result/.test(src),'nothing in the archive search');
  const {w,logo,click,egg}=mainPage();const d=w.document;
@@ -36,9 +38,27 @@ test('Easter egg: once a minute an inconspicuous «news item» about a stray sig
    assert.match(item.textContent,/HN-7|сигнал|помех|эфир/i);assert.ok(item.querySelector('.voc-ticker-sep'),'keeps the • separator');assert.equal(item.getAttribute('role'),null);assert.equal(item.getAttribute('aria-label'),null);}
   assert.equal(items[0].textContent,items[1].textContent);
   w.VocSignalEgg.intercept();assert.equal(d.querySelectorAll('.voc-egg-intercept').length,2,'one at a time');
+  // The site re-renders the ticker (data refresh): the item is put back at once.
+  const segHtml=d.querySelector('#tickerTrack > div').innerHTML;
+  d.getElementById('tickerTrack').innerHTML=`<div>${segHtml.replace(/<span class="voc-ticker-segment voc-egg-intercept"[^]*?<\/span><\/span>/,'<span class="voc-ticker-segment">Первая новость<span class="voc-ticker-sep">•</span></span>')}</div>`.repeat(2);
+  assert.equal(d.querySelectorAll('.voc-egg-intercept').length,0);
+  await tick(0);
+  const again=[...d.querySelectorAll('#tickerTrack .voc-egg-intercept')];assert.equal(again.length,2,'survives a renderTicker() rewrite');assert.equal(again[0].textContent,items[0].textContent);
+  items.splice(0,2,...again);
   items[1].click();assert.equal(d.querySelector('.voc-egg-intercept'),null);assert.equal(d.getElementById('tickerTrack').innerHTML,before,'original news restored');assert.ok(egg(),'a click opens the egg');
   const link=egg().querySelector('a');assert.equal(link.getAttribute('href'),'breach.html');
   link.addEventListener('click',e=>e.preventDefault());link.click();
+  // Loop counting: nothing for 2 loops, the item on the 3rd, gone after one more loop; again after 3 more.
+  egg().querySelector('button').click();
+  const n=()=>d.querySelectorAll('.voc-egg-intercept').length;
+  w.VocSignalEgg.lap();w.VocSignalEgg.lap();assert.equal(n(),0);
+  w.VocSignalEgg.lap();assert.equal(n(),2,'every 3rd loop');
+  w.VocSignalEgg.lap();assert.equal(n(),0,'runs for one loop, then the news is back');assert.equal(d.getElementById('tickerTrack').innerHTML,before);
+  // The real trigger: the CSS loop event of the ticker track (events from children are ignored).
+  const track=d.getElementById('tickerTrack'),fire=el=>el.dispatchEvent(new w.Event('animationiteration',{bubbles:true}));
+  fire(track.querySelector('span'));fire(track.querySelector('span'));fire(track.querySelector('span'));assert.equal(n(),0);
+  fire(track);fire(track);assert.equal(n(),0);fire(track);assert.equal(n(),2);w.VocSignalEgg.restore();
+  w.VocSignalEgg.reveal();
   assert.ok(Number(w.sessionStorage.getItem('voc_breach_ticket'))>0,'ticket for the game');
   egg().querySelector('button').click();
   // Logo.
@@ -46,7 +66,7 @@ test('Easter egg: once a minute an inconspicuous «news item» about a stray sig
   for(let i=0;i<8;i++)click();assert.equal(egg(),null,'no 5-click shortcut');
   for(const key of [...'кнс',...'cis',...'ryc'])d.dispatchEvent(new w.KeyboardEvent('keydown',{key,bubbles:true}));assert.equal(egg(),null,'no typing shortcut');
   assert.doesNotMatch(fs.readFileSync('vendor/signal-egg.js','utf8'),/keydown|clicks\.length/);
-  w.VocSignalEgg.flicker();assert.ok(logo.classList.contains('voc-egg-flicker'),'header glitch is on');
+  logo.contentEditable='true';w.VocSignalEgg.flicker();assert.ok(logo.classList.contains('voc-egg-flicker'),'header glitch is on, even in edit mode');
   click();assert.ok(egg(),'a click during the glitch reveals the egg');egg().querySelector('button').click();
   // After a loss the channel is closed.
   w.localStorage.setItem('voc_breach_lock',String(Date.now()+30000));
