@@ -1,0 +1,52 @@
+/* «Попытка доступа» — мини-игра перед теневой страницей КНС. Зелёный фосфорный терминал. */
+:root{--g:#35f59a;--g2:#1f9e62;--dim:#1b5a3c;--red:#ff2a3d;--bg:#020403;--mono:ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace}
+*{box-sizing:border-box}
+html,body{margin:0;min-height:100%;background:var(--bg);color:var(--g)}
+body{font:15px/1.6 var(--mono)}
+.crt{min-height:100vh;padding:5vh 4vw;position:relative;text-shadow:0 0 6px rgba(53,245,154,.45)}
+.crt::before{content:"";position:fixed;inset:0;pointer-events:none;background:repeating-linear-gradient(0deg,rgba(0,0,0,.28) 0 1px,transparent 1px 3px);z-index:5}
+.crt::after{content:"";position:fixed;inset:0;pointer-events:none;background:radial-gradient(ellipse at center,transparent 55%,rgba(0,0,0,.65));z-index:4}
+.term{max-width:960px;margin:0 auto;position:relative;z-index:1}
+.term h1{font-size:clamp(20px,3.4vw,30px);letter-spacing:.18em;margin:0 0 18px}
+.term p{margin:4px 0}
+.type{opacity:0;animation:br-in .01s forwards}
+@keyframes br-in{to{opacity:1}}
+.acts{display:flex;gap:12px;flex-wrap:wrap;margin-top:22px}
+.btn{font:700 15px var(--mono);letter-spacing:.06em;padding:9px 18px;border:1px solid var(--g);background:var(--g);color:var(--bg);border-radius:4px;cursor:pointer;text-decoration:none;text-shadow:none}
+.btn.ghost{background:transparent;color:var(--g)}
+.btn:focus-visible,.w:focus-visible,.b:focus-visible,input:focus-visible{outline:2px dashed var(--g);outline-offset:3px}
+.th{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;border-bottom:1px solid var(--dim);padding-bottom:6px;margin-bottom:10px;font-weight:700;letter-spacing:.08em}
+.hint{color:var(--g2);font-size:13.5px}
+.timer{color:var(--g)}
+/* частота */
+.scope{height:180px;border:1px solid var(--dim);display:flex;align-items:center;gap:3px;padding:8px;margin:14px 0 8px;background:rgba(53,245,154,.03)}
+.scope i{flex:1;background:var(--g2);border-radius:2px;transition:height .08s linear;min-height:4px}
+.locked-on .scope i{background:var(--g);box-shadow:0 0 8px var(--g)}
+.readout{display:flex;justify-content:space-between;font-size:14px}
+.hold{height:6px;border:1px solid var(--dim);margin:8px 0 14px}
+.hold span{display:block;height:100%;width:0;background:var(--g)}
+.tune{display:grid;grid-template-columns:44px 1fr 44px;gap:10px;align-items:center}
+.tune .btn{padding:6px 0;font-size:20px}
+input[type=range]{width:100%;accent-color:var(--g);height:28px}
+/* терминал */
+.dump{display:grid;grid-template-columns:minmax(0,1fr) 230px;gap:18px}
+.cols{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+.ln{white-space:pre;font-size:14px;line-height:1.5;letter-spacing:.06em}
+.addr{color:var(--g2)}
+.w,.b{cursor:pointer;border-radius:2px}
+.w:hover,.w:focus,.b:hover,.b:focus{background:var(--g);color:var(--bg);text-shadow:none}
+.w.used{color:var(--dim);text-decoration:line-through;cursor:default;background:none}
+.w.dud,.b.spent{color:var(--dim);cursor:default;background:none}
+.log{border-left:1px solid var(--dim);padding-left:12px;font-size:13.5px;max-height:420px;overflow:auto;display:flex;flex-direction:column;justify-content:flex-end}
+.log p{margin:1px 0;word-break:break-word}
+.tries{letter-spacing:.12em}
+/* итоги */
+.big{font-size:clamp(18px,3vw,26px);font-weight:700;letter-spacing:.1em}
+.final .big{color:#fff;text-shadow:0 0 14px var(--g)}
+.fail{color:#ffd9dc;text-shadow:0 0 6px rgba(255,42,61,.45)}
+.fail h1{color:#fff;letter-spacing:.04em}
+.fail .btn{background:var(--red);border-color:var(--red);color:#fff}
+.stamp{display:inline-block;border:3px solid var(--red);color:var(--red);font:800 18px var(--mono);letter-spacing:.3em;padding:4px 14px;transform:rotate(-4deg);margin:0 0 18px}
+.note{color:#ff9aa4}
+@media (max-width:760px){.dump{grid-template-columns:1fr}.cols{grid-template-columns:1fr;gap:0}.log{border-left:0;border-top:1px solid var(--dim);padding:8px 0 0;max-height:none}.ln{font-size:13px}.scope{height:140px}}
+@media (prefers-reduced-motion:reduce){.type{animation:none;opacity:1}.scope i{transition:none}}
