@@ -60,8 +60,10 @@ export async function buildMessage(id, post, ctx = {}) {
   const hasTime = Number.isFinite(created) && created > 0;
   const author = cut(quiet(plain(post.author)), 120);
   const headerText = cut(String(ctx.header || '').trim() || HEADER, 1500);
-  // Без пингов: никаких @here/@everyone/упоминаний ни в каком сообщении.
-  const allowed = {parse: []};
+  // Пингуется только роль КНС из настроек (<@&id>); @here/@everyone и упоминания из текста — никогда.
+  const role = /^\d{15,25}$/.test(String(ctx.mentionRole || '')) ? String(ctx.mentionRole) : '';
+  const allowed = role ? {parse: [], roles: [role]} : {parse: []};
+  const top = role ? headerText + '\n<@&' + role + '>' : headerText;
   // «Ложь Республики» (как на странице): зачёркнутое заявление и плашка «ЛОЖЬ».
   const lie = post.claimOn ? {label: cut(plain(post.claimLabel) || LIE_LABEL, 40).toUpperCase(),
     text: cut(quiet(plain(post.claim || post.sourceTitle)) || '«Всё идёт по плану»', 400)} : null;
@@ -79,7 +81,7 @@ export async function buildMessage(id, post, ctx = {}) {
   inside.push({type: 14, divider: true, spacing: 1});
   if (signature) inside.push({type: 10, content: '-# ' + signature});
   inside.push({type: 1, components: [{type: 2, style: 5, label: 'Открыть перехват', url: link.href, emoji: {name: '📡'}}]});
-  const body = {flags: V2, components: [{type: 10, content: headerText}, {type: 17, accent_color: color, components: inside}], allowed_mentions: allowed};
+  const body = {flags: V2, components: [{type: 10, content: top}, {type: 17, accent_color: color, components: inside}], allowed_mentions: allowed};
 
   const embed = {title, url: link.href, color, footer: {text: cut([NAME, rubricName].filter(Boolean).join(' · '), 2048)}};
   embed.description = (lie ? '**' + escapeMarkdown(lie.label) + ':** ~~' + escapeMarkdown(lie.text) + '~~ — **ЛОЖЬ**\n\n' : '')
@@ -87,7 +89,7 @@ export async function buildMessage(id, post, ctx = {}) {
   if (cover) embed.image = {url: cover};
   if (hasTime) embed.timestamp = new Date(created).toISOString();
   if (author) embed.author = {name: author};
-  const classic = {content: headerText, embeds: [embed], allowed_mentions: allowed};
+  const classic = {content: top, embeds: [embed], allowed_mentions: allowed};
   return {body, classic, hash: await sha256(JSON.stringify(body))};
 }
 
