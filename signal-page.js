@@ -3,7 +3,7 @@
    Весь текст выводится только через textContent. */
 (function(){
  'use strict';
- const build='20261220-shadow-68';window.VocBuildGuard?.loaded(build);
+ const build='20261221-shadow-69';window.VocBuildGuard?.loaded(build);
  if(window.VocBuildGuard&&window.VocBuildGuard.build!==build)return;
  const config=window.VOC_SYNC_CONFIG?.supabase;
  const SITE='index.html?post=';
@@ -13,7 +13,7 @@
  const LIE_LABEL='Республика заявляет';
  const TASK_STATUS={queued:'в очереди',running:'пишется…',done:'готово',failed:'не удалось'};
  const SITE_FIELDS=[['brandNew','Название канала (крупно)'],['brandOld','Зачёркнутое название'],['kicker','Строка над названием'],['subtitle','Подзаголовок'],
-  ['alert','Тревожная полоса сверху'],['stamp','Штамп'],['tickerLabel','Ярлык бегущей строки'],['author','Подпись по умолчанию (для автоматических публикаций)']];
+  ['summaryTitle','Название верхней ленты на главной'],['eventsTitle','Название нижней ленты на главной'],['alert','Тревожная полоса сверху'],['stamp','Штамп'],['tickerLabel','Ярлык бегущей строки'],['author','Подпись по умолчанию (для автоматических публикаций)']];
  let client=null,known=false,signedIn=false,identity=0,me=null,bank=null;
  let canEdit=false,isOwner=false,tab='all',edTab='posts';
  let site={},rubrics=[],posts=[],more=false,feedTab=null,ticker=[],urgent=null,important=[],front=[];
@@ -43,7 +43,8 @@
  // Поле «время публикации» — по Корусанту (UTC+3), до секунды.
  const toInput=ms=>{const d=crs(ms);return d.getUTCFullYear()+'-'+pad(d.getUTCMonth()+1)+'-'+pad(d.getUTCDate())+'T'+pad(d.getUTCHours())+':'+pad(d.getUTCMinutes())+':'+pad(d.getUTCSeconds());};
  const fromInput=v=>{if(!v)return null;const t=Date.parse(v.length===16?v+':00Z':v+'Z');return Number.isFinite(t)?t-3*3600e3:null;};
- const rubric=id=>rubrics.find(r=>r.id===id)||{id,name:'Передача',icon:'•',color:'#4a6cf7',kind:'feed'};
+ const rubric=id=>rubrics.find(r=>r.id===id)||{id,name:'Передача',icon:'•',color:'#4a6cf7',kind:'feed',block:'events'};
+ const BLOCKS={summary:'В «Сводку» (верхняя лента)',events:'В «Ленту событий»'};
  const isLies=p=>rubric(p.rubric).kind==='lies';
  // Блок «Ложь Республики» включается у каждой публикации отдельно, со своей подписью.
  const hasLie=p=>Boolean(p.claimOn);
@@ -107,20 +108,49 @@
     $('span',{class:'x'},'ЛОЖЬ')),
    $('div',{class:'truth'},$('div',{class:'lab'},'ПЕРЕХВАЧЕНО'),p.image?$('div',{class:'th2',bg:p.image}):null,badges(p),$('h3',{},p.title),p.lead?$('p',{class:'leadtxt'},p.lead):null)),p.id);
  }
+ // Карточка для ленты-карусели; с блоком «Ложь Республики» — зачёркнутое заявление и плашка «ЛОЖЬ» сверху.
+ function slideCard(p){
+  return clickable($('article',{class:'card slide'+(hasLie(p)?' lie-slide':'')},$('div',{class:'img',bg:p.image}),
+   hasLie(p)?$('div',{class:'said-strip'},$('span',{class:'x'},'ЛОЖЬ'),$('div',{class:'lab'},lieLabel(p)),$('p',{},p.claim||p.sourceTitle||'«Всё идёт по плану»')):null,
+   $('div',{class:'txt'},badges(p),$('h3',{},p.title),$('p',{class:'leadtxt'},p.lead),$('div',{class:'meta read'},'ЧИТАТЬ ПЕРЕДАЧУ →'))),p.id);
+ }
+ // Лента со стрелками ‹ › и счётчиком «1 из N», как на главной «Голоса Корусанта».
+ function carousel(id,title,list){
+  const viewport=$('div',{class:'car-viewport',tabindex:'0',role:'group','aria-label':title+'. Стрелки — перелистывание.'},list.map(slideCard));
+  const prev=$('button',{type:'button',class:'car-arrow','aria-label':'Назад',disabled:true},'‹'),next=$('button',{type:'button',class:'car-arrow','aria-label':'Вперёд'},'›');
+  const status=$('p',{class:'car-status',role:'status','aria-live':'polite'});
+  const update=()=>{const cards=viewport.children,w=cards[0]?.getBoundingClientRect().width||1,gap=16;
+   const first=Math.min(cards.length,Math.round(viewport.scrollLeft/(w+gap))+1);
+   status.textContent=first+' из '+cards.length;prev.disabled=viewport.scrollLeft<=2;next.disabled=viewport.scrollLeft+viewport.clientWidth>=viewport.scrollWidth-2;};
+  const move=d=>viewport.scrollBy?.({left:d*Math.max(200,viewport.clientWidth*.9),behavior:'smooth'});
+  prev.onclick=()=>move(-1);next.onclick=()=>move(1);viewport.addEventListener('scroll',update,{passive:true});
+  viewport.addEventListener('keydown',e=>{if(e.key==='ArrowRight'){e.preventDefault();move(1);}else if(e.key==='ArrowLeft'){e.preventDefault();move(-1);}});
+  setTimeout(update,0);
+  const node=$('section',{class:'car',id},$('h2',{class:'car-title'},title),$('div',{class:'car-shell'},prev,viewport,next),status);node.carUpdate=update;
+  return node;
+ }
  function feedView(){
   if(feedTab!==tab)return [$('p',{class:'state'},'Загрузка…')];
   if(!posts.length)return [$('div',{class:'empty'},tab==='all'?'Перехваченных передач пока нет. Ждите сигнала.':'Передач в этой рубрике пока нет.')];
   const view=[];let rest=posts;
-  if(!hasLie(posts[0])){
-   const top=posts[0];rest=posts.slice(1);
+  const top=posts[0];
+  if(tab==='all'||!hasLie(top)){
+   rest=posts.slice(1);
    view.push(clickable($('article',{class:'lead-card'},$('div',{class:'img',bg:top.image}),
-    $('div',{class:'txt'},badges(top,top.pinned?[$('span',{class:'badge',style:'color:var(--amber);border-color:var(--amber)'},'📌 ГЛАВНОЕ')]:[]),$('h2',{},top.title),$('p',{class:'leadtxt'},top.lead),$('div',{class:'meta'},'ЧИТАТЬ ПЕРЕДАЧУ →'))),top.id));
+    $('div',{class:'txt'},badges(top,top.pinned?[$('span',{class:'badge',style:'color:var(--amber);border-color:var(--amber)'},'📌 ГЛАВНОЕ')]:[]),$('h2',{},top.title),
+     hasLie(top)?$('p',{class:'lead-lie'},$('b',{},lieLabel(top)+': '),$('s',{},top.claim||top.sourceTitle||''),' — ЛОЖЬ'):null,
+     $('p',{class:'leadtxt'},top.lead),$('div',{class:'meta'},'ЧИТАТЬ ПЕРЕДАЧУ →'))),top.id));
   }
-  if(rest.length){
-   view.push($('div',{class:'section-h'},tab==='all'?'ПОСЛЕДНИЕ ПЕРЕХВАТЫ':(rubric(tab).name||'').toUpperCase()));
+  if(tab==='all'){
+   // Главная делится как у «Голоса Корусанта»: блок задаёт рубрика.
+   const summary=rest.filter(p=>rubric(p.rubric).block==='summary'),events=rest.filter(p=>rubric(p.rubric).block!=='summary');
+   if(summary.length)view.push(carousel('carSummary',(site.summaryTitle||'Сводка редакций').toUpperCase(),summary));
+   if(events.length)view.push(carousel('carEvents',(site.eventsTitle||'Лента событий').toUpperCase(),events));
+  }else if(rest.length){
+   view.push($('div',{class:'section-h'},(rubric(tab).name||'').toUpperCase()));
    view.push($('div',{class:'grid'},rest.map(p=>hasLie(p)?lieCard(p):clickable($('article',{class:'card'},$('div',{class:'img',bg:p.image}),$('div',{class:'txt'},badges(p),$('h3',{},p.title),$('p',{class:'leadtxt'},p.lead))),p.id))));
   }
-  if(more)view.push($('div',{class:'more'},$('button',{class:'btn ghost',onclick:()=>void task(async()=>{await loadFeed(false);render();})},'Показать ещё')));
+  if(more)view.push($('div',{class:'more'},$('button',{class:'btn ghost',onclick:()=>void task(async()=>{await loadFeed(false);render();})},tab==='all'?'Загрузить более ранние передачи':'Показать ещё')));
   return view;
  }
  function sideView(){
@@ -409,26 +439,28 @@
  }
 
  // ▦ Рубрики
+ const blockSelect=()=>$('select',{title:'В какой ленте главной страницы показывать'},Object.entries(BLOCKS).map(([v,t])=>$('option',{value:v},t)));
  function rubricsPane(){
   const row=r=>{
    const icon=$('input',{maxlength:'8',value:r.icon,title:'Значок (эмодзи или символ)'}),name=$('input',{maxlength:'40',value:r.name}),
     color=$('input',{type:'color',value:r.color}),kind=$('select',{},$('option',{value:'feed'},'Обычная лента'),$('option',{value:'lies'},'Ложь против правды'));kind.value=r.kind;
+   const block=blockSelect();block.value=r.block||'events';
    const i=rubrics.indexOf(r);
-   return $('div',{class:'rub-row'},icon,name,color,kind,$('div',{class:'row-btns acts',style:'margin:0;gap:4px'},
+   return $('div',{class:'rub-row'},icon,name,color,kind,block,$('div',{class:'row-btns acts',style:'margin:0;gap:4px'},
     $('button',{class:'btn ghost',title:'Выше',disabled:i===0,onclick:()=>move(i,-1)},'▲'),$('button',{class:'btn ghost',title:'Ниже',disabled:i===rubrics.length-1,onclick:()=>move(i,1)},'▼'),
-    $('button',{class:'btn',onclick:()=>void task(async()=>{rubrics=(await call('rubric_save',{id:r.id,name:name.value.trim(),icon:icon.value.trim(),color:color.value,kind:kind.value})).rubrics;applySite();render();},'Рубрика сохранена')},'✓'),
+    $('button',{class:'btn',onclick:()=>void task(async()=>{rubrics=(await call('rubric_save',{id:r.id,name:name.value.trim(),icon:icon.value.trim(),color:color.value,kind:kind.value,block:block.value})).rubrics;applySite();render();},'Рубрика сохранена')},'✓'),
     $('button',{class:'btn warn',title:'Удалить',onclick:()=>removeRubric(r)},'✕')));
   };
   const move=(i,d)=>{const ids=rubrics.map(r=>r.id);[ids[i],ids[i+d]]=[ids[i+d],ids[i]];void task(async()=>{rubrics=(await call('rubric_order',{ids})).rubrics;applySite();render();});};
   const icon=$('input',{maxlength:'8',placeholder:'⚔'}),name=$('input',{maxlength:'40',placeholder:'Например: Сводки КНС'}),color=$('input',{type:'color',value:'#35f59a'}),
-   kind=$('select',{},$('option',{value:'feed'},'Обычная лента'),$('option',{value:'lies'},'Ложь против правды'));
+   kind=$('select',{},$('option',{value:'feed'},'Обычная лента'),$('option',{value:'lies'},'Ложь против правды')),block=blockSelect();
   return $('div',{class:'pane'},$('h2',{},'▦ Рубрики'),
-   $('p',{class:'hint'},'Значок, название, цвет и вид. «Ложь против правды» показывает карточки: слева — что заявляет Республика (зачёркнуто), справа — «перехваченная» правда. До 20 рубрик.'),
+   $('p',{class:'hint'},'Значок, название, цвет, вид и лента на главной: «Сводка» (верхняя лента под главной новостью) или «Лента событий» (нижняя). Названия лент меняются в «◧ Оформление». «Ложь против правды» сама включает блок «Ложь Республики» у новых публикаций. До 20 рубрик.'),
    $('div',{style:'display:grid;gap:8px'},rubrics.map(row)),
    $('h2',{style:'margin-top:20px'},'＋ Новая рубрика'),
-   $('div',{class:'rub-row'},icon,name,color,kind,$('div',{class:'row-btns acts',style:'margin:0'},$('button',{class:'btn',onclick:()=>{
+   $('div',{class:'rub-row'},icon,name,color,kind,block,$('div',{class:'row-btns acts',style:'margin:0'},$('button',{class:'btn',onclick:()=>{
     if([...name.value.trim()].length<2){toast('Название рубрики — от 2 символов',true);return;}
-    void task(async()=>{rubrics=(await call('rubric_save',{name:name.value.trim(),icon:icon.value.trim(),color:color.value,kind:kind.value})).rubrics;applySite();render();},'Рубрика добавлена');}},'Добавить'))));
+    void task(async()=>{rubrics=(await call('rubric_save',{name:name.value.trim(),icon:icon.value.trim(),color:color.value,kind:kind.value,block:block.value})).rubrics;applySite();render();},'Рубрика добавлена');}},'Добавить'))));
  }
  function removeRubric(r){
   const others=rubrics.filter(x=>x.id!==r.id);if(!others.length){toast('Нельзя удалить последнюю рубрику',true);return;}
@@ -506,6 +538,7 @@
   const boxes=r.editor?[]:sideView();side.append(...boxes);side.hidden=!boxes.length;byId('layout').classList.toggle('solo',!boxes.length);
  }
  window.addEventListener('hashchange',()=>{window.scrollTo(0,0);if(!route().editor&&dirty&&!window.confirm('Несохранённые изменения в форме будут потеряны. Уйти?')){history.replaceState(null,'','#editor');return;}if(!route().editor)dirty=false;render();});
+ window.addEventListener('resize',()=>document.querySelectorAll('.car').forEach(node=>node.carUpdate?.()));
  window.addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue='';}});
  if(window.VocBuildGuard)window.VocBuildGuard.safeToReload=()=>!dirty&&!busy&&!taskWatch;
 
