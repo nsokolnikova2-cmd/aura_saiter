@@ -1,12 +1,12 @@
 /* Блок «Что увидят в Конфедерации» под черновиком ИИ-редакции (только для теневых редакторов).
-   КНС-версию пишет функция shadow-ai по тексту черновика; она выходит на «Перехваченных данных»
+   КНС-версию пишет функция shadow-ai по тексту черновика; она выходит в «Вестнике Независимых Систем»
    через 5 минут после публикации материала «Голоса Корусанта». Весь текст — только через textContent. */
 (function(root){
  'use strict';
  const ERRORS={SHADOW_CONFLICT:'КНС-версию уже изменили в другой вкладке. Нажмите «Обновить».',SHADOW_INVALID_TEXT:'Заголовок 3–180 символов, лид до 800, текст до 12000, «ложь» до 600, подпись до 40.',
   SHADOW_INVALID_IMAGE:'Фото: только ссылка, начинающаяся с https://.',SHADOW_NOT_FOUND:'КНС-версия не найдена — возможно, её удалили.',SHADOW_TASK_LIMIT:'На сегодня заданий для ИИ слишком много (40 в сутки).',
   SHADOW_EDITOR_REQUIRED:'Нужен доступ теневого редактора.'};
- const STATUS={waiting:'⏳ ждёт: выйдет через 5 минут после публикации «Голоса Корусанта»',published:'✅ вышла на «Перехваченных данных»',draft:'📝 в черновиках теневого редактора'};
+ const STATUS={waiting:'⏳ ждёт: выйдет через 5 минут после публикации «Голоса Корусанта»',published:'✅ вышла в «Вестнике Независимых Систем»',draft:'📝 в черновиках теневого редактора'};
  const friendly=error=>{const raw=String(error?.message||error||'');const code=Object.keys(ERRORS).find(c=>raw.includes(c));return code?ERRORS[code]:raw||'Ошибка';};
  function el(tag,attrs={},...kids){
   const node=document.createElement(tag);
@@ -29,7 +29,7 @@
   function render(){
    const post=data?.post,taskInfo=data?.task,running=taskInfo&&['queued','running'].includes(taskInfo.status);
    const head=[el('h3',{},'⬢ Что увидят в Конфедерации'),
-    el('p',{class:'ai-note'},'Версия этой публикации для «Перехваченных данных» (КНС). Выходит сама через 5 минут после публикации «Голоса Корусанта». Видят только теневые редакторы.')];
+    el('p',{class:'ai-note'},'Версия этой публикации для «Вестника Независимых Систем» (КНС). Выходит сама через 5 минут после публикации «Голоса Корусанта». Видят только теневые редакторы.')];
    const brief=el('textarea',{rows:'3',maxlength:'4000',placeholder:'Пожелания для КНС-версии: «злее про Сенат», «упомяни флот Гривуса», «короче»…'});
    const msg=el('p',{class:'ai-kns-msg',role:'status'},running?'ИИ пишет КНС-версию… ('+(taskInfo.status==='queued'?'в очереди':'пишется')+')':taskInfo?.status==='failed'?'Не удалось: '+(taskInfo.error||'ошибка ИИ'):'');
    if(taskInfo?.status==='failed')msg.classList.add('error');
@@ -77,7 +77,7 @@
      el('div',{class:'ai-actions'},q,el('button',{type:'button',class:'ed-btn',onclick:search},'🖼 Библиотека'),el('button',{type:'button',class:'ed-btn',onclick:()=>file.click()},'⬆ Загрузить своё'),file),gallery,preview),
     el('div',{class:'ai-actions'},el('button',{type:'button',class:'ed-btn ed-btn-primary',onclick:save},'Сохранить КНС-версию'),
      el('button',{type:'button',class:'ed-btn',onclick:()=>{if(dirty&&!confirm('Несохранённые правки КНС-версии пропадут. Обновить?'))return;void load();}},'Обновить'),
-     el('button',{type:'button',class:'ed-btn ed-btn-danger',onclick:()=>{if(!confirm('Убрать КНС-версию? Она не выйдет (или исчезнет с «Перехваченных данных»).'))return;void act(async()=>{await call('delete',{id:post.id});await load();},'КНС-версия убрана.');}},'Убрать КНС-версию')),
+     el('button',{type:'button',class:'ed-btn ed-btn-danger',onclick:()=>{if(!confirm('Убрать КНС-версию? Она не выйдет (или исчезнет из «Вестника Независимых Систем»).'))return;void act(async()=>{await call('delete',{id:post.id});await load();},'КНС-версия убрана.');}},'Убрать КНС-версию')),
     el('label',{},'✦ Переработать с ИИ — что изменить',brief),
     el('div',{class:'ai-actions'},el('button',{type:'button',class:'ed-btn',disabled:running,onclick:()=>{if(dirty&&!confirm('ИИ перепишет КНС-версию по тексту черновика «Голоса Корусанта»; несохранённые правки пропадут. Продолжить?'))return;void write(brief.value.trim());}},'✦ Переработать КНС-версию')),
     msg);

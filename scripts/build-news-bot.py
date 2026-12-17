@@ -4,8 +4,8 @@ import pathlib, re
 root = pathlib.Path(__file__).resolve().parent.parent
 BUNDLES = [
     ('news-bot', 'cloud/news-bot.ts', 'Бот новостей «Голос Корусанта» → Discord. Вставьте ВЕСЬ этот файл в index.ts функции news-bot.'),
-    ('shadow-ai', 'cloud/shadow-ai.ts', 'ИИ-перехват «Перехваченные данные». Вставьте ВЕСЬ этот файл в index.ts функции shadow-ai.'),
-    ('shadow-bot', 'cloud/shadow-bot.ts', 'Бот КНС «Перехваченные данные» → Discord. Вставьте ВЕСЬ этот файл в index.ts функции shadow-bot.'),
+    ('shadow-ai', 'cloud/shadow-ai.ts', 'ИИ «Вестника Независимых Систем» (сайт КНС). Вставьте ВЕСЬ этот файл в index.ts функции shadow-ai.'),
+    ('shadow-bot', 'cloud/shadow-bot.ts', 'Бот КНС «Вестник Независимых Систем» → Discord. Вставьте ВЕСЬ этот файл в index.ts функции shadow-bot.'),
 ]
 for name, target, title in BUNDLES:
     handler = (root / f'supabase/functions/{name}/handler.mjs').read_text()

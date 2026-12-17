@@ -1,7 +1,7 @@
 /* Dedicated editorial page. No provider key is accepted or stored in the browser. */
 (function(){
  'use strict';
- const build='20261231-shadow-83';window.VocBuildGuard?.loaded(build);
+ const build='20261231-shadow-84';window.VocBuildGuard?.loaded(build);
  if(window.VocBuildGuard&&window.VocBuildGuard.build!==build)return;
  const $=id=>document.getElementById(id),config=window.VOC_SYNC_CONFIG?.supabase;
  let shadowCan=false,shadowBlock=null;
@@ -391,7 +391,7 @@
   readImage:file=>window.VocImageTools.read(file)})||null;
  $('aiShadowTwin').addEventListener('change',()=>{$('aiTopicBriefShadowLabel').hidden=!$('aiShadowTwin').checked;});
  async function shadowTwin(data,published){
-  try{await request('/rest/v1/rpc/voc_shadow',{p_action:'twin',p_data:data},20000);if(selected?.id===data.itemId)shadowBlock?.refresh();return published?' КНС-версия выйдет на «Перехваченных данных» через 5 минут после публикации.':' КНС-версия будет готова через 1–2 минуты — её видно и можно править под черновиком; выйдет через 5 минут после публикации.';}
+  try{await request('/rest/v1/rpc/voc_shadow',{p_action:'twin',p_data:data},20000);if(selected?.id===data.itemId)shadowBlock?.refresh();return published?' КНС-версия выйдет в «Вестнике Независимых Систем» через 5 минут после публикации.':' КНС-версия будет готова через 1–2 минуты — её видно и можно править под черновиком; выйдет через 5 минут после публикации.';}
   catch(error){return ' КНС-версию создать не удалось: '+error.message+' Её можно написать в пульте теневого редактора.';}
  }
  // Visible refresh is explicit: background polling must not erase a typed draft.

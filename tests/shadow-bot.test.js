@@ -107,6 +107,8 @@ test('КНС bot SQL: requires shadow.sql, old posts ignored, only visible card 
   assert.equal((await db.query('select voc_private.shadow_bot_status() s')).rows[0].s['включён'],true);
   assert.equal((await db.query('select mention_role from voc_private.shadow_bot_config')).rows[0].mention_role,'1562842147747659897');
   // Repeatable install keeps the queue and settings; the shadow API still works with the trigger installed.
+  await db.exec("update voc_private.shadow_bot_config set header=E'# ⬢ ПЕРЕХВАЧЕННЫЕ ДАННЫЕ ⬢\\n\\nПравда, которую скрывает Республика.',bot_name='Перехваченные данные'");await db.exec(sql);
+  assert.deepEqual((await db.query('select header,bot_name from voc_private.shadow_bot_config')).rows[0],{header:'# ⬢ ВЕСТНИК НЕЗАВИСИМЫХ СИСТЕМ ⬢\n\nНовости, которые Республика стирает из Голонета.',bot_name:'Вестник Независимых Систем'},'update 84: old defaults renamed');
   await db.exec("update voc_private.shadow_bot_config set bot_name='Своё имя'");await db.exec(sql);
   assert.ok((await db.query("select 1 from voc_private.shadow_bot_queue where post_id='__ping__'")).rows.length);
   assert.equal((await db.query('select bot_name from voc_private.shadow_bot_config')).rows[0].bot_name,'Своё имя');
@@ -127,17 +129,19 @@ test('КНС bot end-to-end: publish → КНС card, edit → same message, «�
   assert.equal((await run(handler,db)).data.processed,0,'nothing before the short delay');
   await due(db);const result=await run(handler,db);assert.equal(result.status,200);assert.equal(result.data.processed,3);assert.equal(channel.messages.size,3);
   const lieMsg=channel.messages.get(await link(db,'lie')),lie=view(lieMsg);
-  assert.equal(lie.header,'# ⬢ ПЕРЕХВАЧЕННЫЕ ДАННЫЕ ⬢\n\nПравда, которую скрывает Республика.\n<@&1562842147747659897>','КНС role is pinged under the header');
-  assert.equal(lieMsg.username,'Перехваченные данные');assert.equal(lieMsg.avatar_url,'https://voice-of-coruscant.github.io/assets/cis-bot.png');
+  assert.equal(lie.header,'# ⬢ ВЕСТНИК НЕЗАВИСИМЫХ СИСТЕМ ⬢\n\nНовости, которые Республика стирает из Голонета.\n<@&1562842147747659897>','КНС role is pinged under the header');
+  assert.equal(lieMsg.username,'Вестник Независимых Систем');assert.equal(lieMsg.avatar_url,'https://voice-of-coruscant.github.io/assets/cis-bot.png');
   assert.deepEqual(lieMsg.allowed_mentions,{parse:[],roles:['1562842147747659897']},'only the КНС role, never @everyone/@here or text mentions');assert.doesNotMatch(JSON.stringify(lieMsg),/@here|announcement_badge|ИИ|AI/);
-  assert.equal(lie.color,0xff2a3d);assert.equal(lie.kicker,'-# **🔴 СРОЧНО · ✖ ПОЗОР РЕСПУБЛИКИ**');
+  assert.equal(lie.color,0xff2a3d);assert.equal(lie.kicker,'-# **🔴 СРОЧНО · ⚡ ПЕРЕХВАЧЕНО · ✖ ПОЗОР РЕСПУБЛИКИ**','intercepts are marked');
   assert.equal(lie.lie,'-# **❌ РЕСПУБЛИКА ЗАЯВЛЯЕТ**\n~~«Мы удержали Фондор»~~ — **ЛОЖЬ**');
   assert.equal(lie.title,'Флот Республики бежал из Фондора');assert.equal(lie.lead,'Пресс-служба молчит @\u200beveryone');
   assert.equal(lie.image,'https://project.supabase.co/storage/v1/object/public/voc-images/x.webp');
   assert.equal(lie.signature,'-# 📡 Служба перехвата КНС · 🕒 18:33 по Корусанту');
   assert.deepEqual(lie.button,{type:2,style:5,label:'Открыть перехват',url:'https://voice-of-coruscant.github.io/signal.html#post=lie',emoji:{name:'📡'}});
   const plain=view(channel.messages.get(await link(db,'plain')));
-  assert.equal(plain.kicker,'-# **⬢ ПОБЕДЫ КНС**');assert.equal(plain.lie,undefined);assert.equal(plain.lead,undefined);
+  assert.equal(plain.kicker,'-# **⬢ ПОБЕДЫ КНС**','editors\' news — no intercept mark');assert.equal(plain.lie,undefined);assert.equal(plain.lead,undefined);
+  assert.deepEqual(plain.button,{type:2,style:5,label:'Читать в «Вестнике»',url:'https://voice-of-coruscant.github.io/signal.html#post=plain',emoji:{name:'📰'}});
+  assert.match(plain.signature,/^-# ✍ Теневой редактор · /);
   assert.equal(plain.image,'https://voice-of-coruscant.github.io/assets/signal-bg.jpg');assert.equal(plain.color,0x4a6cf7);
   const own=view(channel.messages.get(await link(db,'own')));
   assert.equal(own.lie,'-# **❌ СЕНАТ УТВЕРЖДАЕТ**\n~~Сенат: «потерь нет»~~ — **ЛОЖЬ**','own label, claim falls back to the original headline');
@@ -169,7 +173,7 @@ test('КНС bot end-to-end: publish → КНС card, edit → same message, «�
   // Own header / name from the config.
   await db.exec("update voc_private.shadow_bot_config set header=E'# <a:cis:1234567890123456789> КНС\\nПравда',bot_name='Discord bot'");
   await db.exec("insert into public.voc_shadow_posts(id,rubric,title) values('hdr','win','Своя шапка')");await due(db);await run(handler,db);
-  const hdr=channel.messages.get(await link(db,'hdr'));assert.equal(view(hdr).header,'# <a:cis:1234567890123456789> КНС\nПравда\n<@&1562842147747659897>');assert.equal(hdr.username,'Перехваченные данные','name with «discord» is refused by Discord → default');
+  const hdr=channel.messages.get(await link(db,'hdr'));assert.equal(view(hdr).header,'# <a:cis:1234567890123456789> КНС\nПравда\n<@&1562842147747659897>');assert.equal(hdr.username,'Вестник Независимых Систем','name with «discord» is refused by Discord → default');
   // No role configured → no mention at all; a bad id is refused by the database.
   await assert.rejects(db.exec("update voc_private.shadow_bot_config set mention_role='@everyone'"),/mention_role/);
   await db.exec("update voc_private.shadow_bot_config set mention_role=''");
@@ -178,7 +182,7 @@ test('КНС bot end-to-end: publish → КНС card, edit → same message, «�
   // Test message never pings.
   await db.exec("update voc_private.shadow_bot_config set mention_role='1562842147747659897'");
   await db.exec('select voc_private.shadow_bot_ping()');await run(handler,db);const ping=[...channel.messages.values()].at(-1);
-  assert.match(ping.content,/Перехваченные данные.*подключён/);assert.deepEqual(ping.allowed_mentions.parse,[]);
+  assert.match(ping.content,/Вестник Независимых Систем.*подключён/);assert.deepEqual(ping.allowed_mentions.parse,[]);
  }finally{await db.close();}
 });
 
@@ -196,7 +200,7 @@ test('КНС bot failures: missing secret keeps the queue, rate limit waits, bro
   // Discord refuses the new layout → classic embed with the same content.
   channel.failNext({status:400,data:{code:50035}});await db.exec("update voc_private.shadow_bot_queue set not_before=now()-interval '1 second'");await run(handler,db);
   assert.equal(channel.messages.size,2);const classic=[...channel.messages.values()].find(m=>m.embeds);
-  assert.ok(classic,'fallback used once');assert.match(classic.embeds[0].url,/signal\.html#post=n\d$/);assert.equal(classic.content,'# ⬢ ПЕРЕХВАЧЕННЫЕ ДАННЫЕ ⬢\n\nПравда, которую скрывает Республика.\n<@&1562842147747659897>');assert.deepEqual(classic.allowed_mentions.roles,['1562842147747659897']);
+  assert.ok(classic,'fallback used once');assert.match(classic.embeds[0].url,/signal\.html#post=n\d$/);assert.equal(classic.content,'# ⬢ ВЕСТНИК НЕЗАВИСИМЫХ СИСТЕМ ⬢\n\nНовости, которые Республика стирает из Голонета.\n<@&1562842147747659897>');assert.deepEqual(classic.allowed_mentions.roles,['1562842147747659897']);
  }finally{await db.close();}
 });
 
