@@ -133,6 +133,16 @@ test('Shadow SQL v2: public feed, editors, rubrics, site, front, pin/urgent/draf
 test('Shadow SQL: new site posts are queued for the intercept, claimed once, published with the original photo, retries and limits',async()=>{
  const db=await database();try{
   assert.equal((await db.query('select count(*)::int n from voc_private.shadow_queue')).rows[0].n,0,'existing posts are not rewritten');
+  // Update 83: no rewrite without a request — the auto-intercept is off after install.
+  assert.equal((await as(db,owner,'ai_status')).enabled,false);
+  await save(db,s=>{s.articles.calm={id:'calm',title:'Битва за Мар-Сару',lead:'Армия',createdAt:Date.now(),categoryLine:'АРМИЯ',paragraphs:['Текст']};});
+  assert.equal((await db.query('select count(*)::int n from voc_private.shadow_queue')).rows[0].n,0,'no checkbox / «Для КНС» field — nothing is rewritten');
+  await db.exec(sql);
+  assert.equal((await as(db,owner,'ai_status')).enabled,false);
+  // The owner may still opt in explicitly; rerunning the file keeps that choice.
+  await as(db,owner,'ai_config',{enabled:true,topics:['war','politics','aftermath'],dailyLimit:10});
+  await db.exec(sql);
+  assert.equal((await as(db,owner,'ai_status')).enabled,true,'an explicit opt-in survives reinstall');
   await save(db,s=>{s.articles.war1={id:'war1',title:'Отступление с Мар-Сары',lead:'<b>Бригада</b> отступила',createdAt:Date.now(),bannerImage:'assets/thumb-clones.jpg',categoryLine:'АРМИЯ | МАР-САРА',paragraphs:['Текст']};
    s.articles.art1={id:'art1',title:'Премьера спектакля',lead:'Театр',createdAt:Date.now(),bannerImage:'data:image/png;base64,AAA',paragraphs:['Текст']};});
   assert.deepEqual((await db.query('select article_id from voc_private.shadow_queue order by 1')).rows.map(r=>r.article_id),['art1','war1']);
@@ -268,6 +278,7 @@ test('Shadow AI function: prefilter, intercept, topic and КНС-version tasks; 
 
  const db=await database();try{
   const media=await aiEditorial(db);
+  await as(db,owner,'ai_config',{enabled:true,topics,dailyLimit:10}); // explicit opt-in (off by default since update 83)
   await save(db,s=>{s.articles.war1={id:'war1',title:'Провал операции «Ответный огонь»',lead:'Силы БСО отступают с Мар-Сары',createdAt:Date.now(),categoryLine:'АРМИЯ | МАР-САРА',bannerImage:'https://example.org/war.jpg',paragraphs:['<span class="hl-prefix">МАР-САРА —</span> Бригада отступила.']};});
   await due(db);
   const ai=[];let answer={related:true,rubric:'shame',title:'Каньоны Мар-Сары стали ловушкой',lead:'Республика бежит.',claim:'Отход по плану',paragraphs:['Абзац один.','Абзац два.']};

@@ -3,7 +3,7 @@
    Весь текст выводится только через textContent. */
 (function(){
  'use strict';
- const build='20261231-shadow-82';window.VocBuildGuard?.loaded(build);
+ const build='20261231-shadow-83';window.VocBuildGuard?.loaded(build);
  if(window.VocBuildGuard&&window.VocBuildGuard.build!==build)return;
  const config=window.VOC_SYNC_CONFIG?.supabase;
  const SITE='index.html?post=';
@@ -546,7 +546,8 @@
  function aiPane(){
   if(!ai){void task(async()=>{ai=await call('ai_status');render();});return $('p',{class:'state'},'Загрузка…');}
   const status=$('div',{class:'pane'},$('h2',{},'📡 Автоперехват'),
-   $('p',{class:'hint'},'Каждая новая публикация «Голоса Корусанта» про войну, политику или беженцев автоматически переписывается зло, в пользу КНС, и выходит здесь через 5 минут после оригинала. Фото — то же, что у оригинала. Любую такую публикацию можно поправить или удалить.'),
+   $('p',{class:'hint'},'КНС-версия публикации «Голоса Корусанта» появляется только по запросу редакции: галка «⬢ Одновременно написать по этой теме для КНС» в ИИ-редакции, поле «⬢ Для КНС» в окне публикации или кнопка «Перехватить» здесь. Она выходит через 5 минут после оригинала с тем же фото; её можно поправить или удалить.'),
+   $('p',{class:'hint'},ai.enabled?'⚠ Включён автоперехват без запроса: ИИ сам переписывает каждую новую публикацию про войну, политику или беженцев.':'Автоперехват без запроса выключен — без галки или поля «Для КНС» ничего не переписывается.'),
    $('div',{class:'kv'},$('b',{},'Статус'),$('span',{},ai.enabled?'🟢 включён':'⚪ выключен'),$('b',{},'Сегодня'),$('span',{},ai.today+' из '+ai.dailyLimit+' перехватов'),
     $('b',{},'В очереди'),$('span',{},String(ai.queue)),$('b',{},'Темы'),$('span',{},(ai.topics||[]).map(t=>TOPICS[t]||t).join(', ')||'нет')),
    ai.lastError?$('p',{class:'state error'},'Последняя ошибка: '+ai.lastError):null,
@@ -556,7 +557,7 @@
   if(!isOwner)return $('div',{class:'ed-grid'},status,$('div',{class:'pane'},$('h2',{},'⚙ Настройки'),$('p',{class:'hint'},'Настройки автоперехвата меняет владелец сайта.')));
   const box={};
   const settings=$('div',{class:'pane'},$('h2',{},'⚙ Настройки (владелец)'),
-   $('div',{class:'checks'},$('label',{},box.enabled=$('input',{type:'checkbox'}),'Автоперехват включён'),
+   $('div',{class:'checks'},$('label',{},box.enabled=$('input',{type:'checkbox'}),'Автоперехват без запроса (ИИ сам переписывает все новые публикации по темам ниже)'),
     $('div',{class:'hint',style:'margin:10px 0 2px'},'ТЕМЫ'),...Object.entries(TOPICS).map(([id,name])=>$('label',{},box[id]=$('input',{type:'checkbox'}),name))),
    $('label',{},'ЛИМИТ ПЕРЕХВАТОВ В СУТКИ (1–30)'),box.limit=$('input',{type:'number',min:'1',max:'30'}),
    $('div',{class:'row-btns'},$('button',{class:'btn',onclick:()=>void task(async()=>{
