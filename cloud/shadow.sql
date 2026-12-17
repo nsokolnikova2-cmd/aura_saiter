@@ -67,7 +67,7 @@ create table if not exists voc_private.shadow_editors(
 );
 create table if not exists voc_private.shadow_config(
   id int primary key default 1 check (id=1),
-  ai_enabled boolean not null default true,
+  ai_enabled boolean not null default false,
   topics text[] not null default array['war','politics','aftermath'],
   daily_limit int not null default 10 check (daily_limit between 1 and 30),
   endpoint text not null default 'https://sjpdmrelfhmjyprtiohb.supabase.co/functions/v1/shadow-ai',
@@ -132,6 +132,13 @@ create table if not exists voc_private.shadow_queue(
   last_error text not null default '',
   queued_at timestamptz not null default now()
 );
+-- Обновление 83: КНС-версия публикации «Голоса Корусанта» — только по запросу редакции
+-- (галка «⬢ Одновременно написать для КНС» в ИИ-редакции, поле «⬢ Для КНС» в окне публикации, «Перехватить» на канале).
+-- Автоперехват без запроса выключается один раз; владелец может снова включить его вручную — повторный запуск файла это не сбросит.
+alter table voc_private.shadow_config alter column ai_enabled set default false;
+alter table voc_private.shadow_config add column if not exists auto_off_83 boolean not null default false;
+with off as (update voc_private.shadow_config set ai_enabled=false,auto_off_83=true where id=1 and not auto_off_83 returning id)
+delete from voc_private.shadow_queue where not force and locked_until is null and exists(select 1 from off);
 -- «Ложь Республики» из обычной публикации сайта: редактор при публикации указывает, что КНС опровергнет.
 -- Хранится здесь (не в публичном состоянии сайта) и связывается с публикацией по заголовку.
 create table if not exists voc_private.shadow_claims(
