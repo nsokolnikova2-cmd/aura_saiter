@@ -48,10 +48,12 @@ const tomorrowMs=()=>Date.now()+3600e3;
 test('Shadow SQL v2: public feed, editors, rubrics, site, front, pin/urgent/draft/schedule, claim; originals untouched',async()=>{
  const db=await database();try{
   const before=JSON.stringify(await room(db));
-  let feed=await as(db,null,'feed');assert.deepEqual(feed.posts,[]);assert.equal(feed.canEdit,false);assert.equal(feed.version,2);
-  assert.deepEqual(feed.rubrics.map(r=>[r.id,r.kind,r.block]),[['win','feed','summary'],['shame','lies','events'],['tx','feed','events']]);
-  assert.equal(feed.site.summaryTitle,'Сводка редакций');assert.equal(feed.site.eventsTitle,'Лента событий');
-  assert.equal(feed.site.author,'Служба перехвата КНС');assert.ok(!/ИИ/.test(JSON.stringify(feed.site)),'no AI wording in the default look');
+  let feed=await as(db,null,'feed');assert.deepEqual(feed.posts,[]);assert.equal(feed.canEdit,false);assert.equal(feed.version,3);
+  assert.deepEqual(feed.rubrics.map(r=>[r.id,r.kind,r.block]),[['win','feed','summary'],['shame','lies','events'],['tx','feed','events'],
+   ['front','feed','events'],['council','feed','summary'],['systems','feed','events'],['fleet','feed','events']]);
+  assert.equal(feed.site.summaryTitle,'Новости редакции');assert.equal(feed.site.eventsTitle,'Хроника фронта');assert.equal(feed.site.interceptTitle,'Перехвачено у Республики');
+  assert.equal(feed.site.brandNew,'Вестник Независимых Систем');assert.equal(feed.site.brandOldNote,'там вам лгут');
+  assert.equal(feed.site.author,'Информагентство КНС');assert.equal(feed.site.interceptAuthor,'Служба перехвата КНС');assert.ok(!/ИИ/.test(JSON.stringify(feed.site)),'no AI wording in the default look');
   assert.equal(feed.urgent,null);assert.deepEqual(feed.front,[]);
   await fails(as(db,null,'save',{rubric:'win',title:'Победа'}),'SHADOW_EDITOR_REQUIRED');
   await fails(as(db,helper,'rubric_save',{name:'Новая'}),'SHADOW_EDITOR_REQUIRED');
@@ -98,7 +100,7 @@ test('Shadow SQL v2: public feed, editors, rubrics, site, front, pin/urgent/draf
   rubrics=(await as(db,owner,'rubric_delete',{id:'win',moveTo:fleet.id})).rubrics;assert.ok(!rubrics.some(r=>r.id==='win'));
   assert.equal((await as(db,null,'get',{id:a.id})).post.rubric,fleet.id);
   assert.equal((await as(db,owner,'save',{rubric:fleet.id,title:'В новой рубрике'})).post.rubric,fleet.id);
-  for(const id of ['shame','tx'])await as(db,owner,'rubric_delete',{id,moveTo:fleet.id});
+  for(const id of ['shame','tx','front','council','systems','fleet'])await as(db,owner,'rubric_delete',{id,moveTo:fleet.id});
   await fails(as(db,owner,'rubric_delete',{id:fleet.id,moveTo:fleet.id}),'SHADOW_LAST_RUBRIC');
   // Site look and the front summary.
   let site=(await as(db,owner,'site_save',{brandNew:'Голос Свободы',tickerText:'Строка 1\nСтрока 2',stamp:'',unknown:'x'})).site;
@@ -130,6 +132,57 @@ test('Shadow SQL v2: public feed, editors, rubrics, site, front, pin/urgent/draf
  }finally{await db.close();}
 });
 
+test('Shadow SQL (update 84): «Вестник Независимых Систем» — old default look replaced once, own look and rubrics kept, news vs intercepts, «Читайте также»',async()=>{
+ const db=await database();try{
+  // An install from before update 84: old defaults, own changes, an own rubric named like a new one.
+  await db.exec("update voc_private.shadow_config set site_84=false,site=jsonb_build_object('brandNew','Перехваченные данные','kicker','Своя строка','tickerLabel','ПОЗОР РЕСПУБЛИКИ','author','Служба перехвата КНС','summaryTitle','Главное за день')");
+  await db.exec("delete from voc_private.shadow_rubrics where id in ('front','council','systems','fleet')");
+  await db.exec("insert into voc_private.shadow_rubrics(id,name,icon,color,kind,position,block) values('r-own','фронт','🔥','#ff0000','lies',9,'summary')");
+  await db.query("insert into public.voc_shadow_posts(id,rubric,title,author,origin,created_at) values('sh-old','win','Старая новость','Служба перехвата КНС','manual',now()-interval '9 minutes'),('sh-oldint','win','Старый перехват','Служба перехвата КНС','intercept',now()-interval '8 minutes'),('sh-own','win','Своя подпись','Агент Ринн','manual',now()-interval '7 minutes')");
+  await db.exec(sql);
+  let feed=await as(db,null,'feed');
+  assert.equal(feed.site.brandNew,'Вестник Невависимых Систем'.replace('Невависимых','Независимых'),'old default name replaced');
+  assert.equal(feed.site.kicker,'Своя строка');assert.equal(feed.site.summaryTitle,'Главное за день','own look kept');
+  assert.equal(feed.site.tickerLabel,'В ЭФИРЕ');assert.equal(feed.site.author,'Информагентство КНС');
+  let ids=feed.rubrics.map(x=>x.id);
+  assert.ok(ids.includes('r-own')&&!ids.includes('front'),'own rubric kept, no duplicate by name');
+  assert.ok(['win','shame','tx','council','systems','fleet'].every(id=>ids.includes(id)));
+  assert.deepEqual(feed.rubrics.find(x=>x.id==='r-own'),{...feed.rubrics.find(x=>x.id==='r-own'),name:'фронт',icon:'🔥',kind:'lies',block:'summary'},'own rubric untouched');
+  const authors=Object.fromEntries((await db.query("select id,author from public.voc_shadow_posts where id like 'sh-o%'")).rows.map(r=>[r.id,r.author]));
+  assert.deepEqual(authors,{'sh-old':'Информагентство КНС','sh-oldint':'Служба перехвата КНС','sh-own':'Агент Ринн'});
+  // Runs once: a deleted new rubric and an own name equal to an old default survive a reinstall.
+  await as(db,owner,'rubric_delete',{id:'systems',moveTo:'win'});await as(db,owner,'site_save',{brandNew:'Перехваченные данные'});
+  await db.exec(sql);feed=await as(db,null,'feed');
+  assert.ok(!feed.rubrics.some(x=>x.id==='systems'),'not seeded again');assert.equal(feed.site.brandNew,'Перехваченные данные');
+  await fails(as(db,owner,'site_save',{interceptTitle:'x'}),'SHADOW_INVALID_TEXT');
+  assert.equal((await as(db,owner,'site_save',{brandOldNote:'',interceptTitle:'Вскрыто'})).site.interceptTitle,'Вскрыто');
+  // News (written by the editors) vs intercepts (made from a Republic post).
+  await db.exec("delete from public.voc_shadow_posts");
+  const src=(await as(db,owner,'republic')).items[0];
+  const news=(await as(db,owner,'save',{rubric:'council',title:'Совет КНС заседает'})).post;
+  const manual=(await as(db,owner,'save',{rubric:'win',title:'Ручной перехват',sourceId:src.id})).post;
+  await db.query("insert into public.voc_shadow_posts(id,rubric,title,author,origin,ai,created_at) values('sh-auto','win','Автоперехват','Служба перехвата КНС','intercept',true,now()-interval '1 minute'),('sh-twin','fleet','КНС-версия','Служба перехвата КНС','twin',true,now()-interval '2 minutes'),('sh-daily','fleet','Ежедневный выпуск','Информагентство КНС','daily',true,now()-interval '3 minutes')");
+  assert.deepEqual([news.intercepted,news.origin,news.author],[false,'manual','Информагентство КНС']);
+  assert.deepEqual([manual.intercepted,manual.author],[true,'Служба перехвата КНС']);
+  feed=await as(db,null,'feed',{kind:'news'});
+  assert.deepEqual(feed.posts.map(p=>p.id).sort(),[news.id,'sh-daily'].sort(),'only news in the main list');
+  assert.deepEqual(feed.intercepts.map(p=>p.id),[manual.id,'sh-auto','sh-twin'],'intercepts in their own block, newest first');
+  assert.ok(feed.intercepts.every(p=>p.intercepted===true));
+  assert.deepEqual((await as(db,null,'feed',{kind:'intercept'})).posts.map(p=>p.id),[manual.id,'sh-auto','sh-twin']);
+  assert.equal((await as(db,null,'feed',{kind:'intercept'})).intercepts,undefined);
+  assert.equal((await as(db,null,'feed')).posts.length,5,'no kind — everything (rubric tabs)');
+  // A pinned intercept heads the front page and leaves the intercept block.
+  await db.exec("update public.voc_shadow_posts set pinned=true where id='sh-auto'");
+  feed=await as(db,null,'feed',{kind:'news'});assert.equal(feed.posts[0].id,'sh-auto');assert.ok(!feed.intercepts.some(p=>p.id==='sh-auto'));
+  // «Читайте также»: 3 others — same rubric first, never the post itself, never hidden posts.
+  await as(db,owner,'save',{rubric:'fleet',title:'Черновик флота',status:'draft'});
+  const got=await as(db,null,'get',{id:'sh-twin'});
+  assert.equal(got.related.length,3);assert.ok(!got.related.some(p=>p.id==='sh-twin'||p.status!=='published'));
+  assert.equal(got.related[0].id,'sh-daily','same rubric first');assert.equal(got.related[1].intercepted,true,'then the same kind');
+  assert.equal(got.related[0].body,undefined,'short form only');
+ }finally{await db.close();}
+});
+
 test('Shadow SQL: new site posts are queued for the intercept, claimed once, published with the original photo, retries and limits',async()=>{
  const db=await database();try{
   assert.equal((await db.query('select count(*)::int n from voc_private.shadow_queue')).rows[0].n,0,'existing posts are not rewritten');
@@ -150,7 +203,7 @@ test('Shadow SQL: new site posts are queued for the intercept, claimed once, pub
   let claim=await as(db,null,'ai_claim',{token:t});assert.equal(claim.jobs.length,0,'4 min delay for typo fixes');assert.deepEqual(claim.tasks,[]);
   await due(db);
   claim=await as(db,null,'ai_claim',{token:t});assert.equal(claim.jobs.length,1);assert.deepEqual(claim.topics,['war','politics','aftermath']);
-  assert.deepEqual(claim.rubrics.map(r=>r.id),['win','shame','tx']);
+  assert.deepEqual(claim.rubrics.map(r=>r.id),['win','shame','tx','front','council','systems','fleet']);
   assert.equal((await as(db,null,'ai_claim',{token:t})).jobs.length,1,'second job; the first is locked');
   assert.equal((await as(db,null,'ai_claim',{token:t})).jobs.length,0,'both locked');
   await fails(as(db,null,'ai_done',{token:t,articleId:'war1',result:'published',post:{title:'',lead:'',body:'x'}}),'SHADOW_AI_INVALID');
@@ -216,7 +269,7 @@ test('Shadow SQL: editor AI tasks — topic with a cover from the AI library, К
   const done=await as(db,null,'task_done',{token:t,taskId:task.taskId,result:'done',post:{rubric:'win',title:'Куат горит: «Венатор» не взлетит',lead:'Лид',claim:'Верфи работают штатно',body:'А\n\nБ'}});
   let state=await as(db,owner,'ai_task',{id:topic.id});assert.equal(state.status,'done');assert.equal(state.post,done.post);
   let post=(await as(db,null,'get',{id:done.post})).post;
-  assert.equal(post.image,media[0].url,'cover picked from the approved AI library by topic words');assert.equal(post.rubric,'win');assert.equal(post.author,'Служба перехвата КНС');
+  assert.equal(post.image,media[0].url,'cover picked from the approved AI library by topic words');assert.equal(post.rubric,'win');assert.equal(post.author,'Информагентство КНС','a topic post is news — the editors byline');
   assert.equal((await as(db,owner,'ai_status')).today,0,'topics do not use the intercept limit');
   // Draft mode and scheduled publication.
   const draftTask=await as(db,owner,'ai_topic',{topic:'Дроиды КНС берут Кристофсис',mode:'draft',rubric:'tx'});
@@ -292,7 +345,7 @@ test('Shadow AI function: prefilter, intercept, topic and КНС-version tasks; 
   assert.equal((await handler(new Request('https://x',{method:'POST',body:'{}'}))).status,401);
   let r=await run();assert.equal(r.status,200);assert.equal(r.data.results[0].result,'published');
   assert.equal(ai[0].system,PROMPTS.intercept);const input=JSON.parse(ai[0].prompt);assert.equal(input.label,'АРМИЯ');assert.ok(!input.text.includes('<span'));
-  assert.deepEqual(input.rubrics.map(x=>x.id),['win','shame','tx']);
+  assert.deepEqual(input.rubrics.map(x=>x.id),['win','shame','tx','front','council','systems','fleet']);
   await live(db);
   let feed=await as(db,null,'feed');assert.equal(feed.posts[0].title,'Каньоны Мар-Сары стали ловушкой');assert.equal(feed.posts[0].claim,'Отход по плану');assert.equal(feed.posts[0].image,'https://example.org/war.jpg');
   // Culture: skipped by the prefilter, no AI call. The AI itself may reject sport.
@@ -466,14 +519,18 @@ test('Easter egg (update 79): no 5-click or «кнс» typing shortcut — only 
 function shadowMock(opts){
  const calls=[];const now=Date.now();
  const rubrics=[{id:'win',name:'Победы Конфедерации',icon:'⚔',color:'#4a6cf7',kind:'feed',block:'summary'},{id:'shame',name:'Позор Республики',icon:'✖',color:'#ff2a3d',kind:'lies',block:'events'},{id:'r-fleet',name:'Сводки флота',icon:'🚀',color:'#35f59a',kind:'feed',block:'events'}];
- const posts=[{id:'sh-1',rubric:'win',title:'Мар-Сара устояла',lead:'Лид <img src=x onerror=alert(1)>',image:'https://example.org/a.jpg',author:'Служба перехвата КНС',claim:'',sourceId:'war1',sourceTitle:'Провал операции',createdAt:now-60e3,updatedAt:now,revision:1,status:'published',pinned:true,important:true,urgent:false,scheduled:false},
-  {id:'sh-2',rubric:'shame',title:'Флот бежал с Абрегадо',lead:'Правда о бегстве',image:'',author:'Служба перехвата КНС',claim:'Флот планово перегруппировался',claimOn:true,claimLabel:'',sourceId:'war2',sourceTitle:'Перегруппировка флота',createdAt:now-120e3,updatedAt:now,revision:3,status:'published',pinned:false,important:false,urgent:true,scheduled:false},
-  {id:'sh-4',rubric:'win',title:'Дроиды взяли Кашиик',lead:'Плацдарм наш',image:'https://example.org/c.jpg',author:'Служба перехвата КНС',claim:'',createdAt:now-180e3,updatedAt:now,revision:1,status:'published'}];
- const site={summaryTitle:'Сводка редакций',eventsTitle:'Хроника фронта',brandOld:'Голос Корусанта',brandNew:'Голос Свободы',kicker:'ПРЕСС-СЛУЖБА',subtitle:'Правда без цензуры.',alert:'⚠ ПЕРЕХВАТ',stamp:'',tickerLabel:'ПРАВДА',tickerText:'Сенат лжёт\nФлот бежит',author:'Служба перехвата КНС'};
+ const posts=[{id:'sh-1',rubric:'win',title:'Мар-Сара устояла',lead:'Лид <img src=x onerror=alert(1)>',image:'https://example.org/a.jpg',author:'Служба перехвата КНС',claim:'',sourceId:'war1',sourceTitle:'Провал операции',createdAt:now-60e3,updatedAt:now,revision:1,status:'published',pinned:true,important:true,urgent:false,scheduled:false,intercepted:true},
+  {id:'sh-2',rubric:'shame',title:'Флот бежал с Абрегадо',lead:'Правда о бегстве',image:'',author:'Служба перехвата КНС',claim:'Флот планово перегруппировался',claimOn:true,claimLabel:'',sourceId:'war2',sourceTitle:'Перегруппировка флота',createdAt:now-120e3,updatedAt:now,revision:3,status:'published',pinned:false,important:false,urgent:true,scheduled:false,intercepted:true},
+  {id:'sh-4',rubric:'win',title:'Дроиды взяли Кашиик',lead:'Плацдарм наш',image:'https://example.org/c.jpg',author:'Информагентство КНС',claim:'',createdAt:now-180e3,updatedAt:now,revision:1,status:'published',intercepted:false},
+  {id:'sh-5',rubric:'r-fleet',title:'Верфи Джеонозиса работают',lead:'Новые дроиды',image:'',author:'Информагентство КНС',claim:'',createdAt:now-240e3,updatedAt:now,revision:1,status:'published',intercepted:false},
+  {id:'sh-6',rubric:'shame',title:'Сенат прячет потери',lead:'Цифры с фронта',image:'',author:'Информагентство КНС',claim:'Потерь нет',claimOn:true,claimLabel:'',createdAt:now-300e3,updatedAt:now,revision:1,status:'published',intercepted:false}];
+ const site={summaryTitle:'Сводка редакций',eventsTitle:'Хроника фронта',brandOld:'Голос Корусанта',brandOldNote:'там вам лгут',brandNew:'Голос Свободы',kicker:'ПРЕСС-СЛУЖБА',subtitle:'Правда без цензуры.',alert:'⚠ ПЕРЕХВАТ',stamp:'',tickerLabel:'ПРАВДА',tickerText:'Сенат лжёт\nФлот бежит',author:'Служба перехвата КНС'};
  let taskPolls=0;
  const VocCloudSync=(config,hooks)=>({start:async()=>{if(opts.canEdit)hooks.user({key:owner});},shadow:async(action,data)=>{calls.push([action,data]);
-  if(action==='feed')return {posts:data.rubric?posts.filter(p=>p.rubric===data.rubric):posts,more:false,canEdit:opts.canEdit,isOwner:opts.canEdit,version:2,site,rubrics,urgent:{id:'sh-2',title:'Флот бежал с Абрегадо'},important:[{id:'sh-1',title:'Мар-Сара устояла'}],front:[{id:1,text:'Абрегадо: флот Республики отходит',at:now}]};
-  if(action==='get'){const p=posts.find(x=>x.id===data.id);return {post:{...p,body:'Первый абзац.\n\nВторой абзац.',sourceLead:'Силы БСО отступают',...(opts.extra||{})},canEdit:opts.canEdit,rubrics};}
+  if(action==='feed')return {posts:data.rubric?posts.filter(p=>p.rubric===data.rubric):data.kind==='news'?posts.filter(p=>!p.intercepted||p.pinned):data.kind==='intercept'?posts.filter(p=>p.intercepted):posts,
+   ...(data.kind==='news'?{intercepts:posts.filter(p=>p.intercepted&&!p.pinned)}:{}),more:false,canEdit:opts.canEdit,isOwner:opts.canEdit,version:2,site,rubrics,urgent:{id:'sh-2',title:'Флот бежал с Абрегадо'},important:[{id:'sh-1',title:'Мар-Сара устояла'}],front:[{id:1,text:'Абрегадо: флот Республики отходит',at:now}]};
+  if(action==='get'){const p=posts.find(x=>x.id===data.id);return {post:{...p,body:'Первый абзац.\n\nВторой абзац.',sourceLead:'Силы БСО отступают',...(opts.extra||{})},canEdit:opts.canEdit,rubrics,
+   related:posts.filter(x=>x.id!==data.id).slice(0,3)};}
   if(action==='republic_get'&&opts.republicGet)return opts.republicGet;
   if(action==='posts')return {posts:[{...posts[0]},{id:'sh-3',rubric:'win',title:'Черновик о Куате',lead:'',image:'',status:'draft',createdAt:now,revision:1}],more:false};
   if(action==='republic')return {items:[{id:'war1',title:'Провал операции',label:'АРМИЯ',createdAt:1,image:'',intercepted:true,queued:false}]};
@@ -507,26 +564,36 @@ test('Shadow page: guests see a live CIS channel — look from settings, dynamic
  assert.match(html,/<meta name="robots" content="noindex,nofollow,noarchive">/);
  assert.ok(!fs.readFileSync('index.html','utf8').includes('href="signal.html"'),'no visible link on the main site');
  for(const file of ['signal.html','signal-page.js','signal.css'])assert.ok(!/b-ai|ИИ-перехват|🤖/.test(fs.readFileSync(file,'utf8')),file+': no AI badge or author');
- const {w,d}=shadowPage('',{canEdit:false});await tick(30);
+ const {w,d,calls}=shadowPage('',{canEdit:false});await tick(30);
  try{
   assert.equal(d.getElementById('siteBrandNew').textContent,'Голос Свободы');assert.equal(d.getElementById('siteStamp').hidden,true);
   assert.equal(d.getElementById('tickerLabel').textContent,'ПРАВДА');assert.match(d.getElementById('ticker').textContent,/Сенат лжёт.*Флот бежит/);
-  assert.deepEqual([...d.querySelectorAll('.tabs .tab')].map(b=>b.textContent),['Вся лента','⚔ Победы Конфедерации','✖ Позор Республики','🚀 Сводки флота']);
-  assert.equal(d.querySelector('.lead-card h2').textContent,'Мар-Сара устояла');assert.match(d.querySelector('.lead-card').textContent,/ГЛАВНОЕ/);
+  assert.equal(d.getElementById('siteBrandOld').textContent,'Голос Корусанта');assert.equal(d.getElementById('siteBrandNote').textContent,'там вам лгут');
+  assert.equal(d.getElementById('siteBrandNote').hidden,false);assert.match(d.querySelector('.alert').textContent,/ПЕРЕХВАТ/);
+  assert.ok(d.getElementById('siteBrandNew').classList.contains('glitch'),'the glitch stays');
+  // Small «взлом» link, prominent «Кантина КНС».
+  assert.ok(d.getElementById('hackMain').classList.contains('hack-mini'));assert.ok(d.getElementById('cantinaLink').classList.contains('hack-strip'));
+  assert.deepEqual([...d.querySelectorAll('.tabs .tab')].map(b=>b.textContent),['◆ Главная','⚡ Перехвачено','⚔ Победы Конфедерации','✖ Позор Республики','🚀 Сводки флота']);
+  assert.equal(calls.find(c=>c[0]==='feed')[1].kind,'news','the front page asks for news; intercepts come as their own block');
+  // Front page of «Вестник»: the main story full width → editors' news → intercepts («досье») → chronicle. No carousels.
+  assert.equal(d.querySelector('.car'),null);assert.equal(d.querySelector('.lead-card'),null);
+  const hero=d.querySelector('.hero');assert.equal(hero.querySelector('h2').textContent,'Мар-Сара устояла');assert.match(hero.textContent,/ГЛАВНОЕ.*ПЕРЕХВАТ У РЕСПУБЛИКИ/);
   assert.equal(d.querySelector('img[src=x]'),null,'text is never parsed as HTML');
-  // Split like «Голос Корусанта»: lead, then «Сводка» and «Лента событий» carousels (block per rubric, titles from the look).
-  assert.deepEqual([...d.querySelectorAll('.car-title')].map(x=>x.textContent),['СВОДКА РЕДАКЦИЙ','ХРОНИКА ФРОНТА']);
-  assert.deepEqual([...d.querySelectorAll('#carSummary .slide h3')].map(x=>x.textContent),['Дроиды взяли Кашиик']);
-  assert.deepEqual([...d.querySelectorAll('#carEvents .slide h3')].map(x=>x.textContent),['Флот бежал с Абрегадо']);
-  assert.equal(d.querySelectorAll('.car-arrow').length,4);assert.match(d.querySelector('#carSummary .car-status').textContent,/^1 из 1$/);
-  assert.equal(d.querySelector('.lead-card').closest('.car'),null,'the lead is above the carousels');
-  // A «Ложь Республики» post stays in the feed: red «ЛОЖЬ» plate and the struck-through claim on top.
-  const slide=d.querySelector('#carEvents .lie-slide');assert.ok(slide);
-  assert.equal(slide.querySelector('.said-strip p').textContent,'Флот планово перегруппировался');assert.equal(slide.querySelector('.said-strip .x').textContent,'ЛОЖЬ');
-  d.querySelector('.tabs .tab:nth-child(3)').click();await tick(30);
-  const lie=d.querySelector('.lie');assert.ok(lie);assert.equal(lie.querySelector('.said p').textContent,'Флот планово перегруппировался');
+  assert.deepEqual([...d.querySelectorAll('.sec-h')].map(x=>x.textContent),['◆ СВОДКА РЕДАКЦИЙ','⚡ ПЕРЕХВАЧЕНО У РЕСПУБЛИКИ','▸ ХРОНИКА ФРОНТА']);
+  assert.deepEqual([...d.querySelectorAll('#secNews h3')].map(x=>x.textContent),['Дроиды взяли Кашиик']);
+  assert.equal(d.querySelector('#secNews .b-int'),null,'news never carry the ПЕРЕХВАЧЕНО badge');
+  assert.deepEqual([...d.querySelectorAll('#secIntercepts .file h3')].map(x=>x.textContent),['Флот бежал с Абрегадо']);
+  const file=d.querySelector('#secIntercepts .file');assert.equal(file.querySelector('.file-was s').textContent,'Флот планово перегруппировался');
+  assert.equal(file.querySelector('.file-was .x').textContent,'ЛОЖЬ');assert.match(file.querySelector('.file-bar').textContent,/ПЕРЕХВАТ #2/);
+  assert.deepEqual([...d.querySelectorAll('#secChron .chron-row h3')].map(x=>x.textContent),['Верфи Джеонозиса работают','Сенат прячет потери']);
+  assert.match(d.querySelectorAll('#secChron .chron-row')[1].querySelector('.lead-lie').textContent,/РЕСПУБЛИКА ЗАЯВЛЯЕТ: Потерь нет — ЛОЖЬ/);
+  // «Все перехваты» — the intercept tab.
+  click(d,'Все перехваты →');await tick(30);assert.equal(calls.filter(c=>c[0]==='feed').pop()[1].kind,'intercept');
+  assert.deepEqual([...d.querySelectorAll('.file h3')].map(x=>x.textContent),['Мар-Сара устояла','Флот бежал с Абрегадо']);assert.equal(d.querySelector('.hero'),null);
+  d.querySelector('.tabs .tab:nth-child(4)').click();await tick(30);
+  const lies=[...d.querySelectorAll('.lie')];assert.equal(lies.length,2);const lie=lies[0];assert.equal(lie.querySelector('.said p').textContent,'Флот планово перегруппировался');
   assert.match(lie.querySelector('.said').textContent,/РЕСПУБЛИКА ЗАЯВЛЯЕТ.*ЛОЖЬ/);assert.match(lie.querySelector('.truth').textContent,/ПЕРЕХВАЧЕНО.*Флот бежал с Абрегадо/);
-  assert.equal(d.querySelector('.car'),null,'rubric tabs keep the plain grid');
+  assert.match(lies[1].querySelector('.truth').textContent,/^ПРАВДА.*Сенат прячет потери/,'news with a lie block: «ПРАВДА», not «ПЕРЕХВАЧЕНО»');
   assert.match(d.querySelector('.urgent').textContent,/СРОЧНАЯ ПЕРЕДАЧА.*Флот бежал с Абрегадо/);
   assert.match(d.getElementById('side').textContent,/САМОЕ ВАЖНОЕ.*Мар-Сара устояла.*СВОДКА С ФРОНТА.*Абрегадо/);
   assert.ok(!/Позорный столб/i.test(d.body.textContent));
@@ -534,9 +601,16 @@ test('Shadow page: guests see a live CIS channel — look from settings, dynamic
   assert.ok(!/(^|[^А-Яа-яЁё])ИИ([^А-Яа-яЁё]|$)|нейросет|\bAI\b/.test(d.body.textContent),'readers never see AI wording');
   d.querySelector('.urgent').click();await tick(30);
   assert.equal(d.querySelector('.article h1').textContent,'Флот бежал с Абрегадо');
+  assert.match(d.querySelector('.article .kind').textContent,/ПЕРЕХВАЧЕНО У РЕСПУБЛИКИ/);assert.ok(d.querySelector('.kind.k-int'));
   assert.equal(d.querySelector('.lie-head .said p').textContent,'Флот планово перегруппировался');
-  assert.equal(d.querySelectorAll('.article .body p').length,2);assert.match(d.querySelector('.byline').textContent,/Служба перехвата КНС/);
+  assert.equal(d.querySelectorAll('.article .body p').length,2);assert.match(d.querySelector('.byline').textContent,/^📡 Служба перехвата КНС · перехвачено /);
   assert.equal(d.querySelector('.cmp h3').textContent,'Перегруппировка флота');assert.equal(d.querySelector('.cmp a').getAttribute('href'),'index.html?post=war2');
+  assert.equal(d.querySelector('.also .sec-h').textContent,'ЧИТАЙТЕ ТАКЖЕ');
+  assert.deepEqual([...d.querySelectorAll('.also-card h3')].map(x=>x.textContent),['Мар-Сара устояла','Дроиды взяли Кашиик','Верфи Джеонозиса работают']);
+  d.querySelectorAll('.also-card')[1].click();await tick(30);
+  assert.equal(d.querySelector('.article h1').textContent,'Дроиды взяли Кашиик');assert.ok(d.querySelector('.kind.k-news'));assert.match(d.querySelector('.kind').textContent,/НОВОСТИ РЕДАКЦИИ/);
+  assert.equal(d.querySelector('.article > .meta .b-int'),null,'no ПЕРЕХВАЧЕНО on the editors\' news');assert.ok(d.querySelector('.also .b-int'),'related intercepts keep their badge');assert.match(d.querySelector('.byline').textContent,/^✍ Информагентство КНС · /);
+  assert.equal(d.querySelector('.cmp'),null);
   assert.ok(!d.querySelector('.art-tools'),'guests cannot edit');
   assert.ok(!/(^|[^А-Яа-яЁё])ИИ([^А-Яа-яЁё]|$)|нейросет/.test(d.body.textContent),'no AI wording on the post either');
  }finally{w.close();}

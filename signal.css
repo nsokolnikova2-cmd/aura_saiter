@@ -1,4 +1,4 @@
-/* «Перехваченные данные» — теневая страница (взломанная версия для КНС). */
+/* «Вестник Независимых Систем» — сайт новостей КНС (подпольный «Свободный Голонет»), signal.html. */
 :root{--bg:#07090f;--panel:#0d1220;--line:#1d2a44;--ink:#d9e2f2;--dim:#7d8aa5;--cis:#4a6cf7;--cis2:#9db1ff;--red:#ff2a3d;--amber:#ffb020;--green:#35f59a;
   --mono:"JetBrains Mono","Fira Code",Consolas,"Courier New",monospace;--sans:"Inter","Segoe UI",Roboto,Arial,sans-serif}
 *{box-sizing:border-box}
@@ -241,33 +241,8 @@ footer{background:rgba(12,18,34,.7)}
 .lib-item{position:relative;height:84px;border-radius:6px;background-size:cover;background-position:center;border:1px solid var(--line);overflow:hidden}
 .lib-item span{position:absolute;left:0;right:0;bottom:0;padding:2px 6px;background:rgba(5,8,18,.75);font:11px/1.4 var(--sans);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .lib-item .btn{position:absolute;top:4px;right:4px;padding:1px 6px;font-size:11px;background:rgba(5,8,18,.75)}
-/* главная как у «Голоса Корусанта»: главная новость → «Сводка» → «Лента событий» (ленты со стрелками) */
-.car{margin:26px 0 8px}
-.car-title{text-align:center;font:800 14px var(--mono);letter-spacing:.22em;color:var(--cis2);margin:0 0 12px;display:flex;align-items:center;gap:12px}
-.car-title::before,.car-title::after{content:"";flex:1;height:1px;background:var(--line)}
-.car-shell{display:grid;grid-template-columns:34px minmax(0,1fr) 34px;gap:8px;align-items:center}
-.car-viewport{display:grid;grid-auto-flow:column;grid-auto-columns:calc((100% - 32px)/3);gap:16px;overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-width:none;padding:4px 2px 8px}
-.car-viewport::-webkit-scrollbar{display:none}
-.car-viewport:focus-visible{outline:2px solid var(--amber);outline-offset:3px;border-radius:12px}
-.car-viewport>.slide{scroll-snap-align:start;min-width:0}
-.car-arrow{height:64px;border:1px solid var(--line);border-radius:10px;background:var(--panel);color:var(--ink);font:700 26px/1 var(--sans)}
-.car-arrow:disabled{opacity:.3;cursor:default}
-.car-arrow:not(:disabled):hover{border-color:var(--cis);color:#fff}
-.car-status{text-align:center;font:12px var(--mono);color:var(--dim);margin:6px 0 0}
-.slide .img{height:150px}
-.slide h3{font-size:16.5px;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
-.slide .leadtxt{font-size:13.5px;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;margin:0 0 8px}
-.slide .read{margin-top:auto;color:var(--cis2)}
-.slide .txt{display:flex;flex-direction:column;flex:1}
-.lie-slide{border-color:rgba(255,42,61,.6)}
-.said-strip{position:relative;padding:8px 12px 10px;background:repeating-linear-gradient(135deg,rgba(18,24,40,.85) 0 10px,rgba(30,20,30,.85) 10px 20px);border-bottom:1px dashed #5a2a35}
-.said-strip .lab{font:800 10px var(--mono);letter-spacing:.16em;color:#9aa3b8;margin-bottom:3px}
-.said-strip p{margin:0;font-size:13px;line-height:1.35;color:#a3a9bb;text-decoration:line-through;text-decoration-color:var(--red);text-decoration-thickness:2px;padding-right:56px}
-.said-strip .x{position:absolute;right:10px;top:10px;transform:rotate(-8deg);border:2px solid var(--red);color:var(--red);font:800 11px var(--mono);letter-spacing:.18em;padding:2px 6px;background:rgba(20,10,15,.7)}
 .lead-lie{margin:0 0 10px;font-size:14px;color:#c3cde2}.lead-lie b{color:#ff9aa4;font:800 11px var(--mono);letter-spacing:.12em}.lead-lie s{text-decoration-color:var(--red);text-decoration-thickness:2px}
 .rub-row{grid-template-columns:52px 1fr 46px 140px 170px auto}
-@media (max-width:980px){.car-viewport{grid-auto-columns:calc((100% - 16px)/2)}}
-@media (max-width:620px){.car-viewport{grid-auto-columns:86%}.car-shell{grid-template-columns:28px minmax(0,1fr) 28px;gap:4px}.car-arrow{height:52px;font-size:22px}}
 @media (max-width:820px){.rub-row{grid-template-columns:44px 1fr 40px}.rub-row select,.rub-row .acts{grid-column:1/-1}}
 /* обновление 73: открытый взлом «Голоса Корусанта» из канала КНС */
 .hack-strip{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:9px 4vw;background:linear-gradient(90deg,rgba(74,108,247,.32),rgba(12,18,34,.85) 60%);border-bottom:1px solid var(--line);color:var(--ink);text-decoration:none;font:13px var(--mono)}
@@ -317,3 +292,117 @@ footer{background:rgba(12,18,34,.7)}
 .doc-head a{color:var(--cis2);flex:none}
 .doc-frame iframe{display:block;width:100%;height:520px;border:0;background:#fff}.doc.tall .doc-frame iframe{height:860px}
 @media (max-width:640px){.doc-frame iframe{height:420px}.doc.tall .doc-frame iframe{height:640px}}
+/* ===== Обновление 84: «Вестник Независимых Систем» — подпольный «Свободный Голонет» ===== */
+/* шапка: служебная строка, зачёркнутый «Голос Корусанта» с пометкой «там вам лгут», новое название с глитчем */
+.mast-bar{display:flex;gap:18px;flex-wrap:wrap;align-items:center;font:700 11px var(--mono);letter-spacing:.16em;color:var(--dim);margin:-14px 0 16px;padding-bottom:8px;border-bottom:1px dashed var(--line)}
+.mast-bar .onair{color:var(--red);animation:blink 1.4s steps(2) infinite}
+.mast-bar .mast-freq{margin-left:auto}
+.mast-text{min-width:0;flex:1}
+.was{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:8px 0 2px;font:800 clamp(16px,2.4vw,24px)/1.1 var(--sans);text-transform:uppercase;letter-spacing:.04em}
+.was .struck{color:#7e869c}
+.liar{font:700 13px/1 var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--red);border:2px solid var(--red);padding:5px 9px;transform:rotate(-4deg);background:rgba(40,0,10,.55);text-shadow:0 0 8px rgba(255,42,61,.55);box-shadow:0 0 14px rgba(255,42,61,.25)}
+.liar::before{content:"← "}
+h1.title{margin-top:6px}
+h1.title .newname{font-size:clamp(30px,5.6vw,60px);line-height:1.02}
+.foot-lie{color:#ff9aa4;font-weight:700}
+/* полосы: Кантина — крупно, взлом — маленькой ссылкой */
+.strips{display:flex;align-items:stretch;border-bottom:1px solid var(--line)}
+.strips .hack-strip{flex:1;border-bottom:0;padding:12px 4vw;font-size:14px}
+.strips .games-strip b{font-size:15px}
+.hack-mini{flex:none;display:flex;align-items:center;gap:6px;padding:0 16px;font:700 11px var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--dim);text-decoration:none;border-left:1px dashed var(--line);background:rgba(10,14,26,.6)}
+.hack-mini:hover,.hack-mini:focus-visible{color:var(--amber);text-shadow:-1px 0 var(--red),1px 0 var(--green)}
+.hack-mini:focus-visible{outline:2px solid var(--amber);outline-offset:-2px}
+@media (max-width:620px){.strips{flex-direction:column}.hack-mini{border-left:0;border-top:1px dashed var(--line);padding:7px 4vw}}
+.tab.int{border-color:rgba(53,245,154,.55);color:var(--green)}
+.tab.int.on{background:var(--green);border-color:var(--green);color:#04140b}
+/* разделы главной */
+.sec{margin:30px 0 8px}
+.sec-h{display:flex;align-items:center;gap:12px;margin:0 0 14px;font:800 14px var(--mono);letter-spacing:.2em;color:#fff}
+.sec-h span{background:var(--cis);padding:5px 12px 5px 10px;clip-path:polygon(0 0,100% 0,calc(100% - 10px) 100%,0 100%)}
+.sec-h::after{content:"";flex:1;height:2px;background:repeating-linear-gradient(90deg,var(--line) 0 8px,transparent 8px 12px)}
+#secIntercepts .sec-h span{background:var(--green);color:#04140b}
+#secChron .sec-h span{background:var(--red)}
+.also .sec-h span{background:var(--amber);color:#1a1200}
+.sec-note{margin:-6px 0 14px;color:var(--dim);font:13px var(--mono)}
+/* главный материал: во всю ширину, текст поверх кадра */
+.hero{position:relative;display:block;min-height:420px;border:1px solid var(--line);border-radius:4px;overflow:hidden;cursor:pointer;background:#05070d}
+.hero .img{position:absolute;inset:0;background-size:cover;background-position:center;filter:saturate(.75) contrast(1.1);transition:transform .6s}
+.hero:hover .img{transform:scale(1.03)}
+.hero .img::after{background:linear-gradient(180deg,rgba(5,8,18,.15) 0,rgba(5,8,18,.55) 45%,rgba(5,8,18,.96) 100%),repeating-linear-gradient(0deg,rgba(74,108,247,.09) 0 2px,transparent 2px 4px)}
+.hero-txt{position:relative;z-index:1;display:flex;flex-direction:column;justify-content:flex-end;min-height:420px;padding:28px 30px;max-width:860px}
+.hero-kick{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px;font:800 11px var(--mono);letter-spacing:.2em}
+.hero-kick span:first-child{background:var(--red);color:#fff;padding:4px 9px}
+.hero-kick span:last-child{color:var(--cis2);border:1px solid var(--cis2);padding:3px 8px}
+.hero.is-int .hero-kick span:last-child{color:var(--green);border-color:var(--green)}
+.hero h2{margin:10px 0 10px;font:900 clamp(26px,4.2vw,46px)/1.06 var(--sans);text-shadow:0 2px 18px rgba(0,0,0,.7)}
+.hero .leadtxt{font-size:17px;max-width:720px;margin:0 0 12px;color:#dbe3f5}
+.hero .go,.file .go{font:800 12px var(--mono);letter-spacing:.16em;color:var(--amber)}
+.hero:hover,.hero:focus-visible{border-color:var(--cis2)}
+.glitch-hover{position:relative}
+.glitch-hover::before,.glitch-hover::after{content:attr(data-t);position:absolute;inset:0;pointer-events:none;opacity:0}
+.hero:hover .glitch-hover::before,.hero:focus-visible .glitch-hover::before{opacity:1;color:var(--red);animation:g1 1.6s infinite steps(1)}
+.hero:hover .glitch-hover::after,.hero:focus-visible .glitch-hover::after{opacity:1;color:var(--cis);animation:g2 1.3s infinite steps(1)}
+/* новости редакции: журнальная сетка, первая карточка — крупно */
+.mag{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+.mag .big{grid-column:span 2;grid-row:span 2}
+.mag .big .img{height:300px}
+.mag .big h3{font-size:24px}
+.news{border-radius:4px;border-top:3px solid var(--cis)}
+.news .leadtxt{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;font-size:14px;margin:0}
+.mag .big .leadtxt{-webkit-line-clamp:5;font-size:15.5px}
+@media (max-width:900px){.mag{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:600px){.mag{grid-template-columns:1fr}.mag .big{grid-column:auto;grid-row:auto}.mag .big .img{height:200px}.hero,.hero-txt{min-height:340px}.hero-txt{padding:20px}}
+/* перехваты: «досье» в терминальном стиле */
+.files{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:16px}
+.file{position:relative;display:flex;flex-direction:column;border:1px solid rgba(53,245,154,.4);background:rgba(4,16,12,.82);border-radius:2px;cursor:pointer;font-family:var(--mono);overflow:hidden;transition:border-color .15s,box-shadow .15s}
+.file::after{content:"";position:absolute;inset:0;pointer-events:none;background:repeating-linear-gradient(0deg,rgba(53,245,154,.05) 0 1px,transparent 1px 3px)}
+.file:hover,.file:focus-visible{border-color:var(--green);box-shadow:0 0 0 1px var(--green),0 0 24px rgba(53,245,154,.18)}
+.file:hover h3{animation:hack-jit .5s steps(2) 2}
+.file-bar{display:flex;justify-content:space-between;gap:10px;padding:6px 12px;background:rgba(53,245,154,.14);border-bottom:1px solid rgba(53,245,154,.35);font:800 11px var(--mono);letter-spacing:.14em;color:var(--green)}
+.file-img{position:relative;height:140px;background-size:cover;background-position:center;filter:grayscale(.55) contrast(1.15) sepia(.25) hue-rotate(70deg)}
+.file-body{padding:12px 14px 14px;display:flex;flex-direction:column;gap:8px;flex:1}
+.file .lab{display:block;font:800 10px var(--mono);letter-spacing:.18em;color:#7aa892;margin-bottom:3px}
+.file-was{position:relative;padding-right:60px}
+.file-was s{color:#8c9a94;font:14px/1.35 var(--sans);text-decoration-color:var(--red);text-decoration-thickness:2px}
+.file-was .x{position:absolute;right:0;top:4px;transform:rotate(-8deg);border:2px solid var(--red);color:var(--red);font:800 11px var(--mono);letter-spacing:.18em;padding:2px 6px}
+.file-now .lab{color:var(--green)}
+.file h3{margin:0;font:800 18px/1.25 var(--sans);color:#effff6}
+.file .leadtxt{margin:0;font:13.5px/1.45 var(--sans);color:#b9d4c6;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.file .meta{font-size:10px}
+.file .go{margin-top:auto;color:var(--green)}
+.lie-file{border-color:rgba(255,42,61,.5)}
+/* хроника: лента со временем */
+.chron{display:grid;gap:0;border-left:2px solid var(--line);margin-left:6px}
+.chron-row{position:relative;display:grid;grid-template-columns:70px minmax(0,1fr) 120px;gap:14px;align-items:start;padding:12px 12px 12px 18px;cursor:pointer;border-bottom:1px dashed var(--line)}
+.chron-row::before{content:"";position:absolute;left:-7px;top:18px;width:12px;height:12px;border-radius:50%;background:var(--rc,var(--cis));box-shadow:0 0 10px var(--rc,var(--cis))}
+.chron-row:hover{background:rgba(74,108,247,.08)}
+.chron-row time{font:800 18px/1 var(--mono);color:#fff}
+.chron-row time small{display:block;margin-top:4px;font:600 11px var(--mono);color:var(--dim);letter-spacing:.08em}
+.chron-row h3{margin:6px 0 4px;font-size:17px;line-height:1.25}
+.chron-row .leadtxt{margin:0;font-size:14px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.chron-th{height:78px;border-radius:3px;background-size:cover;background-position:center;filter:saturate(.7)}
+@media (max-width:620px){.chron-row{grid-template-columns:56px minmax(0,1fr)}.chron-th{display:none}}
+/* публикация: тип (новость / перехват), «Читайте также» */
+.kind{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;padding:8px 12px;margin:0 0 12px;font:12px var(--mono);letter-spacing:.06em;border-left:4px solid}
+.kind b{font-weight:800;letter-spacing:.16em}
+.kind.k-news{border-color:var(--cis);background:rgba(74,108,247,.12);color:var(--cis2)}
+.kind.k-news b{color:#fff}
+.kind.k-int{border-color:var(--green);background:rgba(53,245,154,.1);color:#9fdcbf}
+.kind.k-int b{color:var(--green)}
+.also{margin-top:30px}
+.also-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.also-card{border:1px solid var(--line);background:var(--panel);border-radius:4px;overflow:hidden;cursor:pointer;transition:border-color .15s}
+.also-card:hover,.also-card:focus-visible{border-color:var(--cis2)}
+.also-card.is-int{border-color:rgba(53,245,154,.4)}
+.also-card .img{position:relative;height:110px;background-size:cover;background-position:center;filter:saturate(.7)}
+.also-card .txt{padding:10px 12px 12px}
+.also-card h3{margin:6px 0;font-size:15px;line-height:1.3}
+.also-card .meta .badge{font-size:9px}
+@media (max-width:700px){.also-grid{grid-template-columns:1fr}}
+.tag.int{color:var(--green);border-color:#1f7a50}
+.tag.news{color:var(--cis2);border-color:var(--cis)}
+@media (prefers-reduced-motion:reduce){.mast-bar .onair{animation:none}.hero:hover .img{transform:none}.file:hover h3{animation:none}}
+.hero:focus-visible,.file:focus-visible,.chron-row:focus-visible,.also-card:focus-visible,.hack-mini:focus-visible{outline:2px solid var(--amber);outline-offset:3px}
+.stamp{top:58px}
+.mag .big .img{height:auto;flex:1;min-height:300px}
+@media (max-width:600px){.mag .big .img{min-height:200px}.stamp{top:auto;bottom:10px;font-size:13px;padding:6px 9px}}

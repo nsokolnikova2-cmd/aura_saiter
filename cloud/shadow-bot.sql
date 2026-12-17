@@ -1,4 +1,4 @@
--- Бот КНС для Discord: публикация на теневой странице «Перехваченные данные» (signal.html) → карточка в канале
+-- Бот КНС для Discord: публикация на сайте КНС «Вестник Независимых Систем» (signal.html) → карточка в канале
 -- (рубрика, «Ложь Республики», заголовок, лид, фото, кнопка «Открыть перехват»).
 -- Правка публикации → правка сообщения; удаление (или перевод в черновик) → удаление сообщения.
 -- Работает так же, как бот «Голоса Корусанта» (news-bot.sql), но отдельно от него: свои таблицы, своя очередь,
@@ -8,7 +8,7 @@
 -- Повторный запуск безопасен: очередь, связи «публикация → сообщение» и настройки сохраняются.
 do $$ begin
   if to_regclass('public.voc_shadow_posts') is null then
-    raise exception 'Сначала выполните cloud/shadow.sql (теневая страница «Перехваченные данные»)';
+    raise exception 'Сначала выполните cloud/shadow.sql (сайт КНС «Вестник Независимых Систем»)';
   end if;
 end $$;
 begin;
@@ -20,16 +20,22 @@ create table if not exists voc_private.shadow_bot_config(
   enabled boolean not null default true,
   endpoint text not null default 'https://sjpdmrelfhmjyprtiohb.supabase.co/functions/v1/shadow-bot',
   token text not null default replace(gen_random_uuid()::text||gen_random_uuid()::text,'-',''),
-  -- Ссылка «Открыть перехват» ведёт на signal.html#post=…
+  -- Ссылка «Читать в «Вестнике»» / «Открыть перехват» ведёт на signal.html#post=…
   site_url text not null default 'https://voice-of-coruscant.github.io/signal.html',
   -- Шапка над каждой карточкой (# — крупный заголовок Discord; можно вставить эмодзи сервера <a:имя:id>).
-  header text not null default E'# ⬢ ПЕРЕХВАЧЕННЫЕ ДАННЫЕ ⬢\n\nПравда, которую скрывает Республика.',
-  bot_name text not null default 'Перехваченные данные',
+  header text not null default E'# ⬢ ВЕСТНИК НЕЗАВИСИМЫХ СИСТЕМ ⬢\n\nНовости, которые Республика стирает из Голонета.',
+  bot_name text not null default 'Вестник Независимых Систем',
   avatar_url text not null default 'https://voice-of-coruscant.github.io/assets/cis-bot.png',
   last_error text not null default '',
   updated_at timestamptz not null default now()
 );
 insert into voc_private.shadow_bot_config(id) values (1) on conflict (id) do nothing;
+-- Обновление 84: канал КНС теперь «Вестник Независимых Систем». Старые шапка и имя по умолчанию меняются на новые; свои — не трогаем.
+alter table voc_private.shadow_bot_config alter column header set default E'# ⬢ ВЕСТНИК НЕЗАВИСИМЫХ СИСТЕМ ⬢\n\nНовости, которые Республика стирает из Голонета.';
+alter table voc_private.shadow_bot_config alter column bot_name set default 'Вестник Независимых Систем';
+update voc_private.shadow_bot_config set header=E'# ⬢ ВЕСТНИК НЕЗАВИСИМЫХ СИСТЕМ ⬢\n\nНовости, которые Республика стирает из Голонета.'
+  where header=E'# ⬢ ПЕРЕХВАЧЕННЫЕ ДАННЫЕ ⬢\n\nПравда, которую скрывает Республика.';
+update voc_private.shadow_bot_config set bot_name='Вестник Независимых Систем' where bot_name='Перехваченные данные';
 -- Роль Discord, которую упоминает каждое новое сообщение (id роли; пусто — без упоминания). Правки не пингуют повторно.
 alter table voc_private.shadow_bot_config add column if not exists mention_role text not null default '1562842147747659897';
 alter table voc_private.shadow_bot_config drop constraint if exists shadow_bot_config_mention_role_check;
@@ -148,6 +154,8 @@ begin
             'claim',p.claim,'claimOn',coalesce(p.claim_on,false),'claimLabel',p.claim_label,'sourceTitle',p.source_title,
             'createdAt',(extract(epoch from p.created_at)*1000)::bigint,'important',p.important,
             'urgent',coalesce(p.urgent_until>now(),false),
+            -- Перехват у Республики (автоперехват, КНС-версия, ручной перехват) или новость редакции.
+            'intercepted',(coalesce(p.origin,'') in ('intercept','twin') or p.source_id is not null),
             'rubric',(select jsonb_build_object('id',r.id,'name',r.name,'icon',r.icon,'color',r.color,'kind',r.kind)
               from voc_private.shadow_rubrics r where r.id=p.rubric))
           from public.voc_shadow_posts p where p.id=l.post_id and p.status='published' and p.created_at<=now()) end)

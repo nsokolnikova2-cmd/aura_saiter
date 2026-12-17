@@ -1,10 +1,10 @@
-// Бот КНС: очередь теневых публикаций «Перехваченные данные» → сообщения в Discord через вебхук (создать / изменить / удалить).
+// Бот КНС: очередь публикаций сайта КНС «Вестник Независимых Систем» → сообщения в Discord через вебхук (создать / изменить / удалить).
 // Без зависимостей: этот же код собирается в cloud/shadow-bot.ts для вставки в редактор Supabase.
 const WEBHOOK = /^https:\/\/(?:(?:canary|ptb)\.)?discord(?:app)?\.com\/api\/(?:v\d+\/)?webhooks\/\d{15,25}\/[A-Za-z0-9_-]{30,120}$/;
 const SITE = 'https://voice-of-coruscant.github.io/signal.html';
 // Шапка по умолчанию; своя — в базе: voc_private.shadow_bot_config.header.
-export const HEADER = '# ⬢ ПЕРЕХВАЧЕННЫЕ ДАННЫЕ ⬢\n\nПравда, которую скрывает Республика.';
-const NAME = 'Перехваченные данные';
+export const HEADER = '# ⬢ ВЕСТНИК НЕЗАВИСИМЫХ СИСТЕМ ⬢\n\nНовости, которые Республика стирает из Голонета.';
+const NAME = 'Вестник Независимых Систем';
 const LIE_LABEL = 'Республика заявляет';
 const RED = 0xff2a3d;
 const ENTITIES = {amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', laquo: '«', raquo: '»', mdash: '—', ndash: '–', hellip: '…'};
@@ -69,9 +69,11 @@ export async function buildMessage(id, post, ctx = {}) {
     text: cut(quiet(plain(post.claim || post.sourceTitle)) || '«Всё идёт по плану»', 400)} : null;
 
   const rubricName = plain(rubric.name);
-  const kicker = [post.urgent ? '🔴 СРОЧНО' : post.important ? '🟠 САМОЕ ВАЖНОЕ' : '',
+  // Перехват у Республики отмечен отдельно; новости редакции — без пометки.
+  const intercepted = post.intercepted === true;
+  const kicker = [post.urgent ? '🔴 СРОЧНО' : post.important ? '🟠 САМОЕ ВАЖНОЕ' : '', intercepted ? '⚡ ПЕРЕХВАЧЕНО' : '',
     rubricName && (plain(rubric.icon) || '📡') + ' ' + rubricName.toUpperCase()].filter(Boolean).join(' · ');
-  const signature = [author && '📡 ' + escapeMarkdown(author), hasTime && '🕒 ' + crsTime(created) + ' по Корусанту'].filter(Boolean).join(' · ');
+  const signature = [author && (intercepted ? '📡 ' : '✍ ') + escapeMarkdown(author), hasTime && '🕒 ' + crsTime(created) + ' по Корусанту'].filter(Boolean).join(' · ');
   const inside = [];
   if (kicker) inside.push({type: 10, content: '-# **' + escapeMarkdown(kicker) + '**'});
   if (lie) inside.push({type: 10, content: '-# **❌ ' + escapeMarkdown(lie.label) + '**\n~~' + escapeMarkdown(lie.text) + '~~ — **ЛОЖЬ**'});
@@ -80,12 +82,12 @@ export async function buildMessage(id, post, ctx = {}) {
   if (cover) inside.push({type: 12, items: [{media: {url: cover}, description: cut(plain(post.title), 1000) || undefined}]});
   inside.push({type: 14, divider: true, spacing: 1});
   if (signature) inside.push({type: 10, content: '-# ' + signature});
-  inside.push({type: 1, components: [{type: 2, style: 5, label: 'Открыть перехват', url: link.href, emoji: {name: '📡'}}]});
+  inside.push({type: 1, components: [{type: 2, style: 5, label: intercepted ? 'Открыть перехват' : 'Читать в «Вестнике»', url: link.href, emoji: {name: intercepted ? '📡' : '📰'}}]});
   const body = {flags: V2, components: [{type: 10, content: top}, {type: 17, accent_color: color, components: inside}], allowed_mentions: allowed};
 
   const embed = {title, url: link.href, color, footer: {text: cut([NAME, rubricName].filter(Boolean).join(' · '), 2048)}};
   embed.description = (lie ? '**' + escapeMarkdown(lie.label) + ':** ~~' + escapeMarkdown(lie.text) + '~~ — **ЛОЖЬ**\n\n' : '')
-    + (lead ? escapeMarkdown(lead) + '\n\n' : '') + '[Открыть перехват →](' + link.href + ')';
+    + (lead ? escapeMarkdown(lead) + '\n\n' : '') + '[' + (intercepted ? 'Открыть перехват' : 'Читать в «Вестнике»') + ' →](' + link.href + ')';
   if (cover) embed.image = {url: cover};
   if (hasTime) embed.timestamp = new Date(created).toISOString();
   if (author) embed.author = {name: author};
@@ -148,7 +150,7 @@ export function createHandler({supabaseUrl, serviceKey, webhook, fetch: send = g
       try {
         let answer;
         if (job.action === 'ping') {
-          answer = await discord('POST', '?wait=true', {...who, content: '✅ Канал «Перехваченные данные» подключён: сюда будут приходить публикации КНС. Это тестовое сообщение — его можно удалить.', allowed_mentions: {parse: []}});
+          answer = await discord('POST', '?wait=true', {...who, content: '✅ Канал «Вестник Независимых Систем» подключён: сюда будут приходить публикации КНС. Это тестовое сообщение — его можно удалить.', allowed_mentions: {parse: []}});
           if (answer.ok) { await done({result: 'skipped', detail: 'тестовое сообщение отправлено'}); continue; }
         } else if (job.action === 'delete' || !job.post || typeof job.post !== 'object') {
           // Удалена, снята в черновик или ждёт публикации: сообщения в канале быть не должно.

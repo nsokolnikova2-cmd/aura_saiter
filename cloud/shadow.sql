@@ -1,4 +1,5 @@
--- «Перехваченные данные» — теневая (взломанная КНС) версия сайта по отдельной ссылке signal.html. Версия 3.
+-- «Вестник Независимых Систем» — сайт новостей КНС (подпольный «Свободный Голонет») по отдельной ссылке signal.html. Версия 4.
+-- Новости пишет редакция КНС; перехваты — публикации «Голоса Корусанта», переписанные КНС (автоперехват, КНС-версия, ручной перехват).
 -- Читают все, у кого есть ссылка. Пишут и правят: владелец сайта и люди, которых он добавил.
 -- • Рубрики, шапка, бегущая строка, «Сводка с фронта», закреп, «Самое важное», «СРОЧНО» — из пульта редактора.
 -- • «Ложь против правды»: рубрики такого вида показывают, что заявляет Республика и что «перехвачено».
@@ -110,6 +111,34 @@ do $$ begin
 end $$;
 alter table voc_private.shadow_rubrics drop constraint if exists shadow_rubrics_block_check;
 alter table voc_private.shadow_rubrics add constraint shadow_rubrics_block_check check (block in ('summary','events'));
+-- Обновление 84: сайт КНС — «Вестник Независимых Систем» (новости редакции + перехваты у Республики).
+-- Перехват — всё, что сделано из публикации «Голоса Корусанта»: автоперехват, КНС-версия, ручной перехват редактора.
+-- Остальное (пишет редакция сама, темы, ежедневный выпуск) — новости.
+create or replace function voc_private.shadow_is_intercept(p_origin text,p_source text) returns boolean
+language sql immutable set search_path='' as $$ select coalesce(p_origin,'') in ('intercept','twin') or p_source is not null $$;
+-- Один раз: старые оформления по умолчанию → новые (своё, что поменял редактор, не трогаем), подпись редакции,
+-- новые рубрики (только те, которых нет — ни по id, ни по названию; свои рубрики редакции не меняются).
+-- Повторный запуск файла ничего из этого не повторит: удалённую рубрику он не вернёт.
+alter table voc_private.shadow_config add column if not exists site_84 boolean not null default false;
+do $$ begin
+  if exists(select 1 from voc_private.shadow_config where id=1 and not site_84) then
+    update voc_private.shadow_config c set site=(select coalesce(jsonb_object_agg(e.key,e.value),'{}'::jsonb) from jsonb_each(c.site) e
+      where not exists(select 1 from (values ('brandNew','Перехваченные данные'),('kicker','ПРЕСС-СЛУЖБА РЕСПУБЛИКИ · КАНАЛ ПЕРЕХВАЧЕН'),
+        ('subtitle','Правда, которую скрывает Республика.'),
+        ('alert','⚠ НЕСАНКЦИОНИРОВАННАЯ ПЕРЕДАЧА · РЕТРАНСЛЯТОР ГОЛОНЕТА ЗАХВАЧЕН · КАНАЛ ВЕДЁТ КОНФЕДЕРАЦИЯ НЕЗАВИСИМЫХ СИСТЕМ ⚠'),
+        ('stamp','ВЗЛОМАНО · КНС'),('tickerLabel','ПОЗОР РЕСПУБЛИКИ'),('author','Служба перехвата КНС'),
+        ('summaryTitle','Сводка редакций'),('eventsTitle','Лента событий')) o(k,v) where o.k=e.key and o.v=e.value#>>'{}')),
+      site_84=true where id=1;
+    update public.voc_shadow_posts set author='Информагентство КНС'
+      where author='Служба перехвата КНС' and not voc_private.shadow_is_intercept(origin,source_id);
+    insert into voc_private.shadow_rubrics(id,name,icon,color,kind,position,block)
+    select v.id,v.name,v.icon,v.color,'feed',(select coalesce(max(position),0) from voc_private.shadow_rubrics)+v.n,v.block
+    from (values ('front','Фронт','⚔','#ff6b3d',1,'events'),('council','Совет Конфедерации','🏛','#9db1ff',2,'summary'),
+      ('systems','Жизнь систем','🪐','#35f59a',3,'events'),('fleet','Флот и дроиды','⚙','#ffb020',4,'events')) v(id,name,icon,color,n,block)
+    where not exists(select 1 from voc_private.shadow_rubrics r where r.id=v.id or lower(r.name)=lower(v.name))
+    on conflict (id) do nothing;
+  end if;
+end $$;
 -- Версия 2 показывала «ложь» только в рубриках «Ложь против правды»: так и остаётся, дальше — переключатель в публикации.
 update public.voc_shadow_posts s set claim_on=(s.claim<>'' and exists(select 1 from voc_private.shadow_rubrics r where r.id=s.rubric and r.kind='lies'))
   where claim_on is null;
@@ -253,12 +282,13 @@ for each row execute function voc_private.shadow_body_sync();
 create or replace function voc_private.shadow_site() returns jsonb
 language sql stable security definer set search_path='' as $$
   select jsonb_build_object(
-    'brandOld','Голос Корусанта','brandNew','Перехваченные данные',
-    'kicker','ПРЕСС-СЛУЖБА РЕСПУБЛИКИ · КАНАЛ ПЕРЕХВАЧЕН',
-    'subtitle','Правда, которую скрывает Республика.',
-    'alert','⚠ НЕСАНКЦИОНИРОВАННАЯ ПЕРЕДАЧА · РЕТРАНСЛЯТОР ГОЛОНЕТА ЗАХВАЧЕН · КАНАЛ ВЕДЁТ КОНФЕДЕРАЦИЯ НЕЗАВИСИМЫХ СИСТЕМ ⚠',
-    'stamp','ВЗЛОМАНО · КНС','tickerLabel','ПОЗОР РЕСПУБЛИКИ','tickerText','',
-    'author','Служба перехвата КНС','summaryTitle','Сводка редакций','eventsTitle','Лента событий')
+    'brandOld','Голос Корусанта','brandOldNote','там вам лгут','brandNew','Вестник Независимых Систем',
+    'kicker','СВОБОДНЫЙ ГОЛОНЕТ · КНС ВЕЩАЕТ БЕЗ ЦЕНЗУРЫ РЕСПУБЛИКИ',
+    'subtitle','Новости, которые Республика стирает из Голонета.',
+    'alert','⚠ НЕЗАВИСИМОЕ ВЕЩАНИЕ · СИГНАЛ ИДЁТ ЧЕРЕЗ ЗАХВАЧЕННЫЕ РЕТРАНСЛЯТОРЫ · ЦЕНЗУРА РЕСПУБЛИКИ ОБОЙДЕНА ⚠',
+    'stamp','ВНЕ ЦЕНЗУРЫ · КНС','tickerLabel','В ЭФИРЕ','tickerText','',
+    'author','Информагентство КНС','interceptAuthor','Служба перехвата КНС',
+    'summaryTitle','Новости редакции','eventsTitle','Хроника фронта','interceptTitle','Перехвачено у Республики')
   || coalesce((select site from voc_private.shadow_config where id=1),'{}')
 $$;
 create or replace function voc_private.shadow_post_json(p public.voc_shadow_posts,full_text boolean) returns jsonb
@@ -267,7 +297,8 @@ language sql stable set search_path='' as $$
     'claim',p.claim,'sourceId',p.source_id,'sourceTitle',p.source_title,'createdAt',voc_private.shadow_ms(p.created_at),'updatedAt',voc_private.shadow_ms(p.updated_at),
     'revision',p.revision,'status',p.status,'pinned',p.pinned,'important',p.important,
     'claimOn',p.claim_on,'claimLabel',p.claim_label,'imageSame',p.image_same,
-    'urgent',coalesce(p.urgent_until>now(),false),'scheduled',p.created_at>now())
+    'urgent',coalesce(p.urgent_until>now(),false),'scheduled',p.created_at>now(),
+    'origin',p.origin,'intercepted',voc_private.shadow_is_intercept(p.origin,p.source_id))
   || case when full_text then jsonb_build_object('body',p.body,'sourceLead',p.source_lead,'bodyHtml',p.body_html,'videos',p.videos,'docs',p.docs)
        else jsonb_build_object('media',jsonb_array_length(p.videos)>0) end
 $$;
@@ -396,7 +427,7 @@ returns jsonb language plpgsql security definer set search_path='' as $$
 declare
   v_uid uuid:=auth.uid(); v_owner uuid:=voc_private.shadow_owner(); v_edit boolean; v_is_owner boolean;
   c voc_private.shadow_config; r public.voc_room; p public.voc_shadow_posts; q voc_private.shadow_queue; t voc_private.shadow_tasks;
-  v_offset int; v_rubric text; v_list jsonb; v_more boolean; v_id text; v_title text; v_lead text; v_body text; v_claim text;
+  v_offset int; v_rubric text; v_kind text; v_list jsonb; v_more boolean; v_id text; v_title text; v_lead text; v_body text; v_claim text;
   v_image text; v_author text; v_source text; v_art jsonb; v_target uuid; v_name text; v_today int; v_left int;
   v_wait int; v_topics text[]; v_status text; v_at timestamptz; v_item jsonb; v_site jsonb; v_key text; v_val text; v_n int; v_post jsonb; v_label text; v_on boolean; v_same boolean;
   v_html text; v_videos jsonb; v_docs jsonb;
@@ -498,7 +529,7 @@ begin
         insert into public.voc_shadow_posts(id,rubric,title,lead,body,claim,claim_on,image,image_same,author,source_id,source_item,source_title,source_lead,ai,status,created_at,created_by,origin)
         values('sh-'||replace(gen_random_uuid()::text,'-',''),v_rubric,v_title,v_lead,v_body,v_claim,
           v_claim<>'' and exists(select 1 from voc_private.shadow_rubrics where id=v_rubric and kind='lies'),
-          v_image,t.kind='twin',left(voc_private.shadow_site()->>'author',60),case when t.mode='wait' then null else v_source end,t.item_id,
+          v_image,t.kind='twin',left(voc_private.shadow_site()->>(case when t.kind='twin' then 'interceptAuthor' else 'author' end),60),case when t.mode='wait' then null else v_source end,t.item_id,
           left(coalesce(v_art->>'title',v_item->>'title',''),300),left(voc_private.shadow_plain(coalesce(v_art->>'lead',v_item->>'lead')),1000),
           true,case t.mode when 'publish' then 'published' when 'wait' then 'waiting' else 'draft' end,
           greatest(coalesce(t.publish_at,now()),now()),t.created_by,t.kind)
@@ -549,7 +580,7 @@ begin
         insert into public.voc_shadow_posts(id,rubric,title,lead,body,claim,claim_on,image,author,source_id,source_title,source_lead,ai,origin,created_at)
         values('sh-'||replace(gen_random_uuid()::text,'-',''),v_rubric,v_title,v_lead,v_body,v_claim,
           v_claim<>'' and exists(select 1 from voc_private.shadow_rubrics where id=v_rubric and kind='lies'),
-          voc_private.shadow_image(v_art->>'bannerImage',c.site_url),left(voc_private.shadow_site()->>'author',60),v_id,
+          voc_private.shadow_image(v_art->>'bannerImage',c.site_url),left(voc_private.shadow_site()->>'interceptAuthor',60),v_id,
           left(coalesce(v_art->>'title',''),300),left(voc_private.shadow_plain(v_art->>'lead'),1000),true,'intercept',
           greatest(now(),voc_private.shadow_article_time(v_art)+interval '5 minutes'))
         returning * into p;
@@ -576,11 +607,22 @@ begin
   elsif p_action='feed' then
     v_offset:=least(greatest(coalesce((p_data->>'offset')::int,0),0),100000);
     v_rubric:=nullif(p_data->>'rubric','');
+    -- Обновление 84: kind 'news' — новости редакции (+ закреплённая публикация), 'intercept' — перехваты у Республики, пусто — всё.
+    v_kind:=case when p_data->>'kind' in ('news','intercept') then p_data->>'kind' end;
     select coalesce(jsonb_agg(voc_private.shadow_post_json(x,false) order by x.pinned desc,x.created_at desc,x.id),'[]') into v_list
     from (select * from public.voc_shadow_posts where status='published' and created_at<=now() and (v_rubric is null or rubric=v_rubric)
+            and (v_kind is null or (v_kind='news' and (pinned or not voc_private.shadow_is_intercept(origin,source_id)))
+              or (v_kind='intercept' and voc_private.shadow_is_intercept(origin,source_id)))
           order by pinned desc,created_at desc,id limit 24 offset v_offset) x;
-    v_more:=(select count(*) from public.voc_shadow_posts where status='published' and created_at<=now() and (v_rubric is null or rubric=v_rubric))>v_offset+24;
-    return jsonb_build_object('posts',v_list,'more',v_more,'canEdit',v_edit,'isOwner',v_is_owner,'version',2)
+    v_more:=(select count(*) from public.voc_shadow_posts where status='published' and created_at<=now() and (v_rubric is null or rubric=v_rubric)
+      and (v_kind is null or (v_kind='news' and (pinned or not voc_private.shadow_is_intercept(origin,source_id)))
+        or (v_kind='intercept' and voc_private.shadow_is_intercept(origin,source_id))))>v_offset+24;
+    return jsonb_build_object('posts',v_list,'more',v_more,'canEdit',v_edit,'isOwner',v_is_owner,'version',3)
+      -- Главная: последние перехваты отдельным блоком (без закреплённой — она уже наверху).
+      || case when v_offset=0 and v_kind='news' and v_rubric is null then jsonb_build_object('intercepts',
+        (select coalesce(jsonb_agg(voc_private.shadow_post_json(x,false) order by x.created_at desc,x.id),'[]')
+         from (select * from public.voc_shadow_posts where status='published' and created_at<=now() and not pinned
+               and voc_private.shadow_is_intercept(origin,source_id) order by created_at desc,id limit 6) x)) else '{}'::jsonb end
       || case when v_offset>0 then '{}'::jsonb else jsonb_build_object(
         'site',voc_private.shadow_site(),'rubrics',voc_private.shadow_rubrics_json(),
         'urgent',(select jsonb_build_object('id',id,'title',title) from public.voc_shadow_posts
@@ -593,7 +635,13 @@ begin
   elsif p_action='get' then
     select * into p from public.voc_shadow_posts where id=p_data->>'id';
     if not found or (not v_edit and (p.status<>'published' or p.created_at>now())) then raise exception 'SHADOW_NOT_FOUND'; end if;
-    return jsonb_build_object('post',voc_private.shadow_post_json(p,true),'canEdit',v_edit,'rubrics',voc_private.shadow_rubrics_json());
+    -- «Читайте также»: сначала та же рубрика, потом то же (новость/перехват), потом свежее.
+    return jsonb_build_object('post',voc_private.shadow_post_json(p,true),'canEdit',v_edit,'rubrics',voc_private.shadow_rubrics_json(),
+      'related',(select coalesce(jsonb_agg(voc_private.shadow_post_json(y,false) order by y.rubric=p.rubric desc,
+          voc_private.shadow_is_intercept(y.origin,y.source_id)=voc_private.shadow_is_intercept(p.origin,p.source_id) desc,y.created_at desc),'[]')
+        from (select * from public.voc_shadow_posts z where z.status='published' and z.created_at<=now() and z.id<>p.id
+              order by z.rubric=p.rubric desc,voc_private.shadow_is_intercept(z.origin,z.source_id)=voc_private.shadow_is_intercept(p.origin,p.source_id) desc,
+                z.created_at desc limit 3) y));
   end if;
 
   if not v_edit then raise exception 'SHADOW_EDITOR_REQUIRED'; end if;
@@ -662,7 +710,8 @@ begin
     v_rubric:=p_data->>'rubric'; v_title:=btrim(coalesce(p_data->>'title','')); v_lead:=btrim(coalesce(p_data->>'lead',''));
     v_body:=btrim(coalesce(p_data->>'body','')); v_image:=btrim(coalesce(p_data->>'image',''));
     v_claim:=btrim(coalesce(p_data->>'claim',''));
-    v_author:=coalesce(nullif(btrim(coalesce(p_data->>'author','')),''),voc_private.shadow_site()->>'author');
+    v_author:=coalesce(nullif(btrim(coalesce(p_data->>'author','')),''),voc_private.shadow_site()->>
+      (case when nullif(p_data->>'id','') is null and nullif(p_data->>'sourceId','') is not null then 'interceptAuthor' else 'author' end));
     v_status:=case when p_data->>'status' in ('draft','waiting') then p_data->>'status' else 'published' end;
     v_label:=btrim(coalesce(p_data->>'claimLabel',''));
     if char_length(v_label)>40 or v_label ~ '[[:cntrl:]]' then raise exception 'SHADOW_INVALID_TEXT'; end if;
@@ -744,11 +793,11 @@ begin
   elsif p_action='site_save' then
     -- Только известные поля оформления, разумной длины.
     v_site:='{}'::jsonb;
-    for v_key in select unnest(array['brandOld','brandNew','kicker','subtitle','alert','stamp','tickerLabel','tickerText','author','summaryTitle','eventsTitle']) loop
+    for v_key in select unnest(array['brandOld','brandOldNote','brandNew','kicker','subtitle','alert','stamp','tickerLabel','tickerText','author','interceptAuthor','summaryTitle','eventsTitle','interceptTitle']) loop
       if p_data ? v_key then
         v_val:=btrim(coalesce(p_data->>v_key,''));
         if char_length(v_val)>(case when v_key='tickerText' then 2000 else 300 end) then raise exception 'SHADOW_INVALID_TEXT'; end if;
-        if v_key in ('brandNew','author','summaryTitle','eventsTitle') and char_length(v_val)<2 then raise exception 'SHADOW_INVALID_TEXT'; end if;
+        if v_key in ('brandNew','author','interceptAuthor','summaryTitle','eventsTitle','interceptTitle') and char_length(v_val)<2 then raise exception 'SHADOW_INVALID_TEXT'; end if;
         v_site:=v_site||jsonb_build_object(v_key,v_val);
       end if;
     end loop;
@@ -958,4 +1007,4 @@ select jsonb_build_object('публикаций',(select count(*) from public.vo
   'ии_включён',(select ai_enabled from voc_private.shadow_config where id=1),
   'ежедневный_выпуск',(select case when daily_enabled then 'в '||daily_hour||':00 CRS' else 'выключен' end from voc_private.shadow_config where id=1),
   'расписание',exists(select 1 from cron.job where jobname='voc-shadow-ai'),
-  'версия',3) as "перехваченные данные";
+  'версия',4) as "вестник независимых систем";

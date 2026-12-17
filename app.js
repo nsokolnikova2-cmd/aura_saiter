@@ -7,7 +7,7 @@
 (function () {
   "use strict";
 
-  const APP_BUILD = "20261231-shadow-83";
+  const APP_BUILD = "20261231-shadow-84";
   window.VocBuildGuard?.loaded(APP_BUILD);
   if (window.VocBuildGuard && window.VocBuildGuard.build !== APP_BUILD) return;
   const Portal = window.VocPortal;
@@ -5016,8 +5016,8 @@
       <div id="npLinksHost" class="portal-links-editor"><div class="modal-label">СВЯЗАННЫЕ ПУБЛИКАЦИИ (НЕОБЯЗАТЕЛЬНО)</div></div>
       <div id="npShadowClaimBox" hidden style="border:1px dashed #4a6cf7;border-radius:8px;padding:8px 10px;">
         <div class="modal-label">⬢ ДЛЯ КНС (НЕОБЯЗАТЕЛЬНО — ВИДЯТ ТОЛЬКО ТЕНЕВЫЕ РЕДАКТОРЫ)</div>
-        <div class="portal-muted" style="margin:2px 0 6px;">Заполните «ложь» — через 5 минут на «Перехваченных данных» выйдет КНС-версия, которая её разоблачит. Оставьте пустым — КНС-версии не будет.</div>
-        <input type="text" id="npShadowClaim" class="voc-input" style="width:100%;" maxlength="600" placeholder="Что «Перехваченные данные» разоблачат: например, «Потерь нет, всё по плану»" />
+        <div class="portal-muted" style="margin:2px 0 6px;">Заполните «ложь» — через 5 минут в «Вестнике Независимых Систем» выйдет КНС-версия, которая её разоблачит. Оставьте пустым — КНС-версии не будет.</div>
+        <input type="text" id="npShadowClaim" class="voc-input" style="width:100%;" maxlength="600" placeholder="Что «Вестник Независимых Систем» разоблачит: например, «Потерь нет, всё по плану»" />
         <input type="text" id="npShadowLabel" class="voc-input" style="width:100%;margin-top:6px;" maxlength="40" placeholder="Подпись блока (пусто — «Республика заявляет»)" />
       </div>
       <fieldset class="portal-poll-editor">

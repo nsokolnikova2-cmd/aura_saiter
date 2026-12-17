@@ -131,7 +131,7 @@ test('Breach game: losing shows «У вас ничего не вышло, поп
 
 test('Reverse breach from the КНС channel: an open «ВЗЛОМ СЕТИ РЕСПУБЛИКИ» on signal.html leads to the same game; win → index.html, loss → own 30 s lock, back to the КНС channel',async()=>{
  const html=fs.readFileSync('signal.html','utf8');
- assert.match(html,/<a class="hack-strip" id="hackMain" href="breach.html" data-breach="main">.*ВЗЛОМ СЕТИ РЕСПУБЛИКИ/);
+ assert.match(html,/<a class="hack-mini" id="hackMain" href="breach.html" data-breach="main"[^>]*>.*Взлом сети Республики<\/a>/,'update 84: a small link, «Кантина КНС» stays the big strip');
  assert.ok(!/href="index.html" target="_blank"/.test(html),'the footer link also goes through the breach');
  assert.match(fs.readFileSync('signal-page.js','utf8'),/sessionStorage\.setItem\('voc_breach_ticket','main:'\+Date\.now\(\)\)/);
  let p=breachPage({ticket:'main:'+Date.now()});
