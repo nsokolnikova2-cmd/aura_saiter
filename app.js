@@ -7,7 +7,7 @@
 (function () {
   "use strict";
 
-  const APP_BUILD = "20261231-shadow-84";
+  const APP_BUILD = "20261231-shadow-85";
   window.VocBuildGuard?.loaded(APP_BUILD);
   if (window.VocBuildGuard && window.VocBuildGuard.build !== APP_BUILD) return;
   const Portal = window.VocPortal;
@@ -2114,7 +2114,7 @@
     if(roleLabel)roleLabel.textContent=permissions.label||'';
     ['btnResetDefault'].forEach(id=>{const el=document.getElementById(id);if(el)el.hidden=!permissions.settings;});
     const bansButton=document.getElementById('btnBanManager');if(bansButton)bansButton.hidden=!permissions.moderate;
-    const topicButton=document.getElementById('newDiscussionTopicBtn');if(topicButton&&CLOUD_ENABLED)topicButton.hidden=!permissions.settings;
+    const topicButton=document.getElementById('newDiscussionTopicBtn');if(topicButton&&CLOUD_ENABLED)topicButton.hidden=false; // guests see it and are asked to register
     const restore=document.getElementById('restoreSelectedRevBtn');if(restore)restore.hidden=!permissions.settings;
     if(CLOUD_ENABLED)['btnAccessSettings','btnVisitorAnalytics'].forEach(id=>{const el=document.getElementById(id);if(el)el.hidden=true;});
     updateUndoRedoButtons();
@@ -4135,7 +4135,7 @@
     }
 
     const topicNotice=document.getElementById('discussionTopicNotice');
-    if(topicNotice){topicNotice.hidden=Boolean(topics.length);topicNotice.textContent=state.discussionTopicsInitialized?'Тем пока нет. Владелец или помощник может создать новое обсуждение.':'В облаке пока нет тем. Владельцу или помощнику нужно открыть сайт для восстановления общей темы либо создать новую.';}
+    if(topicNotice){topicNotice.hidden=Boolean(topics.length);topicNotice.textContent=state.discussionTopicsInitialized?'Тем пока нет. Любой зарегистрированный участник может создать новое обсуждение.':'В облаке пока нет тем. Владельцу или помощнику нужно открыть сайт для восстановления общей темы либо создать новую.';}
     const submit=form?.querySelector('button[type="submit"]');if(submit)submit.disabled=!topics.length||discussionDeleteBusy;
     const deleteTopic=document.getElementById('deleteDiscussionTopicBtn');
     if(deleteTopic){deleteTopic.hidden=!CLOUD_ENABLED||!access().settings||!topics.length;deleteTopic.disabled=discussionDeleteBusy;deleteTopic.textContent=discussionDeleteBusy?'Удаляем…':'Удалить обсуждение';}
@@ -5913,7 +5913,7 @@
         openUserAuthModal("register");
         return;
       }
-      if(CLOUD_ENABLED&&!access().settings){showToast('Создавать темы могут только владелец и помощники.');return;}
+      if(CLOUD_ENABLED&&!currentUser?.key){openUserAuthModal("register");return;}
       openUtilityModal(
         "СОЗДАТЬ НОВУЮ ТЕМУ ОБСУЖДЕНИЯ",
         `
@@ -5935,7 +5935,7 @@
             b.addEventListener("click", () => closeModal("utilityModal"))
           );
           body.querySelector("#createTopicConfirmBtn").addEventListener("click", () => {
-            if(!canPostInChatAndDiscussions()||(CLOUD_ENABLED&&!access().settings)){showToast("Нет права создавать темы обсуждения.");return;}
+            if(!canPostInChatAndDiscussions()||(CLOUD_ENABLED&&!currentUser?.key)){showToast("Создавать темы могут только зарегистрированные пользователи.");return;}
             const title = body.querySelector("#newTopicTitleInp").value.trim();
             if (!title) {
               showToast("Введите название темы");
@@ -5944,20 +5944,9 @@
             const firstMessage=body.querySelector("#newTopicFirstMsg").value.trim();
             if(firstMessage.length>800){showToast("Первое сообщение — не более 800 символов. Текст оставлен в форме.");return;}
             const tId = uid("topic");
-            state.discussionTopics = state.discussionTopics || [];
-            state.discussionTopics.unshift({
-              id: tId,
-              title,
-              author: getActorDisplayName(),
-              isEditor: Boolean(isAdminUnlocked),
-              createdAt: Date.now()
-            });
-            currentTopicId = tId;
-
-            // Queue the topic snapshot first: cloud validates a comment's topic.
-            commitStateImmediate(`Создана тема обсуждения: «${title.slice(0, 36)}»`);
-            const firstText = body.querySelector("#newTopicFirstMsg").value.trim();
-            if (firstText) {
+            const sendFirstMessage=()=>{
+              const firstText = body.querySelector("#newTopicFirstMsg").value.trim();
+              if (!firstText) return;
               const cm = {
                 id: uid("disc"),
                 topicId: tId,
@@ -5973,10 +5962,48 @@
               discussionComments = mergeById(discussionComments, [cm], 150, true);
               writeLsJson(LS_KEYS.DISCUSSIONS, discussionComments);
               sendPacket({ type: "disc_msg", comment: cm }, "disc", false);
+            };
+            const legacyCreate=()=>{
+              state.discussionTopics = state.discussionTopics || [];
+              state.discussionTopics.unshift({
+                id: tId,
+                title,
+                author: getActorDisplayName(),
+                isEditor: Boolean(isAdminUnlocked),
+                createdAt: Date.now()
+              });
+              currentTopicId = tId;
+              // Queue the topic snapshot first: cloud validates a comment's topic.
+              commitStateImmediate(`Создана тема обсуждения: «${title.slice(0, 36)}»`);
+              sendFirstMessage();
+              renderDiscussions();
+              closeModal("utilityModal");
+            };
+            if(CLOUD_ENABLED){
+              // Cloud: a dedicated server function lets every registered user add a topic
+              // without editor rights; the first message is sent only after the topic exists.
+              const confirm=body.querySelector("#createTopicConfirmBtn");
+              if(confirm.disabled)return;
+              if(!cloudClient?.createDiscussionTopic){showToast("Облако ещё не подключено. Попробуйте через несколько секунд.");return;}
+              confirm.disabled=true;confirm.textContent="Создаём…";
+              cloudClient.createDiscussionTopic(tId,title).then(topic=>{
+                state.discussionTopics=Array.isArray(state.discussionTopics)?state.discussionTopics:[];
+                if(!state.discussionTopics.some(t=>t.id===tId))state.discussionTopics.unshift(topic);
+                state.discussionTopicsInitialized=true;
+                currentTopicId=tId;
+                sendFirstMessage();
+                renderDiscussions();
+                closeModal("utilityModal");
+                showToast("Тема «"+title.slice(0,40)+"» создана");
+              }).catch(error=>{
+                confirm.disabled=false;confirm.textContent="Создать тему";
+                // Before discussion-create.sql is installed the owner and deputies keep the old way.
+                if(/discussion-create\.sql/.test(error?.message||"")&&access().settings&&!isCurrentUserBanned()){legacyCreate();return;}
+                showToast(error?.message||"Не удалось создать тему. Текст оставлен в форме.");
+              });
+              return;
             }
-
-            renderDiscussions();
-            closeModal("utilityModal");
+            legacyCreate();
           });
         }
       );
