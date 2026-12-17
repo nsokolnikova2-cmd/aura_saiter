@@ -76,6 +76,7 @@ async function page(isAdmin=false, state=clone(initial), options={}) {
     get loginIdentifier(){return options.loginIdentifier||'';},
     achievements:options.achievements,
     deleteDiscussionTopic:options.deleteDiscussionTopic,
+    createDiscussionTopic:options.createDiscussionTopic,
     characters:options.characters,
     selectCharacter:options.selectCharacter ? async id=>{const value=await options.selectCharacter(id);hooks.user(value);return value;} : undefined,
     createCharacter:options.createCharacter ? async name=>{const value=await options.createCharacter(name);hooks.user(value);return value;} : undefined,
@@ -751,13 +752,39 @@ test('DOM: named author has working public profile/publication links; editorial 
  }finally{p.close();}
 });
 
-test('DOM: new discussion commits topic before its first comment and rechecks creation permission',async()=>{
- const p=await page(true);try{
-  p.doc.getElementById('newDiscussionTopicBtn').click();p.doc.getElementById('newTopicTitleInp').value='Новая тема';p.doc.getElementById('newTopicFirstMsg').value='Первое сообщение';p.doc.getElementById('createTopicConfirmBtn').click();
+test('DOM: before discussion-create.sql the owner falls back to a topic commit before its first comment; guests must register',async()=>{
+ const p=await page(true,clone(initial),{createDiscussionTopic:async()=>{throw Error('Чтобы участники могли создавать темы, владельцу нужно установить cloud/discussion-create.sql в Supabase.');}});try{
+  p.doc.getElementById('newDiscussionTopicBtn').click();p.doc.getElementById('newTopicTitleInp').value='Новая тема';p.doc.getElementById('newTopicFirstMsg').value='Первое сообщение';p.doc.getElementById('createTopicConfirmBtn').click();await tick();
   const comment=p.packets.findIndex(x=>x.type==='disc_msg');assert.ok(comment>=0);
   const topicId=p.packets[comment].comment.topicId;const commit=p.packets.findIndex(x=>x.type==='state_commit'&&x.state.discussionTopics.some(t=>t.id===topicId));assert.ok(commit>=0&&commit<comment,'topic must precede its first comment');assert.equal(p.packets[comment].comment.text,'Первое сообщение');
  }finally{p.close();}
- const member=await page(false);try{member.doc.getElementById('newDiscussionTopicBtn').click();assert.equal(member.doc.getElementById('newTopicTitleInp'),null);assert.equal(member.packets.filter(x=>x.type==='state_commit').length,0);}finally{member.close();}
+ let calls=0;
+ const guest=await page(false,clone(initial),{guest:true,createDiscussionTopic:async()=>{calls++;}});try{
+  const button=guest.doc.getElementById('newDiscussionTopicBtn');button.click();await tick();
+  assert.equal(guest.doc.getElementById('newTopicTitleInp'),null);assert.equal(guest.doc.getElementById('userAuthModal').hidden,false);
+  assert.equal(calls,0);assert.equal(guest.packets.filter(x=>x.type==='state_commit'||x.type==='disc_msg').length,0);
+ }finally{guest.close();}
+});
+
+test('DOM: every registered member creates a discussion topic through the server, first message follows it, errors keep the form',async()=>{
+ const requested=[];let fail=null;
+ const p=await page(false,clone(initial),{user:{key:'user-2',username:'Читатель',accessRole:'member',isAdmin:false},createDiscussionTopic:async(id,title)=>{
+  requested.push([id,title]);await tick();if(fail)throw Error(fail);return {id,title,author:'Читатель',accountKey:'user-2',createdAt:1};
+ }});try{
+  const button=p.doc.getElementById('newDiscussionTopicBtn');assert.equal(button.hidden,false);assert.equal(p.doc.getElementById('deleteDiscussionTopicBtn').hidden,true);
+  fail='Слишком много новых тем подряд. Подождите несколько минут и попробуйте снова.';
+  button.click();p.doc.getElementById('newTopicTitleInp').value='Тема читателя';p.doc.getElementById('newTopicFirstMsg').value='Привет всем';
+  p.doc.getElementById('createTopicConfirmBtn').click();await tick();await tick();
+  assert.equal(requested.length,1);assert.equal(p.doc.getElementById('utilityModal').hidden,false);assert.equal(p.doc.getElementById('newTopicTitleInp').value,'Тема читателя');
+  assert.equal(p.packets.filter(x=>x.type==='disc_msg'||x.type==='state_commit').length,0);
+  fail=null;p.doc.getElementById('createTopicConfirmBtn').click();await tick();await tick();
+  assert.equal(requested.length,2);assert.equal(requested[1][1],'Тема читателя');
+  const topicId=requested[1][0];const select=p.doc.getElementById('discussionTopicSelect');
+  assert.equal(select.value,topicId);assert.ok([...select.options].some(o=>o.textContent==='Тема читателя'));
+  const comment=p.packets.find(x=>x.type==='disc_msg');assert.equal(comment.comment.topicId,topicId);assert.equal(comment.comment.text,'Привет всем');
+  assert.equal(p.packets.filter(x=>x.type==='state_commit').length,0,'members never send editor snapshots');
+  assert.equal(p.doc.getElementById('utilityModal').hidden,true);assert.deepEqual(p.errors,[]);
+ }finally{p.close();}
 });
 
 test('DOM: cloud discussions never use a fabricated topic, reject oversized comments without losing text and delete own chat with correct event',async()=>{

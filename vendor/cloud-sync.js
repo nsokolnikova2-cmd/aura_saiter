@@ -90,6 +90,9 @@
         if(characterCode)throw new Error(characterMessages[characterCode]);
         if(String(rawMessage).includes('voc_character_username_unique'))throw Object.assign(new Error('Позывной уже занят. Выберите другой.'),{needsNickname:path.endsWith('/voc_me')});
         if(String(rawMessage).includes('voc_discussion_delete')&&(response.status===404||data.code==='PGRST202'))throw new Error('Для удаления обсуждений установите cloud/discussion-delete.sql в Supabase.');
+        if(String(rawMessage).includes('voc_discussion_create')&&(response.status===404||data.code==='PGRST202'))throw new Error('Чтобы участники могли создавать темы, владельцу нужно установить cloud/discussion-create.sql в Supabase.');
+        const topicMessages={TOPIC_TITLE_INVALID:'Название темы — от 2 до 110 символов.',TOPIC_RATE_LIMIT:'Слишком много новых тем подряд. Подождите несколько минут и попробуйте снова.',TOPIC_LIMIT:'На сайте уже 300 тем. Попросите владельца удалить старые обсуждения.',TOPIC_EXISTS:'Такая тема уже есть. Обновите страницу.',TOPIC_DELETED:'Эта тема была удалена.',BANNED:'Ваш аккаунт заблокирован: создавать темы нельзя.',PROFILE_REQUIRED:'Сначала завершите регистрацию и выберите позывной.',STATE_REQUIRED:'Сайт ещё не загружен в облако. Попробуйте позже.'};
+        if(path.endsWith('/voc_discussion_create')){const topicCode=Object.keys(topicMessages).find(code=>String(rawMessage).includes(code));if(topicCode)throw new Error(topicMessages[topicCode]);}
         if(String(rawMessage).includes('voc_achievements')&&(response.status===404||data.code==='PGRST202'))throw new Error('Для достижений установите cloud/achievements.sql в Supabase.');
         if(/voc_dm|voc_ratings/.test(String(rawMessage))&&(response.status===404||data.code==='PGRST202'))throw new Error('Установите обновление cloud/social.sql для ЛС и оценок публикаций.');
         const socialMessages={GROUP_INVALID:'Укажите название группы от 2 до 80 символов и выберите минимум двух участников.',GROUP_MEMBERS:'Выберите разных участников. Нельзя добавить себя или второго персонажа одного игрока.',GROUP_FULL:'В группе может быть не больше 20 участников.',DM_FORBIDDEN:'Нет доступа к этой переписке.',DM_UNAVAILABLE:'Переписка недоступна: проверьте блокировку собеседника.',DM_INVALID:'Сообщение должно содержать от 1 до 2000 символов.',DM_REQUEST_CONFLICT:'Запрос отправки уже использован. Обновите диалог.',DM_RATE_LIMIT:'Между личными сообщениями нужна пауза 2 секунды.',DM_DAILY_LIMIT:'Не более 200 личных сообщений за 24 часа.',DM_THREAD_LIMIT:'Не более 20 новых диалогов за 24 часа.',POST_NOT_FOUND:'Публикация уже удалена или ещё не сохранена.',RATING_INVALID:'Недопустимая оценка публикации.'};
@@ -232,6 +235,11 @@
     if(force)revision=-1;
     deliver(snapshot);
   }
+  function rebaseEditorState(entry) {
+    if(user?.accessRole!=='editor'||!entry.packet.type.startsWith('state_')||!entry.packet.state||!canonicalState)return;
+    const own=entry.packet.state;
+    entry.packet.state={...canonicalState,...Object.fromEntries(editorialFields.filter(key=>Object.hasOwn(own,key)).map(key=>[key,own[key]]))};
+  }
   function promoteTopicDependency(entry) {
     // Older clients queued the first comment BEFORE publishing its new topic.
     // Promote only the first pending committed snapshot, never reverse snapshots
@@ -303,6 +311,10 @@
           if(!entry)break;
           const activeGeneration = generation;
           let result;
+          // Members may add discussion topics (discussion-create.sql) without changing the editorial
+          // revision. Editors cannot change those settings, so their save always carries the latest
+          // server copy of every non-editorial field.
+          rebaseEditorState(entry);
           // Editorial saves send only the changes (voc_state_patch) when the server holds exactly the
           // state this save was based on; otherwise, or before the SQL is installed, the full snapshot.
           // Small sites keep the original full-snapshot path; above ~100 KB only the diff travels.
@@ -326,6 +338,11 @@
             if(error.message.includes('TOPIC_NOT_FOUND')&&promoteTopicDependency(entry))continue;
             const voteError=entry.packet.type==='vote'&&['POLL_NOT_FOUND','INVALID_VOTE'].find(code=>error.message.includes(code));
             if(voteError){queue=queue.filter(item=>item.packet.msgId!==entry.packet.msgId);persist();if(hooks.rejected)hooks.rejected(entry.packet,voteError);continue;}
+            if(error.message.includes('SETTINGS_FORBIDDEN')&&user?.accessRole==='editor'&&entry.packet.state&&!entry.settingsRetried){
+              entry.settingsRetried=true;try{await pull(true);}catch(_){}
+              if(generation!==activeGeneration)return;
+              continue;
+            }
             const code=['TOPIC_NOT_FOUND','INVALID_MESSAGE','MESSAGE_EXISTS','FORBIDDEN','SETTINGS_FORBIDDEN','EDITOR_REQUIRED','STATE_CONFLICT'].find(code=>error.message.includes(code)||error.eventCode===code);
             if(code){
               entry.error=code;failed.add(entry.packet.msgId);lastIssue=code;persist();
@@ -514,6 +531,21 @@
       // A refresh failure must not make a completed deletion look rejected.
       try{await pull(true);}catch(_){status('Обсуждение удалено. Ожидаем обновление списка из облака.',false);}
       return result;
+    },
+    async createDiscussionTopic(id,title) {
+      const owner=user?.key,context=generation;
+      if(!owner)throw Error('Создавать темы могут только зарегистрированные пользователи. Войдите или зарегистрируйтесь.');
+      const result=await rpc('voc_discussion_create',{p_id:id,p_title:title},true);
+      if(context!==generation||user?.key!==owner)throw Error('Аккаунт изменился во время создания темы');
+      if(result?.ok!==true||result.id!==id||!result.topic)throw Error('Облако не подтвердило создание темы');
+      // Keep the confirmed topic visible right away, even before the snapshot refresh.
+      if(canonicalState){
+        const topics=Array.isArray(canonicalState.discussionTopics)?canonicalState.discussionTopics:[];
+        if(!topics.some(topic=>topic.id===id))canonicalState={...canonicalState,discussionTopics:[result.topic,...topics],discussionTopicsInitialized:true};
+      }
+      if(hooks.committed)hooks.committed();
+      try{await pull(true);}catch(_){status('Тема создана. Ожидаем обновление списка из облака.',false);}
+      return result.topic;
     },
     async moderateMember(target,banned) {
       const owner=user?.key, activeGeneration=generation;
