@@ -28,7 +28,7 @@ const flush=()=>new Promise(r=>setTimeout(r,0));
 
 test('build guard: correct versions and cache-busting assets on every page',()=>{
   const build=JSON.parse(fs.readFileSync('build.json')).build;
-  for(const page of ['index.html','ai.html','editorial.html','suggest.html','appeal.html','signal.html','breach.html','cantina.html','cantina-cis.html']){
+  for(const page of ['index.html','ai.html','editorial.html','suggest.html','appeal.html','signal.html','breach.html','cantina.html','cantina-cis.html','map.html']){
     const html=fs.readFileSync(page,'utf8');
     assert.ok(html.includes('data-build="'+build+'"'),page);
     for(const match of html.matchAll(/(?:src|href)="((?:vendor\/[^\"]+\.js|app\.js|[a-z-]+-page\.js|sync-config\.js|[a-z]+\.css))([^\"]*)"/g)) assert.equal(match[2],'?v='+build,page+' '+match[1]);
