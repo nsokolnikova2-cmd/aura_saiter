@@ -526,7 +526,14 @@ function shadowMock(opts){
   {id:'sh-6',rubric:'shame',title:'Сенат прячет потери',lead:'Цифры с фронта',image:'',author:'Информагентство КНС',claim:'Потерь нет',claimOn:true,claimLabel:'',createdAt:now-300e3,updatedAt:now,revision:1,status:'published',intercepted:false}];
  const site={summaryTitle:'Сводка редакций',eventsTitle:'Хроника фронта',brandOld:'Голос Корусанта',brandOldNote:'там вам лгут',brandNew:'Голос Свободы',kicker:'ПРЕСС-СЛУЖБА',subtitle:'Правда без цензуры.',alert:'⚠ ПЕРЕХВАТ',stamp:'',tickerLabel:'ПРАВДА',tickerText:'Сенат лжёт\nФлот бежит',author:'Служба перехвата КНС'};
  let taskPolls=0;
- const VocCloudSync=(config,hooks)=>({start:async()=>{if(opts.canEdit)hooks.user({key:owner});},shadow:async(action,data)=>{calls.push([action,data]);
+ const pingRoles=[{id:'1562842147747659897',name:'Гражданин Конфедерации'},{id:'1234567890123456789',name:'Флот КНС'}];
+ const shadowPing=opts.pings?async(action,data)=>{calls.push(['ping:'+action,data]);
+  if(opts.pings==='missing')throw Object.assign(Error('Выбор пинга ещё не подключён'),{pingMissing:true});
+  if(action==='roles')return {enabled:true,roles:pingRoles,defaultRole:'1562842147747659897',isOwner:true};
+  if(action==='publish')return {post:{...posts[0],...data.post,id:'sh-new',revision:1},ping:data.ping};
+  if(action==='roles_save')return {enabled:true,roles:data.roles,defaultRole:data.defaultRole,isOwner:true};
+ }:undefined;
+ const VocCloudSync=(config,hooks)=>({shadowPing,start:async()=>{if(opts.canEdit)hooks.user({key:owner});},shadow:async(action,data)=>{calls.push([action,data]);
   if(action==='feed')return {posts:data.rubric?posts.filter(p=>p.rubric===data.rubric):data.kind==='news'?posts.filter(p=>!p.intercepted||p.pinned):data.kind==='intercept'?posts.filter(p=>p.intercepted):posts,
    ...(data.kind==='news'?{intercepts:posts.filter(p=>p.intercepted&&!p.pinned)}:{}),more:false,canEdit:opts.canEdit,isOwner:opts.canEdit,version:2,site,rubrics,urgent:{id:'sh-2',title:'Флот бежал с Абрегадо'},important:[{id:'sh-1',title:'Мар-Сара устояла'}],front:[{id:1,text:'Абрегадо: флот Республики отходит',at:now}]};
   if(action==='get'){const p=posts.find(x=>x.id===data.id);return {post:{...p,body:'Первый абзац.\n\nВторой абзац.',sourceLead:'Силы БСО отступают',...(opts.extra||{})},canEdit:opts.canEdit,rubrics,
@@ -784,5 +791,57 @@ test('Shadow page (update 80): formatted body, video and document embeds for rea
   assert.equal(d.querySelector('.rich-area span.hl-gold').textContent,'Золото');assert.equal(d.querySelector('.rich-area script'),null);
   assert.match(d.querySelectorAll('.media-edit')[0].textContent,/Оригинальный ролик/);
   assert.match(fs.readFileSync('signal.html','utf8'),/vendor\/shadow-rich\.js\?v=[^"]+"><\/script>\n<script src="signal-page\.js/);
+ }finally{w.close();}
+});
+
+test('Shadow page update 86: before a first publication the editor picks whom to ping; edits and drafts never ask; owner edits the role list',async()=>{
+ const {w,d,calls}=shadowPage('#editor',{canEdit:true,pings:true});await tick(40);
+ try{
+  const fill=title=>{click(d,'＋ Новая публикация');const t=d.querySelector('.pane input[maxlength="180"]');t.value=title;t.dispatchEvent(new w.Event('input'));};
+  const dialog=()=>d.querySelector('.ping-dlg');
+  fill('Победа у Кашиика');click(d,'Опубликовать');await tick(20);
+  assert.ok(dialog(),'the question appears');assert.equal(dialog().getAttribute('role'),'dialog');
+  assert.deepEqual([...dialog().querySelectorAll('.ping-opts button')].map(b=>b.textContent),['🔔 @Гражданин Конфедерации','🔔 @Флот КНС','🔕 Без пинга']);
+  assert.equal(d.activeElement,dialog().querySelector('.ping-opts button'),'focus moves into the dialog');
+  // Cancel and Escape: nothing is published, the text stays in the form.
+  click(d,'Отмена');await tick(10);assert.equal(dialog(),null);
+  assert.equal(calls.filter(c=>c[0]==='save'||c[0]==='ping:publish').length,0);assert.equal(d.querySelector('.pane input[maxlength="180"]').value,'Победа у Кашиика');
+  click(d,'Опубликовать');await tick(10);d.dispatchEvent(new w.KeyboardEvent('keydown',{key:'Escape',bubbles:true}));await tick(10);assert.equal(dialog(),null);
+  assert.equal(calls.filter(c=>c[0]==='ping:publish').length,0);
+  // Choose a role → one atomic call with the post and the role, no separate save.
+  click(d,'Опубликовать');await tick(10);click(d,'🔔 @Флот КНС');await tick(40);
+  const pub=calls.filter(c=>c[0]==='ping:publish').pop()[1];
+  assert.equal(pub.ping,'1234567890123456789');assert.equal(pub.post.title,'Победа у Кашиика');assert.equal(pub.post.status,'published');
+  assert.equal(calls.filter(c=>c[0]==='save').length,0);assert.match(d.body.textContent,/пинг: @Флот КНС/);
+  assert.equal(calls.filter(c=>c[0]==='ping:roles').length,1,'roles are loaded once');
+  // «Без пинга».
+  w.location.hash='#editor';await tick(20);fill('Тихая заметка');click(d,'Опубликовать');await tick(10);click(d,'🔕 Без пинга');await tick(40);
+  assert.equal(calls.filter(c=>c[0]==='ping:publish').pop()[1].ping,'');
+  // Drafts and edits of published posts never ask.
+  w.location.hash='#editor';await tick(20);fill('Черновик');click(d,'В черновики');await tick(30);assert.equal(dialog(),null);assert.equal(calls.filter(c=>c[0]==='save').pop()[1].status,'draft');
+  click(d,'Править');await tick(30);click(d,'Сохранить');await tick(30);assert.equal(dialog(),null);assert.equal(calls.filter(c=>c[0]==='save').pop()[1].id,'sh-1');
+  // Owner: the role list in «Доступ».
+  click(d,'🔑 Доступ');await tick(30);
+  assert.match(d.getElementById('view').textContent,/Пинги в Discord/);assert.match(d.getElementById('view').textContent,/Перехваты у Республики и КНС-версии никого не пингуют/);
+  click(d,'＋ Добавить роль');const rows=[...d.querySelectorAll('.ping-row')];assert.equal(rows.length,3);
+  const [name,id]=rows[2].querySelectorAll('input');name.value='Дроиды';name.dispatchEvent(new w.Event('input'));
+  click(d,'Сохранить роли');await tick(20);assert.equal(calls.filter(c=>c[0]==='ping:roles_save').length,0,'an empty ID is refused before sending');
+  id.value='1111111111111111111';id.dispatchEvent(new w.Event('input'));
+  const def=[...d.querySelectorAll('.pane select')].pop();assert.deepEqual([...def.options].map(o=>o.textContent),['🔕 Без пинга','🔔 @Гражданин Конфедерации','🔔 @Флот КНС','🔔 @Дроиды']);
+  assert.equal(def.value,'1562842147747659897');def.value='';def.dispatchEvent(new w.Event('change'));
+  rows[1].querySelector('button').click();
+  assert.equal([...d.querySelectorAll('.pane select')].pop().value,'','«Без пинга» survives a redraw');
+  click(d,'Сохранить роли');await tick(30);
+  assert.deepEqual(JSON.parse(JSON.stringify(calls.filter(c=>c[0]==='ping:roles_save').pop()[1])),{roles:[{name:'Гражданин Конфедерации',id:'1562842147747659897'},{name:'Дроиды',id:'1111111111111111111'}],defaultRole:''});
+ }finally{w.close();}
+});
+
+test('Shadow page update 86: without the updated bot SQL publishing works as before, without the question',async()=>{
+ const {w,d,calls}=shadowPage('#editor',{canEdit:true,pings:'missing'});await tick(40);
+ try{
+  click(d,'＋ Новая публикация');const t=d.querySelector('.pane input[maxlength="180"]');t.value='Обычная публикация';t.dispatchEvent(new w.Event('input'));
+  click(d,'Опубликовать');await tick(40);
+  assert.equal(d.querySelector('.ping-dlg'),null);assert.equal(calls.filter(c=>c[0]==='save').pop()[1].title,'Обычная публикация');
+  w.location.hash='#editor';await tick(20);click(d,'🔑 Доступ');await tick(30);assert.match(d.getElementById('view').textContent,/выполните обновлённый cloud\/shadow-bot\.sql/);
  }finally{w.close();}
 });

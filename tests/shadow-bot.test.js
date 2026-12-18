@@ -129,9 +129,11 @@ test('КНС bot end-to-end: publish → КНС card, edit → same message, «�
   assert.equal((await run(handler,db)).data.processed,0,'nothing before the short delay');
   await due(db);const result=await run(handler,db);assert.equal(result.status,200);assert.equal(result.data.processed,3);assert.equal(channel.messages.size,3);
   const lieMsg=channel.messages.get(await link(db,'lie')),lie=view(lieMsg);
-  assert.equal(lie.header,'# ⬢ ВЕСТНИК НЕЗАВИСИМЫХ СИСТЕМ ⬢\n\nНовости, которые Республика стирает из Голонета.\n<@&1562842147747659897>','КНС role is pinged under the header');
+  assert.equal(lie.header,'# ⬢ ВЕСТНИК НЕЗАВИСИМЫХ СИСТЕМ ⬢\n\nНовости, которые Республика стирает из Голонета.','update 86: intercepts never ping');
   assert.equal(lieMsg.username,'Вестник Независимых Систем');assert.equal(lieMsg.avatar_url,'https://voice-of-coruscant.github.io/assets/cis-bot.png');
-  assert.deepEqual(lieMsg.allowed_mentions,{parse:[],roles:['1562842147747659897']},'only the КНС role, never @everyone/@here or text mentions');assert.doesNotMatch(JSON.stringify(lieMsg),/@here|announcement_badge|ИИ|AI/);
+  assert.deepEqual(lieMsg.allowed_mentions,{parse:[]},'intercept: nobody, never @everyone/@here or text mentions');
+  const plainMsg=channel.messages.get(await link(db,'plain'));
+  assert.match(view(plainMsg).header,/\n<@&1562842147747659897>$/,'automatic news without a choice: default role');assert.deepEqual(plainMsg.allowed_mentions,{parse:[],roles:['1562842147747659897']});assert.doesNotMatch(JSON.stringify(lieMsg),/@here|announcement_badge|ИИ|AI/);
   assert.equal(lie.color,0xff2a3d);assert.equal(lie.kicker,'-# **🔴 СРОЧНО · ⚡ ПЕРЕХВАЧЕНО · ✖ ПОЗОР РЕСПУБЛИКИ**','intercepts are marked');
   assert.equal(lie.lie,'-# **❌ РЕСПУБЛИКА ЗАЯВЛЯЕТ**\n~~«Мы удержали Фондор»~~ — **ЛОЖЬ**');
   assert.equal(lie.title,'Флот Республики бежал из Фондора');assert.equal(lie.lead,'Пресс-служба молчит @\u200beveryone');
@@ -212,4 +214,67 @@ test('КНС bot bundle for the Supabase editor is up to date; Verify JWT off; g
  assert.ok(fs.statSync('assets/cis-bot.png').size>1000);
  const guide=fs.readFileSync('cloud/SHADOW-BOT.md','utf8');
  for(const s of ['cloud/shadow-bot.sql','cloud/shadow-bot.ts','shadow-bot','DISCORD_SHADOW_WEBHOOK','Verify JWT','shadow_bot_ping','shadow_bot_status'])assert.ok(guide.includes(s),s);
+});
+
+const editor='b2222222-2222-4222-8222-222222222222',stranger='c3333333-3333-4333-8333-333333333333';
+async function ping(db,uid,action,data={}){
+ await db.exec('set role '+(uid?'authenticated':'anon'));await db.query("select set_config('request.jwt.claim.sub',$1,false)",[uid||'']);
+ try{return (await db.query('select public.voc_shadow_ping($1,$2::jsonb) r',[action,JSON.stringify(data)])).rows[0].r;}
+ finally{await db.exec('reset role');await db.query("select set_config('request.jwt.claim.sub','',false)");}
+}
+const pingOf=async(db,id)=>(await db.query('select discord_ping from public.voc_shadow_posts where id=$1',[id])).rows[0].discord_ping;
+test('КНС bot update 86: the editor picks the role (or none) at publication; only listed roles; owner edits the list; intercepts quiet',async()=>{
+ const db=await database();const channel=discord();const handler=await bot(db,channel);try{
+  for(const [id,name] of [[editor,'Редактор КНС'],[stranger,'Читатель']]){await db.query('insert into auth.users values($1)',[id]);await db.query('insert into public.voc_profiles(id,username) values($1,$2)',[id,name]);}
+  await db.query('insert into voc_private.shadow_editors(user_id,added_by) values($1,$2)',[editor,owner]);
+  const citizen='1562842147747659897',fleet='1234567890123456789';
+  // Roles: editors read, strangers and guests cannot; default list = «Гражданин Конфедерации».
+  const roles=await ping(db,editor,'roles');
+  assert.deepEqual(roles.roles,[{id:citizen,name:'Гражданин Конфедерации'}]);assert.equal(roles.defaultRole,citizen);assert.equal(roles.isOwner,false);
+  await assert.rejects(ping(db,stranger,'roles'),/SHADOW_EDITOR_REQUIRED/);await assert.rejects(ping(db,null,'roles'),/permission denied/);
+  // Only the owner edits the list; invalid lists are refused.
+  await assert.rejects(ping(db,editor,'roles_save',{roles:[],defaultRole:''}),/SHADOW_OWNER_REQUIRED/);
+  for(const bad of [[{id:'@everyone',name:'Все'}],[{id:fleet,name:''}],[{id:fleet,name:'A'},{id:fleet,name:'B'}],Array.from({length:11},(_,i)=>({id:'12345678901234567'+String(i).padStart(2,'0'),name:'R'+i}))])
+   await assert.rejects(ping(db,owner,'roles_save',{roles:bad,defaultRole:''}),/SHADOW_PING_ROLES/);
+  await assert.rejects(ping(db,owner,'roles_save',{roles:[{id:fleet,name:'Флот'}],defaultRole:citizen}),/SHADOW_PING_ROLE/);
+  const saved=await ping(db,owner,'roles_save',{roles:[{id:citizen,name:' Гражданин Конфедерации '},{id:fleet,name:'Флот КНС'}],defaultRole:''});
+  assert.deepEqual(saved.roles,[{id:citizen,name:'Гражданин Конфедерации'},{id:fleet,name:'Флот КНС'}]);
+  assert.equal((await db.query('select mention_role from voc_private.shadow_bot_config')).rows[0].mention_role,'','automatic posts: no ping by default now');
+  // Publish with a chosen role / with no ping; an unlisted role saves nothing.
+  const before=(await db.query('select count(*)::int n from public.voc_shadow_posts')).rows[0].n;
+  await assert.rejects(ping(db,editor,'publish',{post:{rubric:'win',title:'Чужая роль'},ping:'9999999999999999999'}),/SHADOW_PING_ROLE/);
+  await assert.rejects(ping(db,editor,'publish',{post:{rubric:'win',title:'Без выбора'}}),/SHADOW_PING_ROLE/);
+  await assert.rejects(ping(db,stranger,'publish',{post:{rubric:'win',title:'Взлом'},ping:''}),/SHADOW_EDITOR_REQUIRED/);
+  assert.equal((await db.query('select count(*)::int n from public.voc_shadow_posts')).rows[0].n,before,'refused publications are not saved');
+  const loud=(await ping(db,editor,'publish',{post:{rubric:'win',title:'Победа у Кашиика',lead:'Лид'},ping:fleet})).post;
+  const silent=(await ping(db,editor,'publish',{post:{rubric:'win',title:'Тихая заметка'},ping:''})).post;
+  // A manual intercept of a Republic article — the editor decided to ping.
+  const art=Object.keys(JSON.parse(fs.readFileSync('state.json','utf8')).articles)[0];
+  const manual=(await ping(db,editor,'publish',{post:{rubric:'shame',title:'Перехват вручную',sourceId:art},ping:citizen})).post;
+  assert.equal(await pingOf(db,loud.id),fleet);assert.equal(await pingOf(db,silent.id),'');assert.equal(await pingOf(db,manual.id),citizen);
+  // Automatic posts: intercept (no ping) and daily news (default role, now none).
+  await db.exec(`insert into public.voc_shadow_posts(id,rubric,title,origin,ai) values('auto-int','shame','Автоперехват','intercept',true),('auto-news','win','Ежедневный выпуск','topic',true)`);
+  await due(db);await run(handler,db);
+  const msg=async id=>channel.messages.get(await link(db,id));
+  assert.match(view(await msg(loud.id)).header,new RegExp('\\n<@&'+fleet+'>$'));assert.deepEqual((await msg(loud.id)).allowed_mentions,{parse:[],roles:[fleet]});
+  assert.doesNotMatch(view(await msg(silent.id)).header,/<@&/);assert.deepEqual((await msg(silent.id)).allowed_mentions,{parse:[]});
+  assert.deepEqual((await msg(manual.id)).allowed_mentions,{parse:[],roles:[citizen]},'explicit choice wins over the intercept rule');
+  for(const id of ['auto-int','auto-news'])assert.deepEqual((await msg(id)).allowed_mentions,{parse:[]},id);
+  // Draft → «Опубликовать» with a choice; an already sent message keeps its choice (edits never ping).
+  const draft=(await as(db,'save',{rubric:'tx',title:'Черновик КНС',status:'draft'})).post;
+  await ping(db,editor,'publish',{post:{id:draft.id,revision:draft.revision,rubric:'tx',title:'Черновик КНС',status:'published'},ping:fleet});
+  assert.equal(await pingOf(db,draft.id),fleet);
+  const rev=(await db.query('select revision from public.voc_shadow_posts where id=$1',[loud.id])).rows[0].revision;
+  await due(db);await run(handler,db);
+  await ping(db,editor,'publish',{post:{id:loud.id,revision:rev,rubric:'win',title:'Победа у Кашиика: подробности',lead:'Лид'},ping:''});
+  assert.equal(await pingOf(db,loud.id),fleet,'sent message: choice unchanged');
+  // A role removed from the list is never pinged, even if it was chosen earlier.
+  const late=(await ping(db,editor,'publish',{post:{rubric:'win',title:'Запланировано',publishAt:String(Date.now()+3600e3)},ping:fleet})).post;
+  await ping(db,owner,'roles_save',{roles:[{id:citizen,name:'Гражданин Конфедерации'}],defaultRole:citizen});
+  await db.exec(`update public.voc_shadow_posts set created_at=now()-interval '1 second' where id='${late.id}';update voc_private.shadow_bot_queue set not_before=now()-interval '1 second'`);
+  await run(handler,db);assert.deepEqual((await msg(late.id)).allowed_mentions,{parse:[]});
+  // The database refuses a bad stored value; reinstall keeps the list.
+  await assert.rejects(db.exec(`update public.voc_shadow_posts set discord_ping='@here' where id='${late.id}'`),/discord_ping/);
+  await db.exec(sql);assert.deepEqual((await ping(db,editor,'roles')).roles,[{id:citizen,name:'Гражданин Конфедерации'}]);
+ }finally{await db.close();}
 });

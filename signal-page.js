@@ -4,7 +4,7 @@
    Весь текст выводится только через textContent. */
 (function(){
  'use strict';
- const build='20261231-shadow-85';window.VocBuildGuard?.loaded(build);
+ const build='20261231-shadow-86';window.VocBuildGuard?.loaded(build);
  if(window.VocBuildGuard&&window.VocBuildGuard.build!==build)return;
  const config=window.VOC_SYNC_CONFIG?.supabase;
  const SITE='index.html?post=';
@@ -22,7 +22,7 @@
  let site={},rubrics=[],posts=[],more=false,feedTab=null,ticker=[],urgent=null,important=[],front=[],intercepts=[];
  let editing=null,dirty=false,busy=false,opened=null;
  let republic=[],republicOffset=0,republicMore=false,republicLoaded=false,mine=[],mineMore=false,mineLoaded=false;
- let ai=null,access=null,media=null,taskWatch=null,richEditor=null;
+ let ai=null,access=null,media=null,taskWatch=null,richEditor=null,pings=null;
  // Оформленный текст, видео и документы (vendor/shadow-rich.js). Без него — простой текст.
  const Rich=window.VocShadowRich||null;
 
@@ -63,6 +63,37 @@
   const result=await client.shadow(action,data);
   if(generation!==identity)throw Error('Аккаунт изменился. Повторите действие.');
   return result;
+ }
+ // 🔔 Пинги бота КНС в Discord (cloud/shadow-bot.sql): список ролей и публикация с выбранной ролью.
+ async function pingCall(action,data={}){
+  if(typeof client.shadowPing!=='function')throw Object.assign(Error('Выбор пинга недоступен'),{pingMissing:true});
+  const generation=identity;
+  const result=await client.shadowPing(action,data);
+  if(generation!==identity)throw Error('Аккаунт изменился. Повторите действие.');
+  return result;
+ }
+ async function loadPings(){
+  try{pings=await pingCall('roles');}
+  catch(error){pings=error.pingMissing?{missing:true}:null;if(!error.pingMissing)throw error;}
+  return pings;
+ }
+ const pingName=id=>(pings?.roles||[]).find(r=>r.id===id)?.name||'роль';
+ // Перед публикацией: кого уведомить. Возвращает id роли, '' (без пинга), undefined (бот без выбора пинга) или null (отмена).
+ async function choosePing(){
+  if(!pings){try{await loadPings();}catch(error){toast(error.message||String(error),true);return null;}}
+  if(pings.missing)return undefined;
+  return new Promise(resolve=>{
+   const back=document.activeElement;
+   const key=e=>{if(e.key==='Escape'){e.preventDefault();close(null);}};
+   const close=value=>{box.remove();document.removeEventListener('keydown',key,true);back?.focus?.();resolve(value);};
+   const box=$('div',{class:'ping-dlg',role:'dialog','aria-modal':'true','aria-labelledby':'pingDlgTitle',onclick:e=>{if(e.target===box)close(null);}},
+    $('div',{class:'ping-card'},$('h2',{id:'pingDlgTitle'},'🔔 Кого уведомить в Discord?'),
+     $('p',{class:'hint'},'Карточка публикации появится в канале КНС. Пинг получит только выбранная роль — или никто.'),
+     $('div',{class:'ping-opts'},...(pings.roles||[]).map(r=>$('button',{type:'button',class:'btn','data-ping':r.id,onclick:()=>close(r.id)},'🔔 @'+r.name)),
+      $('button',{type:'button',class:'btn ghost','data-ping':'',onclick:()=>close('')},'🔕 Без пинга')),
+     $('div',{class:'row-btns'},$('button',{type:'button',class:'btn ghost',onclick:()=>close(null)},'Отмена'))));
+   document.body.append(box);document.addEventListener('keydown',key,true);box.querySelector('[data-ping]')?.focus();
+  });
  }
  async function task(work,okText){
   if(busy)return false;busy=true;document.body.classList.add('busy');
@@ -329,9 +360,21 @@
    const publishAt=fromInput(at.value);if(publishAt&&publishAt>Date.now())data.publishAt=publishAt;
    if([...data.title].length<3){toast('Нужен заголовок (от 3 символов)',true);f.title.focus();return;}
    if(data.image&&!/^https:\/\//.test(data.image)){toast('Фото: ссылка должна начинаться с https://',true);f.image.focus();return;}
-   void task(async()=>{const result=await call('save',data);editing=null;dirty=false;opened=null;await Promise.all([loadMine(true),loadFeed(true)]);republicLoaded=false;render();
+   const okText=status==='draft'?'Сохранено в черновики':status==='waiting'?'Сохранено — выйдет через 5 минут после «Голоса Корусанта»':data.publishAt?'Запланировано на '+when(data.publishAt)+' CRS':p.id&&p.status!=='draft'?'Изменения сохранены':'Опубликовано';
+   const run=ping=>void task(async()=>{
+    let result;
+    if(ping===undefined)result=await call('save',data);
+    else try{result=await pingCall('publish',{post:data,ping});}
+     catch(error){if(!error.pingMissing){pings=null;throw error;}pings={missing:true};result=await call('save',data);}
+    editing=null;dirty=false;opened=null;await Promise.all([loadMine(true),loadFeed(true)]);republicLoaded=false;render();
     if(!p.id&&status==='published'&&!data.publishAt)openPost(result.post.id);},
-    status==='draft'?'Сохранено в черновики':status==='waiting'?'Сохранено — выйдет через 5 минут после «Голоса Корусанта»':data.publishAt?'Запланировано на '+when(data.publishAt)+' CRS':p.id&&p.status!=='draft'?'Изменения сохранены':'Опубликовано');
+    okText+(ping===undefined?'':ping?' · пинг: @'+pingName(ping):' · без пинга'));
+   // Новое сообщение в Discord появится только у новой публикации или черновика, который выходит в ленту:
+   // тогда спрашиваем, кого пингануть. Правки уже вышедших публикаций никого не пингуют.
+   const firstRelease=status!=='draft'&&(!p.id||p.status==='draft');
+   if(!firstRelease){run();return;}
+   if(busy)return;
+   void choosePing().then(choice=>{if(choice!==null)run(choice);});
   };
   const form=$('div',{class:'pane'},
    $('h2',{},p.id?(p.status==='draft'?'📝 Черновик':waiting?'⏳ КНС-версия (ждёт)':'✎ Правка публикации'):p.sourceId?'⚡ Перехват публикации Республики':'＋ Новая публикация'),
@@ -610,8 +653,44 @@
     access.editors.map(e=>$('div',{class:'li'},$('div',{class:'t'},e.username||e.userId,$('small',{},'добавлен '+when(e.addedAt))),
      $('button',{class:'btn warn',onclick:()=>{if(!window.confirm('Забрать доступ у «'+(e.username||'')+'»? Его публикации останутся.'))return;void task(async()=>{await call('editor_remove',{userId:e.userId});access=await call('editors');render();},'Доступ отозван');}},'Убрать')))),
    $('label',{},'ДОБАВИТЬ РЕДАКТОРА'),name,$('div',{class:'row-btns'},$('button',{class:'btn',onclick:add},'Выдать доступ'))),
+   pingsPane(),
    $('div',{class:'pane'},$('h2',{},'🔗 Ссылка'),$('p',{class:'hint'},'Страница не индексируется поисковиками; на основном сайте — только скрытая пасхалка. Ссылка для читателей:'),
     $('input',{readonly:true,value:new URL('signal.html',location.href).href,onclick:e=>e.target.select()})));
+ }
+
+ // 🔔 Роли для пинга (владелец): из них редактор выбирает при публикации.
+ function pingsPane(){
+  const pane=$('div',{class:'pane'},$('h2',{},'🔔 Пинги в Discord'));
+  if(!pings){void loadPings().then(()=>{if(edTab==='access')render();},error=>{pane.append($('p',{class:'state error'},error.message||String(error)));});pane.append($('p',{class:'hint'},'Загрузка…'));return pane;}
+  if(pings.missing){pane.append($('p',{class:'hint'},'Чтобы выбирать роль при публикации, выполните обновлённый cloud/shadow-bot.sql в Supabase → SQL Editor.'));return pane;}
+  const rows=(pings.roles||[]).map(r=>({name:r.name,id:r.id}));
+  let choice=pings.defaultRole||'';
+  const list=$('div',{}),def=$('select',{onchange:()=>{choice=def.value;}});
+  const draw=()=>{
+   list.replaceChildren(...rows.map((r,i)=>{
+    const name=$('input',{maxlength:'60',value:r.name,placeholder:'Название (как в Discord)',oninput:()=>{r.name=name.value;drawDefault();}});
+    const id=$('input',{maxlength:'25',inputmode:'numeric',value:r.id,placeholder:'ID роли (цифры)',oninput:()=>{r.id=id.value.trim();drawDefault();}});
+    return $('div',{class:'ping-row'},name,id,$('button',{type:'button',class:'btn warn',title:'Убрать роль',onclick:()=>{rows.splice(i,1);draw();}},'✕'));
+   }),rows.length?'':$('p',{class:'hint'},'Ролей нет — публикации будут выходить без пинга.'));
+   drawDefault();
+  };
+  function drawDefault(){
+   const was=choice;
+   def.replaceChildren($('option',{value:''},'🔕 Без пинга'),...rows.filter(r=>/^\d{15,25}$/.test(r.id)).map(r=>$('option',{value:r.id},'🔔 @'+(r.name||r.id))));
+   def.value=[...def.options].some(o=>o.value===was)?was:'';
+  }
+  draw();
+  pane.append($('p',{class:'hint'},'Перед публикацией сайт спрашивает, какую роль пингануть (или «Без пинга»). Можно выбрать только роль из этого списка. Перехваты у Республики и КНС-версии никого не пингуют. Правки уже вышедших публикаций не пингуют.'),
+   $('p',{class:'hint'},'ID роли: Discord → Настройки → Расширенные → «Режим разработчика»; затем Настройки сервера → Роли → ⋯ у роли → «Копировать ID роли».'),
+   list,$('div',{class:'row-btns'},$('button',{type:'button',class:'btn ghost',onclick:()=>{if(rows.length>=10){toast('Не больше 10 ролей',true);return;}rows.push({name:'',id:''});draw();list.querySelector('.ping-row:last-of-type input')?.focus();}},'＋ Добавить роль')),
+   $('label',{},'АВТОПУБЛИКАЦИИ (ЕЖЕДНЕВНЫЙ ВЫПУСК ИИ И ДР.) ПИНГУЮТ'),def,
+   $('div',{class:'row-btns'},$('button',{type:'button',class:'btn',onclick:()=>{
+    const roles=rows.map(r=>({name:String(r.name||'').trim(),id:String(r.id||'').trim()}));
+    const bad=roles.find(r=>!r.name||!/^\d{15,25}$/.test(r.id));
+    if(bad){toast('У каждой роли нужно название и ID из 15–25 цифр',true);return;}
+    if(new Set(roles.map(r=>r.id)).size!==roles.length){toast('Одна и та же роль указана дважды',true);return;}
+    void task(async()=>{pings=await pingCall('roles_save',{roles,defaultRole:def.value});render();},'Роли для пинга сохранены');}},'Сохранить роли')));
+  return pane;
  }
 
  function render(){
@@ -648,7 +727,7 @@
  async function refresh(){
   state('');
   try{await loadFeed(true);}catch(error){state(error.message,true);}
-  mineLoaded=republicLoaded=false;mine=[];republic=[];ai=null;access=null;opened=null;media=null;library=null;
+  mineLoaded=republicLoaded=false;mine=[];republic=[];ai=null;access=null;opened=null;media=null;library=null;pings=null;
   render();
  }
  function identityChanged(user){

@@ -406,3 +406,11 @@ h1.title .newname{font-size:clamp(30px,5.6vw,60px);line-height:1.02}
 .stamp{top:58px}
 .mag .big .img{height:auto;flex:1;min-height:300px}
 @media (max-width:600px){.mag .big .img{min-height:200px}.stamp{top:auto;bottom:10px;font-size:13px;padding:6px 9px}}
+/* Обновление 86: выбор пинга перед публикацией и список ролей (владелец) */
+.ping-dlg{position:fixed;inset:0;z-index:70;display:grid;place-items:center;padding:16px;background:rgba(3,5,10,.8);backdrop-filter:blur(2px)}
+.ping-card{width:min(460px,100%);background:var(--panel);border:1px solid var(--cis);border-radius:12px;padding:20px 22px;box-shadow:0 0 0 1px rgba(255,255,255,.04),0 18px 50px rgba(0,0,0,.6)}
+.ping-card h2{margin:0 0 6px;font-size:20px}
+.ping-opts{display:grid;gap:8px;margin:14px 0 4px}
+.ping-opts .btn{text-align:left;padding:11px 14px;font-size:15px}
+.ping-row{display:grid;grid-template-columns:1fr 1fr auto;gap:8px;align-items:center;margin-bottom:8px}
+@media (max-width:600px){.ping-row{grid-template-columns:1fr}}
