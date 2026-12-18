@@ -5,6 +5,7 @@ root = pathlib.Path(__file__).resolve().parent.parent
 BUNDLES = [
     ('news-bot', 'cloud/news-bot.ts', 'Бот новостей «Голос Корусанта» → Discord. Вставьте ВЕСЬ этот файл в index.ts функции news-bot.'),
     ('shadow-ai', 'cloud/shadow-ai.ts', 'ИИ «Вестника Независимых Систем» (сайт КНС). Вставьте ВЕСЬ этот файл в index.ts функции shadow-ai.'),
+    ('galaxy-ai', 'cloud/galaxy-ai.ts', 'ИИ карты Галактики (map.html): находит в новостях планеты и ставит новые на карту. Вставьте ВЕСЬ этот файл в index.ts функции galaxy-ai.'),
     ('shadow-bot', 'cloud/shadow-bot.ts', 'Бот КНС «Вестник Независимых Систем» → Discord. Вставьте ВЕСЬ этот файл в index.ts функции shadow-bot.'),
 ]
 for name, target, title in BUNDLES:

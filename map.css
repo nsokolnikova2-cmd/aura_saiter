@@ -246,6 +246,129 @@ button { font: inherit; color: inherit; cursor: pointer; }
 }
 .focus:hover { background: rgba(95, 240, 224, 0.18); }
 
+/* ---------- фото планеты, новости ---------- */
+.panel { padding-top: 0; }
+.p-photo {
+  position: relative; height: 170px; margin: 0 -18px 10px; display: grid; place-items: center; overflow: hidden;
+  border-radius: 16px 16px 0 0;
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--atmo, #9fc4ff) 16%, transparent), transparent 75%), radial-gradient(120% 90% at 50% 0%, #0d1638, transparent 70%);
+}
+.p-photo canvas { width: 150px; height: 150px; display: block; cursor: grab; touch-action: none; }
+.p-photo canvas:active { cursor: grabbing; }
+#panelName { margin: 0; padding-right: 34px; font: 700 21px/1.15 var(--sans); }
+.panel .close { z-index: 2; top: 10px; background: rgba(5, 9, 19, 0.6); }
+.orbit-btn {
+  width: 100%; margin-top: 12px; padding: 10px; border-radius: 10px; font-weight: 600;
+  border: 1px solid color-mix(in srgb, var(--gold) 55%, transparent); background: color-mix(in srgb, var(--gold) 12%, transparent); color: var(--gold);
+}
+.orbit-btn:hover { background: color-mix(in srgb, var(--gold) 20%, transparent); }
+.cap small { font: 600 10px var(--mono); color: var(--holo); letter-spacing: 0.04em; margin-left: 6px; text-transform: none; }
+.panel .cap { margin: 16px 0 8px; }
+.muted { color: var(--muted); font-size: 12.5px; }
+.ai-note { margin: 12px 0 0; padding: 8px 10px; border-radius: 8px; border: 1px dashed rgba(244, 201, 93, 0.55); color: var(--gold); font-size: 12.5px; }
+.news-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.news-item {
+  position: relative; display: grid; grid-template-columns: 48px 1fr; gap: 10px; align-items: start; padding: 8px;
+  border-radius: 10px; background: rgba(255, 255, 255, 0.035); border: 1px solid var(--line);
+}
+.news-item.s-voc { border-left: 3px solid var(--gold); }
+.news-item.s-cis { border-left: 3px solid #ff3b5c; }
+.news-item img, .ni-ph { width: 48px; height: 48px; border-radius: 7px; object-fit: cover; background: #10193a; display: grid; place-items: center; color: #3c4a78; }
+.news-item a { color: var(--text); text-decoration: none; font-weight: 600; font-size: 13px; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.news-item a:hover { color: var(--holo); text-decoration: underline; }
+.ni-meta { margin: 0 0 3px; font: 11px var(--mono); color: var(--muted); }
+.ni-meta b { color: #c9d3f0; font-weight: 600; }
+.ni-planet { padding: 0; border: 0; background: none; color: var(--holo); font: inherit; text-decoration: underline dotted; }
+.ni-x { position: absolute; right: 4px; top: 4px; width: 24px; height: 24px; border-radius: 6px; border: 1px solid var(--line); background: rgba(5, 9, 19, 0.7); color: var(--muted); line-height: 1; }
+.ni-x:hover { color: #ff8a8a; border-color: #ff8a8a; }
+.news-item:has(.ni-x) { padding-right: 30px; }
+.news-section { border: 1px solid rgba(244, 201, 93, 0.28); border-radius: 12px; padding: 10px; background: rgba(244, 201, 93, 0.04); }
+.news-section .news-item { grid-template-columns: 40px 1fr; }
+.news-section .news-item img, .news-section .ni-ph { width: 40px; height: 40px; }
+.news-section .news-item { padding: 6px; gap: 8px; }
+.news-section .news-item a { -webkit-line-clamp: 2; font-size: 12.5px; }
+.news-section .news-list { gap: 6px; max-height: 300px; overflow-y: auto; }
+
+/* новости и ИИ на карте */
+.planet .news-ring { fill: none; stroke: var(--gold); stroke-width: 1.6; opacity: 0; }
+.planet.has-news .news-ring { opacity: 0.9; animation: ping 2.4s ease-out infinite; transform-origin: 0 0; transform-box: fill-box; }
+.planet.had-news .news-ring { opacity: 0.35; stroke-dasharray: 2 3; }
+.planet .news-badge { display: none; pointer-events: none; }
+.planet.has-news .news-badge { display: block; }
+.news-badge circle { fill: var(--gold); stroke: var(--bg); stroke-width: 1.5; }
+.news-badge text { font: 700 9px var(--sans); fill: #1b1405; }
+@keyframes ping { 0% { transform: scale(0.8); opacity: 0.95; } 80%, 100% { transform: scale(1.5); opacity: 0; } }
+.planet .ai-ring { fill: rgba(5, 9, 19, 0.55); stroke: var(--gold); stroke-width: 1.5; stroke-dasharray: 3 2.5; }
+.planet.ai .plabel { fill: #f7dc94; font-style: italic; }
+.chip.f-news[aria-pressed="true"] { border-color: var(--gold); color: var(--gold); }
+
+/* правка планеты от ИИ и панель владельца */
+.ai-tools { display: grid; gap: 8px; margin-top: 8px; padding: 10px; border-radius: 10px; border: 1px solid rgba(244, 201, 93, 0.3); background: rgba(244, 201, 93, 0.04); }
+.ai-tools .cap { margin: 0 0 2px; }
+.ai-tools label, .gate label { display: grid; gap: 3px; font-size: 12px; color: var(--muted); }
+.ai-tools input, .ai-tools select, .gate input {
+  width: 100%; padding: 7px 9px; border-radius: 8px; border: 1px solid var(--line); background: rgba(5, 9, 19, 0.7); color: var(--text); font: 13px var(--sans);
+}
+.ai-btns, .own-btns { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.ai-btns button, .own-btns button { flex: 1; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: rgba(255, 255, 255, 0.05); font-size: 12.5px; }
+.ai-btns .ok { border-color: rgba(95, 240, 224, 0.5); color: var(--holo); }
+.ai-btns .del { color: #ff9a9a; }
+.owner { border: 1px solid rgba(95, 240, 224, 0.25); border-radius: 12px; padding: 10px; background: rgba(95, 240, 224, 0.03); }
+.owner .cap { margin-top: 0; }
+.sw { display: flex; gap: 8px; align-items: flex-start; margin: 6px 0; font-size: 13px; cursor: pointer; }
+.sw input { margin-top: 3px; accent-color: var(--holo); }
+.sw small { display: block; color: var(--muted); font-size: 11px; }
+.warn { color: #ffb36b; font-size: 12px; margin: 4px 0; }
+.own-log { list-style: none; margin: 8px 0 0; padding: 0; font-size: 11.5px; color: var(--muted); display: grid; gap: 3px; }
+.own-log small { color: var(--holo); font-family: var(--mono); }
+.notice { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); z-index: 2; max-width: min(560px, 92%); margin: 0; padding: 8px 12px; border-radius: 10px; background: rgba(60, 40, 5, 0.85); border: 1px solid rgba(244, 201, 93, 0.5); color: #ffe2a0; font-size: 12.5px; }
+.toast { position: fixed; left: 50%; bottom: calc(var(--ticker-h) + 14px); transform: translateX(-50%); z-index: 30; padding: 10px 16px; border-radius: 10px; background: #0d2a2a; border: 1px solid var(--holo); color: var(--text); box-shadow: 0 10px 30px rgba(0,0,0,.5); max-width: 92vw; }
+.toast.bad { background: #2a0d12; border-color: #ff7a8a; }
+.toast[hidden] { display: none; }
+body.busy { cursor: progress; }
+
+/* ---------- орбита: большой шар ---------- */
+.orbit { position: fixed; inset: 0; z-index: 20; overflow: hidden; background: radial-gradient(900px 700px at 50% 55%, color-mix(in srgb, var(--atmo, #9fc4ff) 10%, #060a1c), #02040b 70%); animation: fade 0.3s ease-out; }
+.orbit[hidden] { display: none; }
+@keyframes fade { from { opacity: 0; } }
+.orbit-stars { position: absolute; inset: 0; opacity: 0.8;
+  background-image: radial-gradient(1px 1px at 12% 18%, #fff, transparent), radial-gradient(1px 1px at 82% 12%, #cfe0ff, transparent), radial-gradient(1.5px 1.5px at 64% 78%, #fff, transparent), radial-gradient(1px 1px at 28% 72%, #ffe9c0, transparent), radial-gradient(1px 1px at 92% 58%, #fff, transparent), radial-gradient(1px 1px at 6% 52%, #cfe0ff, transparent), radial-gradient(1.2px 1.2px at 46% 8%, #fff, transparent), radial-gradient(1px 1px at 38% 92%, #fff, transparent);
+  background-size: 420px 420px; }
+.orbit-stage { position: absolute; inset: 0; display: grid; place-items: center; }
+#orbitCanvas { width: min(76vmin, 760px); height: min(76vmin, 760px); cursor: grab; touch-action: none; transition: transform 0.18s ease-out; }
+#orbitCanvas:active { cursor: grabbing; }
+.orbit-load { position: absolute; font: 12px var(--mono); color: var(--holo); letter-spacing: 0.1em; }
+.orbit-load[hidden] { display: none; }
+.orbit-head { position: absolute; left: 28px; top: 22px; pointer-events: none; text-shadow: 0 2px 12px #000; }
+.orbit-head .kicker { margin: 0; font: 600 11px var(--mono); letter-spacing: 0.2em; text-transform: uppercase; color: var(--holo); }
+.orbit-head h2 { margin: 4px 0 2px; font: 800 clamp(28px, 5vw, 52px)/1 var(--sans); letter-spacing: 0.02em; }
+.orbit-head .sub { margin: 0; color: #c2cbea; }
+.orbit-info { position: absolute; right: 22px; top: 70px; width: min(340px, 40vw); max-height: calc(100% - 160px); overflow-y: auto; padding: 14px; border-radius: 14px; background: rgba(8, 13, 30, 0.78); border: 1px solid var(--line); backdrop-filter: blur(10px); }
+.orbit-info p { margin: 0 0 6px; color: #cdd6f2; }
+.orbit-info .cap { margin: 10px 0 8px; }
+.orbit-ui { position: absolute; left: 50%; bottom: 22px; transform: translateX(-50%); display: flex; align-items: center; gap: 6px; padding: 6px; border-radius: 14px; background: rgba(8, 13, 30, 0.8); border: 1px solid var(--line); }
+.orbit-ui button { width: 40px; height: 40px; border-radius: 10px; border: 1px solid var(--line); background: rgba(255, 255, 255, 0.05); font-size: 19px; }
+.orbit-ui button[aria-pressed="true"] { color: var(--holo); border-color: rgba(95, 240, 224, 0.5); }
+.orbit-hint { font: 11px var(--mono); color: var(--muted); padding: 0 8px; white-space: nowrap; }
+.orbit-close svg, .orbit-ui svg { vertical-align: -3px; }
+.orbit-close { position: absolute; right: 22px; top: 18px; padding: 9px 14px; border-radius: 10px; border: 1px solid rgba(95, 240, 224, 0.45); background: rgba(8, 13, 30, 0.8); color: var(--holo); font-weight: 600; }
+
+/* ---------- вход: пока только владелец ---------- */
+.gate { position: fixed; inset: 0; z-index: 40; display: grid; place-items: center; padding: 16px; background: radial-gradient(900px 600px at 50% 40%, #0d1540, #03050d 75%); }
+.gate[hidden] { display: none; }
+.gate-box { width: min(360px, 100%); text-align: center; padding: 26px 22px; border-radius: 18px; background: rgba(10, 17, 34, 0.9); border: 1px solid rgba(95, 240, 224, 0.25); box-shadow: 0 30px 80px rgba(0, 0, 0, 0.6); }
+.gate .emblem { width: 54px; height: 54px; }
+.gate h2 { margin: 10px 0 6px; font: 700 20px var(--sans); }
+.gate-text { margin: 0 0 14px; color: #c2cbea; font-size: 13.5px; }
+.gate form { display: grid; gap: 10px; text-align: left; }
+.gate button { padding: 10px; border-radius: 10px; border: 1px solid rgba(95, 240, 224, 0.5); background: rgba(95, 240, 224, 0.12); color: var(--holo); font-weight: 600; width: 100%; }
+.gate button[hidden], .gate form[hidden] { display: none; }
+.gate button:disabled { opacity: 0.5; }
+.spin { display: inline-block; width: 26px; height: 26px; border-radius: 50%; border: 3px solid rgba(95, 240, 224, 0.2); border-top-color: var(--holo); animation: rot 0.9s linear infinite; }
+.spin[hidden] { display: none; }
+@keyframes rot { to { transform: rotate(360deg); } }
+body.locked .layout, body.locked .ticker, body.locked .top { filter: blur(6px); pointer-events: none; }
+
 /* ---------- бегущая строка ---------- */
 .ticker {
   position: relative; z-index: 3; height: var(--ticker-h); flex: none; display: flex; align-items: stretch;
@@ -295,12 +418,20 @@ button { font: inherit; color: inherit; cursor: pointer; }
     border-radius: 16px; animation: sheet 0.25s ease-out;
   }
   @keyframes sheet { from { transform: translateY(30px); opacity: 0; } }
+  .p-photo { height: 130px; }
+  .p-photo canvas { width: 116px; height: 116px; }
+  .orbit-head { left: 16px; top: 14px; right: 110px; }
+  .orbit-close { right: 12px; top: 12px; }
+  .orbit-info { left: 10px; right: 10px; top: auto; bottom: 84px; width: auto; max-height: 30%; padding: 10px; }
+  #orbitCanvas { width: 92vmin; height: 92vmin; }
+  .orbit-stage { align-items: start; padding-top: 18vh; }
+  .orbit-hint { display: none; }
   .ticker { font-size: 11.5px; }
   .ticker-label { padding: 0 16px 0 10px; font-size: 10.5px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .ticker-run { animation: none; }
   .ticker-track { overflow-x: auto; }
-  .route.active, .planet.selected .hit, .ticker-label b { animation: none; }
+  .route.active, .planet.selected .hit, .ticker-label b, .planet.has-news .news-ring, .orbit { animation: none; }
   .panel, .side { animation: none; transition: none; }
 }
