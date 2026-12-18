@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ru" data-build="20261231-shadow-86">
+<html lang="ru" data-build="20261231-galaxy-88">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
@@ -8,9 +8,9 @@
 <meta name="theme-color" content="#050913">
 <title>Карта Галактики · Война клонов</title>
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ccircle cx='50' cy='50' r='46' fill='%23050913' stroke='%235ff0e0' stroke-width='4'/%3E%3Ccircle cx='50' cy='50' r='9' fill='%23f4c95d'/%3E%3Cpath d='M50 22a28 28 0 0 1 28 28M50 78a28 28 0 0 1-28-28' fill='none' stroke='%235ff0e0' stroke-width='5' stroke-linecap='round'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="map.css?v=20261231-shadow-86">
+<link rel="stylesheet" href="map.css?v=20261231-galaxy-88">
 </head>
-<body>
+<body class="locked">
 <!-- Отдельная скрытая страница: не связана с «Голосом Корусанта» и «Вестником КНС», ссылок на неё нет. -->
 <header class="top">
   <div class="brand">
@@ -23,7 +23,7 @@
       <h1 id="mapTitle">Карта Галактики</h1>
       <p class="sub" id="mapSubtitle">Война клонов · оперативная обстановка</p>
     </div>
-    <span class="badge" title="Страница готовится и пока скрыта от читателей">ПРЕДПРОСМОТР</span>
+    <span class="badge" title="Страница готовится: пока её видит только владелец сайта">ПРЕДПРОСМОТР</span>
   </div>
   <div class="stats" id="stats" aria-label="Обстановка в Галактике"></div>
 </header>
@@ -35,6 +35,10 @@
       <input id="search" type="search" autocomplete="off" placeholder="Например: Набу" aria-controls="searchResults">
       <div id="searchResults" class="results" role="listbox" hidden></div>
     </div>
+    <section class="news-section" id="newsSection" hidden>
+      <h2 class="cap">📰 Свежие новости <small id="newsCount"></small></h2>
+      <ul class="news-list" id="newsList"></ul>
+    </section>
     <section>
       <h2 class="cap">Контроль</h2>
       <div class="chips" id="factionFilter" role="group" aria-label="Показать системы"></div>
@@ -48,6 +52,7 @@
       <h2 class="cap">Маршруты <label class="toggle"><input type="checkbox" id="routesOn" checked> показывать</label></h2>
       <div class="routes" id="routeList" role="group" aria-label="Гиперпространственные маршруты"></div>
     </section>
+    <section class="owner" id="ownerSection" hidden></section>
   </aside>
 
   <section class="map-wrap" id="mapWrap">
@@ -61,7 +66,11 @@
         <span id="zoomLabel" aria-live="polite">Зум: 100%</span>
       </div>
     </div>
-    <aside class="panel" id="panel" hidden aria-live="polite" aria-labelledby="panelName"></aside>
+    <p class="notice" id="notice" hidden></p>
+    <aside class="panel" id="panel" hidden aria-labelledby="panelName">
+      <div class="p-photo" id="panelPhoto"></div>
+      <div id="panelBody" aria-live="polite"></div>
+    </aside>
   </section>
 </main>
 
@@ -70,7 +79,46 @@
   <div class="ticker-track"><div class="ticker-run" id="ticker"></div></div>
 </footer>
 
-<script src="map-data.js?v=20261231-shadow-86"></script>
-<script src="map.js?v=20261231-shadow-86"></script>
+<div class="orbit" id="orbit" role="dialog" aria-modal="true" aria-labelledby="orbitName" hidden>
+  <div class="orbit-stars" aria-hidden="true"></div>
+  <div class="orbit-stage"><canvas id="orbitCanvas" aria-label="Планета — тяните, чтобы повернуть" role="img"></canvas><p class="orbit-load" id="orbitLoad">Выходим на орбиту…</p></div>
+  <header class="orbit-head">
+    <p class="kicker" id="orbitKicker"></p>
+    <h2 id="orbitName"></h2>
+    <p class="sub" id="orbitSub"></p>
+  </header>
+  <aside class="orbit-info" id="orbitInfo" hidden></aside>
+  <div class="orbit-ui" role="group" aria-label="Управление">
+    <button type="button" id="orbitIn" aria-label="Приблизить">+</button>
+    <button type="button" id="orbitOut" aria-label="Отдалить">−</button>
+    <button type="button" id="orbitSpin" aria-pressed="true" title="Вращение" aria-label="Вращение"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66M20 4v5h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+    <span class="orbit-hint">тяните, чтобы повернуть · колёсико или два пальца — зум</span>
+  </div>
+  <button type="button" class="orbit-close" id="orbitClose" aria-label="Вернуться к карте"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg> К карте</button>
+</div>
+
+<div class="gate" id="gate">
+  <div class="gate-box">
+    <svg class="emblem" viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="46" fill="#050913" stroke="#5ff0e0" stroke-width="3"/><path d="M50 20a30 30 0 0 1 30 30M50 80a30 30 0 0 1-30-30" fill="none" stroke="#5ff0e0" stroke-width="4" stroke-linecap="round"/><circle cx="50" cy="50" r="7" fill="#f4c95d"/></svg>
+    <h2>Карта Галактики</h2>
+    <p id="gateText" class="gate-text">Проверяем доступ…</p>
+    <span class="spin" id="gateSpin" aria-hidden="true"></span>
+    <form id="gateForm" hidden>
+      <label>Логин или email<input id="gateLogin" autocomplete="username" required></label>
+      <label>Пароль<input id="gatePassword" type="password" autocomplete="current-password" required></label>
+      <button type="submit" id="gateBtn">Войти</button>
+    </form>
+    <button type="button" id="gateOut" hidden>Войти другим аккаунтом</button>
+    <button type="button" id="gateRetry" hidden>Повторить</button>
+  </div>
+</div>
+<div class="toast" id="toast" role="status" hidden></div>
+
+<script src="sync-config.js?v=20261231-galaxy-88"></script>
+<script src="vendor/cloud-sync.js?v=20261231-galaxy-88"></script>
+<script src="map-data.js?v=20261231-galaxy-88"></script>
+<script src="map-planet.js?v=20261231-galaxy-88"></script>
+<script src="map-cloud.js?v=20261231-galaxy-88"></script>
+<script src="map.js?v=20261231-galaxy-88"></script>
 </body>
 </html>

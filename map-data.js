@@ -1,7 +1,8 @@
 /* Карта Галактики (map.html) — данные. Отдельно от «Голоса Корусанта» и «Вестника КНС»: никаких общих данных.
    Чтобы поменять обстановку — правьте этот файл: control {rep, cis} в процентах (пусто — нейтральная система).
    Положение: grid — квадрат канонической сетки Галактики (буква A–W, число 1–21), r — удалённость от центра (0…1);
-   a — угол вручную (0° — восток, по часовой стрелке), da — сдвиг угла, чтобы соседние системы не слипались; label: 'left' — подпись слева от точки. */
+   a — угол вручную (0° — восток, по часовой стрелке), da — сдвиг угла, чтобы соседние системы не слипались; label: 'left' — подпись слева от точки;
+   aliases — другие написания названия (по ним карта находит планету в новостях). */
 window.VocGalaxyData = {
   version: 1,
   title: 'Карта Галактики',
@@ -56,7 +57,7 @@ window.VocGalaxyData = {
     {id: 'duro', name: 'Дуро', type: 'urban', region: 'core', a: 36, r: 0.172, control: {rep: 80}},
     {id: 'caamas', name: 'Каамас', type: 'forest', region: 'core', a: 340, r: 0.178, control: {rep: 80}},
     // Колонии
-    {id: 'cato-neimoidia', name: 'Като Неймодия', type: 'rocky', region: 'colonies', a: 274, r: 0.235, control: {cis: 80},
+    {id: 'cato-neimoidia', name: 'Като Неймодия', aliases: ['Като-Неймодия'], type: 'rocky', region: 'colonies', a: 274, r: 0.235, control: {cis: 80},
       about: 'Мир-крепость Торговой Федерации у самого порога Центральных Миров.'},
     {id: 'fondor', name: 'Фондор', type: 'urban', region: 'colonies', a: 88, r: 0.225, control: {rep: 80}},
     {id: 'carida', name: 'Карида', type: 'rocky', region: 'colonies', a: 18, r: 0.24, control: {rep: 80}},
@@ -69,19 +70,19 @@ window.VocGalaxyData = {
     {id: 'umbara', name: 'Умбара', type: 'dark', region: 'expansion', a: 238, r: 0.4, control: {rep: 50, cis: 50},
       about: 'Мир вечной тьмы. Клоны штурмуют столицу умбаранцев.'},
     // Среднее Кольцо
-    {id: 'ord-mantell', name: 'Орд Мантелл', grid: 'L-7', region: 'mid', type: 'rocky', r: 0.52, control: {rep: 50, cis: 50}},
-    {id: 'kashyyyk', name: 'Кашиик', grid: 'P-9', region: 'mid', type: 'forest', r: 0.56, major: true, control: {rep: 50, cis: 50},
+    {id: 'ord-mantell', name: 'Орд Мантелл', aliases: ['Орд-Мантелл'], grid: 'L-7', region: 'mid', type: 'rocky', r: 0.52, control: {rep: 50, cis: 50}},
+    {id: 'kashyyyk', name: 'Кашиик', aliases: ['Кашийк'], grid: 'P-9', region: 'mid', type: 'forest', r: 0.56, major: true, control: {rep: 50, cis: 50},
       about: 'Родина вуки. Дроиды КНС высадились у древесных городов.'},
     {id: 'naboo', name: 'Набу', grid: 'O-17', region: 'mid', type: 'ocean', r: 0.6, major: true, control: {rep: 80},
       about: 'Родной мир Верховного канцлера Палпатина.'},
     {id: 'malastare', name: 'Маластар', grid: 'N-16', region: 'mid', type: 'rocky', r: 0.5, control: {rep: 80}},
     {id: 'bothawui', name: 'Ботавуй', grid: 'R-14', region: 'mid', type: 'forest', r: 0.58, control: {rep: 80}},
-    {id: 'sluis-van', name: 'Слуис Ван', grid: 'M-17', region: 'mid', type: 'ocean', r: 0.56, da: -4, control: {rep: 80}},
+    {id: 'sluis-van', name: 'Слуис Ван', aliases: ['Слуис-Ван'], grid: 'M-17', region: 'mid', type: 'ocean', r: 0.56, da: -4, control: {rep: 80}},
     {id: 'rodia', name: 'Родия', grid: 'R-16', region: 'mid', type: 'swamp', r: 0.6, da: -6, major: true, control: {rep: 50, cis: 50},
       about: 'Родианцы колеблются между Сенатом и щедрыми обещаниями КНС.'},
     {id: 'toydaria', name: 'Тойдария', grid: 'S-12', region: 'mid', type: 'swamp', r: 0.57, da: 4},
     // Внешнее Кольцо
-    {id: 'nal-hutta', name: 'Нал Хатта', grid: 'S-12', region: 'outer', type: 'swamp', r: 0.69, da: -3, major: true, label: 'left',
+    {id: 'nal-hutta', name: 'Нал Хатта', aliases: ['Нал-Хатта'], grid: 'S-12', region: 'outer', type: 'swamp', r: 0.69, da: -3, major: true, label: 'left',
       about: 'Столица хаттов. Нейтральна — пока за нейтралитет хорошо платят.'},
     {id: 'mandalore', name: 'Мандалор', grid: 'O-7', region: 'outer', type: 'rocky', r: 0.7, major: true,
       about: 'Нейтральная система во главе с герцогиней Сатин. Под угрозой «Дозор Смерти».'},
@@ -90,12 +91,12 @@ window.VocGalaxyData = {
     {id: 'dantooine', name: 'Дантуин', grid: 'L-4', region: 'outer', type: 'forest', r: 0.84},
     {id: 'mygeeto', name: 'Майгито', grid: 'I-4', region: 'outer', type: 'ice', r: 0.88, control: {cis: 80}},
     {id: 'carlac', name: 'Карлак', grid: 'P-4', region: 'outer', type: 'ice', r: 0.9},
-    {id: 'yavin-4', name: 'Явин 4', grid: 'P-6', region: 'outer', type: 'forest', r: 0.8},
+    {id: 'yavin-4', name: 'Явин 4', aliases: ['Явин-4', 'Явин IV'], grid: 'P-6', region: 'outer', type: 'forest', r: 0.8},
     {id: 'dathomir', name: 'Датомир', grid: 'O-5', region: 'outer', type: 'dark', r: 0.74},
     {id: 'felucia', name: 'Фелуция', grid: 'R-6', region: 'outer', type: 'swamp', r: 0.78, control: {cis: 80}},
     {id: 'florrum', name: 'Флоррум', grid: 'Q-5', region: 'outer', type: 'desert', r: 0.92},
     {id: 'lothal', name: 'Лотал', grid: 'S-7', region: 'outer', type: 'rocky', r: 0.86, control: {rep: 80}},
-    {id: 'mon-cala', name: 'Мон-Кала', grid: 'U-6', region: 'outer', type: 'ocean', r: 0.9, control: {rep: 50, cis: 50}},
+    {id: 'mon-cala', name: 'Мон-Кала', aliases: ['Мон-Каламари', 'Дак'], grid: 'U-6', region: 'outer', type: 'ocean', r: 0.9, control: {rep: 50, cis: 50}},
     {id: 'milliniar', name: 'Милиниар', grid: 'T-8', region: 'outer', type: 'forest', r: 0.72},
     {id: 'kessel', name: 'Кессель', grid: 'T-10', region: 'outer', type: 'dark', r: 0.82},
     {id: 'zygerria', name: 'Зайгеррия', grid: 'S-11', region: 'outer', type: 'desert', r: 0.9},
@@ -120,7 +121,7 @@ window.VocGalaxyData = {
       about: 'Промышленная столица Сесвенны, опора Республики во Внешнем Кольце.'},
     {id: 'mustafar', name: 'Мустафар', grid: 'L-19', region: 'outer', type: 'volcano', r: 0.9, major: true,
       about: 'Огненный мир добычи. Ходят слухи о тайном убежище руководства КНС.'},
-    {id: 'polis-massa', name: 'Полис Масса', grid: 'L-19', region: 'outer', type: 'rocky', r: 0.78, da: 6},
+    {id: 'polis-massa', name: 'Полис Масса', aliases: ['Полис-Масса'], grid: 'L-19', region: 'outer', type: 'rocky', r: 0.78, da: 6},
     {id: 'bespin', name: 'Беспин', grid: 'K-18', region: 'outer', type: 'gas', r: 0.76, major: true,
       about: 'Облачные города и добыча тибанна-газа для бластеров.'},
     {id: 'hoth', name: 'Хот', grid: 'K-18', region: 'outer', type: 'ice', r: 0.9, da: -3},
@@ -131,7 +132,7 @@ window.VocGalaxyData = {
     {id: 'ilum', name: 'Илум', type: 'ice', region: 'unknown', a: 168, r: 0.6, control: {rep: 80}, about: 'Пещеры кайбер-кристаллов для световых мечей джедаев.'},
     {id: 'lehon', name: 'Лехон', type: 'ocean', region: 'unknown', a: 178, r: 0.76},
     {id: 'xilla', name: 'Ксилла', type: 'ice', region: 'unknown', a: 206, r: 0.52},
-    {id: 'ahch-to', name: 'Ак-То', type: 'ocean', region: 'unknown', a: 198, r: 0.7},
+    {id: 'ahch-to', name: 'Ак-То', aliases: ['Ак То'], type: 'ocean', region: 'unknown', a: 198, r: 0.7},
     {id: 'mortis', name: 'Мортис', type: 'dark', region: 'unknown', a: 157, r: 0.82},
     {id: 'exegol', name: 'Экзегол', type: 'dark', region: 'unknown', a: 186, r: 0.88}
   ],

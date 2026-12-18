@@ -120,6 +120,7 @@
         if(path.endsWith('/voc_shadow_ping')&&(response.status===404||data.code==='PGRST202'))throw Object.assign(new Error('Выбор пинга ещё не подключён. Владельцу нужно выполнить обновлённый cloud/shadow-bot.sql в Supabase.'),{pingMissing:true});
         if(path.includes('voc_shadow')&&(response.status===404||data.code==='PGRST202'))throw new Error('Теневая страница ещё не подключена. Владельцу нужно выполнить cloud/shadow.sql в Supabase → SQL Editor.');
         const shadowMessages={SHADOW_EDITOR_REQUIRED:'Редактировать «Вестник Независимых Систем» могут только редакторы КНС. Попросите владельца выдать доступ.',SHADOW_OWNER_REQUIRED:'Это может только владелец сайта.',SHADOW_NOT_FOUND:'Публикация не найдена — возможно, её уже удалили.',SHADOW_INVALID_RUBRIC:'Проверьте рубрику: название 2–40 символов, цвет, вид (не больше 20 рубрик).',SHADOW_INVALID_TEXT:'Заголовок 3–180 символов, лид до 800, текст до 12000, подпись до 60 символов.',SHADOW_INVALID_IMAGE:'Фото: только ссылка, начинающаяся с https://.',SHADOW_INVALID_MEDIA:'Видео и документы: до 10 штук, только ссылки https:// (документы — Google Документы, Таблицы, Презентации, Формы или Диск).',SHADOW_CONFLICT:'Публикацию уже изменили в другой вкладке или другой редактор. Ваш текст остался в форме — обновите и повторите.',SHADOW_USER_NOT_FOUND:'Не найден аккаунт или персонаж с таким именем.',SHADOW_ACTION:'Неизвестное действие. Обновите страницу (Ctrl+F5).',SHADOW_LAST_RUBRIC:'Нельзя удалить последнюю рубрику.',SHADOW_RUBRIC_IN_USE:'В рубрике есть публикации — выберите, куда их перенести.',SHADOW_TASK_LIMIT:'На сегодня заданий для ИИ слишком много (40 в сутки). Попробуйте завтра.',SHADOW_FORBIDDEN:'Нет доступа.',SHADOW_PING_ROLES:'Роли: до 10 штук, у каждой название 1–60 символов и ID из 15–25 цифр («Копировать ID роли»), без повторов.',SHADOW_PING_ROLE:'Этой роли нет в списке ролей для пинга. Обновите страницу и выберите заново.'};
+        if(path.endsWith('/voc_galaxy')){if(response.status===404||data.code==='PGRST202')throw Object.assign(new Error('GALAXY_NOT_INSTALLED'),{status:404});const galaxyCode=String(rawMessage).match(/GALAXY_[A-Z_]+/);throw Object.assign(new Error(galaxyCode?galaxyCode[0]:String(rawMessage)),{status:response.status,code:data.code||''});}
         const shadowCode=path.includes('voc_shadow')&&Object.keys(shadowMessages).find(key=>String(rawMessage).includes(key));if(shadowCode)throw new Error(shadowMessages[shadowCode]);
         if(String(rawMessage).includes('voc_suggestion_lifecycle')&&(response.status===404||data.code==='PGRST202'))throw new Error('Для отзыва и удаления предложений установите suggestion-lifecycle.sql в Supabase.');
         if(String(rawMessage).includes('voc_post_suggestions')&&(response.status===404||data.code==='PGRST202'))throw new Error('Предложения постов ещё не подключены. Владельцу нужно установить SQL post-suggestions.sql.');
@@ -432,6 +433,13 @@
       return result;
     },
     get user() { return user ? {...user} : null; },
+    // Карта Галактики (отдельная страница): только чтение новостей; доступ проверяет база (пока — только владелец).
+    async galaxy(action,data={}) {
+      const owner=user?.key||null,activeGeneration=generation;
+      const result=await rpc('voc_galaxy',{p_action:action,p_data:data},Boolean(owner&&session));
+      if(generation!==activeGeneration||(user?.key||null)!==owner)throw new Error('Аккаунт изменился во время операции');
+      return result;
+    },
     // «Вестник Независимых Систем»: reading is public; editing is checked by the database (shadow editors / owner).
     async shadow(action,data={}) {
       const owner=user?.key||null,activeGeneration=generation;
