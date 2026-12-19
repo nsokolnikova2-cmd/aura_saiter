@@ -1,8 +1,12 @@
--- Карта Галактики (скрытая страница map.html) ↔ новости «Голоса Корусанта» и «Вестника Независимых Систем». Версия 2.
--- • Доступ к карте: пока ТОЛЬКО владелец сайта (галочка «Открыть карту для всех» — в самой карте, выключена).
+-- Карта Галактики ↔ новости «Голоса Корусанта» и «Вестника Независимых Систем». Версия 3.
+-- • Две страницы с одними планетами и процентами: map.html — версия Республики, map-cis.html — версия КНС.
+-- • Доступ: всем, у кого есть ссылка (кнопок на сайтах нет). Владелец может закрыть карту галочкой в своей панели.
+--   Панель владельца (настройки, правка связей) видит только владелец.
 -- • Новости обоих сайтов только ЧИТАЮТСЯ: публикации, их порядок и боты сайтов этот файл не меняет.
 -- • Планета новости (версия 2):
 --   1) планета из строки рубрики новости («ПОЛИТИКА | КОРУСАНТ») — её выбрала редакция, это главное;
+--      Исключение: если в рубрике только «КОРУСАНТ» (стоял по умолчанию в форме), а заголовок называет другую
+--      планету — берётся планета из заголовка;
 --   2) если в рубрике планеты нет — планеты из заголовка, потом из лида (до двух);
 --   3) если и там нет — ОДНА планета, которую чаще всего называет текст (а не все, что мелькнули);
 --   4) если планеты нет нигде — ИИ (Edge Function galaxy-ai) может выбрать ОДНУ планету из уже известных на карте.
@@ -16,7 +20,7 @@ revoke all on schema voc_private from public,anon,authenticated;
 
 create table if not exists voc_private.galaxy_config(
   id int primary key default 1 check (id=1),
-  open boolean not null default false,
+  open boolean not null default true,
   ai_enabled boolean not null default true,
   site_voc boolean not null default true,
   site_cis boolean not null default true,
@@ -32,6 +36,7 @@ create table if not exists voc_private.galaxy_config(
 insert into voc_private.galaxy_config(id) values(1) on conflict (id) do nothing;
 -- Номер правил раскладки (2 — планета из рубрики). По нему один раз пересобирается карта.
 alter table voc_private.galaxy_config add column if not exists rules int not null default 1;
+alter table voc_private.galaxy_config alter column open set default true;
 
 -- Планеты карты (из map-data.js) и их падежные формы. Блок между CATALOG-BEGIN и CATALOG-END собирает
 -- scripts/build-galaxy.mjs — правьте map-data.js и запустите скрипт, руками не меняйте.
@@ -272,12 +277,17 @@ $$;
 -- Куда поставить новость: рубрика → заголовок → лид → самая упоминаемая планета текста.
 create or replace function voc_private.galaxy_pick(p_src jsonb) returns jsonb
 language plpgsql stable security definer set search_path='' as $$
-declare v text[];
+declare v text[]; t text[];
 begin
   if p_src is null then return jsonb_build_object('ids','[]'::jsonb,'method',''); end if;
   v:=voc_private.galaxy_match(p_src->>'tag');
+  t:=voc_private.galaxy_match(p_src->>'title');
+  -- «КОРУСАНТ» в рубрике часто остаётся из формы: если заголовок называет другую планету — верим заголовку.
+  if v='{coruscant}'::text[] and cardinality(array_remove(t,'coruscant'))>0 then
+    return jsonb_build_object('ids',to_jsonb((array_remove(t,'coruscant'))[1:2]),'method','name');
+  end if;
   if cardinality(v)>0 then return jsonb_build_object('ids',to_jsonb(v[1:3]),'method','tag'); end if;
-  v:=voc_private.galaxy_match(p_src->>'title');
+  v:=t;
   if cardinality(v)>0 then return jsonb_build_object('ids',to_jsonb(v[1:2]),'method','name'); end if;
   v:=voc_private.galaxy_match(p_src->>'lead');
   if cardinality(v)>0 then return jsonb_build_object('ids',to_jsonb(v[1:2]),'method','name'); end if;
@@ -472,10 +482,10 @@ begin
   v_is_owner:=v_uid is not null and v_uid=v_owner;
   if p_action='map' then
     if not v_is_owner and not c.open then raise exception 'GALAXY_CLOSED'; end if;
-    if v_is_owner then
-      begin perform voc_private.galaxy_scan(); exception when others then raise warning 'galaxy scan: %',sqlerrm; end;
-      select * into c from voc_private.galaxy_config where id=1;
-    end if;
+    -- Свежие публикации подтягиваются при каждом открытии карты (карта открыта всем — у всех свежие новости).
+    -- Проверка дешёвая: сайт «Голоса» читается, только если он менялся.
+    begin perform voc_private.galaxy_scan(); exception when others then raise warning 'galaxy scan: %',sqlerrm; end;
+    select * into c from voc_private.galaxy_config where id=1;
     select coalesce(jsonb_agg(jsonb_build_object('site',g.site,'postId',g.post_id,'planet',g.planet_id,'title',g.title,'lead',g.lead,
         'image',g.image,'at',(extract(epoch from g.posted_at)*1000)::bigint,'method',g.method,
         'url',case when g.site='voc' then 'index.html?post='||g.post_id else 'signal.html#post='||g.post_id end) order by g.posted_at desc),'[]')
@@ -576,6 +586,13 @@ do $$ begin
     insert into voc_private.galaxy_log(result,detail)
     values('rules','Карта пересобрана: планета новости — из её рубрики; ИИ больше не добавляет новые планеты');
   end if;
+  -- Версия 3: карта открыта всем по ссылке (владелец может закрыть); новости заново — правило «КОРУСАНТ из формы».
+  if (select rules from voc_private.galaxy_config where id=1)<3 then
+    update voc_private.galaxy_seen set sig='';
+    update voc_private.galaxy_config set rules=3,open=true,voc_revision=-1 where id=1;
+    insert into voc_private.galaxy_log(result,detail)
+    values('rules','Карта открыта всем по ссылке: map.html — Республика, map-cis.html — КНС');
+  end if;
 end $$;
 
 -- Будильник: раз в минуту смотрит новые публикации и будит galaxy-ai, только когда для ИИ есть работа.
@@ -603,7 +620,7 @@ select cron.schedule('voc-galaxy','* * * * *','select voc_private.galaxy_tick();
 select jsonb_build_object('планет_на_карте',(select count(*) from voc_private.galaxy_catalog),
   'добавлено_ИИ',(select count(*) from voc_private.galaxy_planets),
   'связей_с_новостями',(select count(*) from voc_private.galaxy_news),
-  'доступ',case when (select open from voc_private.galaxy_config where id=1) then 'для всех' else 'только владелец' end,
+  'доступ',case when (select open from voc_private.galaxy_config where id=1) then 'всем по ссылке: map.html (Республика), map-cis.html (КНС)' else 'закрыта: только владелец' end,
   'расписание',exists(select 1 from cron.job where jobname='voc-galaxy'),
   'правила','планета из рубрики новости → заголовок → лид → текст; ИИ — только если планеты нет нигде',
-  'версия',2) as "карта галактики";
+  'версия',3) as "карта галактики";

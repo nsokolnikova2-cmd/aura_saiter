@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ru" data-build="20261231-planet-89">
+<html lang="ru" data-build="20261231-maps-90">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
@@ -8,10 +8,10 @@
 <meta name="theme-color" content="#050913">
 <title>Карта Галактики · Война клонов</title>
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ccircle cx='50' cy='50' r='46' fill='%23050913' stroke='%235ff0e0' stroke-width='4'/%3E%3Ccircle cx='50' cy='50' r='9' fill='%23f4c95d'/%3E%3Cpath d='M50 22a28 28 0 0 1 28 28M50 78a28 28 0 0 1-28-28' fill='none' stroke='%235ff0e0' stroke-width='5' stroke-linecap='round'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="map.css?v=20261231-planet-89">
+<link rel="stylesheet" href="map.css?v=20261231-maps-90">
 </head>
 <body class="locked">
-<!-- Отдельная скрытая страница: не связана с «Голосом Корусанта» и «Вестником КНС», ссылок на неё нет. -->
+<!-- Отдельная страница (версия Республики): не связана с «Голосом Корусанта» и «Вестником КНС», ссылок на неё нет — только прямая ссылка. Версия КНС — map-cis.html. -->
 <header class="top">
   <div class="brand">
     <svg class="emblem" viewBox="0 0 100 100" aria-hidden="true">
@@ -23,7 +23,6 @@
       <h1 id="mapTitle">Карта Галактики</h1>
       <p class="sub" id="mapSubtitle">Война клонов · оперативная обстановка</p>
     </div>
-    <span class="badge" title="Страница готовится: пока её видит только владелец сайта">ПРЕДПРОСМОТР</span>
   </div>
   <div class="stats" id="stats" aria-label="Обстановка в Галактике"></div>
 </header>
@@ -53,6 +52,7 @@
       <div class="routes" id="routeList" role="group" aria-label="Гиперпространственные маршруты"></div>
     </section>
     <section class="owner" id="ownerSection" hidden></section>
+    <button type="button" class="owner-login" id="ownerLogin" hidden>Вход владельца</button>
   </aside>
 
   <section class="map-wrap" id="mapWrap">
@@ -110,15 +110,16 @@
     </form>
     <button type="button" id="gateOut" hidden>Войти другим аккаунтом</button>
     <button type="button" id="gateRetry" hidden>Повторить</button>
+    <button type="button" id="gateCancel" class="gate-cancel" hidden>Смотреть карту без входа</button>
   </div>
 </div>
 <div class="toast" id="toast" role="status" hidden></div>
 
-<script src="sync-config.js?v=20261231-planet-89"></script>
-<script src="vendor/cloud-sync.js?v=20261231-planet-89"></script>
-<script src="map-data.js?v=20261231-planet-89"></script>
-<script src="map-planet.js?v=20261231-planet-89"></script>
-<script src="map-cloud.js?v=20261231-planet-89"></script>
-<script src="map.js?v=20261231-planet-89"></script>
+<script src="sync-config.js?v=20261231-maps-90"></script>
+<script src="vendor/cloud-sync.js?v=20261231-maps-90"></script>
+<script src="map-data.js?v=20261231-maps-90"></script>
+<script src="map-planet.js?v=20261231-maps-90"></script>
+<script src="map-cloud.js?v=20261231-maps-90"></script>
+<script src="map.js?v=20261231-maps-90"></script>
 </body>
 </html>

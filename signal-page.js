@@ -4,7 +4,7 @@
    Весь текст выводится только через textContent. */
 (function(){
  'use strict';
- const build='20261231-planet-89';window.VocBuildGuard?.loaded(build);
+ const build='20261231-maps-90';window.VocBuildGuard?.loaded(build);
  if(window.VocBuildGuard&&window.VocBuildGuard.build!==build)return;
  const config=window.VOC_SYNC_CONFIG?.supabase;
  const SITE='index.html?post=';
@@ -664,32 +664,25 @@
   if(!pings){void loadPings().then(()=>{if(edTab==='access')render();},error=>{pane.append($('p',{class:'state error'},error.message||String(error)));});pane.append($('p',{class:'hint'},'Загрузка…'));return pane;}
   if(pings.missing){pane.append($('p',{class:'hint'},'Чтобы выбирать роль при публикации, выполните обновлённый cloud/shadow-bot.sql в Supabase → SQL Editor.'));return pane;}
   const rows=(pings.roles||[]).map(r=>({name:r.name,id:r.id}));
-  let choice=pings.defaultRole||'';
-  const list=$('div',{}),def=$('select',{onchange:()=>{choice=def.value;}});
+  const list=$('div',{});
   const draw=()=>{
    list.replaceChildren(...rows.map((r,i)=>{
-    const name=$('input',{maxlength:'60',value:r.name,placeholder:'Название (как в Discord)',oninput:()=>{r.name=name.value;drawDefault();}});
-    const id=$('input',{maxlength:'25',inputmode:'numeric',value:r.id,placeholder:'ID роли (цифры)',oninput:()=>{r.id=id.value.trim();drawDefault();}});
+    const name=$('input',{maxlength:'60',value:r.name,placeholder:'Название (как в Discord)',oninput:()=>{r.name=name.value;}});
+    const id=$('input',{maxlength:'25',inputmode:'numeric',value:r.id,placeholder:'ID роли (цифры)',oninput:()=>{r.id=id.value.trim();}});
     return $('div',{class:'ping-row'},name,id,$('button',{type:'button',class:'btn warn',title:'Убрать роль',onclick:()=>{rows.splice(i,1);draw();}},'✕'));
    }),rows.length?'':$('p',{class:'hint'},'Ролей нет — публикации будут выходить без пинга.'));
-   drawDefault();
   };
-  function drawDefault(){
-   const was=choice;
-   def.replaceChildren($('option',{value:''},'🔕 Без пинга'),...rows.filter(r=>/^\d{15,25}$/.test(r.id)).map(r=>$('option',{value:r.id},'🔔 @'+(r.name||r.id))));
-   def.value=[...def.options].some(o=>o.value===was)?was:'';
-  }
   draw();
   pane.append($('p',{class:'hint'},'Перед публикацией сайт спрашивает, какую роль пингануть (или «Без пинга»). Можно выбрать только роль из этого списка. Перехваты у Республики и КНС-версии никого не пингуют. Правки уже вышедших публикаций не пингуют.'),
    $('p',{class:'hint'},'ID роли: Discord → Настройки → Расширенные → «Режим разработчика»; затем Настройки сервера → Роли → ⋯ у роли → «Копировать ID роли».'),
    list,$('div',{class:'row-btns'},$('button',{type:'button',class:'btn ghost',onclick:()=>{if(rows.length>=10){toast('Не больше 10 ролей',true);return;}rows.push({name:'',id:''});draw();list.querySelector('.ping-row:last-of-type input')?.focus();}},'＋ Добавить роль')),
-   $('label',{},'АВТОПУБЛИКАЦИИ (ЕЖЕДНЕВНЫЙ ВЫПУСК ИИ И ДР.) ПИНГУЮТ'),def,
+   $('p',{class:'hint'},'🔕 Автопубликации (ежедневный выпуск ИИ и др.) и перехваты никого не пингуют.'),
    $('div',{class:'row-btns'},$('button',{type:'button',class:'btn',onclick:()=>{
     const roles=rows.map(r=>({name:String(r.name||'').trim(),id:String(r.id||'').trim()}));
     const bad=roles.find(r=>!r.name||!/^\d{15,25}$/.test(r.id));
     if(bad){toast('У каждой роли нужно название и ID из 15–25 цифр',true);return;}
     if(new Set(roles.map(r=>r.id)).size!==roles.length){toast('Одна и та же роль указана дважды',true);return;}
-    void task(async()=>{pings=await pingCall('roles_save',{roles,defaultRole:def.value});render();},'Роли для пинга сохранены');}},'Сохранить роли')));
+    void task(async()=>{pings=await pingCall('roles_save',{roles,defaultRole:''});render();},'Роли для пинга сохранены');}},'Сохранить роли')));
   return pane;
  }
 
