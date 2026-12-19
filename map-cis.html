@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="ru" data-side="cis" data-build="20261231-maps-90">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow,noarchive">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#0a0203">
+<title>Звёздная карта Конфедерации · Свободный ГолоНет</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cpolygon points='50,4 90,27 90,73 50,96 10,73 10,27' fill='%230a0203' stroke='%23ff3b4a' stroke-width='5'/%3E%3Ccircle cx='50' cy='50' r='20' fill='none' stroke='%23ff3b4a' stroke-width='6'/%3E%3Cpath d='M50 8v22M50 70v22M14 29l19 11M67 60l19 11M86 29L67 40M33 60L14 71' stroke='%23ff3b4a' stroke-width='5'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="map.css?v=20261231-maps-90">
+<link rel="stylesheet" href="map-cis.css?v=20261231-maps-90">
+</head>
+<body class="locked">
+<!-- Версия КНС (те же планеты и проценты, что map.html): не связана с сайтами, ссылок на неё нет — только прямая ссылка. -->
+<div class="glitch-scan" aria-hidden="true"></div>
+<header class="top">
+  <div class="brand">
+    <svg class="emblem" viewBox="0 0 100 100" aria-hidden="true">
+      <polygon points="50,4 90,27 90,73 50,96 10,73 10,27" fill="#0a0203" stroke="#ff3b4a" stroke-width="3"/>
+      <circle cx="50" cy="50" r="20" fill="none" stroke="#ff3b4a" stroke-width="4"/>
+      <path d="M50 8v22M50 70v22M14 29l19 11M67 60l19 11M86 29L67 40M33 60L14 71" stroke="#ff3b4a" stroke-width="3.5"/>
+      <circle cx="50" cy="50" r="6" fill="#ff3b4a"/>
+    </svg>
+    <div>
+      <h1 id="mapTitle" data-text="Звёздная карта Конфедерации">Звёздная карта Конфедерации</h1>
+      <p class="sub" id="mapSubtitle">Война за независимость · сводка Свободного ГолоНета</p>
+    </div>
+  </div>
+  <div class="stats" id="stats" aria-label="Обстановка в Галактике"></div>
+</header>
+
+<main class="layout">
+  <aside class="side" id="side" aria-label="Поиск и легенда">
+    <div class="search">
+      <label for="search" class="cap">Поиск системы</label>
+      <input id="search" type="search" autocomplete="off" placeholder="Например: Набу" aria-controls="searchResults">
+      <div id="searchResults" class="results" role="listbox" hidden></div>
+    </div>
+    <section class="news-section" id="newsSection" hidden>
+      <h2 class="cap">📰 Свежие новости <small id="newsCount"></small></h2>
+      <ul class="news-list" id="newsList"></ul>
+    </section>
+    <section>
+      <h2 class="cap">Контроль</h2>
+      <div class="chips" id="factionFilter" role="group" aria-label="Показать системы"></div>
+      <p class="hint">● внутренний кружок — тип планеты · ○ свечение — кто контролирует</p>
+    </section>
+    <section>
+      <h2 class="cap">Типы планет</h2>
+      <div class="types" id="typeList" role="group" aria-label="Фильтр по типу планеты"></div>
+    </section>
+    <section>
+      <h2 class="cap">Маршруты <label class="toggle"><input type="checkbox" id="routesOn" checked> показывать</label></h2>
+      <div class="routes" id="routeList" role="group" aria-label="Гиперпространственные маршруты"></div>
+    </section>
+    <section class="owner" id="ownerSection" hidden></section>
+    <button type="button" class="owner-login" id="ownerLogin" hidden>Вход владельца</button>
+  </aside>
+
+  <section class="map-wrap" id="mapWrap">
+    <svg id="galaxy" class="galaxy" role="img" aria-label="Звёздная карта Конфедерации" tabindex="0"></svg>
+    <div class="map-ui">
+      <button type="button" class="side-toggle" id="sideToggle" aria-controls="side" aria-expanded="false"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg> Легенда</button>
+      <div class="zoom" role="group" aria-label="Масштаб">
+        <button type="button" id="zoomIn" aria-label="Приблизить">+</button>
+        <button type="button" id="zoomOut" aria-label="Отдалить">−</button>
+        <button type="button" id="zoomFit" aria-label="Вся Галактика" title="Вся Галактика"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        <span id="zoomLabel" aria-live="polite">Зум: 100%</span>
+      </div>
+    </div>
+    <p class="notice" id="notice" hidden></p>
+    <aside class="panel" id="panel" hidden aria-labelledby="panelName">
+      <div class="p-photo" id="panelPhoto"></div>
+      <div id="panelBody" aria-live="polite"></div>
+    </aside>
+  </section>
+</main>
+
+<footer class="ticker" aria-label="Свободный ГолоНет">
+  <span class="ticker-label">Свободный ГолоНет <b>● ЭФИР</b></span>
+  <div class="ticker-track"><div class="ticker-run" id="ticker"></div></div>
+</footer>
+
+<div class="orbit" id="orbit" role="dialog" aria-modal="true" aria-labelledby="orbitName" hidden>
+  <div class="orbit-stars" aria-hidden="true"></div>
+  <div class="orbit-stage"><canvas id="orbitCanvas" aria-label="Планета — тяните, чтобы повернуть" role="img"></canvas><p class="orbit-load" id="orbitLoad">Выходим на орбиту…</p></div>
+  <header class="orbit-head">
+    <p class="kicker" id="orbitKicker"></p>
+    <h2 id="orbitName"></h2>
+    <p class="sub" id="orbitSub"></p>
+  </header>
+  <aside class="orbit-info" id="orbitInfo" hidden></aside>
+  <div class="orbit-ui" role="group" aria-label="Управление">
+    <button type="button" id="orbitIn" aria-label="Приблизить">+</button>
+    <button type="button" id="orbitOut" aria-label="Отдалить">−</button>
+    <button type="button" id="orbitSpin" aria-pressed="true" title="Вращение" aria-label="Вращение"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66M20 4v5h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+    <span class="orbit-hint">тяните, чтобы повернуть · колёсико или два пальца — зум</span>
+  </div>
+  <button type="button" class="orbit-close" id="orbitClose" aria-label="Вернуться к карте"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg> К карте</button>
+</div>
+
+<div class="gate" id="gate">
+  <div class="gate-box">
+    <svg class="emblem" viewBox="0 0 100 100" aria-hidden="true"><polygon points="50,4 90,27 90,73 50,96 10,73 10,27" fill="#0a0203" stroke="#ff3b4a" stroke-width="3"/><circle cx="50" cy="50" r="20" fill="none" stroke="#ff3b4a" stroke-width="4"/><path d="M50 8v22M50 70v22M14 29l19 11M67 60l19 11M86 29L67 40M33 60L14 71" stroke="#ff3b4a" stroke-width="3.5"/><circle cx="50" cy="50" r="6" fill="#ff3b4a"/></svg>
+    <h2>Звёздная карта Конфедерации</h2>
+    <p id="gateText" class="gate-text">Проверяем доступ…</p>
+    <span class="spin" id="gateSpin" aria-hidden="true"></span>
+    <form id="gateForm" hidden>
+      <label>Логин или email<input id="gateLogin" autocomplete="username" required></label>
+      <label>Пароль<input id="gatePassword" type="password" autocomplete="current-password" required></label>
+      <button type="submit" id="gateBtn">Войти</button>
+    </form>
+    <button type="button" id="gateOut" hidden>Войти другим аккаунтом</button>
+    <button type="button" id="gateRetry" hidden>Повторить</button>
+    <button type="button" id="gateCancel" class="gate-cancel" hidden>Смотреть карту без входа</button>
+  </div>
+</div>
+<div class="toast" id="toast" role="status" hidden></div>
+
+<script src="sync-config.js?v=20261231-maps-90"></script>
+<script src="vendor/cloud-sync.js?v=20261231-maps-90"></script>
+<script src="map-data.js?v=20261231-maps-90"></script>
+<script src="map-planet.js?v=20261231-maps-90"></script>
+<script src="map-cloud.js?v=20261231-maps-90"></script>
+<script src="map.js?v=20261231-maps-90"></script>
+</body>
+</html>

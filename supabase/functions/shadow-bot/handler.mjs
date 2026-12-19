@@ -61,9 +61,9 @@ export async function buildMessage(id, post, ctx = {}) {
   const author = cut(quiet(plain(post.author)), 120);
   const headerText = cut(String(ctx.header || '').trim() || HEADER, 1500);
   // Пингуется только роль, выбранная редактором при публикации (база проверяет её по списку ролей КНС);
-  // '' — без пинга (перехваты, «без пинга»). Старая база без выбора — роль из настроек.
+  // '' — без пинга (перехваты, автопубликации, «без пинга»). Автопингов нет (обновление 90), даже со старой базой.
   // @here/@everyone и упоминания из текста — никогда.
-  const chosen = typeof post.mention === 'string' ? post.mention : ctx.mentionRole;
+  const chosen = typeof post.mention === 'string' ? post.mention : '';
   const role = /^\d{15,25}$/.test(String(chosen || '')) ? String(chosen) : '';
   const allowed = role ? {parse: [], roles: [role]} : {parse: []};
   const top = role ? headerText + '\n<@&' + role + '>' : headerText;

@@ -7,7 +7,7 @@
 (function () {
   "use strict";
 
-  const APP_BUILD = "20261231-planet-89";
+  const APP_BUILD = "20261231-maps-90";
   window.VocBuildGuard?.loaded(APP_BUILD);
   if (window.VocBuildGuard && window.VocBuildGuard.build !== APP_BUILD) return;
   const Portal = window.VocPortal;
@@ -4985,8 +4985,8 @@
       </div>
       <div class="sliders-grid">
         <div>
-          <div class="modal-label">РУБРИКА ВЫПУСКА</div>
-          <input type="text" id="npCategory" class="voc-input" style="width:100%;" value="НОВОСТИ | КОРУСАНТ" />
+          <div class="modal-label">РУБРИКА | ПЛАНЕТА</div>
+          <input type="text" id="npCategory" class="voc-input" style="width:100%;" value="" placeholder="Например: ФРОНТ | УТАПАУ" title="После черты — планета, где произошло событие" />
         </div>
         <div>
           <div class="modal-label">ПЛАШКА</div>
@@ -5104,7 +5104,7 @@
             sectionId: body.querySelector("#npSection").value,
             newsPriority: body.querySelector("#npPriority").value,
             badge: body.querySelector("#npBadge").value.trim() || "ГОРЯЧИЕ НОВОСТИ",
-            categoryLine: body.querySelector("#npCategory").value.trim() || "ОБЩЕСТВО | КОРУСАНТ",
+            categoryLine: body.querySelector("#npCategory").value.trim() || "НОВОСТИ",
             bannerImage: bannerUrl,
             bannerStyle: { saturate: 50, brightness: 90, contrast: 105, posY: 36 },
             title,

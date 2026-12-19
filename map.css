@@ -435,3 +435,9 @@ body.locked .layout, body.locked .ticker, body.locked .top { filter: blur(6px); 
   .route.active, .planet.selected .hit, .ticker-label b, .planet.has-news .news-ring, .orbit { animation: none; }
   .panel, .side { animation: none; transition: none; }
 }
+
+/* ---------- вход владельца на открытой карте ---------- */
+.owner-login { display: block; margin: 14px 0 0; padding: 4px 0; background: none; border: 0; color: var(--muted); font: 11px var(--mono); opacity: 0.55; text-decoration: underline; text-underline-offset: 3px; }
+.owner-login:hover, .owner-login:focus-visible { opacity: 1; color: var(--text); }
+.owner-login[hidden] { display: none; }
+.gate .gate-cancel { background: transparent; border-color: var(--line); color: var(--muted); font-weight: 500; margin-top: 10px; }

@@ -1,4 +1,4 @@
-/* Карта Галактики — самостоятельная страница (map.html).
+/* Карта Галактики — самостоятельная страница: map.html (версия Республики) и map-cis.html (версия КНС, <html data-side="cis">).
    Не использует скрипты основного сайта и не меняет данные «Голоса Корусанта» / «Вестника КНС».
    Планеты и маршруты — map-data.js; вид планет и 3D-шар — map-planet.js; доступ и новости — map-cloud.js. */
 (function () {
@@ -15,6 +15,21 @@
   if (!D || !Array.isArray(D.planets)) {
     doc.body.insertAdjacentHTML('afterbegin', '<p class="fatal">Не удалось загрузить данные карты.</p>');
     return;
+  }
+  // Версия страницы: те же планеты и проценты, но у КНС свой заголовок, цвета сторон, тексты и бегущая строка,
+  // «Конфедерация» везде первой, новости своего сайта — первыми.
+  var SIDE = doc.documentElement.getAttribute('data-side') === 'cis' ? 'cis' : 'rep';
+  var OWN_SITE = SIDE === 'cis' ? 'cis' : 'voc';
+  var ORDER = SIDE === 'cis' ? ['cis', 'rep'] : ['rep', 'cis'];
+  var STATUS = {rep: 'Под контролем Республики', cis: 'Под контролем КНС', contested: 'Спорная система — идут бои', none: 'Нейтралитет'};
+  var SV = SIDE === 'cis' && D.sides && D.sides.cis;
+  if (SV) {
+    var F = SV.factions || {};
+    D = Object.assign({}, D, {
+      title: SV.title || D.title, subtitle: SV.subtitle || D.subtitle, ticker: SV.ticker || D.ticker,
+      factions: {rep: Object.assign({}, D.factions.rep, F.rep), cis: Object.assign({}, D.factions.cis, F.cis)}
+    });
+    if (SV.status) STATUS = Object.assign({}, STATUS, SV.status);
   }
 
   function el(name, attrs, parent) {
@@ -197,8 +212,7 @@
   function sideText(c) {
     if (c.side === 'none') return 'нейтральная система';
     var parts = [];
-    if (c.rep) parts.push(D.factions.rep.short + ' ' + c.rep + '%');
-    if (c.cis) parts.push(D.factions.cis.short + ' ' + c.cis + '%');
+    ORDER.forEach(function (k) { if (c[k]) parts.push(D.factions[k].short + ' ' + c[k] + '%'); });
     return parts.join(' | ');
   }
   function makeNode(p) {
@@ -443,18 +457,19 @@
     if (p.ai) {
       bar = '<p class="ai-note">✦ Добавлена ИИ по новостям' + (p.approx ? ' · <b>примерное положение</b>' : ' · положение подтверждено') + '</p>';
     } else if (c.side === 'none') {
-      bar = '<div class="ctl-none">Нейтральная система — не контролируется ни Республикой, ни КНС</div>';
+      bar = '<div class="ctl-none">Нейтральная система — не контролируется ни ' +
+        (SIDE === 'cis' ? 'Конфедерацией, ни Республикой' : 'Республикой, ни КНС') + '</div>';
     } else {
-      var rest = Math.max(0, 100 - c.rep - c.cis);
+      var rest = Math.max(0, 100 - c.rep - c.cis), a = ORDER[0], b = ORDER[1];
       bar = '<div class="ctl-bar" role="img" aria-label="' + esc(sideText(c)) + '">' +
-        (c.rep ? '<span class="rep" style="width:' + c.rep + '%"></span>' : '') +
+        (c[a] ? '<span class="' + a + '" style="width:' + c[a] + '%"></span>' : '') +
         (rest ? '<span class="free" style="width:' + rest + '%"></span>' : '') +
-        (c.cis ? '<span class="cis" style="width:' + c.cis + '%"></span>' : '') + '</div>' +
-        '<div class="ctl-legend"><span class="t-rep">' + esc(D.factions.rep.short) + ' ' + c.rep + '%</span>' +
+        (c[b] ? '<span class="' + b + '" style="width:' + c[b] + '%"></span>' : '') + '</div>' +
+        '<div class="ctl-legend"><span class="t-' + a + '">' + esc(D.factions[a].short) + ' ' + c[a] + '%</span>' +
         (rest ? '<span class="t-free">ничьё ' + rest + '%</span>' : '') +
-        '<span class="t-cis">' + esc(D.factions.cis.short) + ' ' + c.cis + '%</span></div>';
+        '<span class="t-' + b + '">' + esc(D.factions[b].short) + ' ' + c[b] + '%</span></div>';
     }
-    var stat = p.ai ? '' : '<p class="p-status s-' + c.side + '">' + esc({rep: 'Под контролем Республики', cis: 'Под контролем КНС', contested: 'Спорная система — идут бои', none: 'Нейтралитет'}[c.side]) + '</p>';
+    var stat = p.ai ? '' : '<p class="p-status s-' + c.side + '">' + esc(STATUS[c.side]) + '</p>';
     var routes = p.routes.length ? p.routes.map(function (rt) {
       return '<button type="button" class="route-chip" data-route="' + esc(rt.id) + '" style="--c:' + esc(rt.color) + '">' + esc(rt.name) + '</button>';
     }).join('') : '<span class="muted">в стороне от больших маршрутов</span>';
@@ -591,7 +606,8 @@
   /* ---------- новости на карте ---------- */
   function setNews(list) {
     news = (Array.isArray(list) ? list : []).filter(function (n) { return n && byId[n.planet] && n.title; })
-      .sort(function (a, b) { return b.at - a.at; });
+      // Сначала новости «своего» сайта (у Республики — «Голос Корусанта», у КНС — «Вестник»), внутри — свежие выше.
+      .sort(function (a, b) { return (a.site === OWN_SITE ? 0 : 1) - (b.site === OWN_SITE ? 0 : 1) || b.at - a.at; });
     newsBy = {};
     news.forEach(function (n) { (newsBy[n.planet] = newsBy[n.planet] || []).push(n); });
     markNews();
@@ -627,12 +643,13 @@
   function renderStats() {
     var counts = {rep: 0, cis: 0, contested: 0, none: 0};
     base.forEach(function (p) { counts[p.ctl.side]++; });
+    var a = ORDER[0], b = ORDER[1];
     $('stats').innerHTML =
-      '<span class="st st-rep"><b>' + counts.rep + '</b> ' + esc(D.factions.rep.short) + '</span>' +
+      '<span class="st st-' + a + '"><b>' + counts[a] + '</b> ' + esc(D.factions[a].short) + '</span>' +
       '<span class="st st-con"><b>' + counts.contested + '</b> спорных</span>' +
-      '<span class="st st-cis"><b>' + counts.cis + '</b> ' + esc(D.factions.cis.short) + '</span>' +
+      '<span class="st st-' + b + '"><b>' + counts[b] + '</b> ' + esc(D.factions[b].short) + '</span>' +
       '<span class="st st-none"><b>' + counts.none + '</b> нейтр.</span>';
-    var sides = [['all', 'Все', planets.length], ['rep', D.factions.rep.name, counts.rep], ['cis', D.factions.cis.name, counts.cis],
+    var sides = [['all', 'Все', planets.length], [a, D.factions[a].name, counts[a]], [b, D.factions[b].name, counts[b]],
       ['contested', 'Спорные', counts.contested], ['none', 'Нейтральные', counts.none], ['news', '📰 С новостями', 0]];
     $('factionFilter').innerHTML = sides.map(function (s) {
       return '<button type="button" class="chip f-' + s[0] + '" data-side="' + s[0] + '" aria-pressed="' + (s[0] === filters.side) + '">' +
@@ -774,7 +791,7 @@
       (st.lastError ? '<p class="warn">⚠ ' + esc(st.lastError) + '</p>' : '') +
       row('voc', 'Новости «Голоса Корусанта»') + row('cis', 'Новости «Вестника КНС»') +
       row('ai', 'ИИ: угадать планету, если её нет ни в рубрике, ни в тексте', 'новых планет ИИ не добавляет') +
-      row('open', 'Открыть карту для всех', 'сейчас — только вы') +
+      row('open', 'Карта открыта всем по ссылке', 'map.html — Республика, map-cis.html — КНС; выключите — увидите только вы') +
       '<div class="own-btns"><button type="button" data-own="rescan">↻ Проверить новости заново</button>' +
       '<button type="button" data-own="logout">Выйти</button></div>' +
       (log ? '<ul class="own-log">' + log + '</ul>' : '');
@@ -782,7 +799,7 @@
   $('ownerSection').addEventListener('change', function (e) {
     var key = e.target.getAttribute('data-set'); if (!key) return;
     var on = e.target.checked;
-    if (key === 'open' && on && !window.confirm('Открыть карту всем, у кого есть ссылка? Сейчас она видна только вам.')) { e.target.checked = false; return; }
+    if (key === 'open' && !on && !window.confirm('Закрыть карту? Обе версии увидите только вы, остальные — «карта закрыта».')) { e.target.checked = true; return; }
     var data = {}; data[key] = on;
     act('settings', data, on ? 'Включено' : 'Выключено');
   });
@@ -808,6 +825,8 @@
     setNews(data.news);
     applyFilters();
     renderOwner();
+    var login = $('ownerLogin');
+    if (login) login.hidden = !Cloud || isOwner || !!Cloud.user;
     var nt = $('notice');
     nt.hidden = !notice; nt.textContent = notice || '';
     if (selected) { if (byId[selected.id]) cardBody(); else select(null); }
@@ -846,11 +865,12 @@
       setInterval(function () { if (!doc.hidden && !busy && $('orbit').hidden && !doc.body.classList.contains('locked')) refresh().catch(function () {}); }, 120000);
     }
   }
+  if ($('ownerLogin')) $('ownerLogin').addEventListener('click', function () { if (Cloud && Cloud.login) Cloud.login(); });
   if (Cloud) Cloud.start({ready: ready});
   else { $('gate').hidden = true; doc.body.classList.remove('locked'); ready({news: [], planets: []}, null); }
 
   window.VocGalaxyMap = {
     get planets() { return planets; }, select: select, setView: setView, view: view, filters: filters,
-    openOrbit: openOrbit, closeOrbit: closeOrbit, apply: apply, get news() { return news; }
+    openOrbit: openOrbit, closeOrbit: closeOrbit, apply: apply, get news() { return news; }, side: SIDE
   };
 })();

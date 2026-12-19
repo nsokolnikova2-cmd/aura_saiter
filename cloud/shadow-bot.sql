@@ -6,7 +6,7 @@
 -- Нужен уже установленный cloud/shadow.sql. Публикации, вышедшие до установки, не рассылаются.
 -- Пинги (обновление 86): при публикации редактор сам выбирает, какую роль упомянуть (или «без пинга») —
 -- из списка ролей, который владелец заполняет на сайте КНС (Редакция → «🔔 Пинги»). Автоперехваты и КНС-версии
--- никого не пингуют. Прочие автопубликации (ежедневный выпуск ИИ) — роль по умолчанию (mention_role, можно «без пинга»).
+-- никого не пингуют. Обновление 90: автопубликации (ежедневный выпуск ИИ и др.) тоже НИКОГО не пингуют — автопингов нет.
 -- Тестовое сообщение и правки никого не пингуют.
 -- Повторный запуск безопасен: очередь, связи «публикация → сообщение» и настройки сохраняются.
 do $$ begin
@@ -48,6 +48,9 @@ alter table voc_private.shadow_bot_config add column if not exists ping_roles js
   default '[{"id":"1562842147747659897","name":"Гражданин Конфедерации"}]';
 update voc_private.shadow_bot_config set ping_roles=ping_roles||jsonb_build_array(jsonb_build_object('id',mention_role,'name','Роль КНС'))
   where mention_role<>'' and not exists(select 1 from jsonb_array_elements(ping_roles) r where r->>'id'=mention_role);
+-- Обновление 90: автопингов больше нет — роль «для автопубликаций» всегда пустая (роль осталась в списке для выбора редактором).
+alter table voc_private.shadow_bot_config alter column mention_role set default '';
+update voc_private.shadow_bot_config set mention_role='' where mention_role<>'';
 -- Выбор редактора для публикации: null — не выбирали (автопубликация), '' — без пинга, id — эта роль.
 alter table public.voc_shadow_posts add column if not exists discord_ping text;
 alter table public.voc_shadow_posts drop constraint if exists voc_shadow_posts_discord_ping_check;
@@ -168,19 +171,19 @@ begin
             'urgent',coalesce(p.urgent_until>now(),false),
             -- Перехват у Республики (автоперехват, КНС-версия, ручной перехват) или новость редакции.
             'intercepted',(coalesce(p.origin,'') in ('intercept','twin') or p.source_id is not null),
-            -- Кого упомянуть в новом сообщении: выбор редактора (только роль из списка), иначе перехват — никого,
-            -- иначе роль по умолчанию. '' — без пинга.
+            -- Кого упомянуть в новом сообщении: только роль, которую редактор сам выбрал при публикации (и она в списке).
+            -- Автоперехваты, КНС-версии и автопубликации (выбора не было) — никого. '' — без пинга.
             'mention',case
-              when p.discord_ping is not null then case when p.discord_ping<>'' and exists(select 1 from jsonb_array_elements(c.ping_roles) x where x->>'id'=p.discord_ping) then p.discord_ping else '' end
-              when coalesce(p.origin,'') in ('intercept','twin') or p.source_id is not null then ''
-              else c.mention_role end,
+              when p.discord_ping is not null and p.discord_ping<>''
+                and exists(select 1 from jsonb_array_elements(c.ping_roles) x where x->>'id'=p.discord_ping) then p.discord_ping
+              else '' end,
             'rubric',(select jsonb_build_object('id',r.id,'name',r.name,'icon',r.icon,'color',r.color,'kind',r.kind)
               from voc_private.shadow_rubrics r where r.id=p.rubric))
           from public.voc_shadow_posts p where p.id=l.post_id and p.status='published' and p.created_at<=now()) end)
         order by l.queued_at),'[]')
       into jobs from locked l left join voc_private.shadow_bot_messages m on m.post_id=l.post_id;
     return jsonb_build_object('enabled',c.enabled,'siteUrl',c.site_url,'header',c.header,'botName',c.bot_name,
-      'avatarUrl',c.avatar_url,'mentionRole',c.mention_role,'jobs',jobs);
+      'avatarUrl',c.avatar_url,'mentionRole','','jobs',jobs);
   elsif p_action='note' then
     update voc_private.shadow_bot_config set last_error=left(coalesce(p_data->>'error',''),500),updated_at=now() where id=1;
     return jsonb_build_object('ok',true);
@@ -233,7 +236,7 @@ begin
   if not voc_private.shadow_can_edit(u) then raise exception 'SHADOW_EDITOR_REQUIRED'; end if;
   select * into c from voc_private.shadow_bot_config where id=1;
   if p_action='roles' then
-    return jsonb_build_object('enabled',c.enabled,'roles',c.ping_roles,'defaultRole',c.mention_role,'isOwner',coalesce(u=voc_private.shadow_owner(),false));
+    return jsonb_build_object('enabled',c.enabled,'roles',c.ping_roles,'defaultRole','','isOwner',coalesce(u=voc_private.shadow_owner(),false));
   elsif p_action='publish' then
     if jsonb_typeof(p_data->'post') is distinct from 'object' then raise exception 'SHADOW_ACTION'; end if;
     v_ping:=p_data->>'ping';
@@ -250,7 +253,8 @@ begin
     return v_res||jsonb_build_object('ping',v_ping);
   elsif p_action='roles_save' then
     if u is distinct from voc_private.shadow_owner() then raise exception 'SHADOW_OWNER_REQUIRED'; end if;
-    v_roles:=p_data->'roles'; v_default:=coalesce(p_data->>'defaultRole','');
+    -- Автопингов нет: роль «для автопубликаций» не сохраняется (поле defaultRole старой страницы игнорируется).
+    v_roles:=p_data->'roles'; v_default:='';
     if jsonb_typeof(v_roles) is distinct from 'array' or jsonb_array_length(v_roles)>10 then raise exception 'SHADOW_PING_ROLES'; end if;
     select count(*) into v_bad from jsonb_array_elements(v_roles) r
       where jsonb_typeof(r) is distinct from 'object' or coalesce(r->>'id','') !~ '^[0-9]{15,25}$'

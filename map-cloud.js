@@ -1,12 +1,14 @@
 /* Карта Галактики — доступ и связь с новостями.
-   Пока карта открыта только владельцу сайта: вход тем же аккаунтом, что на сайте, проверку делает база (cloud/galaxy.sql).
+   Карта открыта всем, у кого есть ссылка (map.html — Республика, map-cis.html — КНС); вход не нужен.
+   Владелец входит тем же аккаунтом, что на сайте («Вход владельца»), и видит свою панель. Если владелец закрыл карту,
+   остальные видят «карта закрыта». Проверку делает база (cloud/galaxy.sql).
    Использует только общий транспорт облака (vendor/cloud-sync.js) — без загрузки и изменения данных сайтов. */
 (function () {
   'use strict';
   var doc = document;
   var $ = function (id) { return doc.getElementById(id); };
   var ERR = {
-    GALAXY_CLOSED: 'Карта пока закрыта: доступ есть только у владельца сайта.',
+    GALAXY_CLOSED: 'Карта сейчас закрыта: владелец сайта временно скрыл её.',
     GALAXY_OWNER_REQUIRED: 'Это может делать только владелец сайта.',
     GALAXY_LOGIN: 'Войдите в аккаунт.',
     GALAXY_NOT_FOUND: 'Уже удалено или не найдено.',
@@ -24,7 +26,8 @@
     return error && error.status === 404 || /voc_galaxy|Could not find the function|PGRST202|GALAXY_NOT_INSTALLED/i.test(t);
   }
 
-  var client = null, user = null, api = null;
+  var client = null, user = null, api = null, voluntary = false, shown = false;
+  var CLOSED_LOGIN = 'Карта сейчас закрыта. Владелец сайта может войти тем же аккаунтом, что на сайте.';
   var config = window.VOC_SYNC_CONFIG && window.VOC_SYNC_CONFIG.supabase;
   var factory = window.__VOC_GALAXY_CLOUD__ || window.VocCloudSync;
 
@@ -37,9 +40,11 @@
     $('gateOut').hidden = mode !== 'denied';
     $('gateRetry').hidden = mode !== 'error';
     $('gateSpin').hidden = mode !== 'wait';
+    if ($('gateCancel')) $('gateCancel').hidden = !(mode === 'login' && voluntary);
     if (mode === 'login') setTimeout(function () { try { $('gateLogin').focus(); } catch (_) { /* нет фокуса */ } }, 30);
   }
   function unlock() {
+    voluntary = false;
     $('gate').hidden = true;
     doc.body.classList.remove('locked');
   }
@@ -53,6 +58,7 @@
     gate('wait', 'Проверяем доступ…');
     return rpc('map', {}).then(function (data) {
       unlock();
+      shown = true;
       api.ready(data, null);
     }, function (error) {
       if (missing(error)) {
@@ -60,10 +66,10 @@
         if (user && user.accessRole === 'owner') {
           unlock();
           api.ready({isOwner: true, open: false, news: [], planets: [], offline: true}, 'Новости к карте ещё не подключены: выполните cloud/galaxy.sql в Supabase (см. cloud/GALAXY-MAP.md).');
-        } else gate(user ? 'denied' : 'login', user ? ERR.GALAXY_CLOSED : 'Карта пока открыта только владельцу сайта. Войдите тем же аккаунтом, что на сайте.');
+        } else gate(user ? 'denied' : 'login', user ? ERR.GALAXY_CLOSED : 'Карта ещё не подключена к новостям. Владелец сайта может войти тем же аккаунтом, что на сайте.');
         return;
       }
-      if (/GALAXY_CLOSED|GALAXY_LOGIN/.test(error.message)) gate(user ? 'denied' : 'login', user ? ERR.GALAXY_CLOSED : 'Карта пока открыта только владельцу сайта. Войдите тем же аккаунтом, что на сайте.');
+      if (/GALAXY_CLOSED|GALAXY_LOGIN/.test(error.message)) { shown = false; gate(user ? 'denied' : 'login', user ? ERR.GALAXY_CLOSED : CLOSED_LOGIN); }
       else gate('error', message(error));
     });
   }
@@ -96,13 +102,21 @@
     }).then(function () { $('gateBtn').disabled = false; });
   });
   $('gateOut').addEventListener('click', function () { logout(); });
+  if ($('gateCancel')) $('gateCancel').addEventListener('click', function () { if (shown) unlock(); });
   $('gateRetry').addEventListener('click', function () { if (user) open(); else start(api); });
 
   function logout() {
     return Promise.resolve(client && client.logout()).catch(function () {}).then(function () {
       user = null;
-      gate('login', 'Вы вышли. Войдите аккаунтом владельца сайта.');
+      // Карта открыта всем — после выхода просто показываем её как гостю.
+      return open();
     });
+  }
+  // «Вход владельца» на открытой карте: та же форма, но её можно закрыть и смотреть карту дальше.
+  function login() {
+    if (!client) return;
+    voluntary = true;
+    gate('login', 'Вход для владельца сайта — тот же логин и пароль, что на сайте.');
   }
 
   window.VocGalaxyCloud = {
@@ -110,6 +124,7 @@
     call: rpc,
     message: message,
     logout: logout,
+    login: login,
     reload: function () { return rpc('map', {}); },
     get user() { return user; }
   };

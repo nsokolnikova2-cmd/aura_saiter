@@ -18,13 +18,16 @@ function mapPage(hash = '') {
 }
 
 test('map page: a hidden separate site — noindex, no links to it, only its own scripts plus the shared cloud transport', () => {
-  const html = fs.readFileSync('map.html', 'utf8');
-  assert.match(html, /<meta name="robots" content="noindex,nofollow,noarchive">/);
-  const scripts = [...html.matchAll(/<script[^>]*src="([^"?]+)/g)].map(m => m[1]);
-  assert.deepEqual(scripts, ['sync-config.js', 'vendor/cloud-sync.js', 'map-data.js', 'map-planet.js', 'map-cloud.js', 'map.js']);
-  const styles = [...html.matchAll(/<link rel="stylesheet" href="([^"?]+)/g)].map(m => m[1]);
-  assert.deepEqual(styles, ['map.css'], 'only its own styles');
-  for (const file of ['map.html', 'map.js', 'map-data.js', 'map-planet.js', 'map-cloud.js']) {
+  for (const [page, css] of [['map.html', ['map.css']], ['map-cis.html', ['map.css', 'map-cis.css']]]) {
+    const html = fs.readFileSync(page, 'utf8');
+    assert.match(html, /<meta name="robots" content="noindex,nofollow,noarchive">/, page);
+    assert.doesNotMatch(html, /ПРЕДПРОСМОТР/, page + ': no preview badge, the map is open by link');
+    const scripts = [...html.matchAll(/<script[^>]*src="([^"?]+)/g)].map(m => m[1]);
+    assert.deepEqual(scripts, ['sync-config.js', 'vendor/cloud-sync.js', 'map-data.js', 'map-planet.js', 'map-cloud.js', 'map.js'], page);
+    const styles = [...html.matchAll(/<link rel="stylesheet" href="([^"?]+)/g)].map(m => m[1]);
+    assert.deepEqual(styles, css, page + ': only its own styles');
+  }
+  for (const file of ['map.html', 'map-cis.html', 'map.js', 'map-data.js', 'map-planet.js', 'map-cloud.js']) {
     const src = fs.readFileSync(file, 'utf8');
     assert.doesNotMatch(src, /app\.js|signal-page|cantina\.js|localStorage|fetch\(|voc_room|voc_snapshot|\.send\(/i, file + ' must not touch the main site');
     assert.doesNotMatch(src, /http:\/\/(?!www\.w3\.org)/, file + ' loads nothing over plain http');
@@ -35,11 +38,11 @@ test('map page: a hidden separate site — noindex, no links to it, only its own
   }
   assert.match(fs.readFileSync('map-cloud.js', 'utf8'), /client\.galaxy\(/, 'map talks to the database only through voc_galaxy');
   // Ни одна другая страница сайта не ссылается на карту.
-  for (const file of fs.readdirSync('.').filter(f => /\.(html|js)$/.test(f) && !/^map(-data|-planet|-cloud)?\.(html|js)$/.test(f))) {
-    assert.doesNotMatch(fs.readFileSync(file, 'utf8'), /map\.html|map-data\.js|map\.js|map\.css|map-planet|map-cloud/, file + ' must not link to the hidden map');
+  for (const file of fs.readdirSync('.').filter(f => /\.(html|js)$/.test(f) && !/^map(-data|-planet|-cloud|-cis)?\.(html|js)$/.test(f))) {
+    assert.doesNotMatch(fs.readFileSync(file, 'utf8'), /map\.html|map-cis|map-data\.js|map\.js|map\.css|map-planet|map-cloud/, file + ' must not link to the hidden map');
   }
   for (const dir of ['vendor']) for (const file of fs.readdirSync(dir)) {
-    assert.doesNotMatch(fs.readFileSync(dir + '/' + file, 'utf8'), /map\.html/, dir + '/' + file);
+    assert.doesNotMatch(fs.readFileSync(dir + '/' + file, 'utf8'), /map\.html|map-cis/, dir + '/' + file);
   }
 });
 
@@ -136,9 +139,9 @@ test('map page: opens straight on a planet from the link, ticker «ХолоНе�
 });
 
 // Облако карты подменяется (как __VOC_CANTINA_CLOUD__ в кантине): страница, вход и связь с новостями — без сети.
-function cloudPage({user = {key: 'u1', accessRole: 'owner'}, fail = null, data = null, hash = ''} = {}) {
-  const html = fs.readFileSync('map.html', 'utf8').replace(/<script[^>]*src=[^>]*><\/script>/g, '');
-  const dom = new JSDOM(html, {runScripts: 'outside-only', url: 'https://x.test/map.html' + hash, pretendToBeVisual: true});
+function cloudPage({user = {key: 'u1', accessRole: 'owner'}, fail = null, data = null, hash = '', page = 'map.html'} = {}) {
+  const html = fs.readFileSync(page, 'utf8').replace(/<script[^>]*src=[^>]*><\/script>/g, '');
+  const dom = new JSDOM(html, {runScripts: 'outside-only', url: 'https://x.test/' + page + hash, pretendToBeVisual: true});
   const w = dom.window;
   w.HTMLCanvasElement.prototype.getContext = () => null;
   w.confirm = () => true;
@@ -174,15 +177,36 @@ function cloudPage({user = {key: 'u1', accessRole: 'owner'}, fail = null, data =
   return {w, d, calls, state, click, tick, api: w.VocGalaxyMap, planet: id => d.querySelector('.planet[data-id="' + id + '"]')};
 }
 
-test('map access: only the owner — guests get a login form, other accounts are refused, no news leaks before the check', async () => {
+test('map access: open to everyone with the link — no login; the owner can close it; guests then see «закрыта» and a login form', async () => {
+  // Открыта (по умолчанию): гость сразу видит карту, без формы входа и без панели владельца; есть тихий «Вход владельца».
+  for (const page of ['map.html', 'map-cis.html']) {
+    const guest = cloudPage({page, user: null, data: {isOwner: false, open: true, news: [{site: 'voc', postId: 'a1', planet: 'naboo', title: 'Новость', at: Date.now(), url: 'index.html?post=a1'}], planets: []}});
+    await guest.tick(60);
+    assert.equal(guest.d.getElementById('gate').hidden, true, page + ': no login gate');
+    assert.ok(!guest.d.body.classList.contains('locked'));
+    assert.equal(guest.d.getElementById('ownerSection').hidden, true, page + ': no owner panel for guests');
+    assert.ok(guest.planet('naboo').classList.contains('has-news'));
+    const login = guest.d.getElementById('ownerLogin');
+    assert.equal(login.hidden, false, page + ': discreet owner login');
+    guest.click(login);
+    assert.equal(guest.d.getElementById('gate').hidden, false);
+    assert.equal(guest.d.getElementById('gateForm').hidden, false);
+    assert.equal(guest.d.getElementById('gateCancel').hidden, false, 'the login form can be closed');
+    guest.click(guest.d.getElementById('gateCancel'));
+    assert.equal(guest.d.getElementById('gate').hidden, true, 'back to the map');
+    guest.w.close();
+  }
+
+  // Владелец закрыл карту: гость — «закрыта» и форма входа (для владельца), ничего не утекает.
   const closed = me => me && me.accessRole === 'owner' ? null : new Error('GALAXY_CLOSED');
   const guest = cloudPage({user: null, fail: closed});
   await guest.tick();
   assert.equal(guest.d.getElementById('gate').hidden, false);
   assert.equal(guest.d.getElementById('gateForm').hidden, false, 'login form');
+  assert.equal(guest.d.getElementById('gateCancel').hidden, true, 'nothing to go back to');
   assert.ok(guest.d.body.classList.contains('locked'));
   assert.equal(guest.d.querySelectorAll('.planet.has-news').length, 0, 'no news before login');
-  assert.match(guest.d.getElementById('gateText').textContent, /только владельцу/);
+  assert.match(guest.d.getElementById('gateText').textContent, /закрыта/);
   guest.d.getElementById('gateLogin').value = 'boss';
   guest.d.getElementById('gatePassword').value = 'secret';
   guest.d.getElementById('gateForm').dispatchEvent(new guest.w.Event('submit', {cancelable: true}));
@@ -195,7 +219,7 @@ test('map access: only the owner — guests get a login form, other accounts are
   const member = cloudPage({user: {key: 'u2', accessRole: 'member'}, fail: closed});
   await member.tick(60);
   assert.equal(member.d.getElementById('gate').hidden, false);
-  assert.match(member.d.getElementById('gateText').textContent, /только у владельца/);
+  assert.match(member.d.getElementById('gateText').textContent, /закрыта/);
   assert.equal(member.d.getElementById('gateOut').hidden, false, 'can switch account');
   assert.equal(member.d.querySelectorAll('.planet.has-news').length, 0);
   member.w.close();
@@ -211,6 +235,37 @@ test('map access: only the owner — guests get a login form, other accounts are
   await other.tick(60);
   assert.equal(other.d.getElementById('gate').hidden, false);
   other.w.close();
+});
+
+test('map КНС version: same planets and percent, red-black page, «Конфедерация» first, its own ticker, КНС news first', async () => {
+  const rep = cloudPage({hash: '#utapau'});
+  const cis = cloudPage({page: 'map-cis.html', hash: '#utapau', data: {isOwner: false, open: true, planets: [], news: [
+    {site: 'voc', postId: 'v1', planet: 'utapau', title: 'Республика: бои за Утапау', at: Date.now() - 60e3, url: 'index.html?post=v1'},
+    {site: 'cis', postId: 'c1', planet: 'utapau', title: 'Конфедерация: Утапау держится', at: Date.now() - 3600e3, url: 'signal.html#post=c1'}
+  ]}});
+  await rep.tick(60); await cis.tick(60);
+  assert.equal(cis.api.side, 'cis');
+  assert.equal(rep.api.side, 'rep');
+  const base = api => JSON.parse(JSON.stringify(api.planets.filter(p => !p.ai).map(p => p.id + ':' + p.ctl.rep + '/' + p.ctl.cis)));
+  assert.equal(base(cis.api).length, 78);
+  assert.deepEqual(base(cis.api), base(rep.api), 'identical planets and control');
+  assert.equal(cis.d.getElementById('mapTitle').textContent, 'Звёздная карта Конфедерации');
+  assert.match(cis.d.querySelector('.ticker-label').textContent, /Свободный ГолоНет/);
+  assert.match(cis.d.getElementById('ticker').textContent, /\[ПАРЛАМЕНТ\]/, 'its own ticker');
+  assert.doesNotMatch(cis.d.getElementById('ticker').textContent, /\[ХОЛОНЕТ\]/);
+  assert.match(cis.d.querySelector('#stats .st').textContent, /КНС/, 'КНС first in the counters');
+  assert.match(rep.d.querySelector('#stats .st').textContent, /РЕП/);
+  const chips = [...cis.d.querySelectorAll('#factionFilter .chip')].map(c => c.getAttribute('data-side'));
+  assert.deepEqual(chips.slice(0, 3), ['all', 'cis', 'rep']);
+  assert.match(cis.d.querySelector('#factionFilter [data-side="cis"]').textContent, /Конфедерация/);
+  // КНС-новость выше, хотя республиканская свежее; у Республики наоборот (свой сайт первым).
+  assert.deepEqual([...cis.d.querySelectorAll('#panel .news-item a')].map(a => a.textContent), ['Конфедерация: Утапау держится', 'Республика: бои за Утапау']);
+  cis.api.select('felucia');
+  assert.match(cis.d.getElementById('panel').textContent, /Свободная система Конфедерации/);
+  assert.match(cis.d.querySelector('#panel .ctl-legend span').textContent, /КНС 80%/, 'КНС first in the control bar');
+  rep.api.select('felucia');
+  assert.match(rep.d.getElementById('panel').textContent, /Под контролем КНС/);
+  rep.w.close(); cis.w.close();
 });
 
 test('map news: fresh news marks planets, card lists them with safe links, AI planet appears near its neighbour', async () => {
@@ -308,6 +363,25 @@ test('map owner tools: settings, unlink a wrong news, fix or delete an AI planet
   await tick(40);
   assert.ok(calls.some(c => c[0] === 'rescan'));
   w.close();
+
+  // Карта открыта всем по ссылке; закрыть — только после подтверждения.
+  const sw = cloudPage({data: {isOwner: true, open: true, settings: {open: true, ai: true, voc: true, cis: true, dailyLimit: 40}, status: {queue: 0, today: 0, log: []}, news: [], planets: []}});
+  await sw.tick(60);
+  const openBox = sw.d.querySelector('#ownerSection [data-set="open"]');
+  assert.equal(openBox.checked, true);
+  assert.match(openBox.closest('label').textContent, /открыта всем по ссылке/);
+  sw.w.confirm = () => false;
+  openBox.checked = false;
+  openBox.dispatchEvent(new sw.w.Event('change', {bubbles: true}));
+  await sw.tick(40);
+  assert.equal(openBox.checked, true, 'cancelled — stays open');
+  assert.ok(!sw.calls.some(c => c[0] === 'settings'));
+  sw.w.confirm = () => true;
+  openBox.checked = false;
+  openBox.dispatchEvent(new sw.w.Event('change', {bubbles: true}));
+  await sw.tick(40);
+  assert.deepEqual(sw.calls.find(c => c[0] === 'settings'), ['settings', {open: false}]);
+  sw.w.close();
 
   // Не владелец (карта открыта всем) — никаких инструментов.
   const open = cloudPage({user: null, data: {isOwner: false, open: true, news: [], planets: []}});

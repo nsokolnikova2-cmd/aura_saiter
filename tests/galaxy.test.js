@@ -26,6 +26,8 @@ async function database({withShadow = true} = {}) {
     'p-war': {id: 'p-war', createdAt: now - 3600e3, title: 'Бои на Кристофсисе продолжаются', lead: 'Клоны удерживают кристальные кварталы.', categoryLine: 'ВОЙНА | ВНЕШНЕЕ КОЛЬЦО', bannerImage: 'assets/banner-coruscant.jpg', paragraphs: ['<b>КРИСТОФСИС</b> — третий день штурма. Подкрепление пришло с Камино.']},
     // Планета в рубрике — главное, даже если текст называет другие миры.
     'p-capital': {id: 'p-capital', createdAt: now - 7200e3, title: 'Сенат заседал всю ночь', lead: 'Делегаты Набу и Альдераана спорили до утра.', categoryLine: 'ПОЛИТИКА | КОРУСАНТ', bannerImage: 'data:image/png;base64,AAA', paragraphs: ['Делегаты Импресс Теты потребовали защиты.']},
+    // Рубрика по умолчанию «… | КОРУСАНТ», а заголовок называет другую планету — значит, новость про неё (обновление 90).
+    'p-default': {id: 'p-default', createdAt: now - 3000e3, title: 'Генерал Кеноби высадился на Утапау', lead: 'Бои идут в карстовых городах.', categoryLine: 'НОВОСТИ | КОРУСАНТ', paragraphs: ['Сенат на Корусанте ждёт доклада.']},
     'p-deep': {id: 'p-deep', createdAt: now - 7300e3, title: 'Делегаты Импресс Теты потребовали защиты', lead: '', categoryLine: 'ПОЛИТИКА | СЕНАТ', paragraphs: []},
     // Ни рубрика, ни заголовок, ни лид — одна планета, которую текст называет чаще всего.
     'p-body': {id: 'p-body', createdAt: now - 5000e3, title: 'Новый набор добровольцев', lead: 'Призыв объявлен во всех секторах.', categoryLine: 'ОБЩЕСТВО | АРМИЯ', paragraphs: ['Новобранцев отправят на Камино. По данным штаба, на Камино уже готовы казармы.', 'Часть экипировки привезут с Рилота.']},
@@ -61,14 +63,20 @@ test('galaxy SQL: the catalog block matches map-data.js (run node scripts/build-
   assert.doesNotMatch(galaxySql, /update public\.voc_room|insert into public\.voc_shadow_posts|update public\.voc_shadow_posts|delete from public\./, 'news of both sites are only read');
 });
 
-test('galaxy: only the owner opens the map; known planets are found by name in every case, on both sites; drafts and old posts are skipped', async () => {
+test('galaxy: the map is open to everyone by default, only the owner can close it; known planets are found by name in every case, on both sites; drafts and old posts are skipped', async () => {
   const db = await database();
-  await assert.rejects(call(db, null, 'map'), /GALAXY_CLOSED/);
-  await assert.rejects(call(db, member, 'map'), /GALAXY_CLOSED/);
-  await assert.rejects(call(db, member, 'settings', {open: true}), /GALAXY_OWNER_REQUIRED/);
+  const guestMap = await call(db, null, 'map');
+  assert.equal(guestMap.open, true, 'open by link for everyone');
+  assert.equal(guestMap.isOwner, false);
+  assert.equal(guestMap.settings, null, 'guests get no owner settings');
+  assert.equal(guestMap.status, null, 'guests get no owner status');
+  assert.ok((await call(db, member, 'map')).news.length > 0);
+  await assert.rejects(call(db, member, 'settings', {open: false}), /GALAXY_OWNER_REQUIRED/);
   const map = await call(db, owner, 'map');
   assert.equal(map.isOwner, true);
-  assert.equal(map.open, false);
+  assert.equal(map.open, true);
+  assert.deepEqual(links(map, 'utapau'), ['voc:p-default'], 'default «… | КОРУСАНТ» rubric, another planet in the title — the title planet');
+  assert.equal(map.news.find(n => n.postId === 'p-default').method, 'name');
   assert.deepEqual(links(map, 'christophsis'), ['voc:p-war'], 'no planet in the rubric — the planet from the title');
   assert.deepEqual(links(map, 'coruscant'), ['voc:p-capital'], 'upper-case rubric line «ПОЛИТИКА | КОРУСАНТ»');
   assert.equal(map.news.find(n => n.planet === 'coruscant').method, 'tag');
@@ -88,14 +96,13 @@ test('galaxy: only the owner opens the map; known planets are found by name in e
   assert.equal(map.news.find(n => n.postId === 'cis-1').url, 'signal.html#post=cis-1');
   assert.equal(map.status.queue, 2, 'only posts without any planet wait for the AI');
 
-  // Открыть для всех — и снова закрыть.
-  await call(db, owner, 'settings', {open: true});
-  const pub = await call(db, null, 'map');
-  assert.equal(pub.isOwner, false);
-  assert.equal(pub.settings, null);
-  assert.ok(pub.news.length > 0);
+  // Закрыть — видит только владелец; снова открыть.
   await call(db, owner, 'settings', {open: false});
+  await assert.rejects(call(db, null, 'map'), /GALAXY_CLOSED/);
   await assert.rejects(call(db, member, 'map'), /GALAXY_CLOSED/);
+  assert.equal((await call(db, owner, 'map')).open, false);
+  await call(db, owner, 'settings', {open: true});
+  assert.ok((await call(db, null, 'map')).news.length > 0);
 
   // Правка и удаление публикаций подтягиваются.
   await db.exec("update public.voc_room set state=jsonb_set(state,'{articles,p-war,title}','\"Кристофсис: штурм отбит\"'),state_revision=state_revision+1 where id=1");
@@ -206,6 +213,26 @@ test('galaxy v2 install: planets invented by the AI and old «every planet in th
   await call(db, owner, 'planet_delete', {id: 'x-ok'});
   const gone = await call(db, owner, 'map');
   assert.ok(!gone.planets.length && !links(gone, 'x-ok').length);
+});
+
+test('galaxy v3 install: the map opens to everyone once, links are rebuilt with the «default КОРУСАНТ rubric» rule; a later close by the owner stays', async () => {
+  const db = await database();
+  await call(db, owner, 'map');
+  // Как было после обновления 89: карта закрыта, новость с рубрикой по умолчанию висит на Корусанте.
+  await db.exec(`update voc_private.galaxy_config set rules=2,open=false;
+    delete from voc_private.galaxy_news where post_id='p-default';
+    insert into voc_private.galaxy_news(site,post_id,planet_id,method) values('voc','p-default','coruscant','tag');`);
+  await db.exec(galaxySql);
+  const map = await call(db, null, 'map');
+  assert.equal(map.open, true, 'v3 opens the map by link');
+  assert.deepEqual(links(map, 'utapau'), ['voc:p-default']);
+  assert.ok(!links(map, 'coruscant').includes('voc:p-default'), 'the wrong Корусант link is gone');
+  const own = await call(db, owner, 'map');
+  assert.ok(own.status.log.some(l => /открыта всем по ссылке/.test(l.detail)), 'the owner sees the v3 note in the log');
+  // Владелец закрыл — повторная установка не открывает снова.
+  await call(db, owner, 'settings', {open: false});
+  await db.exec(galaxySql);
+  await assert.rejects(call(db, null, 'map'), /GALAXY_CLOSED/);
 });
 
 test('galaxy-ai: without AI secrets jobs are postponed with a clear message; AI off stops the queue', async () => {

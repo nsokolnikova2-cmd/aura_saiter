@@ -529,7 +529,7 @@ function shadowMock(opts){
  const pingRoles=[{id:'1562842147747659897',name:'Гражданин Конфедерации'},{id:'1234567890123456789',name:'Флот КНС'}];
  const shadowPing=opts.pings?async(action,data)=>{calls.push(['ping:'+action,data]);
   if(opts.pings==='missing')throw Object.assign(Error('Выбор пинга ещё не подключён'),{pingMissing:true});
-  if(action==='roles')return {enabled:true,roles:pingRoles,defaultRole:'1562842147747659897',isOwner:true};
+  if(action==='roles')return {enabled:true,roles:pingRoles,defaultRole:'',isOwner:true};
   if(action==='publish')return {post:{...posts[0],...data.post,id:'sh-new',revision:1},ping:data.ping};
   if(action==='roles_save')return {enabled:true,roles:data.roles,defaultRole:data.defaultRole,isOwner:true};
  }:undefined;
@@ -827,10 +827,10 @@ test('Shadow page update 86: before a first publication the editor picks whom to
   const [name,id]=rows[2].querySelectorAll('input');name.value='Дроиды';name.dispatchEvent(new w.Event('input'));
   click(d,'Сохранить роли');await tick(20);assert.equal(calls.filter(c=>c[0]==='ping:roles_save').length,0,'an empty ID is refused before sending');
   id.value='1111111111111111111';id.dispatchEvent(new w.Event('input'));
-  const def=[...d.querySelectorAll('.pane select')].pop();assert.deepEqual([...def.options].map(o=>o.textContent),['🔕 Без пинга','🔔 @Гражданин Конфедерации','🔔 @Флот КНС','🔔 @Дроиды']);
-  assert.equal(def.value,'1562842147747659897');def.value='';def.dispatchEvent(new w.Event('change'));
+  // Обновление 90: автопингов нет — выбора «кого пингуют автопубликации» больше нет.
+  assert.equal(d.querySelectorAll('.pane select').length,0);assert.doesNotMatch(d.getElementById('view').textContent,/ПИНГУЮТ/);
+  assert.match(d.getElementById('view').textContent,/Автопубликации \(ежедневный выпуск ИИ и др\.\) и перехваты никого не пингуют/);
   rows[1].querySelector('button').click();
-  assert.equal([...d.querySelectorAll('.pane select')].pop().value,'','«Без пинга» survives a redraw');
   click(d,'Сохранить роли');await tick(30);
   assert.deepEqual(JSON.parse(JSON.stringify(calls.filter(c=>c[0]==='ping:roles_save').pop()[1])),{roles:[{name:'Гражданин Конфедерации',id:'1562842147747659897'},{name:'Дроиды',id:'1111111111111111111'}],defaultRole:''});
  }finally{w.close();}

@@ -105,7 +105,7 @@ test('КНС bot SQL: requires shadow.sql, old posts ignored, only visible card 
   await db.exec('set role service_role');await assert.rejects(db.query("select public.voc_shadow_bot('claim','{\"token\":\"wrong-token-wrong-token-wrong-token-xx\"}')"),/FORBIDDEN/);await db.exec('reset role');
   for(const role of ['anon','authenticated']){await db.exec('set role '+role);await assert.rejects(db.query("select public.voc_shadow_bot('claim','{}')"),/permission denied/);await db.exec('reset role');}
   assert.equal((await db.query('select voc_private.shadow_bot_status() s')).rows[0].s['включён'],true);
-  assert.equal((await db.query('select mention_role from voc_private.shadow_bot_config')).rows[0].mention_role,'1562842147747659897');
+  assert.equal((await db.query('select mention_role from voc_private.shadow_bot_config')).rows[0].mention_role,'','update 90: no automatic pings');
   // Repeatable install keeps the queue and settings; the shadow API still works with the trigger installed.
   await db.exec("update voc_private.shadow_bot_config set header=E'# ⬢ ПЕРЕХВАЧЕННЫЕ ДАННЫЕ ⬢\\n\\nПравда, которую скрывает Республика.',bot_name='Перехваченные данные'");await db.exec(sql);
   assert.deepEqual((await db.query('select header,bot_name from voc_private.shadow_bot_config')).rows[0],{header:'# ⬢ ВЕСТНИК НЕЗАВИСИМЫХ СИСТЕМ ⬢\n\nНовости, которые Республика стирает из Голонета.',bot_name:'Вестник Независимых Систем'},'update 84: old defaults renamed');
@@ -133,7 +133,7 @@ test('КНС bot end-to-end: publish → КНС card, edit → same message, «�
   assert.equal(lieMsg.username,'Вестник Независимых Систем');assert.equal(lieMsg.avatar_url,'https://voice-of-coruscant.github.io/assets/cis-bot.png');
   assert.deepEqual(lieMsg.allowed_mentions,{parse:[]},'intercept: nobody, never @everyone/@here or text mentions');
   const plainMsg=channel.messages.get(await link(db,'plain'));
-  assert.match(view(plainMsg).header,/\n<@&1562842147747659897>$/,'automatic news without a choice: default role');assert.deepEqual(plainMsg.allowed_mentions,{parse:[],roles:['1562842147747659897']});assert.doesNotMatch(JSON.stringify(lieMsg),/@here|announcement_badge|ИИ|AI/);
+  assert.doesNotMatch(view(plainMsg).header,/<@&/,'update 90: posts without the editor\'s choice never ping');assert.deepEqual(plainMsg.allowed_mentions,{parse:[]});assert.doesNotMatch(JSON.stringify(lieMsg),/@here|announcement_badge|ИИ|AI/);
   assert.equal(lie.color,0xff2a3d);assert.equal(lie.kicker,'-# **🔴 СРОЧНО · ⚡ ПЕРЕХВАЧЕНО · ✖ ПОЗОР РЕСПУБЛИКИ**','intercepts are marked');
   assert.equal(lie.lie,'-# **❌ РЕСПУБЛИКА ЗАЯВЛЯЕТ**\n~~«Мы удержали Фондор»~~ — **ЛОЖЬ**');
   assert.equal(lie.title,'Флот Республики бежал из Фондора');assert.equal(lie.lead,'Пресс-служба молчит @\u200beveryone');
@@ -174,11 +174,11 @@ test('КНС bot end-to-end: publish → КНС card, edit → same message, «�
   await db.exec("update public.voc_shadow_posts set status='published',created_at=now() where id='twin'");await due(db);await run(handler,db);assert.ok(await link(db,'twin'));
   // Own header / name from the config.
   await db.exec("update voc_private.shadow_bot_config set header=E'# <a:cis:1234567890123456789> КНС\\nПравда',bot_name='Discord bot'");
-  await db.exec("insert into public.voc_shadow_posts(id,rubric,title) values('hdr','win','Своя шапка')");await due(db);await run(handler,db);
+  await db.exec("insert into public.voc_shadow_posts(id,rubric,title,discord_ping) values('hdr','win','Своя шапка','1562842147747659897')");await due(db);await run(handler,db);
   const hdr=channel.messages.get(await link(db,'hdr'));assert.equal(view(hdr).header,'# <a:cis:1234567890123456789> КНС\nПравда\n<@&1562842147747659897>');assert.equal(hdr.username,'Вестник Независимых Систем','name with «discord» is refused by Discord → default');
-  // No role configured → no mention at all; a bad id is refused by the database.
+  // No choice → no mention at all, even if an old database still has a default role; a bad id is refused by the database.
   await assert.rejects(db.exec("update voc_private.shadow_bot_config set mention_role='@everyone'"),/mention_role/);
-  await db.exec("update voc_private.shadow_bot_config set mention_role=''");
+  await db.exec("update voc_private.shadow_bot_config set mention_role='1562842147747659897'");
   await db.exec("insert into public.voc_shadow_posts(id,rubric,title) values('quiet','win','Без роли')");await due(db);await run(handler,db);
   const quiet=channel.messages.get(await link(db,'quiet'));assert.doesNotMatch(view(quiet).header,/<@&/);assert.deepEqual(quiet.allowed_mentions,{parse:[]});
   // Test message never pings.
@@ -190,7 +190,7 @@ test('КНС bot end-to-end: publish → КНС card, edit → same message, «�
 
 test('КНС bot failures: missing secret keeps the queue, rate limit waits, broken webhook reported, classic fallback',async()=>{
  const db=await database();const channel=discord();try{
-  await db.exec("insert into public.voc_shadow_posts(id,rubric,title) values('n1','win','Первая'),('n2','tx','Вторая')");await due(db);
+  await db.exec("insert into public.voc_shadow_posts(id,rubric,title,discord_ping) values('n1','win','Первая','1562842147747659897'),('n2','tx','Вторая','1562842147747659897')");await due(db);
   const missing=await bot(db,channel,'');let result=await run(missing,db);
   assert.equal(result.status,500);assert.match((await db.query('select last_error from voc_private.shadow_bot_config')).rows[0].last_error,/DISCORD_SHADOW_WEBHOOK/);
   assert.equal((await queue(db)).length,2,'posts wait for the secret');
@@ -230,13 +230,15 @@ test('КНС bot update 86: the editor picks the role (or none) at publication; 
   const citizen='1562842147747659897',fleet='1234567890123456789';
   // Roles: editors read, strangers and guests cannot; default list = «Гражданин Конфедерации».
   const roles=await ping(db,editor,'roles');
-  assert.deepEqual(roles.roles,[{id:citizen,name:'Гражданин Конфедерации'}]);assert.equal(roles.defaultRole,citizen);assert.equal(roles.isOwner,false);
+  assert.deepEqual(roles.roles,[{id:citizen,name:'Гражданин Конфедерации'}]);assert.equal(roles.defaultRole,'','update 90: no automatic pings');assert.equal(roles.isOwner,false);
   await assert.rejects(ping(db,stranger,'roles'),/SHADOW_EDITOR_REQUIRED/);await assert.rejects(ping(db,null,'roles'),/permission denied/);
   // Only the owner edits the list; invalid lists are refused.
   await assert.rejects(ping(db,editor,'roles_save',{roles:[],defaultRole:''}),/SHADOW_OWNER_REQUIRED/);
   for(const bad of [[{id:'@everyone',name:'Все'}],[{id:fleet,name:''}],[{id:fleet,name:'A'},{id:fleet,name:'B'}],Array.from({length:11},(_,i)=>({id:'12345678901234567'+String(i).padStart(2,'0'),name:'R'+i}))])
    await assert.rejects(ping(db,owner,'roles_save',{roles:bad,defaultRole:''}),/SHADOW_PING_ROLES/);
-  await assert.rejects(ping(db,owner,'roles_save',{roles:[{id:fleet,name:'Флот'}],defaultRole:citizen}),/SHADOW_PING_ROLE/);
+  // Роль «для автопубликаций» со старой страницы игнорируется — автопингов нет.
+  assert.equal((await ping(db,owner,'roles_save',{roles:[{id:fleet,name:'Флот'}],defaultRole:fleet})).defaultRole,'');
+  assert.equal((await db.query('select mention_role from voc_private.shadow_bot_config')).rows[0].mention_role,'');
   const saved=await ping(db,owner,'roles_save',{roles:[{id:citizen,name:' Гражданин Конфедерации '},{id:fleet,name:'Флот КНС'}],defaultRole:''});
   assert.deepEqual(saved.roles,[{id:citizen,name:'Гражданин Конфедерации'},{id:fleet,name:'Флот КНС'}]);
   assert.equal((await db.query('select mention_role from voc_private.shadow_bot_config')).rows[0].mention_role,'','automatic posts: no ping by default now');
