@@ -1,11 +1,15 @@
--- Карта Галактики (скрытая страница map.html) ↔ новости «Голоса Корусанта» и «Вестника Независимых Систем». Версия 1.
+-- Карта Галактики (скрытая страница map.html) ↔ новости «Голоса Корусанта» и «Вестника Независимых Систем». Версия 2.
 -- • Доступ к карте: пока ТОЛЬКО владелец сайта (галочка «Открыть карту для всех» — в самой карте, выключена).
 -- • Новости обоих сайтов только ЧИТАЮТСЯ: публикации, их порядок и боты сайтов этот файл не меняет.
--- • Знакомые планеты база находит сама — по названию во всех падежах («на Корусанте», «у Кореллии»). Бесплатно, без ИИ.
--- • ИИ (Edge Function galaxy-ai, тот же Cloudflare Worker, что у ИИ-редакции) читает свежие новости и понимает,
---   о какой планете речь, если она названа не прямо, а если в новости НОВАЯ планета — ставит её на карту
---   примерно (тип, регион, ближайшая известная планета) с пометкой «примерное положение». Владелец может поправить или удалить.
--- Повторный запуск безопасен: связи, новые планеты и настройки сохраняются.
+-- • Планета новости (версия 2):
+--   1) планета из строки рубрики новости («ПОЛИТИКА | КОРУСАНТ») — её выбрала редакция, это главное;
+--   2) если в рубрике планеты нет — планеты из заголовка, потом из лида (до двух);
+--   3) если и там нет — ОДНА планета, которую чаще всего называет текст (а не все, что мелькнули);
+--   4) если планеты нет нигде — ИИ (Edge Function galaxy-ai) может выбрать ОДНУ планету из уже известных на карте.
+--   Новых планет ИИ больше не добавляет. Правка рубрики или текста новости — новость переезжает на нужную планету.
+-- • При первой установке версии 2 карта пересобирается: связи «по всем планетам из текста» и планеты, которые
+--   добавил ИИ (кроме подтверждённых владельцем), убираются, новости за 30 дней раскладываются заново.
+-- Повторный запуск безопасен: связи, подтверждённые планеты, скрытые связи и настройки сохраняются.
 begin;
 create schema if not exists voc_private;
 revoke all on schema voc_private from public,anon,authenticated;
@@ -26,6 +30,8 @@ create table if not exists voc_private.galaxy_config(
   installed_at timestamptz not null default now()
 );
 insert into voc_private.galaxy_config(id) values(1) on conflict (id) do nothing;
+-- Номер правил раскладки (2 — планета из рубрики). По нему один раз пересобирается карта.
+alter table voc_private.galaxy_config add column if not exists rules int not null default 1;
 
 -- Планеты карты (из map-data.js) и их падежные формы. Блок между CATALOG-BEGIN и CATALOG-END собирает
 -- scripts/build-galaxy.mjs — правьте map-data.js и запустите скрипт, руками не меняйте.
@@ -65,6 +71,9 @@ create table if not exists voc_private.galaxy_news(
   primary key (site,post_id,planet_id)
 );
 create index if not exists galaxy_news_posted on voc_private.galaxy_news(posted_at desc);
+-- tag — планета из строки рубрики, name — из заголовка/лида/текста, ai — угадал ИИ.
+alter table voc_private.galaxy_news drop constraint if exists galaxy_news_method_check;
+alter table voc_private.galaxy_news add constraint galaxy_news_method_check check (method in ('tag','name','ai'));
 -- Связи, которые владелец убрал («не про эту планету») — повторная проверка их не вернёт.
 create table if not exists voc_private.galaxy_hidden(
   site text not null, post_id text not null, planet_id text not null,
@@ -84,6 +93,8 @@ create table if not exists voc_private.galaxy_seen(
   primary key (site,post_id)
 );
 create index if not exists galaxy_seen_queue on voc_private.galaxy_seen(ai,not_before);
+-- Отпечаток рубрики и текста: изменились — новость раскладывается заново.
+alter table voc_private.galaxy_seen add column if not exists sig text not null default '';
 create table if not exists voc_private.galaxy_log(
   id bigserial primary key,
   at timestamptz not null default now(),
@@ -112,10 +123,11 @@ insert into voc_private.galaxy_catalog(id,name,region,forms) values
 ('corellia','Кореллия','core','{"Кореллия","Кореллии","Кореллию","Кореллией","КОРЕЛЛИЯ","КОРЕЛЛИИ","КОРЕЛЛИЮ","КОРЕЛЛИЕЙ"}'),
 ('duro','Дуро','core','{"Дуро","ДУРО"}'),
 ('caamas','Каамас','core','{"Каамас","Каамаса","Каамасу","Каамасе","Каамасом","КААМАС","КААМАСА","КААМАСУ","КААМАСЕ","КААМАСОМ"}'),
-('cato-neimoidia','Като Неймодия','colonies','{"Като Неймодия","Като Неймодии","Като Неймодию","Като Неймодией","КАТО НЕЙМОДИЯ","КАТО НЕЙМОДИИ","КАТО НЕЙМОДИЮ","КАТО НЕЙМОДИЕЙ","Като-Неймодия","Като-Неймодии","Като-Неймодию","Като-Неймодией","КАТО-НЕЙМОДИЯ","КАТО-НЕЙМОДИИ","КАТО-НЕЙМОДИЮ","КАТО-НЕЙМОДИЕЙ"}'),
+('cato-neimoidia','Като Неймодия','colonies','{"Като Неймодия","Като Неймодии","Като Неймодию","Като Неймодией","КАТО НЕЙМОДИЯ","КАТО НЕЙМОДИИ","КАТО НЕЙМОДИЮ","КАТО НЕЙМОДИЕЙ","Като-Неймодия","Като-Неймодии","Като-Неймодию","Като-Неймодией","КАТО-НЕЙМОДИЯ","КАТО-НЕЙМОДИИ","КАТО-НЕЙМОДИЮ","КАТО-НЕЙМОДИЕЙ","Кейто Неймодия","Кейто Неймодии","Кейто Неймодию","Кейто Неймодией","КЕЙТО НЕЙМОДИЯ","КЕЙТО НЕЙМОДИИ","КЕЙТО НЕЙМОДИЮ","КЕЙТО НЕЙМОДИЕЙ","Кейто-Неймодия","Кейто-Неймодии","Кейто-Неймодию","Кейто-Неймодией","КЕЙТО-НЕЙМОДИЯ","КЕЙТО-НЕЙМОДИИ","КЕЙТО-НЕЙМОДИЮ","КЕЙТО-НЕЙМОДИЕЙ"}'),
 ('fondor','Фондор','colonies','{"Фондор","Фондора","Фондору","Фондоре","Фондором","ФОНДОР","ФОНДОРА","ФОНДОРУ","ФОНДОРЕ","ФОНДОРОМ"}'),
 ('carida','Карида','colonies','{"Карида","Кариды","Кариде","Кариду","Каридой","КАРИДА","КАРИДЫ","КАРИДЕ","КАРИДУ","КАРИДОЙ"}'),
 ('balmorra','Балмора','colonies','{"Балмора","Балморы","Балморе","Балмору","Балморой","БАЛМОРА","БАЛМОРЫ","БАЛМОРЕ","БАЛМОРУ","БАЛМОРОЙ"}'),
+('skako','Скако','core','{"Скако","СКАКО"}'),
 ('devaron','Деварон','colonies','{"Деварон","Деварона","Деварону","Девароне","Девароном","ДЕВАРОН","ДЕВАРОНА","ДЕВАРОНУ","ДЕВАРОНЕ","ДЕВАРОНОМ"}'),
 ('onderon','Ондерон','inner','{"Ондерон","Ондерона","Ондерону","Ондероне","Ондероном","ОНДЕРОН","ОНДЕРОНА","ОНДЕРОНУ","ОНДЕРОНЕ","ОНДЕРОНОМ"}'),
 ('umbara','Умбара','expansion','{"Умбара","Умбары","Умбаре","Умбару","Умбарой","УМБАРА","УМБАРЫ","УМБАРЕ","УМБАРУ","УМБАРОЙ"}'),
@@ -123,7 +135,7 @@ insert into voc_private.galaxy_catalog(id,name,region,forms) values
 ('kashyyyk','Кашиик','mid','{"Кашиик","Кашиика","Кашиику","Кашиике","Кашииком","КАШИИК","КАШИИКА","КАШИИКУ","КАШИИКЕ","КАШИИКОМ","Кашийк","Кашийка","Кашийку","Кашийке","Кашийком","КАШИЙК","КАШИЙКА","КАШИЙКУ","КАШИЙКЕ","КАШИЙКОМ"}'),
 ('naboo','Набу','mid','{"Набу","НАБУ"}'),
 ('malastare','Маластар','mid','{"Маластар","Маластара","Маластару","Маластаре","Маластаром","МАЛАСТАР","МАЛАСТАРА","МАЛАСТАРУ","МАЛАСТАРЕ","МАЛАСТАРОМ"}'),
-('bothawui','Ботавуй','mid','{"Ботавуй","Ботавуя","Ботавую","Ботавуе","Ботавуем","БОТАВУЙ","БОТАВУЯ","БОТАВУЮ","БОТАВУЕ","БОТАВУЕМ"}'),
+('bothawui','Ботавуй','mid','{"Ботавуй","Ботавуя","Ботавую","Ботавуе","Ботавуем","БОТАВУЙ","БОТАВУЯ","БОТАВУЮ","БОТАВУЕ","БОТАВУЕМ","Ботавуи","БОТАВУИ"}'),
 ('sluis-van','Слуис Ван','mid','{"Слуис Ван","Слуис Вана","Слуис Вану","Слуис Ване","Слуис Ваном","СЛУИС ВАН","СЛУИС ВАНА","СЛУИС ВАНУ","СЛУИС ВАНЕ","СЛУИС ВАНОМ","Слуис-Ван","Слуис-Вана","Слуис-Вану","Слуис-Ване","Слуис-Ваном","СЛУИС-ВАН","СЛУИС-ВАНА","СЛУИС-ВАНУ","СЛУИС-ВАНЕ","СЛУИС-ВАНОМ"}'),
 ('rodia','Родия','mid','{"Родия","Родии","Родию","Родией","РОДИЯ","РОДИИ","РОДИЮ","РОДИЕЙ"}'),
 ('toydaria','Тойдария','mid','{"Тойдария","Тойдарии","Тойдарию","Тойдарией","ТОЙДАРИЯ","ТОЙДАРИИ","ТОЙДАРИЮ","ТОЙДАРИЕЙ"}'),
@@ -132,11 +144,11 @@ insert into voc_private.galaxy_catalog(id,name,region,forms) values
 ('concord-dawn','Конкорд Доун','outer','{"Конкорд Доун","Конкорд Доуна","Конкорд Доуну","Конкорд Доуне","Конкорд Доуном","КОНКОРД ДОУН","КОНКОРД ДОУНА","КОНКОРД ДОУНУ","КОНКОРД ДОУНЕ","КОНКОРД ДОУНОМ"}'),
 ('taris','Тарис','outer','{"Тарис","Тариса","Тарису","Тарисе","Тарисом","ТАРИС","ТАРИСА","ТАРИСУ","ТАРИСЕ","ТАРИСОМ"}'),
 ('dantooine','Дантуин','outer','{"Дантуин","Дантуина","Дантуину","Дантуине","Дантуином","ДАНТУИН","ДАНТУИНА","ДАНТУИНУ","ДАНТУИНЕ","ДАНТУИНОМ"}'),
-('mygeeto','Майгито','outer','{"Майгито","МАЙГИТО"}'),
+('mygeeto','Майгито','outer','{"Майгито","МАЙГИТО","Мигито","МИГИТО"}'),
 ('carlac','Карлак','outer','{"Карлак","Карлака","Карлаку","Карлаке","Карлаком","КАРЛАК","КАРЛАКА","КАРЛАКУ","КАРЛАКЕ","КАРЛАКОМ"}'),
 ('yavin-4','Явин 4','outer','{"Явин 4","Явина 4","Явину 4","Явине 4","Явином 4","ЯВИН 4","ЯВИНА 4","ЯВИНУ 4","ЯВИНЕ 4","ЯВИНОМ 4","Явин-4","ЯВИН-4","Явин IV","ЯВИН IV"}'),
 ('dathomir','Датомир','outer','{"Датомир","Датомира","Датомиру","Датомире","Датомиром","ДАТОМИР","ДАТОМИРА","ДАТОМИРУ","ДАТОМИРЕ","ДАТОМИРОМ"}'),
-('felucia','Фелуция','outer','{"Фелуция","Фелуции","Фелуцию","Фелуцией","ФЕЛУЦИЯ","ФЕЛУЦИИ","ФЕЛУЦИЮ","ФЕЛУЦИЕЙ"}'),
+('felucia','Фелуция','outer','{"Фелуция","Фелуции","Фелуцию","Фелуцией","ФЕЛУЦИЯ","ФЕЛУЦИИ","ФЕЛУЦИЮ","ФЕЛУЦИЕЙ","Фелусия","Фелусии","Фелусию","Фелусией","ФЕЛУСИЯ","ФЕЛУСИИ","ФЕЛУСИЮ","ФЕЛУСИЕЙ"}'),
 ('florrum','Флоррум','outer','{"Флоррум","Флоррума","Флорруму","Флорруме","Флоррумом","ФЛОРРУМ","ФЛОРРУМА","ФЛОРРУМУ","ФЛОРРУМЕ","ФЛОРРУМОМ"}'),
 ('lothal','Лотал','outer','{"Лотал","Лотала","Лоталу","Лотале","Лоталом","ЛОТАЛ","ЛОТАЛА","ЛОТАЛУ","ЛОТАЛЕ","ЛОТАЛОМ"}'),
 ('mon-cala','Мон-Кала','outer','{"Мон-Кала","Мон-Калы","Мон-Кале","Мон-Калу","Мон-Калой","МОН-КАЛА","МОН-КАЛЫ","МОН-КАЛЕ","МОН-КАЛУ","МОН-КАЛОЙ","Мон-Каламари","МОН-КАЛАМАРИ","Дак","Дака","Даку","Даке","Даком","ДАК","ДАКА","ДАКУ","ДАКЕ","ДАКОМ"}'),
@@ -144,10 +156,10 @@ insert into voc_private.galaxy_catalog(id,name,region,forms) values
 ('kessel','Кессель','outer','{"Кессель","Кесселя","Кесселю","Кесселе","Кесселем","КЕССЕЛЬ","КЕССЕЛЯ","КЕССЕЛЮ","КЕССЕЛЕ","КЕССЕЛЕМ"}'),
 ('zygerria','Зайгеррия','outer','{"Зайгеррия","Зайгеррии","Зайгеррию","Зайгеррией","ЗАЙГЕРРИЯ","ЗАЙГЕРРИИ","ЗАЙГЕРРИЮ","ЗАЙГЕРРИЕЙ"}'),
 ('teth','Тет','outer','{"Тет","Тета","Тету","Тете","Тетом","ТЕТ","ТЕТА","ТЕТУ","ТЕТЕ","ТЕТОМ"}'),
-('saleucami','Салукемай','outer','{"Салукемай","Салукемая","Салукемаю","Салукемае","Салукемаем","САЛУКЕМАЙ","САЛУКЕМАЯ","САЛУКЕМАЮ","САЛУКЕМАЕ","САЛУКЕМАЕМ"}'),
+('saleucami','Салукемай','outer','{"Салукемай","Салукемая","Салукемаю","Салукемае","Салукемаем","САЛУКЕМАЙ","САЛУКЕМАЯ","САЛУКЕМАЮ","САЛУКЕМАЕ","САЛУКЕМАЕМ","Салукамай","Салукамая","Салукамаю","Салукамае","Салукамаем","САЛУКАМАЙ","САЛУКАМАЯ","САЛУКАМАЮ","САЛУКАМАЕ","САЛУКАМАЕМ"}'),
 ('kamino','Камино','outer','{"Камино","КАМИНО"}'),
 ('scarif','Скариф','outer','{"Скариф","Скарифа","Скарифу","Скарифе","Скарифом","СКАРИФ","СКАРИФА","СКАРИФУ","СКАРИФЕ","СКАРИФОМ"}'),
-('geonosis','Джеонозис','outer','{"Джеонозис","Джеонозиса","Джеонозису","Джеонозисе","Джеонозисом","ДЖЕОНОЗИС","ДЖЕОНОЗИСА","ДЖЕОНОЗИСУ","ДЖЕОНОЗИСЕ","ДЖЕОНОЗИСОМ"}'),
+('geonosis','Джеонозис','outer','{"Джеонозис","Джеонозиса","Джеонозису","Джеонозисе","Джеонозисом","ДЖЕОНОЗИС","ДЖЕОНОЗИСА","ДЖЕОНОЗИСУ","ДЖЕОНОЗИСЕ","ДЖЕОНОЗИСОМ","Геонозис","Геонозиса","Геонозису","Геонозисе","Геонозисом","ГЕОНОЗИС","ГЕОНОЗИСА","ГЕОНОЗИСУ","ГЕОНОЗИСЕ","ГЕОНОЗИСОМ"}'),
 ('tatooine','Татуин','outer','{"Татуин","Татуина","Татуину","Татуине","Татуином","ТАТУИН","ТАТУИНА","ТАТУИНУ","ТАТУИНЕ","ТАТУИНОМ"}'),
 ('ryloth','Рилот','outer','{"Рилот","Рилота","Рилоту","Рилоте","Рилотом","РИЛОТ","РИЛОТА","РИЛОТУ","РИЛОТЕ","РИЛОТОМ"}'),
 ('christophsis','Кристофсис','outer','{"Кристофсис","Кристофсиса","Кристофсису","Кристофсисе","Кристофсисом","КРИСТОФСИС","КРИСТОФСИСА","КРИСТОФСИСУ","КРИСТОФСИСЕ","КРИСТОФСИСОМ"}'),
@@ -162,6 +174,14 @@ insert into voc_private.galaxy_catalog(id,name,region,forms) values
 ('hoth','Хот','outer','{"Хот","Хота","Хоту","Хоте","Хотом","ХОТ","ХОТА","ХОТУ","ХОТЕ","ХОТОМ"}'),
 ('endor','Эндор','outer','{"Эндор","Эндора","Эндору","Эндоре","Эндором","ЭНДОР","ЭНДОРА","ЭНДОРУ","ЭНДОРЕ","ЭНДОРОМ"}'),
 ('lola-sayu','Лола Сайю','outer','{"Лола Сайю","ЛОЛА САЙЮ"}'),
+('raxus','Раксус','outer','{"Раксус","Раксуса","Раксусу","Раксусе","Раксусом","РАКСУС","РАКСУСА","РАКСУСУ","РАКСУСЕ","РАКСУСОМ","Раксус Прайм","Раксус Прайма","Раксус Прайму","Раксус Прайме","Раксус Праймом","РАКСУС ПРАЙМ","РАКСУС ПРАЙМА","РАКСУС ПРАЙМУ","РАКСУС ПРАЙМЕ","РАКСУС ПРАЙМОМ","Раксус Секундус","Раксус Секундуса","Раксус Секундусу","Раксус Секундусе","Раксус Секундусом","РАКСУС СЕКУНДУС","РАКСУС СЕКУНДУСА","РАКСУС СЕКУНДУСУ","РАКСУС СЕКУНДУСЕ","РАКСУС СЕКУНДУСОМ"}'),
+('serenno','Серенно','outer','{"Серенно","СЕРЕННО"}'),
+('hypori','Хайпори','outer','{"Хайпори","ХАЙПОРИ","Гипори","ГИПОРИ"}'),
+('muunilinst','Муунилинст','outer','{"Муунилинст","Муунилинста","Муунилинсту","Муунилинсте","Муунилинстом","МУУНИЛИНСТ","МУУНИЛИНСТА","МУУНИЛИНСТУ","МУУНИЛИНСТЕ","МУУНИЛИНСТОМ","Мунилинст","Мунилинста","Мунилинсту","Мунилинсте","Мунилинстом","МУНИЛИНСТ","МУНИЛИНСТА","МУНИЛИНСТУ","МУНИЛИНСТЕ","МУНИЛИНСТОМ"}'),
+('murkhana','Мурхана','outer','{"Мурхана","Мурханы","Мурхане","Мурхану","Мурханой","МУРХАНА","МУРХАНЫ","МУРХАНЕ","МУРХАНУ","МУРХАНОЙ","Муркхана","Муркханы","Муркхане","Муркхану","Муркханой","МУРКХАНА","МУРКХАНЫ","МУРКХАНЕ","МУРКХАНУ","МУРКХАНОЙ"}'),
+('boz-pity','Боз Пити','outer','{"Боз Пити","БОЗ ПИТИ","Боз-Пити","БОЗ-ПИТИ"}'),
+('jabiim','Джабиим','outer','{"Джабиим","Джабиима","Джабииму","Джабииме","Джабиимом","ДЖАБИИМ","ДЖАБИИМА","ДЖАБИИМУ","ДЖАБИИМЕ","ДЖАБИИМОМ","Джабим","Джабима","Джабиму","Джабиме","Джабимом","ДЖАБИМ","ДЖАБИМА","ДЖАБИМУ","ДЖАБИМЕ","ДЖАБИМОМ"}'),
+('dagobah','Дагоба','outer','{"Дагоба","Дагобы","Дагобе","Дагобу","Дагобой","ДАГОБА","ДАГОБЫ","ДАГОБЕ","ДАГОБУ","ДАГОБОЙ"}'),
 ('ilum','Илум','unknown','{"Илум","Илума","Илуму","Илуме","Илумом","ИЛУМ","ИЛУМА","ИЛУМУ","ИЛУМЕ","ИЛУМОМ"}'),
 ('lehon','Лехон','unknown','{"Лехон","Лехона","Лехону","Лехоне","Лехоном","ЛЕХОН","ЛЕХОНА","ЛЕХОНУ","ЛЕХОНЕ","ЛЕХОНОМ"}'),
 ('xilla','Ксилла','unknown','{"Ксилла","Ксиллы","Ксилле","Ксиллу","Ксиллой","КСИЛЛА","КСИЛЛЫ","КСИЛЛЕ","КСИЛЛУ","КСИЛЛОЙ"}'),
@@ -209,6 +229,8 @@ begin
       'lead',left(voc_private.galaxy_plain(a->>'lead'),600),
       'image',voc_private.galaxy_image(a->>'bannerImage',c.site_url),
       'at',voc_private.galaxy_time(a),
+      'tag',left(voc_private.galaxy_plain(a->>'categoryLine'),200),
+      'body',left(voc_private.galaxy_plain(v_par),8000),
       'text',left(concat_ws(' ',voc_private.galaxy_plain(a->>'categoryLine'),voc_private.galaxy_plain(a->>'title'),
         voc_private.galaxy_plain(a->>'lead'),voc_private.galaxy_plain(v_par)),8000));
   elsif p_site='cis' and to_regclass('public.voc_shadow_posts') is not null then
@@ -216,29 +238,52 @@ begin
       where p.id=p_id and p.status='published' and p.created_at<=now();
     if r.title is null then return null; end if;
     return jsonb_build_object('title',left(voc_private.galaxy_plain(r.title),300),'lead',left(voc_private.galaxy_plain(r.lead),600),
-      'image',voc_private.galaxy_image(r.image,c.site_url),'at',r.created_at,
+      'image',voc_private.galaxy_image(r.image,c.site_url),'at',r.created_at,'tag','',
+      'body',left(voc_private.galaxy_plain(r.body),8000),
       'text',left(concat_ws(' ',voc_private.galaxy_plain(r.title),voc_private.galaxy_plain(r.lead),voc_private.galaxy_plain(r.body)),8000));
   end if;
   return null;
 end $$;
 
--- Какие планеты названы в тексте. Длинные названия ищутся первыми и «вырезаются», чтобы «Импресс Тета» не дала ещё и «Тет».
-create or replace function voc_private.galaxy_match(p_text text) returns text[]
+-- Какие планеты названы в тексте: сколько раз и где впервые. Длинные названия ищутся первыми и «вырезаются»,
+-- чтобы «Импресс Тета» не дала ещё и «Тет».
+create or replace function voc_private.galaxy_rank(p_text text) returns table(planet text,hits int,pos int)
 language plpgsql stable security definer set search_path='' as $$
-declare t text:=coalesce(p_text,''); r record; v_re text; v_out text[]:='{}';
+declare t text:=coalesce(p_text,''); r record; v_re text;
 begin
-  for r in select id,forms from (
+  for r in select x.id,x.forms from (
       select c.id,c.forms,c.name from voc_private.galaxy_catalog c
       union all select p.id,p.forms||array[p.name],p.name from voc_private.galaxy_planets p) x
     order by char_length(x.name) desc, x.id loop
     v_re:=voc_private.galaxy_pattern(r.forms);
     continue when v_re is null;
     if t ~ v_re then
-      v_out:=v_out||r.id;
+      planet:=r.id; hits:=regexp_count(t,v_re); pos:=coalesce(nullif(regexp_instr(coalesce(p_text,''),v_re),0),regexp_instr(t,v_re));
+      return next;
       t:=regexp_replace(t,v_re,'\1 \3','g');
     end if;
   end loop;
-  return v_out;
+end $$;
+-- Планеты в тексте по порядку упоминания.
+create or replace function voc_private.galaxy_match(p_text text) returns text[]
+language sql stable security definer set search_path='' as $$
+  select coalesce(array_agg(planet order by pos,planet),'{}') from voc_private.galaxy_rank(p_text)
+$$;
+-- Куда поставить новость: рубрика → заголовок → лид → самая упоминаемая планета текста.
+create or replace function voc_private.galaxy_pick(p_src jsonb) returns jsonb
+language plpgsql stable security definer set search_path='' as $$
+declare v text[];
+begin
+  if p_src is null then return jsonb_build_object('ids','[]'::jsonb,'method',''); end if;
+  v:=voc_private.galaxy_match(p_src->>'tag');
+  if cardinality(v)>0 then return jsonb_build_object('ids',to_jsonb(v[1:3]),'method','tag'); end if;
+  v:=voc_private.galaxy_match(p_src->>'title');
+  if cardinality(v)>0 then return jsonb_build_object('ids',to_jsonb(v[1:2]),'method','name'); end if;
+  v:=voc_private.galaxy_match(p_src->>'lead');
+  if cardinality(v)>0 then return jsonb_build_object('ids',to_jsonb(v[1:2]),'method','name'); end if;
+  select array_agg(planet) into v from (select planet from voc_private.galaxy_rank(p_src->>'body') order by hits desc,pos,planet limit 1) t;
+  if cardinality(v)>0 then return jsonb_build_object('ids',to_jsonb(v),'method','name'); end if;
+  return jsonb_build_object('ids','[]'::jsonb,'method','');
 end $$;
 
 create or replace function voc_private.galaxy_link(p_site text,p_id text,p_src jsonb,p_planet text,p_method text) returns boolean
@@ -254,10 +299,33 @@ begin
   return found;
 end $$;
 
--- Просмотр новых публикаций обоих сайтов (последние 14 дней). Старые отмечаются как просмотренные без разбора.
+-- Разложить одну новость по планетам (заново). Связи от ИИ остаются, только если база ничего не нашла.
+create or replace function voc_private.galaxy_place(p_site text,p_id text,p_src jsonb,p_at timestamptz,p_sig text) returns int
+language plpgsql security definer set search_path='' as $$
+declare v_pick jsonb; v_id text; n int:=0; v_old text; v_ai text; v_enabled boolean;
+begin
+  select ai_enabled into v_enabled from voc_private.galaxy_config where id=1;
+  select ai into v_old from voc_private.galaxy_seen where site=p_site and post_id=p_id;
+  delete from voc_private.galaxy_news where site=p_site and post_id=p_id and method in ('tag','name');
+  v_pick:=voc_private.galaxy_pick(p_src);
+  for v_id in select jsonb_array_elements_text(v_pick->'ids') loop
+    if voc_private.galaxy_link(p_site,p_id,p_src,v_id,v_pick->>'method') then n:=n+1; end if;
+  end loop;
+  if n>0 then delete from voc_private.galaxy_news where site=p_site and post_id=p_id and method='ai'; end if;
+  v_ai:=case when v_old in ('done','failed') then v_old
+    when n>0 or exists(select 1 from voc_private.galaxy_news where site=p_site and post_id=p_id) then 'skip'
+    when v_enabled and p_at>=now()-interval '3 days' then 'queued' else 'skip' end;
+  insert into voc_private.galaxy_seen(site,post_id,posted_at,ai,sig) values(p_site,p_id,p_at,v_ai,coalesce(p_sig,''))
+  on conflict (site,post_id) do update set posted_at=excluded.posted_at,sig=excluded.sig,
+    ai=excluded.ai,
+    not_before=case when excluded.ai='queued' and voc_private.galaxy_seen.ai<>'queued' then now() else voc_private.galaxy_seen.not_before end;
+  return n;
+end $$;
+
+-- Просмотр публикаций обоих сайтов за 30 дней: новые и изменённые (рубрика, заголовок, лид, текст) раскладываются по планетам.
 create or replace function voc_private.galaxy_scan() returns int
 language plpgsql security definer set search_path='' as $$
-declare c voc_private.galaxy_config; v_arts jsonb; v_rev bigint; r record; v_src jsonb; v_at timestamptz; n int:=0; v_id text;
+declare c voc_private.galaxy_config; v_arts jsonb; v_rev bigint; r record; v_src jsonb; v_at timestamptz; n int:=0; v_sig text;
 begin
   select * into c from voc_private.galaxy_config where id=1 for update;
   if c.id is null then return 0; end if;
@@ -265,21 +333,16 @@ begin
   if c.site_voc then
     select state_revision,state->'articles' into v_rev,v_arts from public.voc_room where id=1;
     if v_rev is distinct from c.voc_revision and jsonb_typeof(v_arts)='object' then
-      for r in select e.key,e.value from jsonb_each(v_arts) e
-        where jsonb_typeof(e.value)='object'
-          and not exists(select 1 from voc_private.galaxy_seen s where s.site='voc' and s.post_id=e.key) loop
+      for r in select e.key,e.value,s.sig from jsonb_each(v_arts) e
+          left join voc_private.galaxy_seen s on s.site='voc' and s.post_id=e.key
+        where jsonb_typeof(e.value)='object' loop
         v_at:=voc_private.galaxy_time(r.value);
-        if v_at<now()-interval '14 days' then
-          insert into voc_private.galaxy_seen(site,post_id,posted_at) values('voc',r.key,v_at) on conflict do nothing;
-          continue;
-        end if;
+        continue when v_at<now()-interval '30 days';
         v_src:=voc_private.galaxy_source('voc',r.key);
-        insert into voc_private.galaxy_seen(site,post_id,posted_at,ai)
-        values('voc',r.key,v_at,case when c.ai_enabled and v_at>=now()-interval '3 days' then 'queued' else 'skip' end)
-        on conflict do nothing;
-        foreach v_id in array voc_private.galaxy_match(v_src->>'text') loop
-          perform voc_private.galaxy_link('voc',r.key,v_src,v_id,'name');
-        end loop;
+        continue when v_src is null;
+        v_sig:=md5(concat_ws('|',v_src->>'tag',v_src->>'title',v_src->>'lead',v_src->>'body'));
+        continue when r.sig is not distinct from v_sig;
+        perform voc_private.galaxy_place('voc',r.key,v_src,v_at,v_sig);
         n:=n+1;
       end loop;
       -- Удалённые публикации исчезают с карты; правки заголовка/лида/фото подтягиваются.
@@ -294,22 +357,14 @@ begin
       update voc_private.galaxy_config set voc_revision=v_rev where id=1;
     end if;
   end if;
-  -- «Вестник Независимых Систем».
+  -- «Вестник Независимых Систем»: отпечаток — номер правки публикации.
   if c.site_cis and to_regclass('public.voc_shadow_posts') is not null then
-    for r in select p.id,p.created_at from public.voc_shadow_posts p
-      where p.status='published' and p.created_at<=now()
-        and not exists(select 1 from voc_private.galaxy_seen s where s.site='cis' and s.post_id=p.id) loop
-      if r.created_at<now()-interval '14 days' then
-        insert into voc_private.galaxy_seen(site,post_id,posted_at) values('cis',r.id,r.created_at) on conflict do nothing;
-        continue;
-      end if;
+    for r in select p.id,p.created_at,p.revision from public.voc_shadow_posts p
+      where p.status='published' and p.created_at<=now() and p.created_at>=now()-interval '30 days'
+        and not exists(select 1 from voc_private.galaxy_seen s where s.site='cis' and s.post_id=p.id and s.sig='r'||p.revision) loop
       v_src:=voc_private.galaxy_source('cis',r.id);
-      insert into voc_private.galaxy_seen(site,post_id,posted_at,ai)
-      values('cis',r.id,r.created_at,case when c.ai_enabled and r.created_at>=now()-interval '3 days' then 'queued' else 'skip' end)
-      on conflict do nothing;
-      foreach v_id in array voc_private.galaxy_match(v_src->>'text') loop
-        perform voc_private.galaxy_link('cis',r.id,v_src,v_id,'name');
-      end loop;
+      continue when v_src is null;
+      perform voc_private.galaxy_place('cis',r.id,v_src,r.created_at,'r'||r.revision);
       n:=n+1;
     end loop;
     delete from voc_private.galaxy_news g where g.site='cis'
@@ -385,32 +440,14 @@ begin
     if p_data->>'result'='ok' then
       v_src:=voc_private.galaxy_source(v_site,v_post);
       n:=0;
-      for x in select * from jsonb_array_elements(case when jsonb_typeof(p_data->'known')='array' then p_data->'known' else '[]' end) limit 6 loop
-        v_id:=voc_private.galaxy_find(x#>>'{}');
-        if v_id is not null and voc_private.galaxy_link(v_site,v_post,v_src,v_id,'ai') then n:=n+1; end if;
-      end loop;
-      for x in select * from jsonb_array_elements(case when jsonb_typeof(p_data->'planets')='array' then p_data->'planets' else '[]' end) limit 2 loop
-        v_name:=left(btrim(regexp_replace(coalesce(x->>'name',''),'\s+',' ','g')),40);
-        continue when v_name !~ '^[А-ЯЁA-Z][А-Яа-яЁёA-Za-z0-9 -]{1,39}$';
-        v_id:=voc_private.galaxy_find(v_name);
-        if v_id is null then
-          continue when (select count(*) from voc_private.galaxy_planets)>=200;
-          v_near:=coalesce(voc_private.galaxy_find(coalesce(x->>'near','')),'');
-          v_region:=case when x->>'region'=any(regions) then x->>'region' when v_near<>'' then voc_private.galaxy_region_of(v_near) else 'outer' end;
-          if v_region='' then v_region:='outer'; end if;
-          v_type:=case when x->>'type'=any(types) then x->>'type' else 'rocky' end;
-          select coalesce(array_agg(f),'{}') into v_forms from (
-            select distinct left(f,48) f from jsonb_array_elements_text(case when jsonb_typeof(x->'forms')='array' then x->'forms' else '[]' end) f
-            where f ~ '^[А-Яа-яЁёA-Za-z0-9 -]{2,48}$' limit 12) t;
-          v_id:='x-'||left(md5(lower(v_name)),10);
-          insert into voc_private.galaxy_planets(id,name,type,region,near,about,forms,site,post_id)
-          values(v_id,v_name,v_type,v_region,v_near,left(coalesce(x->>'about',''),300),v_forms,v_site,v_post)
-          on conflict do nothing;
-          insert into voc_private.galaxy_log(site,post_id,title,result,detail)
-          values(v_site,v_post,left(coalesce(v_src->>'title',''),300),'planet','ИИ добавил планету «'||v_name||'»');
-        end if;
-        if voc_private.galaxy_link(v_site,v_post,v_src,v_id,'ai') then n:=n+1; end if;
-      end loop;
+      -- ИИ ставит новость на ОДНУ знакомую планету и только если база сама ничего не нашла.
+      -- Новые планеты (поле planets старой версии функции) больше не принимаются.
+      if not exists(select 1 from voc_private.galaxy_news where site=v_site and post_id=v_post) then
+        for x in select * from jsonb_array_elements(case when jsonb_typeof(p_data->'known')='array' then p_data->'known' else '[]' end) limit 3 loop
+          v_id:=voc_private.galaxy_find(x#>>'{}');
+          if v_id is not null and voc_private.galaxy_link(v_site,v_post,v_src,v_id,'ai') then n:=1; exit; end if;
+        end loop;
+      end if;
       update voc_private.galaxy_seen set ai='done',done_at=now(),locked_until=null,error='' where site=v_site and post_id=v_post;
       update voc_private.galaxy_config set last_error='',last_run=now() where id=1;
       insert into voc_private.galaxy_log(site,post_id,title,result,detail)
@@ -508,16 +545,13 @@ begin
     update voc_private.galaxy_planets set near='' where near=p_data->>'id';
     return jsonb_build_object('ok',true);
   elsif p_action='rescan' then
-    -- Заново найти знакомые планеты в публикациях за 14 дней (без повторной траты квоты ИИ).
+    -- Заново разложить новости за 30 дней (без повторной траты квоты ИИ).
     n:=0;
-    for r in select s.site,s.post_id from voc_private.galaxy_seen s where s.posted_at>=now()-interval '14 days' loop
-      v_src:=voc_private.galaxy_source(r.site,r.post_id);
-      continue when v_src is null;
-      foreach v_id in array voc_private.galaxy_match(v_src->>'text') loop
-        if voc_private.galaxy_link(r.site,r.post_id,v_src,v_id,'name') then n:=n+1; end if;
-      end loop;
-    end loop;
-    return jsonb_build_object('ok',true,'added',n);
+    update voc_private.galaxy_seen set sig='' where posted_at>=now()-interval '30 days';
+    update voc_private.galaxy_config set voc_revision=-1 where id=1;
+    perform voc_private.galaxy_scan();
+    select count(*) into n from voc_private.galaxy_news;
+    return jsonb_build_object('ok',true,'links',n);
   end if;
   raise exception 'GALAXY_ACTION';
 end $$;
@@ -525,8 +559,24 @@ revoke all on function public.voc_galaxy(text,jsonb) from public;
 grant execute on function public.voc_galaxy(text,jsonb) to anon,authenticated,service_role;
 revoke all on function voc_private.galaxy_plain(text),voc_private.galaxy_time(jsonb),voc_private.galaxy_image(text,text),
   voc_private.galaxy_pattern(text[]),voc_private.galaxy_source(text,text),voc_private.galaxy_match(text),
+  voc_private.galaxy_rank(text),voc_private.galaxy_pick(jsonb),voc_private.galaxy_place(text,text,jsonb,timestamptz,text),
   voc_private.galaxy_link(text,text,jsonb,text,text),voc_private.galaxy_scan(),voc_private.galaxy_find(text),
   voc_private.galaxy_region_of(text) from public,anon,authenticated;
+
+-- Версия 2: один раз пересобрать карту по новым правилам.
+do $$ begin
+  if (select rules from voc_private.galaxy_config where id=1)<2 then
+    delete from voc_private.galaxy_planets where approx;
+    update voc_private.galaxy_planets p set near='' where near<>''
+      and not exists(select 1 from voc_private.galaxy_catalog c where c.id=p.near)
+      and not exists(select 1 from voc_private.galaxy_planets q where q.id=p.near);
+    delete from voc_private.galaxy_news;
+    delete from voc_private.galaxy_seen;
+    update voc_private.galaxy_config set rules=2,voc_revision=-1,last_error='' where id=1;
+    insert into voc_private.galaxy_log(result,detail)
+    values('rules','Карта пересобрана: планета новости — из её рубрики; ИИ больше не добавляет новые планеты');
+  end if;
+end $$;
 
 -- Будильник: раз в минуту смотрит новые публикации и будит galaxy-ai, только когда для ИИ есть работа.
 create or replace function voc_private.galaxy_tick() returns void
@@ -555,4 +605,5 @@ select jsonb_build_object('планет_на_карте',(select count(*) from v
   'связей_с_новостями',(select count(*) from voc_private.galaxy_news),
   'доступ',case when (select open from voc_private.galaxy_config where id=1) then 'для всех' else 'только владелец' end,
   'расписание',exists(select 1 from cron.job where jobname='voc-galaxy'),
-  'версия',1) as "карта галактики";
+  'правила','планета из рубрики новости → заголовок → лид → текст; ИИ — только если планеты нет нигде',
+  'версия',2) as "карта галактики";

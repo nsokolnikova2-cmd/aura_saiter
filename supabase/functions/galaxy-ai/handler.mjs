@@ -1,8 +1,8 @@
-// Карта Галактики (map.html) ↔ новости сайтов. Edge Function galaxy-ai.
-// База сама находит в новостях знакомые планеты по названию (во всех падежах). Эта функция — второй шаг:
-// ИИ читает свежую новость и говорит, (1) о какой планете она, если название прямо не написано
-// («столица Республики», «мир вуки»), и (2) есть ли в ней НОВАЯ планета, которой нет на карте, — тогда
-// ИИ прикидывает её тип, регион и ближайшую известную планету, а карта ставит её туда с пометкой «примерно».
+// Карта Галактики (map.html) ↔ новости сайтов. Edge Function galaxy-ai. Версия 2.
+// Планету новости определяет база: сначала строка рубрики («ПОЛИТИКА | КОРУСАНТ»), потом заголовок,
+// лид и текст. ИИ зовут ТОЛЬКО для новостей, где планета не нашлась совсем: он может выбрать
+// ОДНУ планету из тех, что уже есть на карте (например «столица Республики» = Корусант).
+// Новых планет ИИ не добавляет — выдуманных миров на карте не будет.
 // ИИ — тот же Cloudflare Worker, что у ИИ-редакции (секреты CLOUDFLARE_AI_URL / CLOUDFLARE_AI_SECRET).
 // Без зависимостей: этот же код собирается в cloud/galaxy-ai.ts для вставки в редактор Supabase.
 
@@ -51,48 +51,24 @@ const plain = value => String(value ?? '').replace(/<br\s*\/?>/gi, ' ').replace(
 const cut = (text, limit) => { const chars = [...String(text || '')]; return chars.length <= limit ? chars.join('') : chars.slice(0, limit - 1).join('').trimEnd() + '…'; };
 const norm = s => String(s || '').toLowerCase().replace(/ё/g, 'е').replace(/[^а-яa-z0-9]+/g, ' ').trim();
 
-export const PROMPT = `Ты — картограф ролевого мира «Звёздных войн» (эпоха Войн клонов). Тебе дают новость сайта и список планет, которые уже есть на карте ("known").
-Задача — понять, К КАКИМ ПЛАНЕТАМ относится новость.
-1. "known": названия планет из списка known, о которых новость, — даже если планета названа не прямо (например «столица Республики» = Корусант, «родина вуки» = Кашиик, «клонировочные комплексы» = Камино). Только если ты уверен. Пиши названия ТОЧНО как в списке known.
-2. "new": планеты, системы или луны, которые В ТЕКСТЕ НОВОСТИ НАЗВАНЫ ПРЯМО, но которых НЕТ в списке known. Не придумывай планеты, не бери имена людей, кораблей, городов и организаций.
-   Для каждой новой планеты: "name" — как в тексте, в именительном падеже; "type" — один из: urban, desert, ocean, volcano, ice, forest, gas, crystal, dark, swamp, rocky;
-   "region" — один из: deep (Глубокое Ядро), core (Центральные Миры), colonies (Колонии), inner (Внутреннее Кольцо), expansion (Регион Экспансии), mid (Среднее Кольцо), outer (Внешнее Кольцо), unknown (Неизведанные Регионы);
-   "near" — ближайшая планета из known, если можешь прикинуть по канону или тексту, иначе пусто; "about" — одно короткое предложение о планете по тексту новости.
-   Если сведений мало — прикинь правдоподобно по канону «Звёздных войн» и по тексту.
-Если новость не о конкретных планетах — верни пустые списки.
-Ответ — только JSON: {"known":["…"],"new":[{"name":"…","type":"…","region":"…","near":"…","about":"…"}]}`;
+export const PROMPT = `Ты — картограф ролевого мира «Звёздных войн» (эпоха конца Войны клонов). Тебе дают новость сайта и список планет карты ("known").
+В новости ни одна планета не названа прямо. Определи, НА КАКОЙ ОДНОЙ ПЛАНЕТЕ из списка known происходят события, если это понятно косвенно
+(например «столица Республики», «здание Сената», «Храм джедаев» = Корусант; «родина вуки» = Кашиик; «клонировочные комплексы» = Камино).
+Пиши название ТОЧНО как в списке known. Не придумывай новых планет. Если не уверен или новость не про конкретное место — верни пустой список.
+Ответ — только JSON: {"known":["…"]}`;
 
-// Проверка ответа ИИ: только знакомые названия, новые — только реально упомянутые в тексте.
+// Проверка ответа ИИ: только одна планета и только из списка карты. Новые планеты не принимаются.
 export function galaxyAnswer(value, job, known) {
   if (!value || typeof value !== 'object') throw Error('AI_INVALID');
-  const text = norm([job.title, job.lead, job.text].join(' '));
   const knownByNorm = new Map();
   for (const p of known || []) {
     for (const f of [p.name].concat(p.forms || [])) knownByNorm.set(norm(f), p.name);
   }
-  const outKnown = [];
-  for (const n of Array.isArray(value.known) ? value.known.slice(0, 6) : []) {
+  for (const n of Array.isArray(value.known) ? value.known.slice(0, 3) : []) {
     const hit = knownByNorm.get(norm(plain(n)));
-    if (hit && !outKnown.includes(hit)) outKnown.push(hit);
+    if (hit) return {known: [hit], planets: []};
   }
-  const outNew = [];
-  for (const p of Array.isArray(value.new) ? value.new.slice(0, 4) : []) {
-    if (!p || typeof p !== 'object') continue;
-    const name = cut(plain(p.name).replace(/[«»"]/g, ''), 40);
-    if (!/^[А-ЯЁA-Z][А-Яа-яЁёA-Za-z0-9 -]{1,39}$/.test(name)) continue;
-    if (knownByNorm.has(norm(name))) { const k = knownByNorm.get(norm(name)); if (!outKnown.includes(k)) outKnown.push(k); continue; }
-    // Защита от выдумок: название (хотя бы его основа) должно встречаться в тексте новости.
-    const base = norm(name).split(' ').map(w => w.slice(0, Math.max(3, w.length - 2)));
-    if (!base.every(w => new RegExp('(^| )' + w.replace(/[^а-яa-z0-9]/g, '')).test(text))) continue;
-    if (outNew.some(x => norm(x.name) === norm(name))) continue;
-    const near = knownByNorm.get(norm(plain(p.near))) || '';
-    outNew.push({
-      name, type: TYPES.includes(p.type) ? p.type : 'rocky', region: REGIONS.includes(p.region) ? p.region : (near ? '' : 'outer'),
-      near, about: cut(plain(p.about), 300), forms: planetForms(name)
-    });
-    if (outNew.length >= 2) break;
-  }
-  return {known: outKnown, planets: outNew};
+  return {known: [], planets: []};
 }
 
 export function createGalaxyHandler({supabaseUrl, serviceKey, workerUrl, workerSecret, freeTierConfirmed, fetch: send = globalThis.fetch}) {

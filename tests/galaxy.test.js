@@ -22,10 +22,17 @@ async function database({withShadow = true} = {}) {
   const state = JSON.parse(fs.readFileSync('state.json', 'utf8'));
   state.discussionTopicsInitialized = true;
   state.articles = {
+    // В рубрике нет планеты — планета из заголовка; «подкрепление с Камино» в тексте — мимоходом, не считается.
     'p-war': {id: 'p-war', createdAt: now - 3600e3, title: 'Бои на Кристофсисе продолжаются', lead: 'Клоны удерживают кристальные кварталы.', categoryLine: 'ВОЙНА | ВНЕШНЕЕ КОЛЬЦО', bannerImage: 'assets/banner-coruscant.jpg', paragraphs: ['<b>КРИСТОФСИС</b> — третий день штурма. Подкрепление пришло с Камино.']},
-    'p-capital': {id: 'p-capital', createdAt: now - 7200e3, title: 'Сенат заседал всю ночь', lead: 'Столица не спит.', categoryLine: 'ПОЛИТИКА | КОРУСАНТ', bannerImage: 'data:image/png;base64,AAA', paragraphs: ['Делегаты Импресс Теты потребовали защиты.']},
+    // Планета в рубрике — главное, даже если текст называет другие миры.
+    'p-capital': {id: 'p-capital', createdAt: now - 7200e3, title: 'Сенат заседал всю ночь', lead: 'Делегаты Набу и Альдераана спорили до утра.', categoryLine: 'ПОЛИТИКА | КОРУСАНТ', bannerImage: 'data:image/png;base64,AAA', paragraphs: ['Делегаты Импресс Теты потребовали защиты.']},
+    'p-deep': {id: 'p-deep', createdAt: now - 7300e3, title: 'Делегаты Импресс Теты потребовали защиты', lead: '', categoryLine: 'ПОЛИТИКА | СЕНАТ', paragraphs: []},
+    // Ни рубрика, ни заголовок, ни лид — одна планета, которую текст называет чаще всего.
+    'p-body': {id: 'p-body', createdAt: now - 5000e3, title: 'Новый набор добровольцев', lead: 'Призыв объявлен во всех секторах.', categoryLine: 'ОБЩЕСТВО | АРМИЯ', paragraphs: ['Новобранцев отправят на Камино. По данным штаба, на Камино уже готовы казармы.', 'Часть экипировки привезут с Рилота.']},
     'p-old': {id: 'p-old', createdAt: now - 40 * 864e5, title: 'Старая новость о Набу', lead: '', paragraphs: []},
-    'p-new-world': {id: 'p-new-world', createdAt: now - 600e3, title: 'Дроиды высадились на Зероне', lead: 'Малоизвестный мир Зерон у Рилота атакован.', paragraphs: ['Жители Зерона просят помощи.']}
+    // Планета не названа нигде — это работа для ИИ (выбрать одну из карты).
+    'p-senate': {id: 'p-senate', createdAt: now - 600e3, title: 'В здании Сената прошло ночное заседание', lead: 'Канцлер выступил с речью.', categoryLine: 'ПОЛИТИКА | СЕНАТ', paragraphs: ['Делегаты спорили до утра.']},
+    'p-quiet': {id: 'p-quiet', createdAt: now - 900e3, title: 'Дроиды высадились на Зероне', lead: 'Малоизвестный мир атакован.', categoryLine: 'ВОЙНА | ФРОНТ', paragraphs: ['Жители Зерона просят помощи.']}
   };
   await db.query('update public.voc_room set state=$1::jsonb,state_revision=state_revision+1 where id=1', [JSON.stringify(state)]);
   await db.exec("create schema net;create table net.calls(url text,body jsonb);create function net.http_post(url text,body jsonb,headers jsonb,timeout_milliseconds int) returns bigint language sql as $$insert into net.calls values(url,body) returning 1::bigint$$;");
@@ -62,20 +69,24 @@ test('galaxy: only the owner opens the map; known planets are found by name in e
   const map = await call(db, owner, 'map');
   assert.equal(map.isOwner, true);
   assert.equal(map.open, false);
-  assert.deepEqual(links(map, 'christophsis'), ['voc:p-war']);
-  assert.deepEqual(links(map, 'kamino'), ['voc:p-war'], 'genitive «с Камино» in the body');
+  assert.deepEqual(links(map, 'christophsis'), ['voc:p-war'], 'no planet in the rubric — the planet from the title');
   assert.deepEqual(links(map, 'coruscant'), ['voc:p-capital'], 'upper-case rubric line «ПОЛИТИКА | КОРУСАНТ»');
-  assert.deepEqual(links(map, 'empress-teta'), ['voc:p-capital'], '«Импресс Теты»');
+  assert.equal(map.news.find(n => n.planet === 'coruscant').method, 'tag');
+  assert.deepEqual(links(map, 'naboo'), [], 'the rubric planet wins over planets named in the lead (and the 40-day-old post is skipped)');
+  assert.deepEqual(links(map, 'alderaan'), []);
+  assert.deepEqual(links(map, 'empress-teta'), ['voc:p-deep'], '«Импресс Теты» in the title');
   assert.deepEqual(links(map, 'teth'), [], '«Импресс Теты» must not also give «Тет»');
+  assert.deepEqual(links(map, 'kamino'), ['voc:p-body'], 'mentioned in passing in p-war — not attached; the most named planet of p-body');
+  assert.deepEqual(links(map, 'ryloth'), [], 'only ONE planet from the body text');
   assert.deepEqual(links(map, 'kashyyyk'), ['cis:cis-1'], 'КНС post, «у Кашиика», «над Кашииком»');
-  assert.deepEqual(links(map, 'naboo'), [], 'older than 14 days');
   assert.deepEqual(links(map, 'tatooine'), [], 'draft');
+  for (const n of map.news) assert.equal(map.news.filter(x => x.site === n.site && x.postId === n.postId).length, 1, 'one planet per post here: ' + n.postId);
   const war = map.news.find(n => n.postId === 'p-war');
   assert.equal(war.url, 'index.html?post=p-war');
   assert.equal(war.image, 'https://voice-of-coruscant.github.io/assets/banner-coruscant.jpg');
   assert.equal(map.news.find(n => n.postId === 'p-capital').image, '', 'embedded data: images are not copied');
   assert.equal(map.news.find(n => n.postId === 'cis-1').url, 'signal.html#post=cis-1');
-  assert.ok(map.status.queue >= 3, 'fresh posts wait for the AI');
+  assert.equal(map.status.queue, 2, 'only posts without any planet wait for the AI');
 
   // Открыть для всех — и снова закрыть.
   await call(db, owner, 'settings', {open: true});
@@ -90,14 +101,17 @@ test('galaxy: only the owner opens the map; known planets are found by name in e
   await db.exec("update public.voc_room set state=jsonb_set(state,'{articles,p-war,title}','\"Кристофсис: штурм отбит\"'),state_revision=state_revision+1 where id=1");
   await db.exec("update public.voc_room set state=state #- '{articles,p-capital}',state_revision=state_revision+1 where id=1");
   await db.exec("update public.voc_shadow_posts set status='draft' where id='cis-1'");
+  await db.exec("update public.voc_room set state=jsonb_set(state,'{articles,p-body,categoryLine}','\"ОБЩЕСТВО | РИЛОТ\"'),state_revision=state_revision+1 where id=1");
   const after = await call(db, owner, 'map');
   assert.equal(after.news.find(n => n.postId === 'p-war').title, 'Кристофсис: штурм отбит');
+  assert.deepEqual(links(after, 'ryloth'), ['voc:p-body'], 'the editor changed the rubric planet — the post moved');
+  assert.deepEqual(links(after, 'kamino'), []);
   assert.ok(!after.news.some(n => n.postId === 'p-capital' || n.postId === 'cis-1'));
 
   // «Не про эту планету» — связь убирается и при повторной проверке не возвращается.
-  await call(db, owner, 'unlink', {site: 'voc', postId: 'p-war', planet: 'kamino'});
+  await call(db, owner, 'unlink', {site: 'voc', postId: 'p-war', planet: 'christophsis'});
   await call(db, owner, 'rescan');
-  assert.deepEqual(links(await call(db, owner, 'map'), 'kamino'), []);
+  assert.deepEqual(links(await call(db, owner, 'map'), 'christophsis'), []);
   // Новости КНС можно не показывать.
   await call(db, owner, 'settings', {cis: false});
   await db.exec("update public.voc_shadow_posts set status='published' where id='cis-1'");
@@ -110,7 +124,7 @@ test('galaxy: works without the КНС site installed', async () => {
   assert.deepEqual(links(map, 'christophsis'), ['voc:p-war']);
 });
 
-test('galaxy-ai: the cron wakes the function only when there is work; AI links indirect mentions and puts a NEW planet on the map near a known one', async () => {
+test('galaxy-ai: the cron wakes the function only when there is work; AI picks ONE known planet only for posts without any planet and never invents planets', async () => {
   const db = await database();
   await db.exec('select voc_private.galaxy_tick()');
   const calls = (await db.query('select url,body from net.calls')).rows;
@@ -118,12 +132,11 @@ test('galaxy-ai: the cron wakes the function only when there is work; AI links i
   assert.match(calls[0].url, /functions\/v1\/galaxy-ai$/);
   assert.equal(calls[0].body.token, await token(db));
 
-  const {createGalaxyHandler, planetForms} = await load();
+  const {createGalaxyHandler} = await load();
   const asked = [];
   const answers = {
-    'Дроиды высадились на Зероне': {known: ['Рилот'], new: [{name: 'Зерон', type: 'desert', region: 'outer', near: 'Рилот', about: 'Малоизвестный мир у Рилота.'}, {name: 'Фантазия', type: 'ice'}]},
-    'Сенат заседал всю ночь': {known: ['Корусант', 'Чандрила', 'Неведомая'], new: []},
-    'Флот КНС у Кашиика': {known: [], new: [{name: 'Кашиик', type: 'forest'}]}
+    'В здании Сената прошло ночное заседание': {known: ['Неведомая', 'Корусант', 'Чандрила']},
+    'Дроиды высадились на Зероне': {known: [], new: [{name: 'Зерон', type: 'desert', region: 'outer', near: 'Рилот'}]}
   };
   const handler = createGalaxyHandler({supabaseUrl: 'https://project.supabase.co', serviceKey: 'service', workerUrl: 'https://ai.example.workers.dev', workerSecret: 'x'.repeat(40), freeTierConfirmed: 'true',
     fetch: async (url, options) => {
@@ -134,48 +147,65 @@ test('galaxy-ai: the cron wakes the function only when there is work; AI links i
         catch (error) { return {ok: false, status: 400, text: async () => JSON.stringify({message: error.message})}; }
         finally { await db.exec('reset role'); }
       }
-      const input = JSON.parse(JSON.parse(options.body).prompt);
+      const request = JSON.parse(options.body);
+      assert.doesNotMatch(request.system, /"new"/, 'the AI is no longer asked for new planets');
+      const input = JSON.parse(request.prompt);
       asked.push(input);
-      assert.ok(input.known.includes('Корусант') && input.known.length >= 69);
-      return {ok: true, status: 200, json: async () => ({text: '```json\n' + JSON.stringify(answers[input.title] || {known: [], new: []}) + '\n```'})};
+      assert.ok(input.known.includes('Корусант') && input.known.includes('Раксус') && input.known.length >= 78);
+      return {ok: true, status: 200, json: async () => ({text: '```json\n' + JSON.stringify(answers[input.title] || {known: []}) + '\n```'})};
     }});
   const res = await handler(new Request('https://f.test', {method: 'POST', body: JSON.stringify({token: await token(db)})}));
   assert.equal(res.status, 200);
-  assert.equal(asked.length, 3, 'three fresh posts in one run');
-  await handler(new Request('https://f.test', {method: 'POST', body: JSON.stringify({token: await token(db)})}));
-  assert.equal(asked.length, 4, 'the rest on the next wake-up');
+  assert.deepEqual(asked.map(x => x.title).sort(), ['В здании Сената прошло ночное заседание', 'Дроиды высадились на Зероне'], 'only posts without any planet go to the AI');
   const map = await call(db, owner, 'map');
-  const zeron = map.planets.find(p => p.name === 'Зерон');
-  assert.ok(zeron, 'new planet added');
-  assert.equal(zeron.near, 'ryloth');
-  assert.equal(zeron.type, 'desert');
-  assert.equal(zeron.approx, true);
-  assert.ok(!map.planets.some(p => p.name === 'Фантазия'), 'a planet that is not in the text is ignored');
-  assert.ok(!map.planets.some(p => p.name === 'Кашиик'), 'a known planet is never duplicated');
-  assert.deepEqual(links(map, zeron.id), ['voc:p-new-world']);
-  assert.deepEqual(links(map, 'ryloth'), ['voc:p-new-world']);
-  assert.equal(map.news.find(n => n.planet === 'ryloth').method, 'name', 'named in the text — found without AI');
-  assert.deepEqual(links(map, 'chandrila'), ['voc:p-capital'], 'indirect mention understood by AI');
-  assert.equal(map.news.find(n => n.planet === 'chandrila').method, 'ai');
+  assert.deepEqual(map.planets, [], 'no invented planets');
+  assert.deepEqual(links(map, 'coruscant').sort(), ['voc:p-capital', 'voc:p-senate']);
+  assert.equal(map.news.find(n => n.postId === 'p-senate').method, 'ai');
+  assert.deepEqual(links(map, 'chandrila'), [], 'AI gives one planet only');
+  assert.ok(!map.news.some(n => n.postId === 'p-quiet'), 'unknown world — the post simply stays off the map');
   assert.equal(map.status.queue, 0);
-  assert.equal(map.status.today, 4);
-  assert.ok(map.status.log.some(l => /Зерон/.test(l.detail)));
-  assert.ok(planetForms('Зерон').includes('Зероне'));
+  assert.equal(map.status.today, 2);
 
-  // Позже в другой новости «Зерон» находится уже по названию, без ИИ.
-  await db.exec(`update public.voc_room set state=jsonb_set(state,'{articles,p-later}','{"id":"p-later","createdAt":${now - 60e3},"title":"Гуманитарный конвой прибыл на Зерон","lead":"","paragraphs":[]}'::jsonb),state_revision=state_revision+1 where id=1`);
-  assert.deepEqual(links(await call(db, owner, 'map'), zeron.id), ['voc:p-later', 'voc:p-new-world']);
+  // Старая версия функции galaxy-ai (до обновления) ещё присылает «новые планеты» — база их не принимает.
+  await db.exec(`update public.voc_room set state=jsonb_set(state,'{articles,p-later}','{"id":"p-later","createdAt":${now - 60e3},"title":"Конвой прибыл","lead":"","categoryLine":"ОБЩЕСТВО | ГУМАНИТАРКА","paragraphs":[]}'::jsonb),state_revision=state_revision+1 where id=1`);
+  await call(db, owner, 'map');
+  const secret = await token(db);
+  await db.exec('set role service_role');
+  await db.query("select public.voc_galaxy('done',$1::jsonb)", [JSON.stringify({token: secret, site: 'voc', postId: 'p-later', result: 'ok', known: [], planets: [{name: 'Фантазия', type: 'ice', forms: ['Фантазия']}]})]);
+  await db.exec('reset role');
+  assert.deepEqual((await call(db, owner, 'map')).planets, []);
 
-  // Владелец правит и удаляет планету ИИ.
-  await call(db, owner, 'planet_update', {id: zeron.id, region: 'mid', approx: false, about: 'Подтверждено редакцией.'});
-  const fixed = (await call(db, owner, 'map')).planets.find(p => p.id === zeron.id);
-  assert.equal(fixed.region, 'mid');
-  assert.equal(fixed.approx, false);
-  await assert.rejects(call(db, owner, 'planet_update', {id: zeron.id, name: 'Корусант'}), /GALAXY_DUPLICATE/);
-  await call(db, owner, 'planet_delete', {id: zeron.id});
-  const gone = await call(db, owner, 'map');
-  assert.ok(!gone.planets.length && !links(gone, zeron.id).length);
+  // Если редактор потом указал планету в рубрике — связь от ИИ заменяется на неё.
+  await db.exec("update public.voc_room set state=jsonb_set(state,'{articles,p-senate,categoryLine}','\"ПОЛИТИКА | ЧАНДРИЛА\"'),state_revision=state_revision+1 where id=1");
+  const moved = await call(db, owner, 'map');
+  assert.deepEqual(links(moved, 'chandrila'), ['voc:p-senate']);
+  assert.deepEqual(links(moved, 'coruscant'), ['voc:p-capital']);
   await assert.rejects(call(db, null, 'claim', {token: 'x'.repeat(40)}), /GALAXY_FORBIDDEN/);
+});
+
+test('galaxy v2 install: planets invented by the AI and old «every planet in the text» links are cleaned once; owner-confirmed planets stay', async () => {
+  const db = await database();
+  await call(db, owner, 'map');
+  await db.exec(`insert into voc_private.galaxy_planets(id,name,forms,approx) values('x-fake','Буревестник','{"Буревестник","Буревестника"}',true),('x-ok','Зерон','{"Зерон","Зероне"}',false);
+    insert into voc_private.galaxy_news(site,post_id,planet_id,method) values('voc','p-war','x-fake','ai'),('voc','p-war','kamino','name');
+    update voc_private.galaxy_config set rules=1;`);
+  await db.exec(galaxySql);
+  const map = await call(db, owner, 'map');
+  assert.deepEqual(map.planets.map(p => p.name), ['Зерон'], 'invented planet removed, confirmed one kept');
+  assert.deepEqual(links(map, 'kamino'), ['voc:p-body']);
+  assert.deepEqual(links(map, 'x-ok'), ['voc:p-quiet'], 'the confirmed planet is found by name');
+  assert.deepEqual(links(map, 'christophsis'), ['voc:p-war']);
+  assert.ok(map.status.log.some(l => /пересобрана/.test(l.detail)));
+  // Повторная установка ничего не ломает.
+  await db.exec(galaxySql);
+  assert.deepEqual(links(await call(db, owner, 'map'), 'christophsis'), ['voc:p-war']);
+  // Владелец правит и удаляет свою планету.
+  await call(db, owner, 'planet_update', {id: 'x-ok', region: 'mid', about: 'Подтверждено редакцией.'});
+  assert.equal((await call(db, owner, 'map')).planets[0].region, 'mid');
+  await assert.rejects(call(db, owner, 'planet_update', {id: 'x-ok', name: 'Корусант'}), /GALAXY_DUPLICATE/);
+  await call(db, owner, 'planet_delete', {id: 'x-ok'});
+  const gone = await call(db, owner, 'map');
+  assert.ok(!gone.planets.length && !links(gone, 'x-ok').length);
 });
 
 test('galaxy-ai: without AI secrets jobs are postponed with a clear message; AI off stops the queue', async () => {
@@ -192,7 +222,7 @@ test('galaxy-ai: without AI secrets jobs are postponed with a clear message; AI 
   await handler(new Request('https://f.test', {method: 'POST', body: JSON.stringify({token: await token(db)})}));
   const map = await call(db, owner, 'map');
   assert.match(map.status.lastError, /ИИ не настроен/);
-  assert.ok(map.status.queue >= 3, 'jobs wait instead of failing');
+  assert.equal(map.status.queue, 2, 'jobs wait instead of failing');
   await call(db, owner, 'settings', {ai: false});
   assert.equal((await call(db, owner, 'map')).status.queue, 0);
   await db.exec('delete from net.calls; select voc_private.galaxy_tick()');
