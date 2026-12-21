@@ -1119,69 +1119,102 @@
     return api;
   }
 
-  /* ---------- местность и флоты для экрана орбиты (обновление 104) ----------
-     Экран орбиты: внизу — край огромной планеты, сверху — рамки флотов с моделями кораблей, посередине — участок
-     поверхности (плита местности с горами на горизонте), справа — сведения о планете.
+  /* ---------- местность и флот для экрана орбиты (обновления 104–105) ----------
+     Экран орбиты: внизу — край огромной планеты, сверху — флот: модели кораблей висят в пространстве над планетой
+     (без рамок), посередине — участок поверхности (плита с горизонтом), справа — сведения о планете.
      ground(): участок поверхности считается той же формулой, что и вся планета, только крупно (кусочек у экватора),
-     с мелким рельефом и светотенью (свет слева сверху). ridge — горы на горизонте того же цвета (у океанов и газовых
-     гигантов — дымка вместо гор). Возвращает средний цвет местности (для краёв плиты). */
+     с мелким рельефом и светотенью (свет слева сверху), и с подробностями своего типа: у городских миров — кварталы
+     и небоскрёбы (а на горизонте — силуэты башен вместо гор), у лесов — кроны деревьев, у пустынь — барханы, у океанов —
+     волны и блики, у ледяных — трещины во льду. ridge — горизонт (горы, башни или дымка). Возвращает средний цвет. */
   function ground(canvas, ridge, planet, W, H) {
     var ctx = ctx2d(canvas);
     if (!ctx || typeof ctx.createImageData !== 'function') return null;
     W = W || 480; H = H || 300;
     canvas.width = W; canvas.height = H;
-    var seed = hashStr(String(planet.id || planet.name) + '|' + planet.type);
+    var seed = hashStr(String(planet.id || planet.name) + '|' + planet.type), type = planet.type;
     var N = makeNoise(seed), rnd = rng(seed ^ 0x9e3779b9);
     var look = Object.assign({}, LOOKS[planet.id] || {}, planet.look || {});
-    var f = surface(planet.type, N, rnd, look), D = makeNoise(seed ^ 0x51ed27);
+    var f = surface(type, N, rnd, look), D = makeNoise(seed ^ 0x51ed27), R2 = rng(seed ^ 0x2545f491);
     var lon0 = (seed % 628) / 100, span = 0.55, hs = new Float32Array(W * H), cols = new Float32Array(W * H * 3), clouds = new Float32Array(W * H);
-    var flat = planet.type === 'ocean' || planet.type === 'gas', rough = planet.type === 'volcano' || planet.type === 'ice' || planet.type === 'rocky' || planet.type === 'crystal' ? 1.3 : planet.type === 'urban' ? 0.5 : 1;
-    for (var j = 0; j < H; j++) {
-      var lat = (0.5 - (j + 0.5) / H) * span * H / W, cy = Math.sin(lat), cr = Math.cos(lat);
-      for (var i = 0; i < W; i++) {
-        var lon = lon0 + ((i + 0.5) / W - 0.5) * span, x = cr * Math.cos(lon), z = cr * Math.sin(lon);
-        var sf = f(x, cy, z, lat), k = j * W + i;
-        // Мелкий рельеф: два слоя шума поверх общей картины планеты.
-        var det = D.fbm(x * 38, cy * 38, z * 38, 4), fine = D.noise(x * 160, cy * 160, z * 160);
-        var lum = (sf.c[0] * 0.3 + sf.c[1] * 0.55 + sf.c[2] * 0.15) / 255;
-        hs[k] = flat ? det * 0.25 : (det * 0.7 + lum * 0.3) * rough;
-        var g = 0.9 + det * 0.18 + (fine - 0.5) * 0.08;
-        cols[k * 3] = sf.c[0] * g; cols[k * 3 + 1] = sf.c[1] * g; cols[k * 3 + 2] = sf.c[2] * g;
-        clouds[k] = sf.cl || 0;
+    var flat = type === 'ocean' || type === 'gas', rough = type === 'volcano' || type === 'ice' || type === 'rocky' || type === 'crystal' ? 1.3 : 1;
+    var sum = [0, 0, 0], avg;
+    if (type === 'urban') {
+      avg = paintCity(ctx, W, H, R2, D, look);
+    } else {
+      for (var j = 0; j < H; j++) {
+        var lat = (0.5 - (j + 0.5) / H) * span * H / W, cy = Math.sin(lat), cr = Math.cos(lat);
+        for (var i = 0; i < W; i++) {
+          var lon = lon0 + ((i + 0.5) / W - 0.5) * span, x = cr * Math.cos(lon), z = cr * Math.sin(lon);
+          var sf = f(x, cy, z, lat), k = j * W + i;
+          // Мелкий рельеф: два слоя шума поверх общей картины планеты.
+          var det = D.fbm(x * 38, cy * 38, z * 38, 4), fine = D.noise(x * 160, cy * 160, z * 160);
+          var lum = (sf.c[0] * 0.3 + sf.c[1] * 0.55 + sf.c[2] * 0.15) / 255, h0;
+          if (type === 'desert') {
+            // Барханы: острые гребни, изогнутые ветром.
+            var du = Math.sin(i * 0.06 + j * 0.022 + D.fbm(i * 0.008, j * 0.012, 1.3, 3) * 9);
+            h0 = (1 - Math.abs(du)) * 0.55 + (du > 0 ? du * 0.12 : 0) + det * 0.25;
+          } else if (type === 'ocean') {
+            // Волны: длинная зыбь и рябь.
+            h0 = Math.sin(i * 0.16 + j * 0.05 + D.noise(i * 0.02, j * 0.03, 2) * 7) * 0.05 + D.noise(i * 0.3, j * 0.6, 4) * 0.04 + (lum > 0.42 ? det * 0.4 : 0);
+          } else if (type === 'ice') {
+            // Снег и лёд: мягкие сугробы, без резких камней.
+            var dr = Math.sin(i * 0.035 + j * 0.05 + D.fbm(i * 0.01, j * 0.01, 3.3, 3) * 6);
+            h0 = dr * 0.06 + det * 0.18;
+          } else if (type === 'gas') h0 = det * 0.2;
+          else h0 = (det * 0.7 + lum * 0.3) * rough;
+          hs[k] = h0;
+          var g = 0.9 + det * 0.18 + (fine - 0.5) * 0.08;
+          cols[k * 3] = sf.c[0] * g; cols[k * 3 + 1] = sf.c[1] * g; cols[k * 3 + 2] = sf.c[2] * g;
+          clouds[k] = sf.cl || 0;
+        }
       }
-    }
-    var img = ctx.createImageData(W, H), d = img.data, sum = [0, 0, 0];
-    for (var y = 0; y < H; y++) for (var xx = 0; xx < W; xx++) {
-      var q = y * W + xx, a = hs[Math.max(0, y - 1) * W + Math.max(0, xx - 1)], b = hs[Math.min(H - 1, y + 1) * W + Math.min(W - 1, xx + 1)];
-      var sh = Math.max(0.55, Math.min(1.45, 1 + (a - b) * 9));
-      // Края плиты чуть темнее — взгляд идёт в середину.
-      var ex = Math.min(xx, W - 1 - xx) / (W * 0.12), ey = Math.min(y, H - 1 - y) / (H * 0.12), edge = 0.78 + 0.22 * Math.min(1, ex, ey);
-      var cl = clouds[q] * 0.45;
-      for (var c = 0; c < 3; c++) {
-        var v = cols[q * 3 + c] * sh * edge;
-        v = v * (1 - cl) + 235 * cl;
-        d[q * 4 + c] = v < 0 ? 0 : v > 255 ? 255 : v;
-        sum[c] += d[q * 4 + c];
+      var img = ctx.createImageData(W, H), d = img.data, land = [0, 0, 0, 0];
+      for (var y = 0; y < H; y++) for (var xx = 0; xx < W; xx++) {
+        var q = y * W + xx, a = hs[Math.max(0, y - 1) * W + Math.max(0, xx - 1)], b = hs[Math.min(H - 1, y + 1) * W + Math.min(W - 1, xx + 1)];
+        var sh = Math.max(0.55, Math.min(1.45, 1 + (a - b) * 9));
+        if (type === 'ice') sh = 0.85 + (sh - 0.85) * 0.6;
+        // Края плиты чуть темнее — взгляд идёт в середину.
+        var ex = Math.min(xx, W - 1 - xx) / (W * 0.12), ey = Math.min(y, H - 1 - y) / (H * 0.12), edge = 0.78 + 0.22 * Math.min(1, ex, ey);
+        var cl = clouds[q] * (flat ? 0.45 : 0.3);
+        for (var c = 0; c < 3; c++) {
+          var v = cols[q * 3 + c] * sh * edge;
+          v = v * (1 - cl) + 235 * cl;
+          // Тени на снегу — голубоватые.
+          if (type === 'ice' && sh < 1) v += (1 - sh) * [10, 40, 90][c];
+          d[q * 4 + c] = v < 0 ? 0 : v > 255 ? 255 : v;
+          sum[c] += d[q * 4 + c];
+        }
+        if (!(d[q * 4 + 2] > d[q * 4 + 1] * 1.05 && d[q * 4 + 2] > d[q * 4])) { land[0] += d[q * 4]; land[1] += d[q * 4 + 1]; land[2] += d[q * 4 + 2]; land[3]++; }
+        d[q * 4 + 3] = 255;
       }
-      d[q * 4 + 3] = 255;
+      ctx.putImageData(img, 0, 0);
+      avg = [sum[0] / (W * H), sum[1] / (W * H), sum[2] / (W * H)];
+      // Горы на горизонте — цвета суши, а не воды (если суши заметно).
+      if (!flat && land[3] > W * H * 0.15) avg = [land[0] / land[3], land[1] / land[3], land[2] / land[3]];
+      if (type === 'forest' || type === 'swamp') paintTrees(ctx, W, H, R2, D, avg, type === 'swamp', d);
+      if (type === 'ice') paintCracks(ctx, W, H, D);
+      if (type === 'ocean') paintGlints(ctx, W, H, R2);
     }
-    ctx.putImageData(img, 0, 0);
-    var avg = [sum[0] / (W * H), sum[1] / (W * H), sum[2] / (W * H)];
     var rc = ctx2d(ridge);
     if (rc) {
       var RW = W, RH = Math.round(H * 0.34);
       ridge.width = RW; ridge.height = RH;
       rc.clearRect(0, 0, RW, RH);
-      if (flat) {
+      if (type === 'urban') paintSkyline(rc, RW, RH, R2, avg);
+      else if (flat) {
         // Океан или газовый гигант: на горизонте — светлая дымка, гор нет.
         var hz = rc.createLinearGradient(0, RH, 0, RH * 0.4);
-        hz.addColorStop(0, rgba(mix(avg, [255, 255, 255], 0.35), 0.55)); hz.addColorStop(1, rgba(avg, 0));
+        hz.addColorStop(0, rgba(mix(avg, [255, 255, 255], 0.35), 0.4)); hz.addColorStop(0.6, rgba(mix(avg, [255, 255, 255], 0.2), 0.12)); hz.addColorStop(1, rgba(avg, 0));
         rc.fillStyle = hz; rc.fillRect(0, 0, RW, RH);
+        // Края дымки тают — без резкого прямоугольника.
+        var side = rc.createLinearGradient(0, 0, RW, 0);
+        side.addColorStop(0, 'rgba(0,0,0,0)'); side.addColorStop(0.2, 'rgba(0,0,0,1)'); side.addColorStop(0.8, 'rgba(0,0,0,1)'); side.addColorStop(1, 'rgba(0,0,0,0)');
+        rc.globalCompositeOperation = 'destination-in'; rc.fillStyle = side; rc.fillRect(0, 0, RW, RH); rc.globalCompositeOperation = 'source-over';
       } else {
         // Две гряды: дальняя (бледнее, в дымке) и ближняя (освещена слева). Рисуются по точкам: склоны к свету светлее,
         // у подножия темнее, сверху — мелкая каменная крошка из шума. Края гряды тают.
-        var rimg = rc.createImageData(RW, RH), rd = rimg.data;
-        [[0.85, 0.007, 0.5, 3.1], [0.55, 0.013, 0, 7.3]].forEach(function (L) {
+        var rimg = rc.createImageData(RW, RH), rd = rimg.data, gentle = type === 'forest' || type === 'swamp' || type === 'desert' ? 0.7 : 1;
+        [[0.85 * gentle, 0.007, 0.5, 3.1], [0.55 * gentle, 0.013, 0, 7.3]].forEach(function (L) {
           var tops = new Float32Array(RW + 1);
           for (var px = 0; px <= RW; px++) {
             var hh = D.fbm(px * L[1] + L[3], L[3] * 1.7, 0.37, 5) * 1.6 - 0.45 + D.ridged(px * L[1] * 0.7 + L[3], 1.1, L[3], 3) * 0.35;
@@ -1212,43 +1245,206 @@
     return avg;
   }
 
-  /* Флот в рамке: настоящие 3D-модели (те же «вертушки»), строем — крупные сзади, корабли поменьше посередине, звенья
-     истребителей впереди. Республика смотрит носом вправо, КНС — влево. Рисуется один раз (и когда догрузятся картинки).
-     ships: [{spin, img, role}] — уже по одному на каждую модель в строю. */
-  function fleetArt(canvas, ships, side) {
+  /* Городской мир сверху: кварталы, разделённые улицами-каньонами, в кварталах — здания разной высоты (у высоких —
+     длинные тени вправо-вниз, уступы и посадочные площадки на крышах), по главным улицам — потоки огней транспорта. */
+  function paintCity(ctx, W, H, rnd, D, look) {
+    var hue = look.hue || 0;
+    var street = [10, 12, 20], tones = [[104, 106, 114], [124, 120, 112], [86, 92, 108], [146, 140, 128], [72, 76, 90], [116, 124, 138]];
+    if (hue) tones = tones.map(function (t) { return shiftHue(t, hue); });
+    ctx.fillStyle = rgba(street, 1); ctx.fillRect(0, 0, W, H);
+    var blocks = [], mains = [];
+    (function split(x, y, w, h, dep) {
+      if (dep >= 7 || (w < 26 && h < 26)) { blocks.push([x, y, w, h]); return; }
+      var vert = w > h * 1.2 ? true : h > w * 1.2 ? false : rnd() < 0.5, t = 0.32 + rnd() * 0.36, gap = dep < 2 ? 5 : dep < 4 ? 3 : 1.5;
+      if (vert) {
+        var a = Math.round(w * t);
+        if (dep < 2) mains.push([x + a, y, 0, h]);
+        split(x, y, a - gap / 2, h, dep + 1); split(x + a + gap / 2, y, w - a - gap / 2, h, dep + 1);
+      } else {
+        var b = Math.round(h * t);
+        if (dep < 2) mains.push([x, y + b, w, 0]);
+        split(x, y, w, b - gap / 2, dep + 1); split(x, y + b + gap / 2, w, h - b - gap / 2, dep + 1);
+      }
+    })(2, 2, W - 4, H - 4, 0);
+    // Здания: каждый квартал делится ещё на 1–4 дома.
+    var bld = [];
+    blocks.forEach(function (bk) {
+      var n = bk[2] > 14 && bk[3] > 14 ? 1 + Math.floor(rnd() * 4) : 1, cols2 = n > 2 ? 2 : n, rows2 = n > 2 ? 2 : 1;
+      for (var cx = 0; cx < cols2; cx++) for (var cy = 0; cy < rows2; cy++) {
+        var w = bk[2] / cols2, h = bk[3] / rows2, x = bk[0] + cx * w, y = bk[1] + cy * h;
+        var center = 1 - Math.hypot((x + w / 2) / W - 0.5, (y + h / 2) / H - 0.45) * 1.2;
+        var tall = Math.pow(rnd(), 2.2) * (0.6 + center * 0.8) + D.noise(x * 0.02, y * 0.02, 5) * 0.25;
+        bld.push({x: x + 0.8, y: y + 0.8, w: w - 1.6, h: h - 1.6, t: tall, c: tones[Math.floor(rnd() * tones.length)], pad: rnd() < 0.12, step: rnd() < 0.5});
+      }
+    });
+    bld.sort(function (a, b) { return a.t - b.t; });
+    bld.forEach(function (b) {
+      if (b.w < 2 || b.h < 2) return;
+      var s = b.t * 24;
+      // Тень от здания (свет слева сверху).
+      ctx.fillStyle = 'rgba(0,0,0,0.42)';
+      ctx.beginPath(); ctx.moveTo(b.x + b.w, b.y); ctx.lineTo(b.x + b.w + s, b.y + s); ctx.lineTo(b.x + b.w + s, b.y + b.h + s); ctx.lineTo(b.x + s, b.y + b.h + s); ctx.lineTo(b.x, b.y + b.h); ctx.closePath(); ctx.fill();
+      var lit = 0.72 + b.t * 0.45, col = [b.c[0] * lit, b.c[1] * lit, b.c[2] * lit];
+      ctx.fillStyle = rgba(col, 1); ctx.fillRect(b.x, b.y, b.w, b.h);
+      // Освещённый край сверху-слева и тёмный снизу-справа.
+      ctx.fillStyle = rgba(mix(col, [255, 255, 255], 0.35), 0.9); ctx.fillRect(b.x, b.y, b.w, 1); ctx.fillRect(b.x, b.y, 1, b.h);
+      ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.fillRect(b.x, b.y + b.h - 1, b.w, 1); ctx.fillRect(b.x + b.w - 1, b.y, 1, b.h);
+      // Уступ на крыше высоких зданий.
+      if (b.step && b.t > 0.35 && b.w > 8 && b.h > 8) {
+        var iw = b.w * 0.55, ih = b.h * 0.55, ix = b.x + (b.w - iw) * 0.35, iy = b.y + (b.h - ih) * 0.35;
+        ctx.fillStyle = 'rgba(0,0,0,0.3)'; ctx.fillRect(ix + 2, iy + 2, iw, ih);
+        ctx.fillStyle = rgba(mix(col, [255, 255, 255], 0.18), 1); ctx.fillRect(ix, iy, iw, ih);
+      }
+      // Посадочная площадка: круг с кольцом и огоньками.
+      if (b.pad && b.w > 12 && b.h > 12) {
+        var r = Math.min(b.w, b.h) * 0.32, px = b.x + b.w / 2, py = b.y + b.h / 2;
+        ctx.fillStyle = 'rgba(40,44,54,0.95)'; ctx.beginPath(); ctx.arc(px, py, r, 0, TAU); ctx.fill();
+        ctx.strokeStyle = 'rgba(255,214,140,0.75)'; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(px, py, r * 0.72, 0, TAU); ctx.stroke();
+      }
+      // Мелочь на крышах: блоки, антенны.
+      for (var v = 0; v < Math.floor(b.w * b.h / 160); v++) {
+        var vw = 1.5 + rnd() * 3, vh = 1.5 + rnd() * 3, vx = b.x + 1 + rnd() * Math.max(0, b.w - vw - 2), vy = b.y + 1 + rnd() * Math.max(0, b.h - vh - 2);
+        ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.fillRect(vx + 1, vy + 1, vw, vh);
+        ctx.fillStyle = rgba(mix(col, [255, 255, 255], 0.12 + rnd() * 0.2), 1); ctx.fillRect(vx, vy, vw, vh);
+      }
+      // Окна-огоньки на крышах.
+      var lights = Math.floor(b.w * b.h / 45);
+      for (var l = 0; l < lights; l++) {
+        ctx.fillStyle = rnd() < 0.7 ? 'rgba(255,206,130,0.55)' : 'rgba(150,220,255,0.5)';
+        ctx.fillRect(b.x + 1 + rnd() * (b.w - 2), b.y + 1 + rnd() * (b.h - 2), 1, 1);
+      }
+    });
+    // Потоки транспорта по главным улицам.
+    mains.forEach(function (m) {
+      var len = m[2] || m[3], n = Math.floor(len / 3);
+      for (var i = 0; i < n; i++) {
+        if (rnd() < 0.35) continue;
+        var t = i * 3 + rnd() * 2, side = rnd() < 0.5 ? -1.6 : 1.6;
+        ctx.fillStyle = side < 0 ? 'rgba(255,236,190,0.9)' : 'rgba(255,120,90,0.85)';
+        if (m[2]) ctx.fillRect(m[0] + t, m[1] + side - 0.5, 1.4, 1); else ctx.fillRect(m[0] + side - 0.5, m[1] + t, 1, 1.4);
+      }
+    });
+    return [128, 128, 132];
+  }
+  /* Силуэты небоскрёбов на горизонте городского мира: три слоя (дальний — в дымке), шпили, светящиеся окна. */
+  function paintSkyline(rc, RW, RH, rnd, avg) {
+    [[0.98, 0.6, 0.62, 10], [0.74, 0.3, 0.85, 14], [0.46, 0.04, 1, 20]].forEach(function (L, li) {
+      var x = -rnd() * 10;
+      while (x < RW) {
+        var w = 4 + rnd() * L[3], u = (x + w / 2) / RW, fade = Math.max(0.15, Math.min(1, u / 0.12, (1 - u) / 0.12));
+        var h = RH * L[0] * (0.25 + Math.pow(rnd(), 1.6) * 0.75) * fade, top = RH - h;
+        var base = mix([40, 46, 60], [150, 165, 195], L[1]), col = mix(base, avg, 0.15);
+        var g = rc.createLinearGradient(x, 0, x + w, 0);
+        g.addColorStop(0, rgba(mix(col, [255, 255, 255], 0.18), 1)); g.addColorStop(1, rgba(mix(col, [0, 0, 0], 0.25), 1));
+        rc.fillStyle = g; rc.fillRect(x, top, w, h);
+        // Уступы: башня сужается кверху.
+        if (rnd() < 0.45 && w > 6) { var sw = w * (0.45 + rnd() * 0.25), sh2 = h * (0.12 + rnd() * 0.25); rc.fillRect(x + (w - sw) / 2, top - sh2, sw, sh2); top -= sh2; w = sw + (w - sw) / 2; }
+        if (rnd() < 0.22 && h > RH * 0.35) {
+          rc.beginPath(); rc.moveTo(x + w * 0.2, top); rc.lineTo(x + w * 0.5, top - h * 0.25); rc.lineTo(x + w * 0.8, top); rc.closePath(); rc.fill();
+          if (li === 2) { rc.fillStyle = 'rgba(255,90,70,0.9)'; rc.fillRect(x + w * 0.5 - 0.5, top - h * 0.25 - 1, 1.2, 1.2); }
+        }
+        if (li > 0) {
+          for (var wy = top + 2; wy < RH - 1; wy += 3) for (var wx = x + 1; wx < x + w - 1; wx += 2.5) {
+            if (rnd() < (li === 2 ? 0.28 : 0.16)) { rc.fillStyle = rnd() < 0.8 ? 'rgba(255,210,140,0.85)' : 'rgba(160,220,255,0.8)'; rc.fillRect(wx, wy, 1, 1); }
+          }
+        }
+        x += w + rnd() * 2;
+      }
+    });
+  }
+  /* Кроны деревьев: кружки с освещённым краем, гуще там, где шум выше (рощи и поляны). */
+  function paintTrees(ctx, W, H, rnd, D, avg, swamp, px) {
+    var dark = swamp ? [38, 52, 30] : [26, 62, 28], light = swamp ? [96, 116, 64] : [84, 140, 62], n = Math.round(W * H / (swamp ? 55 : 30));
+    for (var i = 0; i < n; i++) {
+      var x = rnd() * W, y = rnd() * H, dens = D.fbm(x * 0.02, y * 0.02, 9.1, 3);
+      if (dens < (swamp ? 0.52 : 0.42)) continue;
+      // Над водой деревьев нет.
+      var pk = ((y | 0) * W + (x | 0)) * 4;
+      if (px && px[pk + 2] > px[pk + 1] * 1.05 && px[pk + 2] > px[pk]) continue;
+      var r = 1.4 + rnd() * 2.4, c = mix(mix(dark, avg, 0.25), light, rnd() * 0.5);
+      ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.beginPath(); ctx.arc(x + r * 0.5, y + r * 0.5, r, 0, TAU); ctx.fill();
+      ctx.fillStyle = rgba(c, 1); ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fill();
+      ctx.fillStyle = rgba(mix(c, [220, 240, 170], 0.35), 0.8); ctx.beginPath(); ctx.arc(x - r * 0.35, y - r * 0.35, r * 0.45, 0, TAU); ctx.fill();
+    }
+  }
+  /* Трещины во льду: тонкие синеватые линии по гребням шума. */
+  function paintCracks(ctx, W, H, D) {
+    var img = ctx.getImageData ? ctx.getImageData(0, 0, W, H) : null;
+    if (!img) return;
+    var d = img.data;
+    for (var y = 0; y < H; y++) for (var x = 0; x < W; x++) {
+      var r = D.ridged(x * 0.018, y * 0.018, 4.4, 3);
+      if (r > 0.8) { var k = (y * W + x) * 4, t = Math.min(1, (r - 0.8) * 6) * 0.55; d[k] *= 1 - t; d[k + 1] *= 1 - t * 0.6; d[k + 2] *= 1 - t * 0.2; }
+    }
+    ctx.putImageData(img, 0, 0);
+  }
+  /* Блики солнца на воде. */
+  function paintGlints(ctx, W, H, rnd) {
+    for (var i = 0; i < W * H / 120; i++) {
+      var x = rnd() * W, y = rnd() * H, near = 1 - Math.hypot(x / W - 0.3, y / H - 0.25);
+      if (rnd() > near * near) continue;
+      ctx.fillStyle = 'rgba(255,255,240,' + (0.25 + rnd() * 0.5).toFixed(2) + ')'; ctx.fillRect(x, y, 1.5 + rnd() * 2, 1);
+    }
+  }
+
+  /* Флот над планетой (обновление 105): настоящие 3D-модели висят в пространстве, без рамок. Республика — слева, носом
+     вправо, КНС — справа, носом влево (друг напротив друга). Строй: крупные сзади, корабли поменьше посередине,
+     звенья истребителей впереди. Корабли чуть покачиваются (кадров мало, ~20 в секунду; без движения — если просили
+     меньше анимации). groups: [{side, ships: [{spin, img, role}]}]; opts.right — оставить место справа (под станцию). */
+  function skyFleet(canvas, groups, opts) {
+    opts = opts || {};
     var ctx = ctx2d(canvas);
-    if (!ctx || typeof ctx.drawImage !== 'function') return {ok: false, draw: function () {}};
-    var hd = side === 'cis' ? Math.PI * 1.25 : Math.PI * 1.75, col = side === 'cis' ? [255, 168, 96] : [150, 205, 255];
-    var rows = {big: [], ship: [], small: []};
-    ships.forEach(function (s) { (rows[s.role] || rows.ship).push(s); });
-    function draw() {
+    var off = {ok: false, draw: function () {}, destroy: function () {}};
+    if (!ctx || typeof ctx.drawImage !== 'function') return off;
+    var PARK = {rep: Math.PI * 1.75, cis: Math.PI * 1.25}, COL = {rep: [150, 205, 255], cis: [255, 168, 96]};
+    var raf = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : function (f) { return setTimeout(function () { f(Date.now()); }, 50); };
+    var caf = typeof cancelAnimationFrame === 'function' ? cancelAnimationFrame : clearTimeout;
+    var reduced = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+    var frame = 0, last = 0, dead = false, t0 = Date.now();
+    groups = groups.filter(function (g) { return g.ships.length; }).sort(function (a, b) { return a.side === 'rep' ? -1 : b.side === 'rep' ? 1 : 0; });
+    groups.forEach(function (g) {
+      g.rows = {big: [], ship: [], small: []};
+      g.ships.forEach(function (s) { (g.rows[s.role] || g.rows.ship).push(s); });
+    });
+    function draw(now) {
       var r = canvas.clientWidth ? {width: canvas.clientWidth, height: canvas.clientHeight} : {width: canvas.width || 300, height: canvas.height || 150};
       var dpr = Math.min(2, (typeof devicePixelRatio === 'number' && devicePixelRatio) || 1);
       var W = Math.max(60, Math.round(r.width * dpr)), H = Math.max(40, Math.round(r.height * dpr));
       if (canvas.width !== W) canvas.width = W;
       if (canvas.height !== H) canvas.height = H;
       ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, W, H);
-      var present = ['big', 'ship', 'small'].filter(function (k) { return rows[k].length; });
-      var ys = present.length === 1 ? [0.55] : present.length === 2 ? [0.42, 0.72] : [0.33, 0.58, 0.8];
-      var scale = {big: 0.42, ship: 0.27, small: 0.075};
+      var t = ((now || Date.now()) - t0) / 1000, usable = W * (1 - (opts.right || 0)), n = groups.length;
+      groups.forEach(function (g, gi) {
+        var x0 = n === 1 ? usable * 0.12 : gi === 0 ? 0 : usable * 0.52, x1 = n === 1 ? usable * 0.88 : gi === 0 ? usable * 0.48 : usable;
+        drawGroup(g, x0, x1 - x0, W, H, t);
+      });
+    }
+    function drawGroup(g, X, BW, W, H, t) {
+      var side = g.side, hd = PARK[side] || PARK.rep, col = COL[side] || COL.rep, dir = side === 'cis' ? -1 : 1;
+      var present = ['big', 'ship', 'small'].filter(function (k) { return g.rows[k].length; });
+      var ys = present.length === 1 ? [0.5] : present.length === 2 ? [0.36, 0.7] : [0.28, 0.56, 0.8];
+      var sizes = {big: 0.34, ship: 0.21, small: 0.055};
       present.forEach(function (k, ri) {
-        var list = rows[k], n = list.length;
+        var list = g.rows[k], n = list.length;
         list.forEach(function (s, i) {
           var rec = shipImage(s.spin ? s.spin.src : s.img);
           if (!rec.ok || !rec.img) { if (rec.img && !rec.hooked) { rec.hooked = 1; rec.img.addEventListener('load', function () { draw(); }); } return; }
-          var L = Math.min(scale[k] * W, (W * 0.92) / n * (k === 'small' ? 0.3 : 0.95)) * (k === 'small' ? 1 : Math.min(1, H / W * 2.4));
-          var cx = W * (n === 1 ? 0.5 : 0.08 + 0.84 * (i + 0.5) / n), cy = H * ys[ri] + (i % 2 ? 1 : -1) * H * 0.035 * (n > 1 ? 1 : 0);
+          var L = Math.min(sizes[k] * BW, (BW * 0.95) / n * (k === 'small' ? 0.32 : 1));
+          if (k !== 'small') L = Math.min(L, H * (k === 'big' ? 0.95 : 0.6));
+          // Передние ряды выдвинуты к противнику, крупные — чуть дальше от центра экрана.
+          var push = (ri - (present.length - 1) / 2) * BW * 0.08 * dir;
+          var cx = X + BW * (n === 1 ? 0.5 : 0.1 + 0.8 * (i + 0.5) / n) + push, cy = H * ys[ri] + (i % 2 ? 1 : -1) * H * 0.04 * (n > 1 ? 1 : 0);
+          cy += reduced ? 0 : Math.sin(t * 0.7 + i * 1.9 + ri * 2.3 + (side === 'cis' ? 1 : 0)) * H * 0.012;
           var group = k === 'small' ? [[0, 0], [-1.3, -0.55], [-1.3, 0.55]] : [[0, 0]];
           group.forEach(function (gq) {
-            var dir = side === 'cis' ? -1 : 1, x = cx + gq[0] * L * dir, y = cy + gq[1] * L * 0.8;
+            var x = cx + gq[0] * L * dir, y = cy + gq[1] * L * 0.8;
             if (s.spin) {
               var sp = s.spin, nn = sp.n || 24, cols = sp.cols || 6, fi = Math.round(hd / TAU * nn) % nn;
               var cw = L * sp.w / Math.max(sp.len, sp.w * 0.62), ch = cw * sp.h / sp.w;
-              // Огонь двигателей — приглушённый, корма от нас.
-              var gx = x - Math.cos(hd) * L * 0.5, gy = y + Math.sin(hd) * 0.34 * L * 0.5;
-              var g = ctx.createRadialGradient(gx, gy, 0, gx, gy, Math.max(2, L * 0.1));
-              g.addColorStop(0, rgba([255, 255, 255], 0.55)); g.addColorStop(0.35, rgba(col, 0.4)); g.addColorStop(1, rgba(col, 0));
-              ctx.globalCompositeOperation = 'lighter'; ctx.fillStyle = g; ctx.beginPath(); ctx.arc(gx, gy, Math.max(2, L * 0.1), 0, TAU); ctx.fill();
+              var gx = x - Math.cos(hd) * L * 0.5, gy = y + Math.sin(hd) * 0.34 * L * 0.5, gr = Math.max(2, L * 0.1) * (reduced ? 1 : 0.9 + 0.12 * Math.sin(t * 5 + i));
+              var glow = ctx.createRadialGradient(gx, gy, 0, gx, gy, gr);
+              glow.addColorStop(0, rgba([255, 255, 255], 0.6)); glow.addColorStop(0.35, rgba(col, 0.42)); glow.addColorStop(1, rgba(col, 0));
+              ctx.globalCompositeOperation = 'lighter'; ctx.fillStyle = glow; ctx.beginPath(); ctx.arc(gx, gy, gr, 0, TAU); ctx.fill();
               ctx.globalCompositeOperation = 'source-over';
               ctx.drawImage(rec.img, (fi % cols) * sp.w, Math.floor(fi / cols) * sp.h, sp.w, sp.h, x - cw / 2, y - ch / 2, cw, ch);
             } else {
@@ -1259,8 +1455,16 @@
         });
       });
     }
+    function tick(now) {
+      frame = 0;
+      if (dead) return;
+      var hidden = (typeof document !== 'undefined' && document.hidden) || !canvas.isConnected || canvas.offsetParent === null;
+      if (!hidden && now - last >= 50) { last = now; draw(now); }
+      frame = raf(tick);
+    }
     draw();
-    return {ok: true, draw: draw};
+    if (!reduced && groups.length) frame = raf(tick);
+    return {ok: true, draw: function () { draw(); }, destroy: function () { dead = true; if (frame) caf(frame); frame = 0; }};
   }
 
   // Маленький неподвижный шар для значка планеты на карте (картинка data:URL). Без canvas — пустая строка.
@@ -1281,5 +1485,5 @@
     return (orbs[key] = url);
   }
 
-  return {texture: texture, globe: globe, orb: orb, scene: scene, flyby: flyby, galaxyShips: galaxyShips, ground: ground, fleetArt: fleetArt, kindOf: kindOf, flyHeading: flyHeading, flyFrame: flyFrame, flyShade: flyShade, kind: kindOf, extras: extrasOf, hash: hashStr, atmosphere: function (type) { return ATMO[type] || '#9fc4ff'; }};
+  return {texture: texture, globe: globe, orb: orb, scene: scene, flyby: flyby, galaxyShips: galaxyShips, ground: ground, skyFleet: skyFleet, kindOf: kindOf, flyHeading: flyHeading, flyFrame: flyFrame, flyShade: flyShade, kind: kindOf, extras: extrasOf, hash: hashStr, atmosphere: function (type) { return ATMO[type] || '#9fc4ff'; }};
 });

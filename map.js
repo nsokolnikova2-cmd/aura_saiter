@@ -787,10 +787,10 @@
 
   /* ---------- орбита: планета крупным планом, справа — данные, внизу — постройки ----------
      Обновление 103: планета больше не крутится. Открывается «приближением» — экран вырастает из шарика планеты на карте.
-     Обновление 104 — экран как у стратегий про галактику: позади виден только край огромной планеты, сверху — три рамки
-     флотов (корабли в них стоят строем, как блокада), посередине — участок поверхности с постройками, справа — сведения,
+     Обновление 104 — экран как у стратегий про галактику: позади виден только край огромной планеты, сверху — флот
+     (с обновления 105 — без рамок: модели висят в пространстве, строем, как блокада), посередине — участок поверхности с постройками, справа — сведения,
      внизу — постройки кружками. Наземных войск нет — только постройки. */
-  var orbitGlobe = null, orbitPlanet = null, orbitBuilds = [], orbitArts = [];
+  var orbitGlobe = null, orbitPlanet = null, orbitBuilds = [];
   function openOrbit(p, buildIndex) {
     if (!p) return;
     orbitPlanet = p;
@@ -879,7 +879,7 @@
     $('orbit').hidden = true;
     doc.body.classList.remove('in-orbit');
     if (orbitGlobe) { orbitGlobe.destroy(); orbitGlobe = null; }
-    orbitArts = [];
+    if (orbitSkyArt) { orbitSkyArt.destroy(); orbitSkyArt = null; }
     orbitPlanet = null;
   }
   $('orbitClose').onclick = closeOrbit;
@@ -984,7 +984,7 @@
   }
   function refreshShips() {
     var small = Math.min(window.innerWidth, window.innerHeight) < 700;
-    if (orbitPlanet && !$('orbit').hidden) orbitArts.forEach(function (a) { a.draw(); });
+    if (orbitPlanet && !$('orbit').hidden && orbitSkyArt) orbitSkyArt.draw();
     if (dosPlanet && dosGlobe && !$('dossier').hidden) { stopShips('dos'); dosShips = startShips('dosShips', dosPlanet, dosGlobe.body || 0.43, small); }
   }
   function markControl() {
@@ -1135,38 +1135,44 @@
     $('orbitCtl').className = 'orbit-ctl' + (c ? ' c-' + c : '');
     $('orbitCtl').textContent = c ? 'Контроль: ' + CTL_NAME[c] : '';
     $('orbitCtl').hidden = !c;
-    // Обновление 104: всегда не меньше трёх рамок «Флот 1, 2, 3»; пустая рамка у редактора — кнопка «добавить флот».
-    var ed = canEdit() && Cloud, n = Math.max(3, list.length + (ed && list.length >= 3 && list.length < 8 ? 1 : 0)), html = '', added = false;
-    for (var i = 0; i < n; i++) {
-      var f = list[i], cap = '<span class="fs-tab">Флот ' + (i + 1) + '</span>';
-      if (f) html += '<div class="fleet-slot fs-' + esc(f.side) + '"><canvas class="fs-art" data-art="' + i + '" aria-hidden="true"></canvas>' + fleetPanel(f, true) + cap + '</div>';
-      else if (ed && !added) { added = true; html += '<button type="button" class="fleet-slot fs-empty fs-add" data-fadd="1" aria-label="Добавить флот"><span class="fs-plus">+</span><span class="fs-hint">Поставить флот</span>' + cap + '</button>'; }
-      else html += '<div class="fleet-slot fs-empty"><span class="fs-hint">Орбита свободна</span>' + cap + '</div>';
-    }
-    $('orbitFleets').innerHTML = html;
-    $('orbitFleets').classList.toggle('many', n > 3);
+    // Обновление 105: рамок нет — корабли висят над планетой (холст orbitSky), под ними — подписи флотов:
+    // Республика слева, КНС справа. У редактора — кнопка «+ Флот».
+    var ed = canEdit() && Cloud, sides = ['rep', 'cis'].map(function (sd) {
+      var mine = list.filter(function (f) { return f.side === sd; });
+      return mine.length ? '<div class="fl-side fl-' + sd + '">' + mine.map(function (f) { return fleetPanel(f, true); }).join('') + '</div>' : '';
+    });
+    $('orbitFleets').innerHTML = (sides[0] || '<span class="fl-gap"></span>') +
+      (!list.length ? '<p class="fl-none">У планеты флотов нет — орбита свободна.</p>' : '') +
+      (ed && list.length < 8 ? '<button type="button" class="fleet-add-mini" data-fadd="1" aria-label="Добавить флот">+ Флот</button>' : '') +
+      (sides[1] || '<span class="fl-gap"></span>');
     bindFleets($('orbitFleets'), p);
-    // Станция-верфь — в своей рамке рядом с флотами (если среди построек есть верфь).
+    // Станция-верфь — висит справа сверху (если среди построек есть верфь).
     var docks = featuresOf(p).docks;
     $('orbitDock').hidden = !docks;
     $('orbitDock').innerHTML = docks ? '<i class="od-st" aria-hidden="true"></i><span>' + (docks > 1 ? 'Верфи ×' + docks : 'Верфь') + '</span>' : '';
     if (orbitGlobe) drawFleetArt();
   }
-  // Корабли в рамках флотов: настоящие модели строем (крупные — до 2 на класс, корабли поменьше — до 3, истребители — звенья).
-  var ART_CAP = {big: 2, ship: 3, small: 2};
+  // Корабли над планетой: по каждой стороне — до 4 крупных и до 4 кораблей поменьше (не больше 2 одного класса) и до 3 звеньев истребителей.
+  var ART_CAP = {big: 4, ship: 4, small: 3}, ART_PER = {big: 2, ship: 2, small: 1}, orbitSkyArt = null;
   function drawFleetArt() {
-    orbitArts = [];
-    if (!Art || !Art.fleetArt || !orbitPlanet) return;
-    var list = fleetsOf(orbitPlanet);
-    Array.prototype.forEach.call($('orbitFleets').querySelectorAll('canvas[data-art]'), function (c) {
-      var f = list[+c.getAttribute('data-art')], ships = [];
-      if (!f) return;
-      f.ships.forEach(function (row) {
-        var k = SHIPS.byId[row[0]], n = Math.min(ART_CAP[k && k.role] || 0, Math.max(0, Math.floor(+row[1] || 0)));
-        for (var i = 0; i < n; i++) ships.push({img: k.img, spin: k.spin || null, role: k.role});
+    if (orbitSkyArt) { orbitSkyArt.destroy(); orbitSkyArt = null; }
+    if (!Art || !Art.skyFleet || !orbitPlanet) return;
+    var list = fleetsOf(orbitPlanet), groups = ['rep', 'cis'].map(function (sd) {
+      var have = {big: 0, ship: 0, small: 0}, ships = [];
+      list.forEach(function (f) {
+        if (f.side !== sd) return;
+        f.ships.forEach(function (row) {
+          var k = SHIPS.byId[row[0]];
+          if (!k || !k.img) return;
+          var n = Math.min(ART_CAP[k.role] - have[k.role], Math.max(0, Math.floor(+row[1] || 0)), ART_PER[k.role] || 1);
+          for (var i = 0; i < n; i++) ships.push({img: k.img, spin: k.spin || null, role: k.role});
+          have[k.role] += Math.max(0, n);
+        });
       });
-      orbitArts.push(Art.fleetArt(c, ships, f.side));
-    });
+      return {side: sd, ships: ships};
+    }).filter(function (g) { return g.ships.length; });
+    if (!groups.length) return;
+    orbitSkyArt = Art.skyFleet($('orbitSky'), groups, {right: featuresOf(orbitPlanet).docks ? 0.12 : 0});
   }
 
   /* ---------- досье планеты (как загрузочный экран): большой рассказ, климат, население, постройки, карты ---------- */
@@ -1940,6 +1946,6 @@
     openViewer: openViewer, closeViewer: closeViewer, lore: loreOf, get maps() { return maps; },
     openFleet: openFleet, get control() { return control; }, get fleets() { return fleets; }, get news() { return news; }, side: SIDE,
     showTip: showTip, hideTip: hideTip, flyersOf: flyersOf, week: week, openSide: openSide, closeSide: closeSide,
-    get ships() { return {orbit: orbitArts.length ? orbitArts : null, dossier: dosShips}; }
+    get ships() { return {orbit: orbitSkyArt, dossier: dosShips}; }
   };
 })();
