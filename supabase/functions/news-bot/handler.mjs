@@ -53,6 +53,19 @@ function sectionOf(article, navItems) {
   const list = Array.isArray(navItems) ? navItems.filter(n => n && typeof n.label === 'string' && !['main', 'archive'].includes(n.id)) : [];
   return list.find(n => n.id === article.sectionId) || list.find(n => n.articleId && n.articleId === article.id) || null;
 }
+// Кнопка «на карте» (обновление 94): планета новости с Карты Галактики, иначе — просто карта.
+// map: {url, name} от базы; {off: true} — владелец закрыл карту (кнопки нет); нет данных — общая ссылка на карту.
+export function mapButton(map, site, page = 'map.html') {
+  if (map && map.off === true) return null;
+  let url = '';
+  try {
+    const u = new URL(map && typeof map.url === 'string' ? map.url : page, site);
+    if (u.protocol === 'https:' && !u.username && !u.password) url = u.href;
+  } catch (_) { url = ''; }
+  if (!url) return null;
+  const name = map && map.name ? cut(plain(map.name), 60) : '';
+  return name && /#/.test(url) ? {label: name + ' на карте', url, emoji: '🪐'} : {label: 'Карта Галактики', url, emoji: '🗺️'};
+}
 const crsTime = ms => { const d = new Date(ms + 3 * 3600e3); return String(d.getUTCHours()).padStart(2, '0') + ':' + String(d.getUTCMinutes()).padStart(2, '0'); };
 
 // Две формы одной карточки: «газетная полоса» (основная) и классическая (запасная, если Discord не примет новую).
@@ -86,11 +99,15 @@ export async function buildMessage(id, article, ctx) {
   if (cover) inside.push({type: 12, items: [{media: {url: cover}, description: cut(plain(article.title), 1000) || undefined}]});
   inside.push({type: 14, divider: true, spacing: 1});
   if (signature) inside.push({type: 10, content: '-# ' + signature});
-  inside.push({type: 1, components: [{type: 2, style: 5, label: 'Читать на сайте', url: link.href, emoji: {name: '📰'}}]});
+  const onMap = mapButton(ctx.map, site);
+  const buttons = [{type: 2, style: 5, label: 'Читать на сайте', url: link.href, emoji: {name: '📰'}}];
+  if (onMap) buttons.push({type: 2, style: 5, label: onMap.label, url: onMap.url, emoji: {name: onMap.emoji}});
+  inside.push({type: 1, components: buttons});
   const body = {flags: V2, components: [{type: 10, content: headerText}, {type: 17, accent_color: color, components: inside}], allowed_mentions: allowed};
 
   const embed = {title, url: link.href, color, footer: {text: cut(['Голос Корусанта', section, label].filter(Boolean).join(' · '), 2048)}};
-  embed.description = (lead ? lead + '\n\n' : '') + '[Читать на сайте →](' + link.href + ')';
+  embed.description = (lead ? lead + '\n\n' : '') + '[Читать на сайте →](' + link.href + ')' +
+    (onMap ? '\n[' + onMap.emoji + ' ' + escapeMarkdown(onMap.label) + ' →](' + onMap.url + ')' : '');
   if (cover) embed.image = {url: cover};
   if (hasTime) embed.timestamp = new Date(created).toISOString();
   if (named) embed.author = {name: cut('Автор: ' + byline, 256)};
@@ -160,7 +177,7 @@ export function createHandler({supabaseUrl, serviceKey, webhook, fetch: send = g
           // 404: сообщение уже удалено в Discord вручную — тоже готово.
           if (answer.ok || answer.status === 404) { await done({result: 'deleted'}); continue; }
         } else {
-          const message = await buildMessage(job.articleId, job.article, claim);
+          const message = await buildMessage(job.articleId, job.article, {...claim, map: job.map});
           if (job.known && !job.messageId) { await done({result: 'skipped', detail: 'пост был до бота или сообщение удалено вручную'}); continue; }
           if (job.messageId && message.hash === job.sentHash) { await done({result: 'skipped', detail: 'карточка не изменилась'}); continue; }
           const attempt = async (method, path, bodies) => {

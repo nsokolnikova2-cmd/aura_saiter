@@ -1,8 +1,9 @@
-// Карта Галактики (map.html) ↔ новости сайтов. Edge Function galaxy-ai. Версия 2.
+// Карта Галактики (map.html) ↔ новости сайтов. Edge Function galaxy-ai. Версия 4.
 // Планету новости определяет база: сначала строка рубрики («ПОЛИТИКА | КОРУСАНТ»), потом заголовок,
-// лид и текст. ИИ зовут ТОЛЬКО для новостей, где планета не нашлась совсем: он может выбрать
-// ОДНУ планету из тех, что уже есть на карте (например «столица Республики» = Корусант).
-// Новых планет ИИ не добавляет — выдуманных миров на карте не будет.
+// лид и текст. ИИ зовут, когда планета не нашлась совсем (он выбирает ОДНУ планету из карты, например
+// «столица Республики» = Корусант), а у новых публикаций (mode: 'new', после установки версии 4) — ещё и когда
+// рубрика не называет известную планету: тогда ИИ может предложить ОДИН новый мир, но только прямо названный
+// в самой новости. Выдуманные названия, общие слова и повторы известных планет отбрасываются (здесь и в базе).
 // ИИ — тот же Cloudflare Worker, что у ИИ-редакции (секреты CLOUDFLARE_AI_URL / CLOUDFLARE_AI_SECRET).
 // Без зависимостей: этот же код собирается в cloud/galaxy-ai.ts для вставки в редактор Supabase.
 
@@ -57,18 +58,58 @@ export const PROMPT = `Ты — картограф ролевого мира «�
 Пиши название ТОЧНО как в списке known. Не придумывай новых планет. Если не уверен или новость не про конкретное место — верни пустой список.
 Ответ — только JSON: {"known":["…"]}`;
 
-// Проверка ответа ИИ: только одна планета и только из списка карты. Новые планеты не принимаются.
+// Новые публикации (mode: 'new'): ИИ может предложить новый мир, если он прямо назван в новости.
+export const PROMPT_NEW = `Ты — картограф ролевого мира «Звёздных войн» (эпоха конца Войны клонов). Тебе дают новость сайта (рубрика "tag", заголовок, лид, текст)
+и список планет карты ("known"). Определи, НА КАКОЙ ОДНОЙ ПЛАНЕТЕ происходят главные события новости.
+1. Если это планета из known (даже названная косвенно: «столица Республики», «здание Сената» = Корусант; «родина вуки» = Кашиик) — верни её в "known",
+   ТОЧНО как в списке.
+2. Если события происходят на планете, луне или в звёздной системе, которой НЕТ в known, и она ПРЯМО НАЗВАНА в новости — верни её в "new" (одну):
+   "name" — в именительном падеже, как в тексте; "type" — один из: urban, desert, ocean, volcano, ice, forest, gas, crystal, dark, swamp, rocky;
+   "region" — один из: deep (Глубокое Ядро), core (Центральные Миры), colonies (Колонии), inner (Внутреннее Кольцо), expansion (Регион Экспансии),
+   mid (Среднее Кольцо), outer (Внешнее Кольцо), unknown (Неизведанные Регионы);
+   "near" — ближайшая планета из known (по канону «Звёздных войн» или по тексту);
+   "about" — одно-два коротких предложения: что это за мир (по тексту новости и канону, без событий новости);
+   "species" — кто там живёт, коротко (если неизвестно — пусто).
+Не бери имена людей, кораблей, городов, баз, организаций и областей (Внешнее Кольцо, Ядро, Республика, Сенат). Не придумывай названий, которых нет в новости.
+Если не уверен или новость не про конкретное место — верни пустые списки.
+Ответ — только JSON: {"known":["…"],"new":[{"name":"…","type":"…","region":"…","near":"…","about":"…","species":"…"}]}`;
+
+// Общие слова — не планеты.
+const NOT_PLANETS = new Set(['республика', 'галактическая республика', 'конфедерация', 'кнс', 'галактика', 'сенат', 'ядро', 'кольцо',
+  'внешнее кольцо', 'среднее кольцо', 'внутреннее кольцо', 'глубокое ядро', 'центральные миры', 'колонии', 'неизведанные регионы',
+  'регион экспансии', 'фронт', 'орден', 'орден джедаев', 'империя', 'флот', 'армия', 'голонет', 'холонет', 'столица', 'система', 'планета']);
+
+// Проверка ответа ИИ: одна планета из списка карты; новый мир — только у новых публикаций и только если он
+// прямо назван в новости (рубрика, заголовок, лид или текст) в одной из падежных форм.
 export function galaxyAnswer(value, job, known) {
   if (!value || typeof value !== 'object') throw Error('AI_INVALID');
   const knownByNorm = new Map();
   for (const p of known || []) {
     for (const f of [p.name].concat(p.forms || [])) knownByNorm.set(norm(f), p.name);
   }
+  const out = {known: [], planets: []};
   for (const n of Array.isArray(value.known) ? value.known.slice(0, 3) : []) {
     const hit = knownByNorm.get(norm(plain(n)));
-    if (hit) return {known: [hit], planets: []};
+    if (hit) { out.known = [hit]; break; }
   }
-  return {known: [], planets: []};
+  if (job?.mode !== 'new') return out;
+  const text = ' ' + norm([job.tag, job.title, job.lead, job.text].join(' ')) + ' ';
+  for (const p of Array.isArray(value.new) ? value.new.slice(0, 2) : []) {
+    if (!p || typeof p !== 'object') continue;
+    const name = cut(plain(p.name).replace(/[«»"]/g, ''), 40);
+    if (!/^[А-ЯЁA-Z][А-Яа-яЁёA-Za-z0-9 -]{1,39}$/.test(name) || NOT_PLANETS.has(norm(name))) continue;
+    if (knownByNorm.has(norm(name))) { if (!out.known.length) out.known = [knownByNorm.get(norm(name))]; continue; }
+    const forms = planetForms(name);
+    // Защита от выдумок: название должно стоять в новости отдельным словом.
+    if (!forms.some(f => text.includes(' ' + norm(f) + ' '))) continue;
+    const near = knownByNorm.get(norm(plain(p.near))) || '';
+    out.planets = [{
+      name, type: TYPES.includes(p.type) ? p.type : 'rocky', region: REGIONS.includes(p.region) ? p.region : '',
+      near, about: cut(plain(p.about), 300), species: cut(plain(p.species), 60), forms
+    }];
+    break;
+  }
+  return out;
 }
 
 export function createGalaxyHandler({supabaseUrl, serviceKey, workerUrl, workerSecret, freeTierConfirmed, fetch: send = globalThis.fetch}) {
@@ -85,9 +126,9 @@ export function createGalaxyHandler({supabaseUrl, serviceKey, workerUrl, workerS
     if (!response.ok) { const error = new Error(value?.message || ('База ответила ' + response.status)); error.status = response.status; throw error; }
     return value;
   };
-  const ask = async (input) => {
+  const ask = async (input, system = PROMPT) => {
     const response = await send(worker, {method: 'POST', redirect: 'error', headers: {'Content-Type': 'application/json', Authorization: 'Bearer ' + workerSecret},
-      body: JSON.stringify({system: PROMPT, prompt: JSON.stringify(input)}), signal: AbortSignal.timeout(90000)});
+      body: JSON.stringify({system, prompt: JSON.stringify(input)}), signal: AbortSignal.timeout(90000)});
     if (!response.ok) {
       const error = Error(response.status === 429 ? 'Квота ИИ на сегодня исчерпана или слишком много запросов' : [401, 403, 404].includes(response.status) ? 'Нет доступа к ИИ (проверьте Worker и секреты CLOUDFLARE_AI_*)' : 'ИИ ответил ' + response.status);
       error.retryAfter = response.status === 429 ? 1800 : [401, 403, 404].includes(response.status) ? 3600 : 0; error.stop = Boolean(error.retryAfter);
@@ -123,7 +164,10 @@ export function createGalaxyHandler({supabaseUrl, serviceKey, workerUrl, workerS
     for (const job of jobs) {
       const done = data => rpc('done', {token, site: job.site, postId: job.postId, ...data}).then(() => results.push({id: job.postId, ...data}));
       try {
-        const answer = galaxyAnswer(await ask({title: plain(job.title), lead: plain(job.lead), text: cut(plain(job.text), 5000), known: names}), job, known);
+        const fresh = job.mode === 'new';
+        const input = {title: plain(job.title), lead: plain(job.lead), text: cut(plain(job.text), 5000), known: names};
+        if (fresh) input.tag = plain(job.tag);
+        const answer = galaxyAnswer(await ask(input, fresh ? PROMPT_NEW : PROMPT), job, known);
         await done({result: 'ok', known: answer.known, planets: answer.planets});
       } catch (error) {
         await done({result: error.stop ? 'retry' : 'failed', reason: cut(error.message || String(error), 300), retryAfter: error.retryAfter || 600}).catch(() => {});
