@@ -775,45 +775,32 @@ body.in-orbit .map-ships, body.in-dossier .map-ships { visibility: hidden; }
   background: linear-gradient(180deg, transparent, rgba(2, 4, 11, 0.55) 45%, rgba(2, 4, 11, 0.85)); }
 .orbit.o-obj #orbitCanvas { top: 22%; width: min(70%, 620px); margin-left: calc(min(70%, 620px) / -2); opacity: 0.85; }
 .orbit-load { left: 50%; top: 45%; transform: translateX(-50%); z-index: 3; }
-.orbit-ctl { right: 10px; bottom: auto; top: calc(var(--slot-h, 150px) + 18px); z-index: 3; }
-/* Сверху — рамки флотов. */
-.orbit-stage { --slot-h: clamp(118px, 22vh, 190px); }
-.orbit-sky { position: relative; z-index: 2; display: flex; gap: 10px; align-items: stretch; }
-.orbit-dock { flex: none; width: 96px; height: var(--slot-h); display: grid; grid-template-rows: 1fr auto; justify-items: center; padding: 6px 4px 4px;
-  border: 1px solid rgba(79, 107, 143, 0.75); border-radius: 10px 10px 4px 4px; background: linear-gradient(180deg, rgba(10, 22, 44, 0.78), rgba(2, 6, 14, 0.85)); }
+.orbit-ctl { right: 10px; bottom: auto; top: calc(var(--sky-h) + 6px); z-index: 3; }
+/* Сверху (обновление 105) — флот без рамок: модели висят в пространстве над планетой, под ними — подписи флотов. */
+.orbit-stage { --sky-h: clamp(150px, 31vh, 280px); }
+.orbit-sky { position: relative; z-index: 2; flex: none; height: var(--sky-h); }
+#orbitSky { position: absolute; left: 0; top: 0; width: 100%; height: calc(100% - 30px); pointer-events: none; }
+.orbit-dock { position: absolute; right: 0.5%; top: 0; display: grid; justify-items: center; gap: 0; pointer-events: none; }
 .orbit-dock[hidden] { display: none; }
 /* Станция — один кадр из листа 3D-ракурсов (6×4 кадра по 180×216). */
-.od-st { width: 80px; height: 96px; align-self: center; background: url(assets/stations/station.webp) 40% 33.333% / 600% 400% no-repeat; filter: drop-shadow(0 0 8px rgba(13, 221, 253, 0.25)); }
-.orbit-dock span { font: 700 10px var(--mono); letter-spacing: 0.1em; text-transform: uppercase; color: var(--holo); }
-.orbit-fleets { position: relative; inset: auto; flex: 1; min-width: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; pointer-events: auto; }
-.orbit-fleets.many { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(200px, 1fr); overflow-x: auto; scrollbar-width: thin; }
-.fleet-slot { --side: var(--frame-hi, #8fb4e8); position: relative; height: var(--slot-h); min-width: 0; padding: 0; overflow: hidden; display: block;
-  border: 2px solid rgba(70, 120, 200, 0.75); border-radius: 12px 12px 4px 12px;
-  background: radial-gradient(120% 90% at 50% 40%, rgba(20, 40, 80, 0.55), rgba(3, 7, 18, 0.9));
-  box-shadow: inset 0 0 18px rgba(30, 80, 160, 0.35), 0 0 0 1px rgba(0, 0, 0, 0.6); color: var(--text); font: inherit; text-align: left; }
-.fleet-slot.fs-rep { --side: var(--rep); border-color: color-mix(in srgb, var(--rep) 75%, #4a6fb0); }
-.fleet-slot.fs-cis { --side: var(--cis); border-color: color-mix(in srgb, var(--cis) 75%, #4a6fb0); box-shadow: inset 0 0 18px rgba(160, 50, 40, 0.3), 0 0 0 1px rgba(0, 0, 0, 0.6); }
-.fs-art { position: absolute; inset: 0 0 26px; width: 100%; height: calc(100% - 26px); pointer-events: none; }
-/* Вкладка снизу слева — «Флот 1». */
-.fs-tab { position: absolute; left: -2px; bottom: -2px; padding: 4px 22px 3px 14px; font: 700 11px var(--mono); letter-spacing: 0.18em; text-transform: uppercase;
-  color: #dfeaff; background: linear-gradient(180deg, rgba(40, 90, 170, 0.95), rgba(14, 40, 90, 0.95)); clip-path: polygon(0 0, calc(100% - 14px) 0, 100% 100%, 0 100%); }
-.fs-cis .fs-tab { background: linear-gradient(180deg, rgba(160, 60, 40, 0.95), rgba(80, 22, 16, 0.95)); }
-.fs-rep .fs-tab { background: linear-gradient(180deg, rgba(50, 110, 200, 0.95), rgba(16, 46, 104, 0.95)); }
-.fleet-slot .fleet-panel { position: absolute; left: 0; right: 0; bottom: 0; padding: 0 8px 3px calc(var(--tabw, 92px) + 4px); border: 0; background: none; min-height: 24px; }
-.fleet-slot .fleet-panel::before { display: none; }
-.fleet-slot .fp-ships { position: absolute; right: 0; top: calc(-1 * var(--slot-h) + 28px); flex-direction: column; align-items: flex-end; gap: 1px; padding: 3px 7px 4px 14px;
-  background: linear-gradient(90deg, transparent, rgba(2, 6, 14, 0.7) 22%); border-radius: 0 0 0 8px; }
-.fleet-slot .fp-ship { font-size: 0; }
-.fleet-slot .fp-ship .ship-img, .fleet-slot .fp-ship .ship { display: none; }
-.fleet-slot .fp-ship b { font: 700 10.5px var(--mono); color: #e9f1ff; text-shadow: 0 1px 2px #000; }
-.fleet-slot .fp-ship::before { content: attr(data-short); font: 10.5px var(--sans); color: rgba(220, 232, 255, 0.85); margin-right: 4px; text-shadow: 0 1px 2px #000; }
-.fleet-slot .fp-name { margin: 0; height: 22px; font-size: 10.5px; }
-.fleet-slot.fs-empty { display: grid; place-items: center; align-content: center; gap: 2px; border-color: rgba(70, 120, 200, 0.5); }
-.fs-hint { font: 11px var(--mono); letter-spacing: 0.06em; color: rgba(160, 190, 235, 0.45); margin-top: -18px; }
-.fs-add { cursor: pointer; }
-.fs-add .fs-plus { font-size: 30px; line-height: 1; color: var(--lane); margin-top: -18px; }
-.fs-add .fs-hint { margin-top: 0; color: var(--lane); opacity: 0.8; }
-.fs-add:hover { border-color: var(--lane); }
+.od-st { width: 76px; height: 91px; background: url(assets/stations/station.webp) 40% 33.333% / 600% 400% no-repeat; filter: drop-shadow(0 0 8px rgba(13, 221, 253, 0.25)); }
+.orbit-dock span { font: 700 9.5px var(--mono); letter-spacing: 0.1em; text-transform: uppercase; color: var(--holo); text-shadow: 0 1px 2px #000; }
+.orbit-fleets { position: absolute; left: 0; right: 0; bottom: 0; top: auto; display: flex; flex-wrap: nowrap; align-items: flex-end; justify-content: space-between; gap: 10px; pointer-events: none; }
+.orbit-fleets > * { pointer-events: auto; }
+.fl-side { display: flex; flex-wrap: wrap; gap: 6px; max-width: 46%; min-width: 0; }
+.fl-cis { justify-content: flex-end; }
+.fl-gap { flex: 1; }
+.orbit-fleets .fleet-panel { display: flex; flex-direction: column-reverse; max-width: 100%; padding: 3px 9px 4px 11px; border-color: color-mix(in srgb, var(--side) 55%, transparent);
+  background: linear-gradient(90deg, color-mix(in srgb, var(--side) 22%, rgba(2, 6, 14, 0.6)), rgba(2, 6, 14, 0.5)); }
+.orbit-fleets .fp-name { margin: 0 0 1px; font-size: 10.5px; }
+.orbit-fleets .fp-ships { gap: 0 10px; }
+.orbit-fleets .fp-ship { font-size: 0; }
+.orbit-fleets .fp-ship .ship-img, .orbit-fleets .fp-ship .ship { display: none; }
+.orbit-fleets .fp-ship::before { content: attr(data-short); font: 11px var(--sans); color: rgba(220, 232, 255, 0.88); margin-right: 3px; }
+.orbit-fleets .fp-ship b { font: 700 10.5px var(--mono); color: #fff; }
+.fl-none { margin: 0 auto 4px; font: 11px var(--mono); letter-spacing: 0.06em; color: rgba(170, 195, 235, 0.6); text-shadow: 0 1px 2px #000; }
+.fleet-add-mini { flex: none; align-self: flex-end; padding: 5px 12px; border: 1px dashed var(--lane); background: rgba(2, 6, 14, 0.6); color: var(--lane); font: 700 11px var(--mono); letter-spacing: 0.08em; text-transform: uppercase; cursor: pointer; }
+.fleet-add-mini:hover { background: rgba(13, 221, 253, 0.12); }
 /* Посередине — участок поверхности: плита в перспективе, горы на горизонте, постройки стоят метками. */
 .orbit-ground { position: relative; z-index: 2; flex: 1; min-height: 0; display: grid; grid-template-rows: auto minmax(90px, 1fr) auto auto; justify-items: center; gap: 4px; }
 .og-title { margin: 0; font: 700 11px var(--mono); letter-spacing: 0.16em; text-transform: uppercase; color: #e8f0ff; text-shadow: 0 1px 3px #000; }
@@ -849,15 +836,11 @@ body.in-orbit .map-ships, body.in-dossier .map-ships { visibility: hidden; }
 @media (max-width: 760px) {
   .orbit-main { grid-template-rows: minmax(430px, 68vh) auto; overflow-y: auto; }
   .orbit-stage { padding: 2px 0 6px; }
-  .orbit-stage { --slot-h: 96px; }
-  .orbit-sky { gap: 6px; }
+  .orbit-stage { --sky-h: 150px; }
   .orbit-dock { display: none !important; }
-  .orbit-fleets { gap: 5px; }
-  .orbit-fleets.many { grid-auto-columns: minmax(130px, 1fr); }
-  .fs-tab { font-size: 9.5px; padding: 3px 14px 2px 8px; letter-spacing: 0.1em; }
-  .fleet-slot .fp-name { display: none; }
-  .fleet-slot .fp-ship::before { display: none; }
-  .fleet-slot .fp-ships { display: none; }
+  .fl-side { max-width: 49%; }
+  .orbit-fleets .fp-ships { display: none; }
+  .orbit-fleets .fleet-panel { padding: 2px 7px 3px 9px; }
   #orbitCanvas { top: 26%; width: 190%; margin-left: -95%; }
   .og-land { width: 92%; }
   .orbit-ground .ob-item { width: 70px; }

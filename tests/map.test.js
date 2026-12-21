@@ -881,14 +881,14 @@ test('map ships in orbit (update 99): visible fleets fly around the planet — c
   assert.match(fs.readFileSync('map.css', 'utf8'), /\.ships-fly \{[^}]*pointer-events: none/);
   api.openOrbit(byIdP('kamino'));
   await pg.tick(120);
-  assert.ok(d.querySelector('#orbitFleets canvas.fs-art'), 'fleet frame has its ships picture');
+  assert.ok(d.getElementById('orbitSky'), 'ships hang over the planet on their own canvas');
   assert.ok(api.ships.orbit, 'ships drawn');
   api.closeOrbit();
   assert.equal(api.ships.orbit, null, 'cleared when the orbit closes');
   api.openOrbit(byIdP('naboo'));
   await pg.tick(120);
-  assert.equal(d.querySelector('#orbitFleets canvas.fs-art'), null, 'no fleets — empty frames');
-  assert.equal(d.querySelectorAll('#orbitFleets .fleet-slot.fs-empty').length, 3);
+  assert.equal(api.ships.orbit, null, 'no fleets — no ships');
+  assert.match(d.getElementById('orbitFleets').textContent, /флотов нет/);
   api.closeOrbit();
   api.openDossier(byIdP('geonosis'));
   await pg.tick(120);
@@ -1209,35 +1209,35 @@ test('map update 103: developer requests live on the site (save, list with statu
   if (prevImage === undefined) delete global.Image; else global.Image = prevImage;
 });
 
-test('map update 104: the orbit looks like a strategy galaxy screen — the edge of a huge planet behind, three fleet frames on top with ships, a piece of surface with the buildings in the middle, facts on the right; no zoom buttons; buildings only', async () => {
+test('map update 104–105: the orbit looks like a strategy galaxy screen — the edge of a huge planet behind, the fleet hangs over it as models (no frames), a piece of surface with the buildings in the middle (a city for city worlds), facts on the right; no zoom buttons; buildings only', async () => {
   for (const page of ['map.html', 'map-cis.html']) {
     const h = fs.readFileSync(page, 'utf8');
-    for (const id of ['orbitCanvas', 'orbitDock', 'orbitFleets', 'orbitGround', 'orbitRidge', 'orbitPins', 'orbitBuild', 'orbitBuildDesc', 'orbitBuildCount', 'orbitInfo']) assert.match(h, new RegExp('id="' + id + '"'), page + ' ' + id);
+    for (const id of ['orbitCanvas', 'orbitSky', 'orbitDock', 'orbitFleets', 'orbitGround', 'orbitRidge', 'orbitPins', 'orbitBuild', 'orbitBuildDesc', 'orbitBuildCount', 'orbitInfo']) assert.match(h, new RegExp('id="' + id + '"'), page + ' ' + id);
     assert.doesNotMatch(h, /id="orbitIn"|id="orbitOut"|orbit-ui|orbit-build"/, page + ': no zoom buttons, buildings live under the surface');
-    assert.ok(h.indexOf('id="orbitFleets"') < h.indexOf('id="orbitGround"') && h.indexOf('id="orbitGround"') < h.indexOf('id="orbitBuild"'), page + ': fleets → surface → buildings');
+    assert.ok(h.indexOf('id="orbitSky"') < h.indexOf('id="orbitGround"') && h.indexOf('id="orbitGround"') < h.indexOf('id="orbitBuild"'), page + ': fleet → surface → buildings');
   }
   const css = fs.readFileSync('map.css', 'utf8'), js = fs.readFileSync('map.js', 'utf8');
   assert.match(css, /#orbitCanvas \{ position: absolute; left: 50%; top: 30%; width: max\(150%, 980px\)/, 'the planet is a huge arc behind');
   assert.match(css, /\.og-slab \{[^}]*rotateX\(56deg\)/, 'surface in perspective');
   assert.match(css, /\.od-st \{[^}]*600% 400%/, 'one frame of the station sheet');
+  assert.doesNotMatch(css + js, /fleet-slot|fs-tab|Флот ' \+ \(i \+ 1\)/, 'no fleet frames any more');
   assert.match(js, /bare: true/);
   assert.doesNotMatch(js, /zoomOrbit|orbitScale/);
 
   const fleets = [1, 2, 3, 4].map(i => ({id: i, planet: 'kuat', side: i === 4 ? 'cis' : 'rep', name: 'Флот ' + i, note: '', visible: 'all', ships: [['venator', 2], ['arc170', 12]]}));
   const base = {open: true, planets: [], news: [], settings: {open: true, ai: true, voc: true, cis: true, dailyLimit: 40}, status: {queue: 0, today: 0, log: []}, control: {kuat: 'rep'}};
-  // Гость: три рамки «Флот 1, 2, 3», флот в первой, остальные свободны; добавлять нельзя.
+  // Гость: подпись флота под кораблями (Республика слева), добавлять нельзя.
   const g = cloudPage({user: null, data: Object.assign({isOwner: false, edit: null, fleets: fleets.slice(0, 1)}, base)});
   await g.tick(60);
   g.api.openOrbit(g.api.planets.find(p => p.id === 'kuat'));
   await g.tick(80);
-  let slots = [...g.d.querySelectorAll('#orbitFleets .fleet-slot')];
-  assert.equal(slots.length, 3);
-  assert.deepEqual(slots.map(s => s.querySelector('.fs-tab').textContent), ['Флот 1', 'Флот 2', 'Флот 3']);
-  assert.ok(slots[0].classList.contains('fs-rep') && slots[0].querySelector('.fleet-panel.fp-rep canvas, canvas.fs-art'));
-  assert.equal(g.d.querySelectorAll('#orbitFleets .fs-empty').length, 2);
-  assert.equal(g.d.querySelector('#orbitFleets [data-fadd]'), null, 'guests cannot add');
-  assert.match(slots[0].querySelector('.fp-ship').getAttribute('data-short'), /^Венатор$/);
-  // Верфь — в своей рамке рядом с флотами.
+  const F = g.d.getElementById('orbitFleets');
+  assert.equal(F.querySelectorAll('.fl-rep .fleet-panel.fp-rep').length, 1);
+  assert.equal(F.querySelector('.fl-cis'), null);
+  assert.equal(F.querySelector('[data-fadd]'), null, 'guests cannot add');
+  assert.match(F.querySelector('.fp-ship').getAttribute('data-short'), /^Венатор$/);
+  assert.ok(g.api.ships.orbit, 'ships hang over the planet');
+  // Верфь висит рядом.
   assert.equal(g.d.getElementById('orbitDock').hidden, false);
   assert.match(g.d.getElementById('orbitDock').textContent, /Верф/);
   // Постройки: метки на участке и кружки внизу; ни войск, ни цифр.
@@ -1245,29 +1245,27 @@ test('map update 104: the orbit looks like a strategy galaxy screen — the edge
   assert.doesNotMatch(g.d.getElementById('orbit').textContent, /пехот|войск|отряд|танк|Доход|слот|бонус|Empire at War|Republic at War/i);
   g.api.openOrbit(g.api.planets.find(p => p.id === 'naboo'));
   await g.tick(60);
-  assert.equal(g.d.querySelectorAll('#orbitFleets .fs-empty').length, 3);
+  assert.match(F.textContent, /флотов нет/);
+  assert.equal(g.api.ships.orbit, null);
   g.w.close();
-  // Редактор: пустая рамка — «Поставить флот»; флотов больше трёх — рамки идут дальше, плюс одна для нового.
+  // Редактор: Республика слева, КНС справа, между ними — «+ Флот».
   const e = cloudPage({data: Object.assign({isOwner: true, edit: {rep: true, cis: true}, fleets}, base)});
   await e.tick(60);
   e.api.openOrbit(e.api.planets.find(p => p.id === 'kuat'));
   await e.tick(80);
-  slots = [...e.d.querySelectorAll('#orbitFleets .fleet-slot')];
-  assert.equal(slots.length, 5);
-  assert.ok(e.d.getElementById('orbitFleets').classList.contains('many'));
-  assert.equal(slots[3].querySelector('.fleet-panel.fp-cis') ? 'cis' : '', 'cis');
-  assert.ok(slots[4].matches('[data-fadd].fs-add'));
-  assert.equal(slots[4].querySelector('.fs-tab').textContent, 'Флот 5');
+  const kids = [...e.d.getElementById('orbitFleets').children].map(n => n.className);
+  assert.deepEqual(JSON.parse(JSON.stringify(kids)), ['fl-side fl-rep', 'fleet-add-mini', 'fl-side fl-cis']);
+  assert.equal(e.d.querySelectorAll('#orbitFleets .fl-rep .fleet-panel').length, 3);
   e.w.close();
 
-  // Рисунки: участок поверхности (цвет по планете, горы на горизонте) и строй кораблей в рамке; без холста — не ломается.
+  // Рисунки: участок поверхности (цвет по планете, горизонт) и флот над планетой; без холста — не ломается.
   const Art = require('../map-planet.js');
   assert.equal(Art.ground({getContext: () => null}, null, {id: 'x', type: 'desert'}), null);
-  assert.equal(Art.fleetArt({getContext: () => null}, [], 'rep').ok, false);
+  assert.equal(Art.skyFleet({getContext: () => null}, [], {}).ok, false);
   const fake = () => {
-    const c = {width: 0, height: 0, clientWidth: 0, ops: 0};
-    const ctx = new Proxy({}, {get: (t, k) => k === 'createImageData' ? (w, h) => ({data: new Uint8ClampedArray(w * h * 4)}) :
-      k === 'createLinearGradient' || k === 'createRadialGradient' ? () => ({addColorStop() {}}) : typeof k === 'string' && /^[a-z]/.test(k) && !/Style|Width|Operation/.test(k) ? () => { c.ops++; } : undefined, set: () => true});
+    const c = {width: 0, height: 0, clientWidth: 0, ops: {}, isConnected: true};
+    const ctx = new Proxy({}, {get: (t, k) => k === 'createImageData' || k === 'getImageData' ? (a, b, w, h) => ({data: new Uint8ClampedArray((w || a) * (h || b) * 4)}) :
+      k === 'createLinearGradient' || k === 'createRadialGradient' ? () => ({addColorStop() {}}) : typeof k === 'string' && /^[a-z]/.test(k) && !/Style|Width|Operation/.test(k) ? () => { c.ops[k] = (c.ops[k] || 0) + 1; } : undefined, set: () => true});
     c.getContext = () => ctx;
     return c;
   };
@@ -1275,14 +1273,26 @@ test('map update 104: the orbit looks like a strategy galaxy screen — the edge
   const avg = Art.ground(land, ridge, {id: 'tatooine', type: 'desert'}, 96, 60);
   assert.equal(land.width, 96); assert.equal(ridge.width, 96);
   assert.ok(avg[0] > avg[2], 'desert ground is warm');
-  const prevImage = global.Image;
+  // Городской мир — кварталы и башни (прямоугольники), а не каменный рельеф.
+  const city = fake(), sky = fake();
+  Art.ground(city, sky, {id: 'coruscant', type: 'urban'}, 160, 100);
+  assert.ok(city.ops.fillRect > 200, 'city blocks drawn');
+  assert.ok(!city.ops.putImageData, 'no rocky noise on a city world');
+  assert.ok(sky.ops.fillRect > 30, 'skyline of towers on the horizon');
+  assert.ok(!sky.ops.putImageData, 'no mountains behind a city');
+  const woods = fake();
+  Art.ground(woods, fake(), {id: 'kashyyyk', type: 'forest'}, 120, 80);
+  assert.ok(woods.ops.arc > 20, 'tree crowns in the forest');
+  const prevImage = global.Image, prevRaf = global.requestAnimationFrame;
   global.Image = class { set src(v) { this._s = v; this.naturalWidth = 1080; this.naturalHeight = 576; this.complete = true; if (this.onload) this.onload(); } get src() { return this._s; } addEventListener(n, f) { if (n === 'load') f(); } };
   const fw = {};
   new Function('window', fs.readFileSync('map-fleet.js', 'utf8'))(fw);
-  const V = fw.VocGalaxyShips.byId.venator;
+  const V = fw.VocGalaxyShips.byId.venator, R = fw.VocGalaxyShips.byId.recusant;
   const art = fake();
-  const res = Art.fleetArt(art, [{img: V.img, spin: V.spin, role: 'big'}, {img: V.img, spin: V.spin, role: 'big'}], 'rep');
+  const res = Art.skyFleet(art, [{side: 'cis', ships: [{img: R.img, spin: R.spin, role: 'big'}]}, {side: 'rep', ships: [{img: V.img, spin: V.spin, role: 'big'}, {img: V.img, spin: V.spin, role: 'big'}]}], {});
   assert.equal(res.ok, true);
-  assert.equal(typeof res.draw, 'function');
+  assert.ok(art.ops.drawImage >= 3, 'every ship drawn');
+  res.destroy();
   if (prevImage === undefined) delete global.Image; else global.Image = prevImage;
+  if (prevRaf === undefined) delete global.requestAnimationFrame; else global.requestAnimationFrame = prevRaf;
 });
