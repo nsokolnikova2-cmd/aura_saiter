@@ -44,6 +44,10 @@
 .cantina-tab:hover{background:linear-gradient(90deg,#251f40 0%,#1a2c48 100%);border-color:#ffe4ae;border-left-color:#ffe4ae}
 .cantina-tab:focus-visible{outline:3px solid #a4d5ff;outline-offset:2px}
 .cantina-tab-ic{font-size:18px;line-height:1}
+/* Обновление 101: ссылка на карту Галактики с отметкой «в разработке». */
+.map-tab{border-left-color:#6fc3ff;color:#bfe3ff;border-color:rgba(111,195,255,.35)}
+.map-tab .dev-badge{margin-left:auto;padding:2px 6px;border:1px dashed rgba(255,214,140,.7);border-radius:4px;color:#ffd68c;font-size:10px;letter-spacing:.06em;text-transform:uppercase;white-space:nowrap}
+.map-tab .dev-badge+.cantina-tab-go{margin-left:6px}
 .cantina-tab-text{display:flex;flex-direction:column;line-height:1.25;min-width:0}
 .cantina-tab-text b{font:700 11px "Exo 2","Inter",sans-serif;letter-spacing:.08em;text-transform:uppercase}
 .cantina-tab-text small{font-size:10.5px;color:#a9b6cc}

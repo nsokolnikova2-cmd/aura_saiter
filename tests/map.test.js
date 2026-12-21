@@ -39,9 +39,19 @@ test('map page: a hidden separate site — noindex, no links to it, only its own
     assert.doesNotMatch(fs.readFileSync(file, 'utf8'), /cloud-sync|sync-config|supabase|VocCloudSync/i, file);
   }
   assert.match(fs.readFileSync('map-cloud.js', 'utf8'), /client\.galaxy\(/, 'map talks to the database only through voc_galaxy');
-  // Ни одна другая страница сайта не ссылается на карту.
-  for (const file of fs.readdirSync('.').filter(f => /\.(html|js)$/.test(f) && !/^map(-data|-lore|-planet|-cloud|-cis)?\.(html|js)$/.test(f))) {
-    assert.doesNotMatch(fs.readFileSync(file, 'utf8'), /map\.html|map-cis|map-data\.js|map-lore|map\.js|map\.css|map-planet|map-cloud/, file + ' must not link to the hidden map');
+  // Обновление 101: главные страницы «Голоса» и «Вестника» ведут на свою версию карты одной ссылкой с отметкой «в разработке».
+  // Больше ничего: ни скриптов карты, ни ссылок с других страниц.
+  const siteLinks = {'index.html': 'map.html', 'signal.html': 'map-cis.html'};
+  for (const file of fs.readdirSync('.').filter(f => /\.(html|js)$/.test(f) && !/^map(-data|-lore|-planet|-cloud|-cis|-fleet)?\.(html|js)$/.test(f))) {
+    let src = fs.readFileSync(file, 'utf8');
+    if (siteLinks[file]) {
+      const link = src.match(/<a [^>]*id="mapLink"[^>]*>[\s\S]*?<\/a>/);
+      assert.ok(link, file + ': map link');
+      assert.match(link[0], new RegExp('href="' + siteLinks[file].replace('.', '\\.') + '"'), file + ': its own map version');
+      assert.match(link[0], /в разработке/i, file + ': marked «в разработке»');
+      src = src.replace(link[0], '');
+    }
+    assert.doesNotMatch(src, /map\.html|map-cis|map-data\.js|map-lore|map\.js|map\.css|map-planet|map-cloud|map-fleet/, file + ' must not link to the map (only the one main-page link)');
   }
   for (const dir of ['vendor']) for (const file of fs.readdirSync(dir)) {
     assert.doesNotMatch(fs.readFileSync(dir + '/' + file, 'utf8'), /map\.html|map-cis/, dir + '/' + file);
@@ -691,11 +701,11 @@ test('map control & fleets (update 97): exact control set by editors, fleet pane
   assert.ok(planet('kamino').classList.contains('fl-rep'));
   assert.ok(planet('geonosis').classList.contains('fl-cis'));
   assert.ok(!planet('naboo').classList.contains('ctl-rep') && !planet('naboo').classList.contains('ctl-cis'));
-  assert.deepEqual(JSON.parse(JSON.stringify(api.control)), {geonosis: 'cis', kamino: 'rep'}, 'only rep / cis');
+  assert.deepEqual(JSON.parse(JSON.stringify(api.control)), {geonosis: 'cis', kamino: 'rep'}, 'only known sides');
   // Карточка: контроль, кнопки редакции, плашка флота с силуэтами и «x3».
   const panel = d.getElementById('panel');
   assert.match(panel.textContent, /Контроль: Республика/);
-  assert.equal(panel.querySelectorAll('.ctl-set button').length, 3);
+  assert.equal(panel.querySelectorAll('.ctl-set button').length, 5, 'Республика, КНС, нейтралы, хатты, нет данных (update 101)');
   const fp = panel.querySelector('.fleet-panel.fp-rep');
   assert.ok(fp, 'fleet panel');
   assert.deepEqual([...fp.querySelectorAll('img.ship-img')].map(i => i.getAttribute('src')), ['assets/ships/venator.webp', 'assets/ships/arc170.webp'], 'real ship pictures');
@@ -967,4 +977,116 @@ test('map 3D ships (update 100): every class has a 24-view turntable; the view f
   assert.deepEqual(JSON.parse(JSON.stringify(fl.map(f => f.spin && f.spin.src))), ['assets/ships/3d/venator.webp', 'assets/ships/3d/arc170.webp']);
   pg.w.close();
   assert.match(fs.readFileSync('assets/ships/CREDITS.md', 'utf8'), /3d/, 'turntables credited too');
+});
+
+test('map update 101: real week of the year with the year («новый год» on week 1); comfortable menu (close button, backdrop, Escape, section jumps); four sides with the news reason; the orbiting station is named; developer request and Arena chat link for the owner; orbit ships never overlap', async () => {
+  const now = Date.now();
+  const data = {isOwner: true, open: true, edit: {rep: true, cis: true}, planets: [], news: [],
+    settings: {open: true, ai: true, voc: true, cis: true, dailyLimit: 40, chatUrl: 'https://arena.ai/c/chat-1'},
+    status: {queue: 0, today: 0, war: 3, warToday: 2, log: [{at: now - 60e3, result: 'control', detail: 'Кашиик: Республика → КНС', title: 'Флот КНС у Кашиика'}]},
+    control: {kashyyyk: 'cis', tatooine: 'hutt', utapau: 'neutral', coruscant: 'rep', bad: 'empire'},
+    controlWhy: {kashyyyk: 'Флот КНС у Кашиика', ghost: 'x'}, fleets: []};
+  const pg = cloudPage({data, hash: '#kashyyyk'});
+  await pg.tick(80);
+  const {d, api, planet, click, calls, w} = pg;
+  // Неделя: настоящий календарь (ISO), год рядом; после 52-й/53-й — снова 1-я с отметкой «новый год».
+  const wk = s => JSON.parse(JSON.stringify(api.week(new Date(s).getTime())));
+  assert.deepEqual(wk('2026-12-04T12:00:00'), {n: 49, year: 2026, total: 53});
+  assert.deepEqual(wk('2026-12-31T12:00:00'), {n: 53, year: 2026, total: 53});
+  assert.deepEqual(wk('2027-01-01T12:00:00'), {n: 53, year: 2026, total: 53}, 'Friday 1 January still belongs to the last week');
+  assert.deepEqual(wk('2027-01-04T12:00:00'), {n: 1, year: 2027, total: 52});
+  assert.deepEqual(wk('2027-12-31T12:00:00'), {n: 52, year: 2027, total: 52});
+  const cur = api.week();
+  assert.match(d.querySelector('.st-week').textContent, new RegExp('НЕДЕЛЯ: ' + cur.n + '· ' + cur.year));
+  // Меню: кнопка открывает, крестик, затемнение и Escape закрывают; быстрые переходы к разделам.
+  const side = d.getElementById('side'), back = d.getElementById('sideBack');
+  click(d.getElementById('sideToggle'));
+  assert.ok(side.classList.contains('open'));
+  assert.equal(back.hidden, false);
+  assert.deepEqual([...side.querySelectorAll('[data-jump]')].map(b => b.getAttribute('data-jump')), ['newsSection', 'sideShow', 'sideRegions', 'sideTypes']);
+  assert.ok([...side.querySelectorAll('[data-jump]')].every(b => d.getElementById(b.getAttribute('data-jump'))));
+  click(back);
+  assert.ok(!side.classList.contains('open') && back.hidden);
+  click(d.getElementById('sideToggle'));
+  click(d.getElementById('sideClose'));
+  assert.ok(!side.classList.contains('open'));
+  click(d.getElementById('sideToggle'));
+  assert.equal(d.getElementById('panel').hidden, false);
+  d.dispatchEvent(new w.KeyboardEvent('keydown', {key: 'Escape', bubbles: true}));
+  assert.ok(!side.classList.contains('open'), 'Escape closes the menu first');
+  assert.equal(d.getElementById('panel').hidden, false, '…and keeps the planet card');
+  // Четыре стороны: кольца, фильтры, причина из новости.
+  assert.ok(planet('tatooine').classList.contains('ctl-hutt'));
+  assert.ok(planet('utapau').classList.contains('ctl-neutral'));
+  assert.deepEqual(JSON.parse(JSON.stringify(api.control)), {kashyyyk: 'cis', tatooine: 'hutt', utapau: 'neutral', coruscant: 'rep'});
+  const chips = [...d.querySelectorAll('#viewFilter [data-show]')].map(b => b.getAttribute('data-show'));
+  for (const k of ['rep', 'cis', 'neutral', 'hutt', 'free']) assert.ok(chips.includes(k), k);
+  click(d.querySelector('#viewFilter [data-show="hutt"]'));
+  assert.ok(!planet('tatooine').classList.contains('dim') && planet('coruscant').classList.contains('dim'));
+  click(d.querySelector('#viewFilter [data-show="hutt"]'));
+  const panel = d.getElementById('panel');
+  assert.match(panel.textContent, /Контроль: КНС/);
+  assert.match(panel.querySelector('.p-why').textContent, /по новости «Флот КНС у Кашиика»/);
+  assert.deepEqual([...panel.querySelectorAll('.ctl-set button')].map(b => b.getAttribute('data-ctl')), ['rep', 'cis', 'neutral', 'hutt', '']);
+  click(panel.querySelector('.ctl-set [data-ctl="hutt"]'));
+  await pg.tick(30);
+  assert.deepEqual(calls.filter(c => c[0] === 'control_set').pop()[1], {planet: 'kashyyyk', side: 'hutt'});
+  // Станция у планеты с верфью — подписана на орбите.
+  api.openOrbit(api.planets.find(p => p.id === 'kuat'));
+  assert.match(d.getElementById('orbitInfo').textContent, /На орбите.*верф/);
+  api.closeOrbit();
+  // Владелец: журнал «что поменялось и по какой новости», заявка разработчику (GitHub), ссылка на чат в Арене.
+  const own = d.getElementById('ownerSection');
+  assert.match(own.textContent, /Сводки о захватах: в очереди 3, сегодня 2/);
+  assert.match(own.textContent, /Кашиик: Республика → КНС — «Флот КНС у Кашиика»/);
+  assert.equal(own.querySelector('.own-chat').getAttribute('href'), 'https://arena.ai/c/chat-1');
+  const opened = [];
+  w.open = (url, target, feat) => { opened.push([url, target, feat]); return {}; };
+  const req = own.querySelector('form.dev-req');
+  req.elements.title.value = 'Добавить планету Зерон';
+  req.elements.body.value = 'Её назвали в новости';
+  req.dispatchEvent(new w.Event('submit', {bubbles: true, cancelable: true}));
+  assert.equal(opened.length, 1);
+  const u = new URL(opened[0][0]);
+  assert.equal(u.origin + u.pathname, 'https://github.com/nsokolnikova2-cmd/aura_saiter/issues/new');
+  assert.equal(u.searchParams.get('title'), 'Добавить планету Зерон');
+  assert.match(u.searchParams.get('body'), /Её назвали в новости[\s\S]*карта Республики[\s\S]*Кашиик/);
+  assert.equal(opened[0][2], 'noopener');
+  const chat = own.querySelector('form.chat-url');
+  chat.elements.url.value = 'javascript:alert(1)';
+  chat.dispatchEvent(new w.Event('submit', {bubbles: true, cancelable: true}));
+  await pg.tick(20);
+  assert.ok(!calls.some(c => c[0] === 'settings'), 'bad link refused');
+  d.getElementById('ownerSection').querySelector('form.chat-url').elements.url.value = 'https://arena.ai/c/chat-2';
+  d.getElementById('ownerSection').querySelector('form.chat-url').dispatchEvent(new w.Event('submit', {bubbles: true, cancelable: true}));
+  await pg.tick(30);
+  assert.deepEqual(calls.filter(c => c[0] === 'settings').pop()[1], {chatUrl: 'https://arena.ai/c/chat-2'});
+  w.close();
+
+  // Корабли на орбите не налезают друг на друга: одна скорость на всех, места поделены поровну, соседи — на разных полосах.
+  const fw = {};
+  new Function('window', fs.readFileSync('map-fleet.js', 'utf8'))(fw);
+  const S = fw.VocGalaxyShips.byId, Art = require('../map-planet.js');
+  const prevImage = global.Image;
+  global.Image = class { set src(v) { this._s = v; this.naturalWidth = 1440; this.naturalHeight = 600; if (this.onload) this.onload(); } get src() { return this._s; } };
+  const canvas = {width: 1000, height: 1000, getContext: () => new Proxy({}, {get: () => () => ({addColorStop() {}}), set: () => true}), getBoundingClientRect: () => ({width: 1000, height: 1000})};
+  for (const ids of [['venator', 'venator', 'victory', 'acclamator'], ['venator', 'victory', 'arc170', 'v19', 'pelta'],
+    ['venator', 'venator', 'venator', 'victory', 'victory', 'acclamator', 'acclamator', 'pelta', 'pelta', 'arquitens'],
+    ['providence', 'lucrehulk', 'munificent', 'munificent', 'vulture', 'tri', 'hyena', 'recusant', 'recusant', 'c9979']]) {
+    for (const body of [0.25 / 1.7, 0.43 / 1.7]) {
+      const fb = Art.flyby(canvas, {ships: ids.map(id => ({img: S[id].img, spin: S[id].spin, role: S[id].role, side: S[id].side})), body, seed: ids.join()});
+      let worst = Infinity;
+      for (let s = 0; s < 240; s++) {
+        const pts = fb.layout(1e6 + s * 350);
+        for (let i = 0; i < pts.length; i++) for (let j = i + 1; j < pts.length; j++) {
+          if (pts[i].unit === pts[j].unit) continue;
+          const L = (pts[i].L + pts[j].L) / 2;
+          worst = Math.min(worst, Math.max(Math.abs(pts[i].x - pts[j].x) / L, Math.abs(pts[i].y - pts[j].y) / (L * 0.4)));
+        }
+      }
+      fb.destroy();
+      assert.ok(worst >= 1, ids.length + ' ships: no overlap (' + worst.toFixed(2) + ')');
+    }
+  }
+  if (prevImage === undefined) delete global.Image; else global.Image = prevImage;
 });

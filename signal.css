@@ -258,6 +258,10 @@ footer{background:rgba(12,18,34,.7)}
 @media (prefers-reduced-motion:reduce){.hack-strip:hover b{animation:none}}
 .games-strip{background:linear-gradient(90deg,rgba(255,75,75,.28),rgba(12,18,34,.85) 60%)}
 .games-strip .hack-ic{color:#ff8a6a}
+/* Обновление 101: ссылка на звёздную карту с отметкой «в разработке». */
+.map-strip{background:linear-gradient(90deg,rgba(255,179,65,.18),rgba(12,18,34,.85) 60%)}
+.map-strip .hack-ic{color:#ffb341}
+.map-strip .dev-badge{margin-left:10px;padding:2px 7px;border:1px dashed rgba(255,179,65,.8);border-radius:4px;color:#ffb341;font-size:10px;font-weight:800;letter-spacing:.12em;white-space:nowrap}
 /* Обновление 80: оформленный текст (размер, цвет), видео и документы — как у «Голоса Корусанта». */
 .hl-blood{color:#ff2a3d}.hl-red{color:#f87171}.hl-orange{color:#fdba74}.hl-gold{color:#f5c451}.hl-lime{color:#bef264}.hl-green{color:#4ade80}
 .hl-teal{color:#5eead4}.hl-cyan{color:#67e8f9}.hl-prefix{color:#63a4ff}.hl-purple{color:#c4b5fd}.hl-pink{color:#f9a8d4}.hl-white{color:#f8fafc}.hl-silver{color:#b8c8dc}.hl-default{color:inherit}
