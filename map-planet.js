@@ -849,7 +849,8 @@
     if (kind === 'wheel') { res = animator(canvas, size, opts, paintRing(p, true)); res.body = 0.2; return res; }
     if (kind === 'maw') { res = animator(canvas, size, opts, paintMaw(p)); res.body = 0.22; return res; }
     var tex = texture(p, opts.tex || 512), ex = extrasOf(p, opts.features);
-    if (!ex.ring && !ex.parent && !ex.moons && !ex.docks) { res = globe(canvas, tex, opts); res.body = 0.43; return res; }
+    // opts.bare — только сам шар, без колец, лун и верфей (огромная планета позади экрана орбиты, обновление 104).
+    if (opts.bare || (!ex.ring && !ex.parent && !ex.moons && !ex.docks)) { res = globe(canvas, tex, opts); res.body = 0.43; return res; }
     res = planetScene(canvas, p, tex, opts, ex);
     res.body = (ex.ring ? 0.5 : ex.parent ? 0.62 : 0.68) * 0.43;
     return res;
@@ -1118,6 +1119,150 @@
     return api;
   }
 
+  /* ---------- местность и флоты для экрана орбиты (обновление 104) ----------
+     Экран орбиты: внизу — край огромной планеты, сверху — рамки флотов с моделями кораблей, посередине — участок
+     поверхности (плита местности с горами на горизонте), справа — сведения о планете.
+     ground(): участок поверхности считается той же формулой, что и вся планета, только крупно (кусочек у экватора),
+     с мелким рельефом и светотенью (свет слева сверху). ridge — горы на горизонте того же цвета (у океанов и газовых
+     гигантов — дымка вместо гор). Возвращает средний цвет местности (для краёв плиты). */
+  function ground(canvas, ridge, planet, W, H) {
+    var ctx = ctx2d(canvas);
+    if (!ctx || typeof ctx.createImageData !== 'function') return null;
+    W = W || 480; H = H || 300;
+    canvas.width = W; canvas.height = H;
+    var seed = hashStr(String(planet.id || planet.name) + '|' + planet.type);
+    var N = makeNoise(seed), rnd = rng(seed ^ 0x9e3779b9);
+    var look = Object.assign({}, LOOKS[planet.id] || {}, planet.look || {});
+    var f = surface(planet.type, N, rnd, look), D = makeNoise(seed ^ 0x51ed27);
+    var lon0 = (seed % 628) / 100, span = 0.55, hs = new Float32Array(W * H), cols = new Float32Array(W * H * 3), clouds = new Float32Array(W * H);
+    var flat = planet.type === 'ocean' || planet.type === 'gas', rough = planet.type === 'volcano' || planet.type === 'ice' || planet.type === 'rocky' || planet.type === 'crystal' ? 1.3 : planet.type === 'urban' ? 0.5 : 1;
+    for (var j = 0; j < H; j++) {
+      var lat = (0.5 - (j + 0.5) / H) * span * H / W, cy = Math.sin(lat), cr = Math.cos(lat);
+      for (var i = 0; i < W; i++) {
+        var lon = lon0 + ((i + 0.5) / W - 0.5) * span, x = cr * Math.cos(lon), z = cr * Math.sin(lon);
+        var sf = f(x, cy, z, lat), k = j * W + i;
+        // Мелкий рельеф: два слоя шума поверх общей картины планеты.
+        var det = D.fbm(x * 38, cy * 38, z * 38, 4), fine = D.noise(x * 160, cy * 160, z * 160);
+        var lum = (sf.c[0] * 0.3 + sf.c[1] * 0.55 + sf.c[2] * 0.15) / 255;
+        hs[k] = flat ? det * 0.25 : (det * 0.7 + lum * 0.3) * rough;
+        var g = 0.9 + det * 0.18 + (fine - 0.5) * 0.08;
+        cols[k * 3] = sf.c[0] * g; cols[k * 3 + 1] = sf.c[1] * g; cols[k * 3 + 2] = sf.c[2] * g;
+        clouds[k] = sf.cl || 0;
+      }
+    }
+    var img = ctx.createImageData(W, H), d = img.data, sum = [0, 0, 0];
+    for (var y = 0; y < H; y++) for (var xx = 0; xx < W; xx++) {
+      var q = y * W + xx, a = hs[Math.max(0, y - 1) * W + Math.max(0, xx - 1)], b = hs[Math.min(H - 1, y + 1) * W + Math.min(W - 1, xx + 1)];
+      var sh = Math.max(0.55, Math.min(1.45, 1 + (a - b) * 9));
+      // Края плиты чуть темнее — взгляд идёт в середину.
+      var ex = Math.min(xx, W - 1 - xx) / (W * 0.12), ey = Math.min(y, H - 1 - y) / (H * 0.12), edge = 0.78 + 0.22 * Math.min(1, ex, ey);
+      var cl = clouds[q] * 0.45;
+      for (var c = 0; c < 3; c++) {
+        var v = cols[q * 3 + c] * sh * edge;
+        v = v * (1 - cl) + 235 * cl;
+        d[q * 4 + c] = v < 0 ? 0 : v > 255 ? 255 : v;
+        sum[c] += d[q * 4 + c];
+      }
+      d[q * 4 + 3] = 255;
+    }
+    ctx.putImageData(img, 0, 0);
+    var avg = [sum[0] / (W * H), sum[1] / (W * H), sum[2] / (W * H)];
+    var rc = ctx2d(ridge);
+    if (rc) {
+      var RW = W, RH = Math.round(H * 0.34);
+      ridge.width = RW; ridge.height = RH;
+      rc.clearRect(0, 0, RW, RH);
+      if (flat) {
+        // Океан или газовый гигант: на горизонте — светлая дымка, гор нет.
+        var hz = rc.createLinearGradient(0, RH, 0, RH * 0.4);
+        hz.addColorStop(0, rgba(mix(avg, [255, 255, 255], 0.35), 0.55)); hz.addColorStop(1, rgba(avg, 0));
+        rc.fillStyle = hz; rc.fillRect(0, 0, RW, RH);
+      } else {
+        // Две гряды: дальняя (бледнее, в дымке) и ближняя (освещена слева). Рисуются по точкам: склоны к свету светлее,
+        // у подножия темнее, сверху — мелкая каменная крошка из шума. Края гряды тают.
+        var rimg = rc.createImageData(RW, RH), rd = rimg.data;
+        [[0.85, 0.007, 0.5, 3.1], [0.55, 0.013, 0, 7.3]].forEach(function (L) {
+          var tops = new Float32Array(RW + 1);
+          for (var px = 0; px <= RW; px++) {
+            var hh = D.fbm(px * L[1] + L[3], L[3] * 1.7, 0.37, 5) * 1.6 - 0.45 + D.ridged(px * L[1] * 0.7 + L[3], 1.1, L[3], 3) * 0.35;
+            var u = px / RW, fade = Math.min(1, u / 0.14, (1 - u) / 0.14);
+            tops[px] = RH * (1 - Math.max(0.05, Math.min(0.97, hh * L[0])) * (0.3 + 0.7 * fade));
+          }
+          for (var x2 = 0; x2 < RW; x2++) {
+            var slope = (tops[Math.max(0, x2 - 3)] - tops[Math.min(RW, x2 + 3)]) / 6, t0 = tops[x2];
+            for (var y2 = Math.max(0, Math.floor(t0)); y2 < RH; y2++) {
+              var depth = (y2 - t0) / Math.max(1, RH - t0);
+              // Склон у гребня — по форме гряды; ниже — по «скалам» из двумерного шума (свет слева).
+              var rock = (D.fbm((x2 + 1) * 0.06, y2 * 0.06, L[3], 4) - D.fbm((x2 - 1) * 0.06, y2 * 0.06, L[3], 4)) * 9;
+              var sl = slope * (1 - depth) + rock * (0.4 + depth * 0.6), grain = D.noise(x2 * 0.45, y2 * 0.45, L[3]) - 0.5;
+              var lit = 0.98 - sl * 0.7 + grain * 0.16 - depth * 0.42;
+              var q4 = (y2 * RW + x2) * 4, haze = L[2] + depth * 0.08;
+              for (var c2 = 0; c2 < 3; c2++) {
+                var v2 = avg[c2] * Math.max(0.25, Math.min(1.5, lit));
+                v2 = v2 * (1 - haze) + [150, 170, 205][c2] * haze;
+                rd[q4 + c2] = v2 > 255 ? 255 : v2;
+              }
+              rd[q4 + 3] = y2 - t0 < 1 ? 150 : 255;
+            }
+          }
+        });
+        rc.putImageData(rimg, 0, 0);
+      }
+    }
+    return avg;
+  }
+
+  /* Флот в рамке: настоящие 3D-модели (те же «вертушки»), строем — крупные сзади, корабли поменьше посередине, звенья
+     истребителей впереди. Республика смотрит носом вправо, КНС — влево. Рисуется один раз (и когда догрузятся картинки).
+     ships: [{spin, img, role}] — уже по одному на каждую модель в строю. */
+  function fleetArt(canvas, ships, side) {
+    var ctx = ctx2d(canvas);
+    if (!ctx || typeof ctx.drawImage !== 'function') return {ok: false, draw: function () {}};
+    var hd = side === 'cis' ? Math.PI * 1.25 : Math.PI * 1.75, col = side === 'cis' ? [255, 168, 96] : [150, 205, 255];
+    var rows = {big: [], ship: [], small: []};
+    ships.forEach(function (s) { (rows[s.role] || rows.ship).push(s); });
+    function draw() {
+      var r = canvas.clientWidth ? {width: canvas.clientWidth, height: canvas.clientHeight} : {width: canvas.width || 300, height: canvas.height || 150};
+      var dpr = Math.min(2, (typeof devicePixelRatio === 'number' && devicePixelRatio) || 1);
+      var W = Math.max(60, Math.round(r.width * dpr)), H = Math.max(40, Math.round(r.height * dpr));
+      if (canvas.width !== W) canvas.width = W;
+      if (canvas.height !== H) canvas.height = H;
+      ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, W, H);
+      var present = ['big', 'ship', 'small'].filter(function (k) { return rows[k].length; });
+      var ys = present.length === 1 ? [0.55] : present.length === 2 ? [0.42, 0.72] : [0.33, 0.58, 0.8];
+      var scale = {big: 0.42, ship: 0.27, small: 0.075};
+      present.forEach(function (k, ri) {
+        var list = rows[k], n = list.length;
+        list.forEach(function (s, i) {
+          var rec = shipImage(s.spin ? s.spin.src : s.img);
+          if (!rec.ok || !rec.img) { if (rec.img && !rec.hooked) { rec.hooked = 1; rec.img.addEventListener('load', function () { draw(); }); } return; }
+          var L = Math.min(scale[k] * W, (W * 0.92) / n * (k === 'small' ? 0.3 : 0.95)) * (k === 'small' ? 1 : Math.min(1, H / W * 2.4));
+          var cx = W * (n === 1 ? 0.5 : 0.08 + 0.84 * (i + 0.5) / n), cy = H * ys[ri] + (i % 2 ? 1 : -1) * H * 0.035 * (n > 1 ? 1 : 0);
+          var group = k === 'small' ? [[0, 0], [-1.3, -0.55], [-1.3, 0.55]] : [[0, 0]];
+          group.forEach(function (gq) {
+            var dir = side === 'cis' ? -1 : 1, x = cx + gq[0] * L * dir, y = cy + gq[1] * L * 0.8;
+            if (s.spin) {
+              var sp = s.spin, nn = sp.n || 24, cols = sp.cols || 6, fi = Math.round(hd / TAU * nn) % nn;
+              var cw = L * sp.w / Math.max(sp.len, sp.w * 0.62), ch = cw * sp.h / sp.w;
+              // Огонь двигателей — приглушённый, корма от нас.
+              var gx = x - Math.cos(hd) * L * 0.5, gy = y + Math.sin(hd) * 0.34 * L * 0.5;
+              var g = ctx.createRadialGradient(gx, gy, 0, gx, gy, Math.max(2, L * 0.1));
+              g.addColorStop(0, rgba([255, 255, 255], 0.55)); g.addColorStop(0.35, rgba(col, 0.4)); g.addColorStop(1, rgba(col, 0));
+              ctx.globalCompositeOperation = 'lighter'; ctx.fillStyle = g; ctx.beginPath(); ctx.arc(gx, gy, Math.max(2, L * 0.1), 0, TAU); ctx.fill();
+              ctx.globalCompositeOperation = 'source-over';
+              ctx.drawImage(rec.img, (fi % cols) * sp.w, Math.floor(fi / cols) * sp.h, sp.w, sp.h, x - cw / 2, y - ch / 2, cw, ch);
+            } else {
+              var im = rec.img, h = L * im.naturalHeight / Math.max(1, im.naturalWidth);
+              ctx.save(); ctx.translate(x, y); ctx.scale(dir, 1); ctx.drawImage(im, -L / 2, -h / 2, L, h); ctx.restore();
+            }
+          });
+        });
+      });
+    }
+    draw();
+    return {ok: true, draw: draw};
+  }
+
   // Маленький неподвижный шар для значка планеты на карте (картинка data:URL). Без canvas — пустая строка.
   var orbs = {};
   function orb(planet, size) {
@@ -1136,5 +1281,5 @@
     return (orbs[key] = url);
   }
 
-  return {texture: texture, globe: globe, orb: orb, scene: scene, flyby: flyby, galaxyShips: galaxyShips, flyHeading: flyHeading, flyFrame: flyFrame, flyShade: flyShade, kind: kindOf, extras: extrasOf, hash: hashStr, atmosphere: function (type) { return ATMO[type] || '#9fc4ff'; }};
+  return {texture: texture, globe: globe, orb: orb, scene: scene, flyby: flyby, galaxyShips: galaxyShips, ground: ground, fleetArt: fleetArt, kindOf: kindOf, flyHeading: flyHeading, flyFrame: flyFrame, flyShade: flyShade, kind: kindOf, extras: extrasOf, hash: hashStr, atmosphere: function (type) { return ATMO[type] || '#9fc4ff'; }};
 });
