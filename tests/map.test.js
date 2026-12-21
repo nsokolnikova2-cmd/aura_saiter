@@ -1296,3 +1296,64 @@ test('map update 104–105: the orbit looks like a strategy galaxy screen — th
   if (prevImage === undefined) delete global.Image; else global.Image = prevImage;
   if (prevRaf === undefined) delete global.requestAnimationFrame; else global.requestAnimationFrame = prevRaf;
 });
+
+test('map update 106: ships in the sky only when the planet has fleets (the sky is wiped on the way out); every planet has its own surface recipe; no floating control badge', async () => {
+  const Art = require('../map-planet.js');
+  const w = {};
+  new Function('window', fs.readFileSync('map-data.js', 'utf8'))(w);
+  const planets = w.VocGalaxyData.planets;
+  // Рецепт есть у каждой планеты карты, двух одинаковых нет, все слова известны рисовальщику.
+  const seen = new Set();
+  for (const p of planets) {
+    const r = Art.terrains[p.id];
+    assert.ok(r, 'recipe for ' + p.id);
+    assert.ok(!seen.has(r), 'unique recipe: ' + p.id);
+    seen.add(r);
+    const t = Art.terrainOf(p), words = r.split(/\s+/).length - 1;
+    assert.equal(t.features.reduce((s, f) => s + f[1], 0), words - (p.type === 'urban' && !/\bcity\b|\bdeck\b/.test(r) ? -1 : 0), 'every word is drawn: ' + p.id);
+  }
+  // Новая планета без рецепта получает рецепт по типу и названию.
+  const auto = Art.terrainOf({id: 'new-world', name: 'Новый мир', type: 'rocky'});
+  assert.equal(auto.horizon, 'mtn');
+  assert.ok(auto.features.length >= 3);
+  // Карида — военный полигон: плацы, бункеры, дороги.
+  assert.deepEqual(JSON.parse(JSON.stringify(Art.terrainOf({id: 'carida', type: 'rocky'}).features.map(f => f[0]))).filter(x => ['grounds', 'bunkers', 'roads'].includes(x)), ['grounds', 'roads', 'bunkers']);
+  // Убранный флот стирает холст — иначе корабли прошлой планеты висят над планетой без флота.
+  const fake = () => {
+    const c = {width: 100, height: 60, clientWidth: 100, ops: {}, isConnected: true};
+    const ctx = new Proxy({}, {get: (t, k) => k === 'createImageData' || k === 'getImageData' ? (a, b, ww, h) => ({data: new Uint8ClampedArray((ww || a) * (h || b) * 4)}) :
+      k === 'createLinearGradient' || k === 'createRadialGradient' ? () => ({addColorStop() {}}) : typeof k === 'string' && /^[a-z]/.test(k) && !/Style|Width|Operation/.test(k) ? () => { c.ops[k] = (c.ops[k] || 0) + 1; } : undefined, set: () => true});
+    c.getContext = () => ctx;
+    return c;
+  };
+  const prevImage = global.Image;
+  global.Image = class { set src(v) { this._s = v; this.naturalWidth = 1080; this.naturalHeight = 576; this.complete = true; } get src() { return this._s; } addEventListener(n, f) { if (n === 'load') f(); } };
+  const fw = {};
+  new Function('window', fs.readFileSync('map-fleet.js', 'utf8'))(fw);
+  const V = fw.VocGalaxyShips.byId.venator, sky = fake();
+  const res = Art.skyFleet(sky, [{side: 'rep', ships: [{img: V.img, spin: V.spin, role: 'big'}]}], {});
+  const before = sky.ops.clearRect || 0;
+  res.destroy();
+  assert.ok((sky.ops.clearRect || 0) > before, 'destroy wipes the sky');
+  if (prevImage === undefined) delete global.Image; else global.Image = prevImage;
+  // Участки разные: военный полигон Кариды и пещеры-провалы Утапау рисуются по-разному.
+  const a = fake(), b = fake();
+  Art.ground(a, fake(), {id: 'carida', type: 'rocky'}, 120, 80);
+  Art.ground(b, fake(), {id: 'utapau', type: 'rocky'}, 120, 80);
+  assert.notDeepEqual(a.ops, b.ops);
+  // В игре: после планеты с флотом у планеты без флота — ни кораблей, ни плашки посреди сцены.
+  const js = fs.readFileSync('map.js', 'utf8'), css = fs.readFileSync('map.css', 'utf8');
+  assert.match(js, /if \(!groups\.length\) \{[^}]*clearRect/);
+  assert.match(css, /\.orbit-ctl \{ display: none !important; \}/);
+  const fleets = [{id: 1, planet: 'kuat', side: 'rep', name: 'Флот', note: '', visible: 'all', ships: [['venator', 2]]}];
+  const g = cloudPage({user: null, data: {open: true, planets: [], news: [], isOwner: false, edit: null, fleets, settings: {open: true, ai: true, voc: true, cis: true, dailyLimit: 40}, status: {queue: 0, today: 0, log: []}, control: {kuat: 'rep', carida: 'rep'}}});
+  await g.tick(60);
+  g.api.openOrbit(g.api.planets.find(p => p.id === 'kuat'));
+  await g.tick(60);
+  assert.ok(g.api.ships.orbit);
+  g.api.openOrbit(g.api.planets.find(p => p.id === 'carida'));
+  await g.tick(60);
+  assert.equal(g.api.ships.orbit, null);
+  assert.match(g.d.getElementById('orbitFleets').textContent, /флотов нет/);
+  g.w.close();
+});

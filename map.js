@@ -1171,7 +1171,7 @@
       });
       return {side: sd, ships: ships};
     }).filter(function (g) { return g.ships.length; });
-    if (!groups.length) return;
+    if (!groups.length) { var sc = $('orbitSky'), sx = sc && sc.getContext ? sc.getContext('2d') : null; if (sx) sx.clearRect(0, 0, sc.width, sc.height); return; }
     orbitSkyArt = Art.skyFleet($('orbitSky'), groups, {right: featuresOf(orbitPlanet).docks ? 0.12 : 0});
   }
 
