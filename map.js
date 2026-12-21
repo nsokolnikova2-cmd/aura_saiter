@@ -895,6 +895,11 @@
     });
   }
   function shipCount(f) { return f.ships.reduce(function (n, s) { return n + (+s[1] || 0); }, 0); }
+  // Картинка настоящего корабля (assets/ships), силуэт — только если картинки нет.
+  function shipPic(c, side) {
+    if (!c.img) return shipSvg(c, side);
+    return '<img class="ship-img r-' + esc(c.role) + '" src="' + esc(c.img) + '" alt="" loading="lazy" decoding="async" draggable="false">';
+  }
   function shipSvg(c, side) {
     return '<svg class="ship sd-' + esc(side || c.side) + ' r-' + esc(c.role) + '" viewBox="0 0 100 40" aria-hidden="true"><path class="hull" d="' + esc(c.d) + '"/>' +
       (c.x ? '<path class="dt" d="' + esc(c.x) + '"/>' : '') + '</svg>';
@@ -919,7 +924,7 @@
       '<div class="fp-ships">' + f.ships.map(function (s) {
         var c = SHIPS.byId[s[0]];
         if (!c) return '';
-        return '<span class="fp-ship" title="' + esc(c.name) + '">' + shipSvg(c, f.side) + (+s[1] > 1 ? '<b>x' + esc(String(s[1])) + '</b>' : '') + '</span>';
+        return '<span class="fp-ship" title="' + esc(c.name) + '">' + shipPic(c, f.side) + (+s[1] > 1 ? '<b>x' + esc(String(s[1])) + '</b>' : '') + '</span>';
       }).join('') + '</div>' +
       '<p class="fp-name"><span>' + esc(f.name || side.fleet) + '</span>' + hidden +
       (canEdit(f.side) && Cloud ? '<button type="button" class="fp-edit" data-fedit="' + esc(String(f.id)) + '" aria-label="Изменить флот">✎</button>' : '') + '</p>' +
@@ -964,6 +969,8 @@
       return '<button type="button" data-fside="' + s + '" class="fs-' + s + '" aria-pressed="' + (s === side) + '">' + esc(SHIPS.sides[s].fleet) + '</button>';
     }).join('');
     $('fleetDelete').hidden = !f;
+    var cr = $('fleetCredit');
+    if (cr && SHIPS.credit) { cr.textContent = SHIPS.credit.text; cr.href = SHIPS.credit.url; }
     renderFleetForm(f ? f.visible : 'all');
     $('fleetDlg').hidden = false;
     doc.body.classList.add('in-fleet');
@@ -975,7 +982,7 @@
       visible === side ? side : 'all');
     $('fleetShips').innerHTML = SHIPS.classes.filter(function (c) { return c.side === side; }).map(function (c) {
       var n = fleetDraft.counts[c.id] || 0;
-      return '<div class="fd-ship' + (n ? ' on' : '') + '">' + shipSvg(c, side) + '<span class="fd-name">' + esc(c.name) + '</span>' +
+      return '<div class="fd-ship' + (n ? ' on' : '') + '">' + shipPic(c, side) + '<span class="fd-name">' + esc(c.name) + '</span>' +
         '<span class="fd-count"><button type="button" data-dec="' + c.id + '" aria-label="Меньше">−</button><b>' + n + '</b>' +
         '<button type="button" data-inc="' + c.id + '" aria-label="Больше">+</button></span></div>';
     }).join('');

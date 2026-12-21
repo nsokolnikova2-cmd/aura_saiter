@@ -1,5 +1,6 @@
 /* Карта Галактики — корабли для флотов у планет (их выбирает редактор).
-   Только названия классов и силуэты (вид сверху, нос вправо, рамка 100×40). Без цифр и характеристик.
+   Названия классов, картинки настоящих кораблей (assets/ships/<id>.webp — отрисованы с 3D-моделей, вид сверху-сбоку, нос
+   вправо; откуда модели — assets/ships/CREDITS.md) и запасные силуэты (рамка 100×40). Без цифр и характеристик.
    Эпоха — конец Войны клонов. Республика — rep, Конфедерация независимых систем — cis. */
 (function (root) {
   'use strict';
@@ -54,6 +55,8 @@
     ]
   };
   S.byId = {};
-  S.classes.forEach(function (c) { S.byId[c.id] = c; });
+  S.classes.forEach(function (c) { c.img = 'assets/ships/' + c.id + '.webp'; S.byId[c.id] = c; });
+  // Откуда модели (лицензия требует указать автора).
+  S.credit = {text: 'Модели кораблей: ArmadaNexus-TTS (spacenavy90), CC BY-NC-SA 4.0', url: 'https://github.com/spacenavy90/ArmadaNexus-TTS'};
   root.VocGalaxyShips = S;
 })(typeof window !== 'undefined' ? window : this);
