@@ -726,3 +726,19 @@ body.in-fleet { overflow: hidden; }
 .dev-req input, .dev-req textarea { width: 100%; padding: 7px 8px; border: 1px solid var(--line); background: rgba(0, 0, 0, 0.35); color: var(--text); font: 13px var(--sans); resize: vertical; }
 .own-link { display: inline-flex; align-items: center; padding: 6px 10px; border: 1px solid var(--line); color: var(--lane); text-decoration: none; font-size: 12px; }
 .own-chat { justify-self: start; border-color: var(--lane); }
+
+/* ---------- обновление 102: красивее ---------- */
+/* Меню открыто — мини-карта отъезжает вправо и больше не закрывает низ меню. */
+.mini { transition: left 0.25s ease; }
+@media (min-width: 761px) { body.side-open .mini { left: 344px; } }
+/* Новость без картинки: вместо тёмного квадрата — значок в цветах своей стороны. */
+.news-item .ni-ph { font-size: 18px; color: #bfe9ff; text-shadow: 0 0 8px rgba(13, 221, 253, 0.8);
+  background: radial-gradient(circle at 35% 30%, rgba(13, 221, 253, 0.35), rgba(16, 25, 58, 0.95) 70%); border: 1px solid rgba(13, 221, 253, 0.3); }
+.news-item.s-cis .ni-ph { color: #ffd0c8; text-shadow: 0 0 8px rgba(255, 70, 60, 0.85);
+  background: radial-gradient(circle at 35% 30%, rgba(255, 70, 60, 0.38), rgba(40, 10, 16, 0.95) 70%); border-color: rgba(255, 90, 80, 0.35); }
+/* Орбита: лёгкая цветная туманность в тон атмосферы планеты. */
+.orbit-stars::before { content: ""; position: absolute; pointer-events: none; }
+.orbit-stars::before { inset: 0; opacity: 0.55;
+  background: radial-gradient(40% 30% at 78% 82%, color-mix(in srgb, var(--atmo, #9fc4ff) 16%, transparent), transparent 70%),
+    radial-gradient(35% 28% at 20% 85%, rgba(120, 80, 200, 0.12), transparent 70%),
+    radial-gradient(30% 22% at 60% 12%, rgba(60, 140, 220, 0.08), transparent 70%); }
