@@ -898,7 +898,7 @@
         var c = SHIPS.byId[row && row[0]], n = Math.max(0, Math.floor(+(row && row[1]) || 0));
         if (!c || !c.img || !n) return;
         var key = f.side + ':' + c.id, cap = c.role === 'small' ? 1 : 3, have = per[key] || 0, add = Math.min(n, cap - have);
-        for (var i = 0; i < add; i++) out.push({id: c.id, img: c.img, role: c.role, side: f.side});
+        for (var i = 0; i < add; i++) out.push({id: c.id, img: c.img, spin: c.spin || null, role: c.role, side: f.side});
         per[key] = have + Math.max(0, add);
       });
     });

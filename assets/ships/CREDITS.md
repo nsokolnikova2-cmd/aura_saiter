@@ -15,3 +15,10 @@
 | laat (laati), arc170 (arc), v19, ywing, eta2 | `SW_armada/assets/squadrons/republic/…` |
 | providence, lucrehulk, subjugator, recusant, munificent, hardcell, c9979 | `SW_armada/assets/ships/separatist/…` |
 | vulture, tri, hyena | `SW_armada/assets/squadrons/separatist/…` |
+
+## Папка `3d/` — «вертушки» для кораблей, летающих вокруг планет
+
+`3d/<id>.webp` — те же модели и те же окраски, отрисованные по кругу с 24 сторон (через 15°, 6 кадров в ряд, 4 ряда),
+камера на 20° выше корабля, свет слева сверху. Что изменено: подставки убраны, у эскадрилий оставлен один корабль,
+модели повернуты носом в одну сторону. Распространяются на тех же условиях — CC BY-NC-SA 4.0, только для некоммерческого
+использования, с указанием автора моделей (spacenavy90, ArmadaNexus-TTS).
