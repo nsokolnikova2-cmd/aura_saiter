@@ -487,3 +487,31 @@ test('planet art: every type paints a deterministic picture, globe is safe witho
   // Маленький шар для значка на карте: без canvas — пустая строка (остаётся нарисованный шар), без ошибок.
   assert.equal(Art.orb({id: 'coruscant', type: 'urban'}, 40), '');
 });
+
+test('map owner tools (update 94): add a planet by hand with case forms; ask the AI to search 30 days of news for new worlds', async () => {
+  const page = cloudPage();
+  const {d, w, calls, click, tick} = page;
+  await tick(60);
+  const box = d.getElementById('ownerSection');
+  assert.equal(box.hidden, false);
+  click(box.querySelector('[data-own="add"]'));
+  const form = box.querySelector('form.add-planet');
+  assert.ok(form, 'the form opens');
+  form.elements.name.value = 'форулон';
+  form.elements.type.value = 'forest';
+  form.elements.region.value = 'mid';
+  form.elements.near.value = 'kashyyyk';
+  form.elements.about.value = 'Аграрный мир.';
+  form.elements.species.value = 'люди';
+  form.dispatchEvent(new w.Event('submit', {bubbles: true, cancelable: true}));
+  await tick(60);
+  const add = calls.find(c => c[0] === 'planet_add');
+  assert.ok(add, 'planet_add sent');
+  assert.deepEqual([add[1].name, add[1].type, add[1].region, add[1].near, add[1].about, add[1].species], ['Форулон', 'forest', 'mid', 'kashyyyk', 'Аграрный мир.', 'люди']);
+  assert.ok(add[1].forms.includes('Форулоне') && add[1].forms.includes('Форулона'), 'case forms for finding the planet in news');
+  assert.equal(box.querySelector('form.add-planet'), null, 'the form closes after saving');
+  click(box.querySelector('[data-own="discover"]'));
+  await tick(60);
+  assert.ok(calls.some(c => c[0] === 'discover'));
+  w.close();
+});

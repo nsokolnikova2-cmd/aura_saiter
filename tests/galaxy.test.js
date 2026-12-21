@@ -194,7 +194,7 @@ test('galaxy v4: new publications may add ONE new planet named in the news, with
   const db = await database();
   await call(db, owner, 'map');
   const installed = (await db.query('select rules,new_from from voc_private.galaxy_config')).rows[0];
-  assert.equal(installed.rules, 4);
+  assert.equal(installed.rules, 5);
   assert.ok(installed.new_from, 'new planets only from the moment of install');
   // Как будто версию 4 поставили три часа назад: все тестовые публикации — «новые».
   await db.exec("update voc_private.galaxy_config set new_from=now()-interval '3 hours'");
@@ -227,7 +227,8 @@ test('galaxy v4: new publications may add ONE new planet named in the news, with
     assert.equal(res.status, 200);
   }
 
-  assert.ok(asked.includes('Бои на Кристофсисе продолжаются'), 'new posts without a planet in the rubric are checked for new worlds');
+  assert.ok(!asked.includes('Бои на Кристофсисе продолжаются'), 'only known planets named — no AI call');
+  assert.ok(asked.includes('Дроиды высадились на Зероне'));
   assert.ok(!asked.includes('Сенат заседал всю ночь'), 'a planet in the rubric — no AI call');
   const map = await call(db, owner, 'map');
   assert.equal(map.planets.length, 1, 'only the world named in the news is added');
@@ -272,6 +273,70 @@ test('galaxy v4: new publications may add ONE new planet named in the news, with
   // Повторная установка не трогает новые планеты и дату начала.
   await db.exec(galaxySql);
   assert.equal((await call(db, owner, 'map')).planets.length, 1);
+});
+
+test('galaxy v5: older posts of the last 30 days are searched once for unknown worlds (Форулон, Йорх); the owner can add a planet by hand', async () => {
+  const db = await database();
+  const day = 864e5;
+  const put = async (id, post) => db.exec(`update public.voc_room set state=jsonb_set(state,'{articles,${id}}','${JSON.stringify({id, ...post})}'::jsonb),state_revision=state_revision+1 where id=1`);
+  await put('p-forulon', {createdAt: now - 10 * day, title: 'Беженцы с Форулона прибыли на Корусант', lead: 'Лагерь развернули у космопорта.', categoryLine: 'ОБЩЕСТВО | КОРУСАНТ', paragraphs: ['Корабли с Форулона садятся каждый час.']});
+  await put('p-yorh', {createdAt: now - 12 * day, title: 'Тяжёлые бои за космопорт', lead: 'Клоны закрепились.', categoryLine: 'ВОЙНА | ЙОРХ', paragraphs: ['Штурм продолжается.']});
+  await put('p-plain', {createdAt: now - 9 * day, title: 'Сенат принял бюджет', lead: 'Голосование заняло час.', categoryLine: 'ПОЛИТИКА | СЕНАТ', paragraphs: ['Сенаторы спорили у трибуны.']});
+  await put('p-ancient', {createdAt: now - 40 * day, title: 'Беженцы с Аргуса', lead: '', categoryLine: 'ОБЩЕСТВО', paragraphs: []});
+  await call(db, owner, 'map');
+  // Как будто база была на версии 4 — устанавливаем версию 5 поверх.
+  await db.exec("update voc_private.galaxy_config set rules=4,new_from=now()-interval '1 hour'; update voc_private.galaxy_seen set ai='done' where ai='queued'");
+  await db.exec(galaxySql);
+  const queued = (await db.query("select post_id from voc_private.galaxy_seen where ai='queued' and force_new order by post_id")).rows.map(r => r.post_id);
+  assert.deepEqual(queued, ['p-forulon', 'p-yorh'], 'only posts naming something unknown; already searched or older than 30 days — no');
+  assert.ok((await call(db, owner, 'map')).status.log.some(l => /Поиск новых планет в публикациях за 30 дней: в очереди ИИ — 2/.test(l.detail)));
+  const {createGalaxyHandler} = await load();
+  const modes = {};
+  const answers = {
+    'Беженцы с Форулона прибыли на Корусант': {known: ['Корусант'], new: [{name: 'Форулон', type: 'rocky', region: 'mid', near: 'Кашиик', about: 'Аграрный мир Среднего Кольца.', species: 'люди'}]},
+    'Тяжёлые бои за космопорт': {known: [], new: [{name: 'Йорх', type: 'ice', region: 'outer', near: 'Хот', about: 'Холодный мир на краю Внешнего Кольца.', species: ''}]}
+  };
+  const handler = createGalaxyHandler({supabaseUrl: 'https://project.supabase.co', serviceKey: 'service', workerUrl: 'https://ai.example.workers.dev', workerSecret: 'x'.repeat(40), freeTierConfirmed: 'true',
+    fetch: async (url, options) => {
+      if (url.startsWith('https://project.supabase.co/rest/v1/rpc/voc_galaxy')) {
+        const body = JSON.parse(options.body);
+        await db.exec('set role service_role');
+        try { const row = (await db.query('select public.voc_galaxy($1,$2::jsonb) r', [body.p_action, JSON.stringify(body.p_data)])).rows[0].r; return {ok: true, status: 200, text: async () => JSON.stringify(row)}; }
+        catch (error) { return {ok: false, status: 400, text: async () => JSON.stringify({message: error.message})}; }
+        finally { await db.exec('reset role'); }
+      }
+      const request = JSON.parse(options.body), input = JSON.parse(request.prompt);
+      modes[input.title] = /"new"/.test(request.system);
+      return {ok: true, status: 200, json: async () => ({text: JSON.stringify(answers[input.title] || {known: []})})};
+    }});
+  for (let i = 0; i < 2; i++) await handler(new Request('https://f.test', {method: 'POST', body: JSON.stringify({token: await token(db)})}));
+  assert.equal(modes['Беженцы с Форулона прибыли на Корусант'], true, 'old post searched for a new world');
+  const map = await call(db, owner, 'map');
+  const byName = Object.fromEntries(map.planets.map(p => [p.name, p]));
+  assert.deepEqual(Object.keys(byName).sort(), ['Йорх', 'Форулон']);
+  assert.deepEqual([byName['Форулон'].near, byName['Форулон'].about, byName['Форулон'].species], ['kashyyyk', 'Аграрный мир Среднего Кольца.', 'люди']);
+  assert.deepEqual(links(map, byName['Форулон'].id), ['voc:p-forulon']);
+  assert.deepEqual(links(map, byName['Йорх'].id), ['voc:p-yorh'], 'the rubric planet — the post stands on it');
+  assert.equal(map.news.find(n => n.postId === 'p-forulon').method, 'name', 'default КОРУСАНТ rubric + the title names the new world — the post moves to it');
+  // Второй раз те же публикации не спрашиваются.
+  assert.equal((await call(db, owner, 'discover')).queued, 0);
+  // Владелец добавляет планету сам — новости, где она названа, сразу на ней.
+  await put('p-vorz', {createdAt: now - 5 * day, title: 'Караван ушёл на Ворзин', lead: '', categoryLine: 'ОБЩЕСТВО', paragraphs: ['На Ворзине ждут грузы.']});
+  await call(db, owner, 'map');
+  await assert.rejects(call(db, member, 'planet_add', {name: 'Ворзин'}), /GALAXY_OWNER_REQUIRED/);
+  await assert.rejects(call(db, owner, 'planet_add', {name: 'Корусант'}), /GALAXY_DUPLICATE/);
+  await assert.rejects(call(db, owner, 'planet_add', {name: 'ворзин'}), /GALAXY_INVALID/);
+  const added = await call(db, owner, 'planet_add', {name: 'Ворзин', type: 'forest', region: 'outer', near: 'ryloth', about: 'Лесной мир.', species: 'ворзины', forms: ['Ворзин', 'Ворзина', 'Ворзину', 'Ворзине', 'Ворзином']});
+  assert.equal(added.links, 1);
+  const after = await call(db, owner, 'map');
+  const vorz = after.planets.find(p => p.name === 'Ворзин');
+  assert.deepEqual([vorz.type, vorz.near, vorz.approx, vorz.species], ['forest', 'ryloth', false, 'ворзины']);
+  assert.deepEqual(links(after, vorz.id), ['voc:p-vorz']);
+  await call(db, owner, 'settings', {ai: false});
+  await assert.rejects(call(db, owner, 'discover'), /GALAXY_AI_OFF/);
+  // Повторная установка не запускает поиск заново.
+  await db.exec(galaxySql);
+  assert.equal((await db.query("select count(*)::int n from voc_private.galaxy_seen where force_new")).rows[0].n, 0);
 });
 
 test('galaxy v2 install: planets invented by the AI and old «every planet in the text» links are cleaned once; owner-confirmed planets stay', async () => {
