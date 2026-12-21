@@ -280,3 +280,25 @@ test('КНС bot update 86: the editor picks the role (or none) at publication; 
   await db.exec(sql);assert.deepEqual((await ping(db,editor,'roles')).roles,[{id:citizen,name:'Гражданин Конфедерации'}]);
  }finally{await db.close();}
 });
+
+test('КНС bot update 94: every card has a map button to the КНС map — the post planet or the whole map; a new planet later edits the same message',async()=>{
+ const db=await database();const channel=discord();const handler=await bot(db,channel);try{
+  const {buildMessage}=await import('../supabase/functions/shadow-bot/handler.mjs');
+  const bare=await buildMessage('x',{title:'Тест',createdAt:new Date().toISOString()},{siteUrl:'https://voice-of-coruscant.github.io/signal.html'});
+  const row=m=>m.body.components[1].components.find(c=>c.type===1).components;
+  assert.deepEqual(row(bare)[1].label,'Карта Галактики');assert.equal(row(bare)[1].url,'https://voice-of-coruscant.github.io/map-cis.html');
+  assert.match(bare.classic.embeds[0].description,/\[🗺️ Карта Галактики →\]\(https:\/\/voice-of-coruscant\.github\.io\/map-cis\.html\)$/);
+  assert.equal(row(await buildMessage('x',{title:'Тест'},{map:{off:true}})).length,1,'map closed — no button');
+  const galaxy=fs.readFileSync('cloud/galaxy.sql','utf8');await db.exec(galaxy.slice(0,galaxy.indexOf('-- SCHEDULER-BEGIN')));
+  await db.exec("insert into public.voc_shadow_posts(id,rubric,title,lead,body) values('kash','win','Флот КНС у Кашиика','Вуки отступают.','x'),('calm','win','Тихий день','','Ничего не случилось.')");
+  await due(db);assert.equal((await run(handler,db)).data.processed,2);
+  const buttons=async id=>channel.messages.get(await link(db,id)).components[1].components.find(c=>c.type===1).components.map(b=>[b.label,b.url]);
+  assert.deepEqual((await buttons('kash'))[1],['Кашиик на карте','https://voice-of-coruscant.github.io/map-cis.html#kashyyyk']);
+  assert.deepEqual((await buttons('calm'))[1],['Карта Галактики','https://voice-of-coruscant.github.io/map-cis.html']);
+  const before=channel.log.length;
+  await db.exec("update public.voc_shadow_posts set body='Дроиды на Джеонозисе. Джеонозис наш.',revision=revision+1 where id='calm'");
+  await run(handler,db);
+  assert.deepEqual(channel.log.slice(before).map(r=>r.method),['PATCH']);
+  assert.deepEqual((await buttons('calm'))[1],['Джеонозис на карте','https://voice-of-coruscant.github.io/map-cis.html#geonosis']);
+ }finally{await db.close();}
+});

@@ -140,6 +140,19 @@ language sql security definer set search_path='' as $$
   where p.id=q.post_id and q.action='upsert' and p.status='published' and p.created_at>now() and q.not_before<=p.created_at;
 $$;
 
+-- Ссылка «на карте» для карточки (обновление 94): планета публикации с Карты Галактики (cloud/galaxy.sql) или просто карта.
+-- Карта не установлена — null (функция бота покажет общую ссылку на карту КНС); карта закрыта владельцем — {"off":true}.
+create or replace function voc_private.shadow_bot_map(p_id text) returns jsonb
+language plpgsql security definer set search_path='' as $$
+declare v jsonb;
+begin
+  if to_regprocedure('voc_private.galaxy_map_link(text,text)') is null then return null; end if;
+  execute 'select voc_private.galaxy_map_link(''cis'',$1)' into v using p_id;
+  return v;
+exception when others then return null;
+end $$;
+revoke all on function voc_private.shadow_bot_map(text) from public,anon,authenticated;
+
 -- Вызывается только Edge Function (service_role) с закрытым токеном из shadow_bot_config.
 create or replace function public.voc_shadow_bot(p_action text,p_data jsonb default '{}')
 returns jsonb language plpgsql security definer set search_path='' as $$
@@ -152,6 +165,10 @@ begin
   end if;
   if p_action='claim' then
     perform voc_private.shadow_bot_defer();
+    -- Карта сначала раскладывает свежие публикации по планетам — тогда кнопка «на карте» есть уже в первом сообщении.
+    if to_regprocedure('voc_private.galaxy_scan()') is not null then
+      begin execute 'select voc_private.galaxy_scan()'; exception when others then raise warning 'shadow bot: карта не ответила (%)',sqlerrm; end;
+    end if;
     with picked as (
       select q2.post_id from voc_private.shadow_bot_queue q2
       where q2.not_before<=now() and (q2.locked_until is null or q2.locked_until<now())
@@ -179,7 +196,8 @@ begin
               else '' end,
             'rubric',(select jsonb_build_object('id',r.id,'name',r.name,'icon',r.icon,'color',r.color,'kind',r.kind)
               from voc_private.shadow_rubrics r where r.id=p.rubric))
-          from public.voc_shadow_posts p where p.id=l.post_id and p.status='published' and p.created_at<=now()) end)
+          from public.voc_shadow_posts p where p.id=l.post_id and p.status='published' and p.created_at<=now()) end,
+        'map',case when l.action='upsert' then voc_private.shadow_bot_map(l.post_id) end)
         order by l.queued_at),'[]')
       into jobs from locked l left join voc_private.shadow_bot_messages m on m.post_id=l.post_id;
     return jsonb_build_object('enabled',c.enabled,'siteUrl',c.site_url,'header',c.header,'botName',c.bot_name,

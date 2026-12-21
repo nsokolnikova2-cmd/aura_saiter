@@ -726,6 +726,7 @@
       '<label>Область<select name="region">' + options(regs, p.region) + '</select></label>' +
       '<label>Рядом с<select name="near">' + options(nears, p.near || '') + '</select></label>' +
       '<label>Описание<input name="about" maxlength="300" value="' + esc(p.about || '') + '"></label>' +
+      '<label>Жители<input name="species" maxlength="60" value="' + esc(p.species || '') + '"></label>' +
       '<div class="ai-btns"><button type="submit" class="ok">✓ Сохранить и подтвердить</button>' +
       '<button type="button" class="del">Удалить планету</button></div></form>';
   }
@@ -733,7 +734,7 @@
     form.addEventListener('submit', function (e) {
       e.preventDefault();
       var f = form.elements, name = f.name.value.trim();
-      var data = {id: p.id, name: name, type: f.type.value, region: f.region.value, near: f.near.value, about: f.about.value.trim(), approx: false};
+      var data = {id: p.id, name: name, type: f.type.value, region: f.region.value, near: f.near.value, about: f.about.value.trim(), species: f.species.value.trim(), approx: false};
       if (name !== p.name) data.forms = formsOf(name);
       act('planet_update', data, 'Сохранено');
     });

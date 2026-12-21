@@ -87,6 +87,19 @@ create trigger voc_news_bot_posts after update of state on public.voc_room
 for each row when (old.state->'articles' is distinct from new.state->'articles')
 execute function voc_private.news_bot_enqueue();
 
+-- Ссылка «на карте» для карточки (обновление 94): планета новости с Карты Галактики (cloud/galaxy.sql) или просто карта.
+-- Карта не установлена — null (функция бота покажет общую ссылку на карту); карта закрыта владельцем — {"off":true}.
+create or replace function voc_private.news_bot_map(p_id text) returns jsonb
+language plpgsql security definer set search_path='' as $$
+declare v jsonb;
+begin
+  if to_regprocedure('voc_private.galaxy_map_link(text,text)') is null then return null; end if;
+  execute 'select voc_private.galaxy_map_link(''voc'',$1)' into v using p_id;
+  return v;
+exception when others then return null;
+end $$;
+revoke all on function voc_private.news_bot_map(text) from public,anon,authenticated;
+
 -- Вызывается только Edge Function (service_role) с закрытым токеном из news_bot_config.
 create or replace function public.voc_news_bot(p_action text,p_data jsonb default '{}')
 returns jsonb language plpgsql security definer set search_path='' as $$
@@ -98,6 +111,10 @@ begin
     raise exception 'NEWS_BOT_FORBIDDEN';
   end if;
   if p_action='claim' then
+    -- Карта сначала раскладывает свежие публикации по планетам — тогда кнопка «на карте» есть уже в первом сообщении.
+    if to_regprocedure('voc_private.galaxy_scan()') is not null then
+      begin execute 'select voc_private.galaxy_scan()'; exception when others then raise warning 'news bot: карта не ответила (%)',sqlerrm; end;
+    end if;
     select * into r from public.voc_room where id=1;
     with picked as (
       select q2.article_id from voc_private.news_bot_queue q2
@@ -110,7 +127,8 @@ begin
     )
     select coalesce(jsonb_agg(jsonb_build_object('articleId',l.article_id,'action',l.action,'version',l.version,
         'known',m.article_id is not null,'messageId',m.message_id,'sentHash',coalesce(m.sent_hash,''),
-        'article',case when l.action='upsert' then r.state->'articles'->l.article_id end) order by l.queued_at),'[]')
+        'article',case when l.action='upsert' then r.state->'articles'->l.article_id end,
+        'map',case when l.action='upsert' then voc_private.news_bot_map(l.article_id) end) order by l.queued_at),'[]')
       into jobs from locked l left join voc_private.news_bot_messages m on m.article_id=l.article_id;
     return jsonb_build_object('enabled',c.enabled,'siteUrl',c.site_url,'mentionPriorities',to_jsonb(c.mention_priorities),
       'navItems',coalesce(r.state->'navItems','[]'),'eventLabels',r.state->'eventLabels','jobs',jobs);

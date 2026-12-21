@@ -198,3 +198,36 @@ test('News bot: if Discord refuses the newspaper layout the classic card is sent
   assert.deepEqual(channel.log.map(x=>x.method),['PATCH','PATCH']);assert.equal(view([...channel.messages.values()][0]).title,'Запасной вид 2');
  }finally{await db.close();}
 });
+
+test('News bot update 94: every card has a map button — the post planet from the Galaxy map or the whole map; a new planet later edits the same message',async()=>{
+ const db=await database();const channel=discord();const handler=await bot(db,channel);try{
+  // Без карты в базе — общая ссылка на карту Республики.
+  const {buildMessage}=await load();
+  const bare=await buildMessage('x',{title:'Тест',createdAt:Date.now()},{siteUrl:'https://voice-of-coruscant.github.io/'});
+  const row=m=>m.body.components[1].components.find(c=>c.type===1).components;
+  assert.deepEqual(row(bare).map(b=>[b.label,b.url]),[['Читать на сайте','https://voice-of-coruscant.github.io/?post=x'],['Карта Галактики','https://voice-of-coruscant.github.io/map.html']]);
+  assert.match(bare.classic.embeds[0].description,/\[🗺️ Карта Галактики →\]\(https:\/\/voice-of-coruscant\.github\.io\/map\.html\)$/);
+  const off=await buildMessage('x',{title:'Тест',createdAt:Date.now()},{map:{off:true}});
+  assert.equal(row(off).length,1,'map closed by the owner — no button');
+  const bad=await buildMessage('x',{title:'Тест',createdAt:Date.now()},{map:{url:'javascript:alert(1)',name:'Набу'}});
+  assert.equal(row(bad).length,1,'unsafe link — no button');
+  // С картой: планета новости.
+  const galaxy=fs.readFileSync('cloud/galaxy.sql','utf8');await db.exec(galaxy.slice(0,galaxy.indexOf('-- SCHEDULER-BEGIN')));
+  await save(db,s=>{s.articles.nab={id:'nab',title:'Королева в Сенате',lead:'Лид',createdAt:Date.now(),categoryLine:'ПОЛИТИКА | НАБУ',paragraphs:['x']};
+   s.articles.calm={id:'calm',title:'Музыка ветра',lead:'',createdAt:Date.now(),categoryLine:'КУЛЬТУРА',paragraphs:['Концерт прошёл тихо.']};s.postOrder.unshift('nab','calm');});
+  await due(db);assert.equal((await run(handler,db)).data.processed,2);
+  const buttons=async id=>{const mid=(await db.query('select message_id from voc_private.news_bot_messages where article_id=$1',[id])).rows[0].message_id;
+   return channel.messages.get(mid).components[1].components.find(c=>c.type===1).components.map(b=>[b.label,b.url,b.emoji.name]);};
+  assert.deepEqual((await buttons('nab'))[1],['Набу на карте','https://voice-of-coruscant.github.io/map.html#naboo','🪐']);
+  assert.deepEqual((await buttons('calm'))[1],['Карта Галактики','https://voice-of-coruscant.github.io/map.html','🗺️']);
+  // Текст правят (Discord такие правки обычно не трогает), но теперь у новости есть планета — сообщение обновляется само.
+  const before=channel.log.length;
+  await save(db,s=>{s.articles.calm.paragraphs=['Концерт на Камино. На Камино аплодировали клоны.'];});
+  await db.exec('update public.voc_room set state_revision=state_revision+1 where id=1');
+  await run(handler,db);
+  assert.deepEqual(channel.log.slice(before).map(r=>r.method),['PATCH'],'the same message is edited');
+  assert.deepEqual((await buttons('calm'))[1],['Камино на карте','https://voice-of-coruscant.github.io/map.html#kamino','🪐']);
+  // Ничего не поменялось — Discord не трогаем.
+  const after=channel.log.length;await run(handler,db);assert.equal(channel.log.length,after);
+ }finally{await db.close();}
+});

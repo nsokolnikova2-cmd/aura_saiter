@@ -1,18 +1,25 @@
--- Карта Галактики ↔ новости «Голоса Корусанта» и «Вестника Независимых Систем». Версия 3.
--- • Две страницы с одними планетами и процентами: map.html — версия Республики, map-cis.html — версия КНС.
--- • Доступ: всем, у кого есть ссылка (кнопок на сайтах нет). Владелец может закрыть карту галочкой в своей панели.
+-- Карта Галактики ↔ новости «Голоса Корусанта» и «Вестника Независимых Систем». Версия 4.
+-- • Две страницы с одними планетами: map.html — версия Республики, map-cis.html — версия КНС.
+-- • Доступ: всем, у кого есть ссылка. Владелец может закрыть карту галочкой в своей панели.
 --   Панель владельца (настройки, правка связей) видит только владелец.
--- • Новости обоих сайтов только ЧИТАЮТСЯ: публикации, их порядок и боты сайтов этот файл не меняет.
--- • Планета новости (версия 2):
+-- • Новости обоих сайтов только ЧИТАЮТСЯ: публикации и их порядок этот файл не меняет.
+--   Ботам Discord (если установлены) база подсказывает ссылку «на карте» и просит обновить сообщение,
+--   когда у новости появилась или сменилась планета.
+-- • Планета новости:
 --   1) планета из строки рубрики новости («ПОЛИТИКА | КОРУСАНТ») — её выбрала редакция, это главное;
 --      Исключение: если в рубрике только «КОРУСАНТ» (стоял по умолчанию в форме), а заголовок называет другую
 --      планету — берётся планета из заголовка;
 --   2) если в рубрике планеты нет — планеты из заголовка, потом из лида (до двух);
 --   3) если и там нет — ОДНА планета, которую чаще всего называет текст (а не все, что мелькнули);
 --   4) если планеты нет нигде — ИИ (Edge Function galaxy-ai) может выбрать ОДНУ планету из уже известных на карте.
---   Новых планет ИИ больше не добавляет. Правка рубрики или текста новости — новость переезжает на нужную планету.
--- • При первой установке версии 2 карта пересобирается: связи «по всем планетам из текста» и планеты, которые
---   добавил ИИ (кроме подтверждённых владельцем), убираются, новости за 30 дней раскладываются заново.
+--   Правка рубрики или текста новости — новость переезжает на нужную планету.
+-- • Новые планеты (версия 4) — ТОЛЬКО для публикаций, вышедших после установки версии 4:
+--   если рубрика не называет известную планету, ИИ проверяет, не происходит ли действие на мире, которого нет на карте.
+--   Такой мир добавляется, только если он ПРЯМО НАЗВАН в самой новости (рубрика, заголовок, лид или текст);
+--   общие слова (Республика, Сенат, Внешнее Кольцо…) и повторы известных планет не принимаются.
+--   У новой планеты: вид, область, ближайшая известная планета (рядом с ней она встаёт на карте), описание и жители.
+--   Не больше new_daily (5) новых планет в сутки. Владелец может поправить, подтвердить или удалить её на карте.
+--   Следующие новости с этим названием ставятся на неё сами, без ИИ.
 -- Повторный запуск безопасен: связи, подтверждённые планеты, скрытые связи и настройки сохраняются.
 begin;
 create schema if not exists voc_private;
@@ -37,6 +44,9 @@ insert into voc_private.galaxy_config(id) values(1) on conflict (id) do nothing;
 -- Номер правил раскладки (2 — планета из рубрики). По нему один раз пересобирается карта.
 alter table voc_private.galaxy_config add column if not exists rules int not null default 1;
 alter table voc_private.galaxy_config alter column open set default true;
+-- Версия 4: с какого момента публикации могут добавлять новые планеты и сколько новых планет в сутки.
+alter table voc_private.galaxy_config add column if not exists new_from timestamptz;
+alter table voc_private.galaxy_config add column if not exists new_daily int not null default 5;
 
 -- Планеты карты (из map-data.js) и их падежные формы. Блок между CATALOG-BEGIN и CATALOG-END собирает
 -- scripts/build-galaxy.mjs — правьте map-data.js и запустите скрипт, руками не меняйте.
@@ -62,6 +72,7 @@ create table if not exists voc_private.galaxy_planets(
   updated_at timestamptz not null default now()
 );
 create unique index if not exists galaxy_planets_name on voc_private.galaxy_planets(lower(name));
+alter table voc_private.galaxy_planets add column if not exists species text not null default '';
 -- Новость ↔ планета.
 create table if not exists voc_private.galaxy_news(
   site text not null check (site in ('voc','cis')),
@@ -361,26 +372,73 @@ begin
   return found;
 end $$;
 
--- Разложить одну новость по планетам (заново). Связи от ИИ остаются, только если база ничего не нашла.
+-- Ботам Discord: ссылка «на карте» для новости — планета новости или просто карта; {"off":true} — карта закрыта.
+create or replace function voc_private.galaxy_map_link(p_site text,p_post text) returns jsonb
+language plpgsql stable security definer set search_path='' as $$
+declare c voc_private.galaxy_config; v_page text; r record;
+begin
+  select * into c from voc_private.galaxy_config where id=1;
+  if c.id is null then return null; end if;
+  if not c.open then return jsonb_build_object('off',true); end if;
+  v_page:=c.site_url||case when p_site='cis' then 'map-cis.html' else 'map.html' end;
+  select g.planet_id,coalesce(k.name,q.name) as name into r from voc_private.galaxy_news g
+    left join voc_private.galaxy_catalog k on k.id=g.planet_id
+    left join voc_private.galaxy_planets q on q.id=g.planet_id
+  where g.site=p_site and g.post_id=p_post and coalesce(k.name,q.name) is not null
+  order by case g.method when 'tag' then 0 when 'name' then 1 else 2 end,g.created_at,g.planet_id limit 1;
+  if r.planet_id is null then return jsonb_build_object('url',v_page); end if;
+  return jsonb_build_object('url',v_page||'#'||r.planet_id,'planet',r.planet_id,'name',r.name);
+end $$;
+-- Планета новости поменялась — попросить бота Discord обновить уже отправленное сообщение (кнопка «на карте»).
+-- Таблицы ботов могут быть не установлены — тогда ничего не происходит. Бот никогда не мешает карте.
+create or replace function voc_private.galaxy_poke(p_site text,p_post text) returns void
+language plpgsql security definer set search_path='' as $$
+begin
+  if p_site='voc' and to_regclass('voc_private.news_bot_queue') is not null and to_regclass('voc_private.news_bot_messages') is not null then
+    execute 'insert into voc_private.news_bot_queue as q(article_id,action,not_before,queued_at)
+      select $1,''upsert'',now(),now() where exists(select 1 from voc_private.news_bot_messages m where m.article_id=$1 and m.message_id is not null)
+      on conflict (article_id) do update set version=q.version+1,not_before=least(q.not_before,now()),attempts=0 where q.action=''upsert''' using p_post;
+  elsif p_site='cis' and to_regclass('voc_private.shadow_bot_queue') is not null and to_regclass('voc_private.shadow_bot_messages') is not null then
+    execute 'insert into voc_private.shadow_bot_queue as q(post_id,action,not_before,queued_at)
+      select $1,''upsert'',now(),now() where exists(select 1 from voc_private.shadow_bot_messages m where m.post_id=$1 and m.message_id is not null)
+      on conflict (post_id) do update set version=q.version+1,not_before=least(q.not_before,now()),attempts=0 where q.action=''upsert''' using p_post;
+  end if;
+exception when others then raise warning 'galaxy poke: %',sqlerrm;
+end $$;
+create or replace function voc_private.galaxy_planets_of(p_site text,p_post text) returns text
+language sql stable security definer set search_path='' as $$
+  select coalesce(string_agg(planet_id,',' order by planet_id),'') from voc_private.galaxy_news where site=p_site and post_id=p_post
+$$;
+
+-- Разложить одну новость по планетам (заново). Связи от ИИ остаются, только если база ничего не нашла
+-- (кроме связи с новой планетой, которую ИИ добавил по этой же новости).
 create or replace function voc_private.galaxy_place(p_site text,p_id text,p_src jsonb,p_at timestamptz,p_sig text) returns int
 language plpgsql security definer set search_path='' as $$
-declare v_pick jsonb; v_id text; n int:=0; v_old text; v_ai text; v_enabled boolean;
+declare v_pick jsonb; v_id text; n int:=0; v_old text; v_ai text; v_enabled boolean; v_new timestamptz; v_before text;
 begin
-  select ai_enabled into v_enabled from voc_private.galaxy_config where id=1;
+  select ai_enabled,new_from into v_enabled,v_new from voc_private.galaxy_config where id=1;
   select ai into v_old from voc_private.galaxy_seen where site=p_site and post_id=p_id;
+  v_before:=voc_private.galaxy_planets_of(p_site,p_id);
   delete from voc_private.galaxy_news where site=p_site and post_id=p_id and method in ('tag','name');
   v_pick:=voc_private.galaxy_pick(p_src);
   for v_id in select jsonb_array_elements_text(v_pick->'ids') loop
     if voc_private.galaxy_link(p_site,p_id,p_src,v_id,v_pick->>'method') then n:=n+1; end if;
   end loop;
-  if n>0 then delete from voc_private.galaxy_news where site=p_site and post_id=p_id and method='ai'; end if;
+  if n>0 then
+    delete from voc_private.galaxy_news g where g.site=p_site and g.post_id=p_id and g.method='ai'
+      and not exists(select 1 from voc_private.galaxy_planets q where q.id=g.planet_id and q.site=p_site and q.post_id=p_id);
+  end if;
+  -- ИИ: новость без планеты (как раньше) или — у новых публикаций — без известной планеты в рубрике (вдруг там новый мир).
   v_ai:=case when v_old in ('done','failed') then v_old
-    when n>0 or exists(select 1 from voc_private.galaxy_news where site=p_site and post_id=p_id) then 'skip'
-    when v_enabled and p_at>=now()-interval '3 days' then 'queued' else 'skip' end;
+    when not v_enabled or p_at<now()-interval '3 days' then 'skip'
+    when n=0 and not exists(select 1 from voc_private.galaxy_news where site=p_site and post_id=p_id) then 'queued'
+    when v_new is not null and p_at>=v_new and coalesce(v_pick->>'method','')<>'tag' then 'queued'
+    else 'skip' end;
   insert into voc_private.galaxy_seen(site,post_id,posted_at,ai,sig) values(p_site,p_id,p_at,v_ai,coalesce(p_sig,''))
   on conflict (site,post_id) do update set posted_at=excluded.posted_at,sig=excluded.sig,
     ai=excluded.ai,
     not_before=case when excluded.ai='queued' and voc_private.galaxy_seen.ai<>'queued' then now() else voc_private.galaxy_seen.not_before end;
+  if v_before is distinct from voc_private.galaxy_planets_of(p_site,p_id) then perform voc_private.galaxy_poke(p_site,p_id); end if;
   return n;
 end $$;
 
@@ -460,7 +518,11 @@ returns jsonb language plpgsql security definer set search_path='' as $$
 declare
   c voc_private.galaxy_config; v_uid uuid:=auth.uid(); v_owner uuid; v_is_owner boolean; v_list jsonb; v_known jsonb;
   r record; x jsonb; v_src jsonb; v_id text; v_name text; v_near text; v_region text; v_type text; v_forms text[]; n int;
-  v_today int; v_site text; v_post text;
+  v_today int; v_site text; v_post text; v_fresh boolean; v_new_id text;
+  -- Общие слова и названия областей — не планеты.
+  v_stop constant text[]:=array['республика','галактическая республика','конфедерация','кнс','галактика','сенат','ядро','кольцо',
+    'внешнее кольцо','среднее кольцо','внутреннее кольцо','глубокое ядро','центральные миры','колонии','неизведанные регионы',
+    'регион экспансии','фронт','орден','орден джедаев','империя','флот','армия','голонет','холонет','столица','система','планета'];
   types constant text[]:=array['urban','desert','ocean','volcano','ice','forest','gas','crystal','dark','swamp','rocky'];
   regions constant text[]:=array['deep','core','colonies','inner','expansion','mid','outer','unknown'];
 begin
@@ -480,7 +542,7 @@ begin
       select count(*) into v_today from voc_private.galaxy_seen where done_at>=date_trunc('day',now()) and ai in ('done','failed');
       if not c.ai_enabled or v_today>=c.daily_limit then return jsonb_build_object('jobs','[]'::jsonb,'known','[]'::jsonb); end if;
       v_list:='[]';
-      for r in select s.site,s.post_id from voc_private.galaxy_seen s
+      for r in select s.site,s.post_id,s.posted_at from voc_private.galaxy_seen s
         where s.ai='queued' and s.not_before<=now() and (s.locked_until is null or s.locked_until<now())
         order by s.posted_at desc limit least(3,c.daily_limit-v_today) for update skip locked loop
         v_src:=voc_private.galaxy_source(r.site,r.post_id);
@@ -489,7 +551,9 @@ begin
           continue;
         end if;
         update voc_private.galaxy_seen set locked_until=now()+interval '3 minutes',attempts=attempts+1 where site=r.site and post_id=r.post_id;
-        v_list:=v_list||jsonb_build_object('site',r.site,'postId',r.post_id,'title',v_src->>'title','lead',v_src->>'lead','text',v_src->>'text');
+        -- mode: new — публикация вышла после установки версии 4, ИИ может предложить новую планету.
+        v_list:=v_list||jsonb_build_object('site',r.site,'postId',r.post_id,'title',v_src->>'title','lead',v_src->>'lead','text',v_src->>'text',
+          'tag',coalesce(v_src->>'tag',''),'mode',case when c.new_from is not null and r.posted_at>=c.new_from then 'new' else 'pick' end);
       end loop;
       select coalesce(jsonb_agg(jsonb_build_object('name',k.name,'forms',to_jsonb(k.forms)) order by k.name),'[]') into v_known from (
         select name,forms from voc_private.galaxy_catalog union all select name,forms from voc_private.galaxy_planets) k;
@@ -501,19 +565,62 @@ begin
     if r.site is null then return jsonb_build_object('ok',false); end if;
     if p_data->>'result'='ok' then
       v_src:=voc_private.galaxy_source(v_site,v_post);
-      n:=0;
+      n:=0; v_new_id:=null;
+      v_fresh:=c.new_from is not null and r.posted_at>=c.new_from and v_src is not null;
+      -- Новая планета (версия 4): только у публикаций после установки, только мир, прямо названный в самой новости.
+      if v_fresh then
+        for x in select * from jsonb_array_elements(case when jsonb_typeof(p_data->'planets')='array' then p_data->'planets' else '[]' end) limit 1 loop
+          continue when jsonb_typeof(x)<>'object';
+          v_name:=left(btrim(regexp_replace(replace(replace(coalesce(x->>'name',''),'«',''),'»',''),'\s+',' ','g')),40);
+          continue when v_name !~ '^[А-ЯЁA-Z][А-Яа-яЁёA-Za-z0-9 -]{1,39}$' or lower(v_name)=any(v_stop);
+          select coalesce(array_agg(distinct f),'{}') into v_forms from (
+            (select f from jsonb_array_elements_text(case when jsonb_typeof(x->'forms')='array' then x->'forms' else '[]' end) f
+              where f ~ '^[А-Яа-яЁёA-Za-z0-9 -]{2,48}$' limit 24)
+            union select v_name union select upper(v_name)) t;
+          continue when voc_private.galaxy_pattern(v_forms) is null
+            or not (concat_ws(' ',v_src->>'tag',v_src->>'text') ~ voc_private.galaxy_pattern(v_forms));
+          v_id:=voc_private.galaxy_find(v_name);
+          if v_id is null then
+            exit when (select count(*) from voc_private.galaxy_planets where site<>'' and created_at>=date_trunc('day',now()))>=c.new_daily;
+            v_near:=coalesce(voc_private.galaxy_find(left(coalesce(x->>'near',''),40)),'');
+            v_region:=case when x->>'region'=any(regions) then x->>'region'
+              when voc_private.galaxy_region_of(v_near)=any(regions) then voc_private.galaxy_region_of(v_near) else 'outer' end;
+            v_type:=case when x->>'type'=any(types) then x->>'type' else 'rocky' end;
+            v_id:='x-'||left(md5(lower(v_name)),10);
+            insert into voc_private.galaxy_planets(id,name,type,region,near,about,species,forms,approx,site,post_id)
+            values(v_id,v_name,v_type,v_region,v_near,left(voc_private.galaxy_plain(x->>'about'),300),
+              left(voc_private.galaxy_plain(x->>'species'),60),v_forms,true,v_site,v_post)
+            on conflict do nothing;
+            if found then
+              v_new_id:=v_id;
+              insert into voc_private.galaxy_log(site,post_id,title,result,detail)
+              values(v_site,v_post,left(coalesce(v_src->>'title',''),300),'new','Новая планета: '||v_name);
+            else v_id:=voc_private.galaxy_find(v_name); end if;
+          end if;
+          if v_id is not null then
+            -- Новость раскладывается заново (новое название теперь знакомо базе); если база её туда не поставила — ставит ИИ
+            -- (планета из заголовка, если была, остаётся: новость видна на обеих).
+            perform voc_private.galaxy_place(v_site,v_post,v_src,r.posted_at,r.sig);
+            if not exists(select 1 from voc_private.galaxy_news where site=v_site and post_id=v_post and planet_id=v_id) then
+              perform voc_private.galaxy_link(v_site,v_post,v_src,v_id,'ai');
+            end if;
+            n:=1;
+          end if;
+        end loop;
+      end if;
       -- ИИ ставит новость на ОДНУ знакомую планету и только если база сама ничего не нашла.
-      -- Новые планеты (поле planets старой версии функции) больше не принимаются.
-      if not exists(select 1 from voc_private.galaxy_news where site=v_site and post_id=v_post) then
+      -- Новые планеты у публикаций до установки версии 4 не принимаются.
+      if n=0 and not exists(select 1 from voc_private.galaxy_news where site=v_site and post_id=v_post) then
         for x in select * from jsonb_array_elements(case when jsonb_typeof(p_data->'known')='array' then p_data->'known' else '[]' end) limit 3 loop
           v_id:=voc_private.galaxy_find(x#>>'{}');
           if v_id is not null and voc_private.galaxy_link(v_site,v_post,v_src,v_id,'ai') then n:=1; exit; end if;
         end loop;
       end if;
+      if n>0 then perform voc_private.galaxy_poke(v_site,v_post); end if;
       update voc_private.galaxy_seen set ai='done',done_at=now(),locked_until=null,error='' where site=v_site and post_id=v_post;
       update voc_private.galaxy_config set last_error='',last_run=now() where id=1;
       insert into voc_private.galaxy_log(site,post_id,title,result,detail)
-      values(v_site,v_post,left(coalesce(v_src->>'title',''),300),'done','связей от ИИ: '||n);
+      values(v_site,v_post,left(coalesce(v_src->>'title',''),300),'done',case when v_new_id is not null then 'новая планета' else 'связей от ИИ: '||n end);
     elsif p_data->>'result'='retry' and r.attempts<4 then
       update voc_private.galaxy_seen set ai='queued',locked_until=null,error=left(coalesce(p_data->>'reason',''),300),
         not_before=now()+make_interval(secs=>least(greatest(coalesce((p_data->>'retryAfter')::int,600),60),86400))
@@ -545,7 +652,7 @@ begin
         where g.posted_at>=now()-interval '30 days' and ((g.site='voc' and c.site_voc) or (g.site='cis' and c.site_cis))
         order by g.posted_at desc limit 400) g;
     select coalesce(jsonb_agg(jsonb_build_object('id',p.id,'name',p.name,'type',p.type,'region',p.region,'near',p.near,'about',p.about,
-        'approx',p.approx,'ai',true,'site',p.site,'postId',p.post_id,'at',(extract(epoch from p.created_at)*1000)::bigint) order by p.created_at),'[]')
+        'species',p.species,'approx',p.approx,'ai',true,'site',p.site,'postId',p.post_id,'at',(extract(epoch from p.created_at)*1000)::bigint) order by p.created_at),'[]')
       into v_known from voc_private.galaxy_planets p;
     return jsonb_build_object('version',1,'isOwner',v_is_owner,'open',c.open,'news',v_list,'planets',v_known,
       'settings',case when v_is_owner then jsonb_build_object('open',c.open,'ai',c.ai_enabled,'voc',c.site_voc,'cis',c.site_cis,'dailyLimit',c.daily_limit) end,
@@ -576,6 +683,7 @@ begin
     delete from voc_private.galaxy_news where site=p_data->>'site' and post_id=p_data->>'postId' and planet_id=p_data->>'planet';
     if not found then raise exception 'GALAXY_NOT_FOUND'; end if;
     insert into voc_private.galaxy_hidden values(p_data->>'site',p_data->>'postId',p_data->>'planet') on conflict do nothing;
+    perform voc_private.galaxy_poke(p_data->>'site',p_data->>'postId');
     return jsonb_build_object('ok',true);
   elsif p_action='planet_update' then
     v_id:=p_data->>'id';
@@ -596,14 +704,24 @@ begin
       region=case when p_data->>'region'=any(regions) then p_data->>'region' else region end,
       near=v_near,
       about=coalesce(left(p_data->>'about',300),about),
+      species=coalesce(left(voc_private.galaxy_plain(p_data->>'species'),60),species),
       approx=coalesce((p_data->>'approx')::boolean,approx),
       updated_at=now()
     where id=v_id;
+    -- Новое имя — новая надпись на кнопке «на карте» в Discord.
+    if v_name<>r.name then
+      for x in select jsonb_build_object('s',site,'p',post_id) from voc_private.galaxy_news where planet_id=v_id loop
+        perform voc_private.galaxy_poke(x->>'s',x->>'p');
+      end loop;
+    end if;
     return jsonb_build_object('ok',true);
   elsif p_action='planet_delete' then
     delete from voc_private.galaxy_planets where id=p_data->>'id';
     if not found then raise exception 'GALAXY_NOT_FOUND'; end if;
-    delete from voc_private.galaxy_news where planet_id=p_data->>'id';
+    for x in select jsonb_build_object('s',site,'p',post_id) from voc_private.galaxy_news where planet_id=p_data->>'id' loop
+      delete from voc_private.galaxy_news where site=x->>'s' and post_id=x->>'p' and planet_id=p_data->>'id';
+      perform voc_private.galaxy_poke(x->>'s',x->>'p');
+    end loop;
     update voc_private.galaxy_planets set near='' where near=p_data->>'id';
     return jsonb_build_object('ok',true);
   elsif p_action='rescan' then
@@ -623,7 +741,8 @@ revoke all on function voc_private.galaxy_plain(text),voc_private.galaxy_time(js
   voc_private.galaxy_pattern(text[]),voc_private.galaxy_source(text,text),voc_private.galaxy_match(text),
   voc_private.galaxy_rank(text),voc_private.galaxy_pick(jsonb),voc_private.galaxy_place(text,text,jsonb,timestamptz,text),
   voc_private.galaxy_link(text,text,jsonb,text,text),voc_private.galaxy_scan(),voc_private.galaxy_find(text),
-  voc_private.galaxy_region_of(text) from public,anon,authenticated;
+  voc_private.galaxy_region_of(text),voc_private.galaxy_map_link(text,text),voc_private.galaxy_poke(text,text),
+  voc_private.galaxy_planets_of(text,text) from public,anon,authenticated;
 
 -- Версия 2: один раз пересобрать карту по новым правилам.
 do $$ begin
@@ -644,6 +763,12 @@ do $$ begin
     update voc_private.galaxy_config set rules=3,open=true,voc_revision=-1 where id=1;
     insert into voc_private.galaxy_log(result,detail)
     values('rules','Карта открыта всем по ссылке: map.html — Республика, map-cis.html — КНС');
+  end if;
+  -- Версия 4: новые планеты из новостей — только для публикаций, вышедших с этого момента.
+  if (select rules from voc_private.galaxy_config where id=1)<4 then
+    update voc_private.galaxy_config set rules=4,new_from=coalesce(new_from,now()) where id=1;
+    insert into voc_private.galaxy_log(result,detail)
+    values('rules','Новые планеты из новостей: только у публикаций с этого момента, только прямо названные в новости');
   end if;
 end $$;
 
@@ -674,5 +799,6 @@ select jsonb_build_object('планет_на_карте',(select count(*) from v
   'связей_с_новостями',(select count(*) from voc_private.galaxy_news),
   'доступ',case when (select open from voc_private.galaxy_config where id=1) then 'всем по ссылке: map.html (Республика), map-cis.html (КНС)' else 'закрыта: только владелец' end,
   'расписание',exists(select 1 from cron.job where jobname='voc-galaxy'),
-  'правила','планета из рубрики новости → заголовок → лид → текст; ИИ — только если планеты нет нигде',
-  'версия',3) as "карта галактики";
+  'правила','планета из рубрики новости → заголовок → лид → текст; ИИ — если планеты нет нигде; новые планеты — только у новых публикаций',
+  'новые_планеты_с',(select to_char(new_from at time zone 'Europe/Moscow','DD.MM.YYYY HH24:MI') from voc_private.galaxy_config where id=1),
+  'версия',4) as "карта галактики";

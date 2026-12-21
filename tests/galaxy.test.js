@@ -190,6 +190,90 @@ test('galaxy-ai: the cron wakes the function only when there is work; AI picks O
   await assert.rejects(call(db, null, 'claim', {token: 'x'.repeat(40)}), /GALAXY_FORBIDDEN/);
 });
 
+test('galaxy v4: new publications may add ONE new planet named in the news, with a description; general words, invented names and old posts are refused; bots get a map link', async () => {
+  const db = await database();
+  await call(db, owner, 'map');
+  const installed = (await db.query('select rules,new_from from voc_private.galaxy_config')).rows[0];
+  assert.equal(installed.rules, 4);
+  assert.ok(installed.new_from, 'new planets only from the moment of install');
+  // Как будто версию 4 поставили три часа назад: все тестовые публикации — «новые».
+  await db.exec("update voc_private.galaxy_config set new_from=now()-interval '3 hours'");
+  await call(db, owner, 'rescan');
+  const {createGalaxyHandler} = await load();
+  const asked = [];
+  const answers = {
+    'Дроиды высадились на Зероне': {known: [], new: [{name: 'Зерон', type: 'desert', region: 'outer', near: 'Рилот', about: 'Сухой мир у торговых путей.', species: 'люди, тви\'леки'}]},
+    'В здании Сената прошло ночное заседание': {known: ['Корусант'], new: [{name: 'Республика', type: 'urban'}]},
+    'Бои на Кристофсисе продолжаются': {known: ['Кристофсис'], new: [{name: 'Фантазия', type: 'ice', region: 'deep'}]},
+    'Новый набор добровольцев': {known: [], new: [{name: 'Камино', type: 'ocean'}]}
+  };
+  const handler = createGalaxyHandler({supabaseUrl: 'https://project.supabase.co', serviceKey: 'service', workerUrl: 'https://ai.example.workers.dev', workerSecret: 'x'.repeat(40), freeTierConfirmed: 'true',
+    fetch: async (url, options) => {
+      if (url.startsWith('https://project.supabase.co/rest/v1/rpc/voc_galaxy')) {
+        const body = JSON.parse(options.body);
+        await db.exec('set role service_role');
+        try { const row = (await db.query('select public.voc_galaxy($1,$2::jsonb) r', [body.p_action, JSON.stringify(body.p_data)])).rows[0].r; return {ok: true, status: 200, text: async () => JSON.stringify(row)}; }
+        catch (error) { return {ok: false, status: 400, text: async () => JSON.stringify({message: error.message})}; }
+        finally { await db.exec('reset role'); }
+      }
+      const request = JSON.parse(options.body);
+      assert.match(request.system, /"new"/, 'new publications: the AI may name a new world');
+      const input = JSON.parse(request.prompt);
+      asked.push(input.title);
+      return {ok: true, status: 200, json: async () => ({text: JSON.stringify(answers[input.title] || {known: []})})};
+    }});
+  for (let i = 0; i < 4; i++) {
+    const res = await handler(new Request('https://f.test', {method: 'POST', body: JSON.stringify({token: await token(db)})}));
+    assert.equal(res.status, 200);
+  }
+
+  assert.ok(asked.includes('Бои на Кристофсисе продолжаются'), 'new posts without a planet in the rubric are checked for new worlds');
+  assert.ok(!asked.includes('Сенат заседал всю ночь'), 'a planet in the rubric — no AI call');
+  const map = await call(db, owner, 'map');
+  assert.equal(map.planets.length, 1, 'only the world named in the news is added');
+  const zeron = map.planets[0];
+  assert.equal(zeron.name, 'Зерон');
+  assert.match(zeron.id, /^x-[0-9a-f]{10}$/);
+  assert.deepEqual([zeron.type, zeron.region, zeron.near, zeron.approx, zeron.site, zeron.postId], ['desert', 'outer', 'ryloth', true, 'voc', 'p-quiet']);
+  assert.equal(zeron.about, 'Сухой мир у торговых путей.');
+  assert.equal(zeron.species, 'люди, тви\'леки');
+  assert.deepEqual(links(map, zeron.id), ['voc:p-quiet']);
+  assert.deepEqual(links(map, 'coruscant').sort(), ['voc:p-capital', 'voc:p-senate']);
+  assert.deepEqual(links(map, 'christophsis'), ['voc:p-war']);
+  assert.ok(map.status.log.some(l => l.detail === 'Новая планета: Зерон'));
+  // Следующая новость про Зерон встаёт на него сама, без ИИ.
+  await db.exec(`update public.voc_room set state=jsonb_set(state,'{articles,p-next}','{"id":"p-next","createdAt":${Date.now() - 60e3},"title":"Гуманитарный конвой прибыл на Зерон","lead":"","categoryLine":"ОБЩЕСТВО | ЗЕРОН","paragraphs":[]}'::jsonb),state_revision=state_revision+1 where id=1`);
+  const next = await call(db, owner, 'map');
+  assert.deepEqual(links(next, zeron.id), ['voc:p-next', 'voc:p-quiet']);
+  assert.equal(next.news.find(n => n.postId === 'p-next').method, 'tag');
+  // Ссылка «на карте» для ботов Discord: планета новости, общая карта или ничего (карта закрыта).
+  const link = async (site, id) => (await db.query('select voc_private.galaxy_map_link($1,$2) v', [site, id])).rows[0].v;
+  assert.deepEqual(await link('voc', 'p-quiet'), {url: 'https://voice-of-coruscant.github.io/map.html#' + zeron.id, planet: zeron.id, name: 'Зерон'});
+  assert.deepEqual(await link('cis', 'cis-1'), {url: 'https://voice-of-coruscant.github.io/map-cis.html#kashyyyk', planet: 'kashyyyk', name: 'Кашиик'});
+  assert.deepEqual(await link('voc', 'p-missing'), {url: 'https://voice-of-coruscant.github.io/map.html'});
+  await call(db, owner, 'settings', {open: false});
+  assert.deepEqual(await link('voc', 'p-quiet'), {off: true});
+  await call(db, owner, 'settings', {open: true});
+  // Лимит новых планет в сутки.
+  await db.exec("update voc_private.galaxy_config set new_daily=1");
+  await db.exec(`update public.voc_room set state=jsonb_set(state,'{articles,p-far}','{"id":"p-far","createdAt":${Date.now() - 30e3},"title":"Беженцы с Аргуса","lead":"","categoryLine":"ОБЩЕСТВО","paragraphs":[]}'::jsonb),state_revision=state_revision+1 where id=1`);
+  await call(db, owner, 'map');
+  const secret = await token(db);
+  await db.exec('set role service_role');
+  // Название, которого нет в новости, база не принимает, даже если его прислали напрямую.
+  await db.query("select public.voc_galaxy('done',$1::jsonb)", [JSON.stringify({token: secret, site: 'voc', postId: 'p-far', result: 'ok', known: [], planets: [{name: 'Фантазия', type: 'ice', forms: ['Фантазия']}]})]);
+  await db.query("select public.voc_galaxy('done',$1::jsonb)", [JSON.stringify({token: secret, site: 'voc', postId: 'p-far', result: 'ok', known: [], planets: [{name: 'Аргус', type: 'ice', forms: ['Аргус', 'Аргуса']}]})]);
+  await db.exec('reset role');
+  assert.equal((await call(db, owner, 'map')).planets.length, 1, 'daily limit');
+  // Владелец дописывает жителей и подтверждает место.
+  await call(db, owner, 'planet_update', {id: zeron.id, species: 'фермеры', approx: false});
+  const fixed = (await call(db, owner, 'map')).planets[0];
+  assert.deepEqual([fixed.species, fixed.approx], ['фермеры', false]);
+  // Повторная установка не трогает новые планеты и дату начала.
+  await db.exec(galaxySql);
+  assert.equal((await call(db, owner, 'map')).planets.length, 1);
+});
+
 test('galaxy v2 install: planets invented by the AI and old «every planet in the text» links are cleaned once; owner-confirmed planets stay', async () => {
   const db = await database();
   await call(db, owner, 'map');
@@ -254,6 +338,23 @@ test('galaxy-ai: without AI secrets jobs are postponed with a clear message; AI 
   assert.equal((await call(db, owner, 'map')).status.queue, 0);
   await db.exec('delete from net.calls; select voc_private.galaxy_tick()');
   assert.equal((await db.query('select count(*)::int n from net.calls')).rows[0].n, 0);
+});
+
+test('galaxy-ai answer check: a new world only for new publications, only if named in the news, never a general word or a known planet', async () => {
+  const {galaxyAnswer} = await load();
+  const known = [{name: 'Рилот', forms: ['Рилот', 'Рилоте']}, {name: 'Корусант', forms: ['Корусант', 'Корусанте']}];
+  const job = {mode: 'new', tag: 'ВОЙНА | ФРОНТ', title: 'Дроиды высадились на Зероне', lead: '', text: 'Жители Зерона просят помощи.'};
+  const zeron = {name: 'Зерон', type: 'desert', region: 'outer', near: 'Рилоте', about: 'Сухой мир.', species: 'люди'};
+  const ok = galaxyAnswer({known: [], new: [zeron]}, job, known);
+  assert.equal(ok.planets.length, 1);
+  assert.deepEqual([ok.planets[0].name, ok.planets[0].near, ok.planets[0].about, ok.planets[0].species], ['Зерон', 'Рилот', 'Сухой мир.', 'люди']);
+  assert.ok(ok.planets[0].forms.includes('Зероне'));
+  assert.deepEqual(galaxyAnswer({known: [], new: [zeron]}, {...job, mode: 'pick'}, known).planets, [], 'old publications: no new planets');
+  assert.deepEqual(galaxyAnswer({known: [], new: [{name: 'Фантазия'}]}, job, known).planets, [], 'not named in the news');
+  assert.deepEqual(galaxyAnswer({known: [], new: [{name: 'Республика'}]}, {...job, text: 'Республика ответит.'}, known).planets, [], 'general word');
+  const dup = galaxyAnswer({known: [], new: [{name: 'Корусант'}]}, {...job, text: 'На Корусанте тихо.'}, known);
+  assert.deepEqual([dup.known, dup.planets], [['Корусант'], []], 'a known planet is not added twice');
+  assert.deepEqual(galaxyAnswer({known: [], new: [{name: 'Зер'}]}, job, known).planets, [], 'a piece of a word is not a name');
 });
 
 test('planet name forms: every case of the last word, numbers kept, indeclinable names untouched', async () => {
