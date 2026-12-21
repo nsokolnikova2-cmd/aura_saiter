@@ -46,66 +46,118 @@ test('map page: a hidden separate site — noindex, no links to it, only its own
   }
 });
 
-test('map data: every planet has a known type and region, control in percent, routes go through real systems', () => {
+test('map data: all Republic at War planets with their stats, hyperlanes join real systems, no control at all', () => {
   const ctx = {window: {}};
   new Function('window', fs.readFileSync('map-data.js', 'utf8'))(ctx.window);
   const D = ctx.window.VocGalaxyData;
   assert.equal(Object.keys(D.types).length, 11);
+  assert.equal(D.size, 3127, 'coordinates of the mod map');
   const regions = new Set(D.regions.map(r => r.id));
   const ids = new Set();
   for (const p of D.planets) {
     assert.ok(!ids.has(p.id), 'duplicate ' + p.id); ids.add(p.id);
     assert.ok(D.types[p.type], p.id + ' type');
     assert.ok(regions.has(p.region), p.id + ' region');
-    assert.ok(typeof p.a === 'number' || /^[A-W]-\d{1,2}$/.test(p.grid), p.id + ' position');
-    assert.ok(p.r > 0 && p.r < 1, p.id + ' radius');
-    const c = p.control || {};
-    assert.ok((c.rep || 0) + (c.cis || 0) <= 100, p.id + ' control');
+    assert.ok(p.x >= 0 && p.x <= D.size && p.y >= 0 && p.y <= D.size, p.id + ' position');
+    assert.equal(p.control, undefined, p.id + ': no control');
+    assert.equal(p.faction, undefined, p.id + ': no owner');
+    if (!p.nomod) {
+      assert.ok(p.en && p.zone, p.id + ' english name and zone');
+      assert.ok(p.station >= 1 && p.station <= 5, p.id + ' station');
+      assert.ok(p.space === true || (p.slots >= 1 && p.slots <= 8), p.id + ' slots');
+      assert.ok(typeof p.income === 'number' || p.income === 'var', p.id + ' income');
+    }
   }
-  assert.ok(D.planets.length >= 60);
-  for (const name of ['Корусант', 'Джеонозис', 'Камино', 'Мандалор', 'Татуин', 'Набу', 'Кашиик', 'Экзегол']) {
+  assert.equal(D.planets.filter(p => !p.nomod).length, 107, 'every planet of the Clone Wars map of the mod');
+  assert.equal(D.routes, undefined); assert.equal(D.factions, undefined);
+  for (const name of ['Корусант', 'Джеонозис', 'Камино', 'Мандалор', 'Татуин', 'Набу', 'Кашиик', 'Экзегол', 'Эриаду', 'Ринго Винда']) {
     assert.ok(D.planets.some(p => p.name === name), name);
   }
-  for (const r of D.routes) for (const id of r.path) assert.ok(ids.has(id), r.id + ' → ' + id);
+  const by = Object.fromEntries(D.planets.map(p => [p.id, p]));
+  assert.equal(by.coruscant.income, 250); assert.equal(by.coruscant.slots, 6); assert.equal(by.coruscant.station, 5);
+  assert.equal(by.tatooine.income, -10);
+  assert.ok(by.kessel.capture < 0, 'penalty for capturing Kessel');
+  assert.equal(by['ringo-vinda'].space, true, 'space-only system');
+  assert.match(by.eriadu.bonus, /Джаггернаут|A6/);
+  // Гиперпути: только между настоящими системами, без повторов; у каждой системы мода есть хотя бы один.
+  const seen = new Set(), linked = new Set();
+  assert.ok(D.lanes.length >= 110);
+  for (const [a, b] of D.lanes) {
+    assert.ok(ids.has(a) && ids.has(b) && a !== b, a + '–' + b);
+    const k = [a, b].sort().join('|'); assert.ok(!seen.has(k), 'duplicate lane ' + k); seen.add(k);
+    linked.add(a); linked.add(b);
+  }
+  for (const p of D.planets) if (!p.nomod) assert.ok(linked.has(p.id), p.id + ' has a hyperlane');
   assert.ok(D.ticker.length >= 8 && D.ticker.every(t => t.length === 2 && t[0] && t[1]));
 });
 
-test('map page: planets render with type dot and faction glow, click opens the card, filters dim others, search finds systems', () => {
+test('map page: Republic at War look — glowing planets, hyperlanes, minimap, top bar; hover tip, click opens «Данные о системе», filters, search', () => {
   const {w, d, planet, click, api} = mapPage();
   assert.equal(d.querySelectorAll('.planet').length, api.planets.length);
-  assert.match(planet('coruscant').getAttribute('class'), /side-rep/);
-  assert.match(planet('geonosis').getAttribute('class'), /side-cis/);
-  assert.match(planet('kashyyyk').getAttribute('class'), /side-contested/);
-  assert.match(planet('tatooine').getAttribute('class'), /side-none/);
-  assert.equal(planet('kashyyyk').querySelectorAll('.aura').length, 2, 'contested glow is split between both sides');
+  assert.ok(api.planets.length >= 107);
+  assert.equal(d.querySelectorAll('.lane').length, d.querySelectorAll('#miniMap .mini-lanes line').length);
+  assert.ok(d.querySelectorAll('.lane').length >= 110, 'hyperlanes are drawn');
+  assert.equal(d.querySelectorAll('#miniMap .mini-dots circle').length, api.planets.length, 'every planet on the minimap');
+  assert.ok(d.querySelector('#miniMap .mini-view'), 'viewport frame on the minimap');
+  assert.ok(planet('coruscant').classList.contains('capital'));
+  assert.ok(planet('geonosis').classList.contains('major'));
+  assert.ok(!/side-|aura|ctl/.test(d.querySelector('#galaxy').innerHTML), 'no control marks');
+  // Сводка сверху: неделя, системы, новости, гиперпути — без процентов контроля.
+  const stats = d.getElementById('stats').textContent;
+  assert.match(stats, /НЕДЕЛЯ/); assert.match(stats, /107/); assert.match(stats, /гиперпутей/);
+  assert.doesNotMatch(stats, /РЕП|КНС|%/);
+  // Подсказка при наведении.
+  api.showTip(api.planets.find(p => p.id === 'eriadu'));
+  const tip = d.getElementById('tip');
+  assert.equal(tip.hidden, false);
+  assert.match(tip.textContent, /Эриаду/); assert.match(tip.textContent, /Особенность/);
+  assert.equal(d.getElementById('miniName').textContent, 'Эриаду');
+  api.hideTip();
+  assert.equal(tip.hidden, true);
 
-  click(planet('kashyyyk'));
+  click(planet('coruscant'));
   const panel = d.getElementById('panel');
   assert.equal(panel.hidden, false);
-  assert.match(panel.textContent, /Кашиик/);
-  assert.match(panel.textContent, /Спорная система/);
-  assert.match(panel.textContent, /РЕП 50%/);
-  assert.match(panel.textContent, /КНС 50%/);
-  assert.equal(w.location.hash, '#kashyyyk', 'link to a planet can be shared');
-  click(panel.querySelector('.close'));
+  assert.match(panel.textContent, /Данные о системе/);
+  assert.match(panel.textContent, /Корусант/);
+  assert.match(panel.textContent, /Coruscant/);
+  assert.match(panel.textContent, /Доход в неделю250/);
+  assert.match(panel.textContent, /Места для построек6/);
+  assert.match(panel.textContent, /уровень 5/);
+  assert.match(panel.textContent, /\+6 200/);
+  assert.match(panel.textContent, /Гиперпути/);
+  assert.doesNotMatch(panel.textContent, /контрол|РЕП \d|КНС \d/i);
+  assert.equal(w.location.hash, '#coruscant', 'link to a planet can be shared');
+  assert.ok(d.querySelectorAll('.lane.on').length >= 2, 'hyperlanes of the selected system light up');
+  // Соседи по гиперпутям — кнопки перехода.
+  const next = panel.querySelector('.lane-chip[data-go]');
+  const nextId = next.getAttribute('data-go');
+  click(next);
+  assert.equal(w.location.hash, '#' + nextId);
+  click(planet('kessel'));
+  assert.match(panel.textContent, /−2 800/, 'penalty is shown with a minus');
+  click(planet('ringo-vinda'));
+  assert.match(panel.textContent, /только космос/);
+  click(d.getElementById('panelClose'));
   assert.equal(panel.hidden, true);
-
-  click(d.querySelector('#factionFilter [data-side="cis"]'));
-  assert.ok(planet('coruscant').classList.contains('dim'));
-  assert.ok(!planet('geonosis').classList.contains('dim'));
-  click(d.querySelector('#factionFilter [data-side="all"]'));
-  assert.ok(!planet('coruscant').classList.contains('dim'));
+  assert.equal(d.querySelectorAll('.lane.on').length, 0);
 
   click(d.querySelector('#typeList [data-type="ocean"]'));
   assert.ok(!planet('kamino').classList.contains('dim'));
   assert.ok(planet('tatooine').classList.contains('dim'));
   click(d.querySelector('#typeList [data-type="ocean"]'));
-
-  click(d.querySelector('#routeList [data-route="corellian-run"]'));
+  click(d.querySelector('#regionList [data-region="core"]'));
+  assert.ok(!planet('coruscant').classList.contains('dim'));
+  assert.ok(planet('tatooine').classList.contains('dim'));
+  click(d.querySelector('#regionList [data-region="core"]'));
   assert.ok(!planet('tatooine').classList.contains('dim'));
-  assert.ok(planet('kamino').classList.contains('dim'));
-  click(d.querySelector('#routeList [data-route="corellian-run"]'));
-  assert.ok(!planet('kamino').classList.contains('dim'));
+  // Гиперпути и подписи включаются кнопками у мини-карты.
+  click(d.getElementById('lanesBtn'));
+  assert.ok(d.getElementById('galaxy').classList.contains('no-lanes'));
+  assert.equal(d.getElementById('lanesOn').checked, false);
+  click(d.getElementById('lanesBtn'));
+  click(d.getElementById('namesBtn'));
+  assert.ok(d.getElementById('galaxy').classList.contains('all-names'));
 
   const search = d.getElementById('search');
   search.value = 'наб';
@@ -114,7 +166,9 @@ test('map page: planets render with type dot and faction glow, click opens the c
   assert.ok(hit);
   click(hit);
   assert.match(panel.textContent, /Набу/);
-  assert.match(panel.textContent, /Под контролем Республики/);
+  search.value = 'Eriadu';   // английское название из мода тоже ищется
+  search.dispatchEvent(new w.Event('input', {bubbles: true}));
+  assert.ok(d.querySelector('#searchResults [data-id="eriadu"]'));
 
   const before = api.view.k;
   click(d.getElementById('zoomIn'));
@@ -237,7 +291,7 @@ test('map access: open to everyone with the link — no login; the owner can clo
   other.w.close();
 });
 
-test('map КНС version: same planets and percent, red-black page, «Конфедерация» first, its own ticker, КНС news first', async () => {
+test('map КНС version: same planets and hyperlanes, red-black page, its own ticker, КНС news first', async () => {
   const rep = cloudPage({hash: '#utapau'});
   const cis = cloudPage({page: 'map-cis.html', hash: '#utapau', data: {isOwner: false, open: true, planets: [], news: [
     {site: 'voc', postId: 'v1', planet: 'utapau', title: 'Республика: бои за Утапау', at: Date.now() - 60e3, url: 'index.html?post=v1'},
@@ -246,25 +300,24 @@ test('map КНС version: same planets and percent, red-black page, «Конфе
   await rep.tick(60); await cis.tick(60);
   assert.equal(cis.api.side, 'cis');
   assert.equal(rep.api.side, 'rep');
-  const base = api => JSON.parse(JSON.stringify(api.planets.filter(p => !p.ai).map(p => p.id + ':' + p.ctl.rep + '/' + p.ctl.cis)));
-  assert.equal(base(cis.api).length, 78);
-  assert.deepEqual(base(cis.api), base(rep.api), 'identical planets and control');
+  const base = api => JSON.parse(JSON.stringify(api.planets.filter(p => !p.ai).map(p => p.id + ':' + p.lanes.length)));
+  assert.equal(base(cis.api).length, 130);
+  assert.deepEqual(base(cis.api), base(rep.api), 'identical planets and hyperlanes');
   assert.equal(cis.d.getElementById('mapTitle').textContent, 'Звёздная карта Конфедерации');
   assert.match(cis.d.querySelector('.ticker-label').textContent, /Свободный ГолоНет/);
   assert.match(cis.d.getElementById('ticker').textContent, /\[ПАРЛАМЕНТ\]/, 'its own ticker');
   assert.doesNotMatch(cis.d.getElementById('ticker').textContent, /\[ХОЛОНЕТ\]/);
-  assert.match(cis.d.querySelector('#stats .st').textContent, /КНС/, 'КНС first in the counters');
-  assert.match(rep.d.querySelector('#stats .st').textContent, /РЕП/);
-  const chips = [...cis.d.querySelectorAll('#factionFilter .chip')].map(c => c.getAttribute('data-side'));
-  assert.deepEqual(chips.slice(0, 3), ['all', 'cis', 'rep']);
-  assert.match(cis.d.querySelector('#factionFilter [data-side="cis"]').textContent, /Конфедерация/);
+  assert.doesNotMatch(cis.d.getElementById('stats').textContent, /%/, 'no control in the top bar');
+  assert.equal(cis.d.getElementById('miniName').textContent, 'Утапау', 'the selected system is named under the minimap');
   // КНС-новость выше, хотя республиканская свежее; у Республики наоборот (свой сайт первым).
   assert.deepEqual([...cis.d.querySelectorAll('#panel .news-item a')].map(a => a.textContent), ['Конфедерация: Утапау держится', 'Республика: бои за Утапау']);
+  cis.api.select(null);
+  assert.equal(cis.d.getElementById('miniName').textContent, 'Конфедерация');
+  rep.api.select(null);
+  assert.equal(rep.d.getElementById('miniName').textContent, 'Галактика');
   cis.api.select('felucia');
-  assert.match(cis.d.getElementById('panel').textContent, /Свободная система Конфедерации/);
-  assert.match(cis.d.querySelector('#panel .ctl-legend span').textContent, /КНС 80%/, 'КНС first in the control bar');
-  rep.api.select('felucia');
-  assert.match(rep.d.getElementById('panel').textContent, /Под контролем КНС/);
+  assert.match(cis.d.getElementById('panel').textContent, /Фелуция/);
+  assert.doesNotMatch(cis.d.getElementById('panel').textContent, /контрол/i);
   rep.w.close(); cis.w.close();
 });
 
@@ -279,7 +332,7 @@ test('map news: fresh news marks planets, card lists them with safe links, AI pl
   const zeff = api.planets.find(p => p.id === 'x-abc'), hoth = api.planets.find(p => p.id === 'hoth');
   assert.ok(planet('x-abc').classList.contains('ai'));
   assert.ok(Math.hypot(zeff.x - hoth.x, zeff.y - hoth.y) < 160, 'placed near Hoth');
-  assert.match(planet('x-abc').textContent, /Зефф/);
+  assert.match(d.querySelector('.plabel[data-id="x-abc"]').textContent, /Зефф/);
   // Карточка Набу (открыта по ссылке): фото, новости, кнопка орбиты.
   const panel = d.getElementById('panel');
   assert.equal(panel.hidden, false);
@@ -303,7 +356,7 @@ test('map news: fresh news marks planets, card lists them with safe links, AI pl
   assert.equal(d.querySelectorAll('#newsList .news-item').length, 2, 'only the last 3 days');
   click(d.querySelector('#newsList [data-go="naboo"]'));
   assert.match(panel.textContent, /Набу/);
-  click(d.querySelector('#factionFilter [data-side="news"]'));
+  click(d.querySelector('#viewFilter [data-show="news"]'));
   assert.ok(!planet('naboo').classList.contains('dim'));
   assert.ok(planet('coruscant').classList.contains('dim'));
   assert.match(d.getElementById('ticker').textContent, /\[НАБУ\] Королева Набу в Сенате/);
@@ -404,4 +457,6 @@ test('planet art: every type paints a deterministic picture, globe is safe witho
   }
   const g = Art.globe(null, Art.texture({id: 'x', type: 'ocean'}, 64), {});
   assert.doesNotThrow(() => { g.start(); g.rotate(0.1, 0.1); g.destroy(); });
+  // Маленький шар для значка на карте: без canvas — пустая строка (остаётся нарисованный шар), без ошибок.
+  assert.equal(Art.orb({id: 'coruscant', type: 'urban'}, 40), '');
 });

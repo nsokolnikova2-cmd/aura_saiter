@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ru" data-side="cis" data-build="20261231-maps-90">
+<html lang="ru" data-side="cis" data-build="20261231-maps-92">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
@@ -8,13 +8,19 @@
 <meta name="theme-color" content="#0a0203">
 <title>Звёздная карта Конфедерации · Свободный ГолоНет</title>
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cpolygon points='50,4 90,27 90,73 50,96 10,73 10,27' fill='%230a0203' stroke='%23ff3b4a' stroke-width='5'/%3E%3Ccircle cx='50' cy='50' r='20' fill='none' stroke='%23ff3b4a' stroke-width='6'/%3E%3Cpath d='M50 8v22M50 70v22M14 29l19 11M67 60l19 11M86 29L67 40M33 60L14 71' stroke='%23ff3b4a' stroke-width='5'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="map.css?v=20261231-maps-90">
-<link rel="stylesheet" href="map-cis.css?v=20261231-maps-90">
+<link rel="stylesheet" href="map.css?v=20261231-maps-92">
+<link rel="stylesheet" href="map-cis.css?v=20261231-maps-92">
 </head>
 <body class="locked">
-<!-- Версия КНС (те же планеты и проценты, что map.html): не связана с сайтами, ссылок на неё нет — только прямая ссылка. -->
+<!-- Версия КНС (те же планеты, что map.html): не связана с сайтами, ссылок на неё нет — только прямая ссылка. -->
 <div class="glitch-scan" aria-hidden="true"></div>
-<header class="top">
+<section class="map-wrap" id="mapWrap">
+  <svg id="galaxy" class="galaxy" role="img" aria-label="Звёздная карта Конфедерации" tabindex="0"></svg>
+  <div class="tip" id="tip" hidden></div>
+  <p class="notice" id="notice" hidden></p>
+</section>
+
+<header class="top hud" aria-label="Сводка">
   <div class="brand">
     <svg class="emblem" viewBox="0 0 100 100" aria-hidden="true">
       <polygon points="50,4 90,27 90,73 50,96 10,73 10,27" fill="#0a0203" stroke="#ff3b4a" stroke-width="3"/>
@@ -27,57 +33,69 @@
       <p class="sub" id="mapSubtitle">Война за независимость · сводка Свободного ГолоНета</p>
     </div>
   </div>
-  <div class="stats" id="stats" aria-label="Обстановка в Галактике"></div>
+  <div class="stats" id="stats" aria-label="Сводка по Галактике"></div>
 </header>
 
-<main class="layout">
-  <aside class="side" id="side" aria-label="Поиск и легенда">
-    <div class="search">
-      <label for="search" class="cap">Поиск системы</label>
-      <input id="search" type="search" autocomplete="off" placeholder="Например: Набу" aria-controls="searchResults">
-      <div id="searchResults" class="results" role="listbox" hidden></div>
-    </div>
-    <section class="news-section" id="newsSection" hidden>
-      <h2 class="cap">📰 Свежие новости <small id="newsCount"></small></h2>
-      <ul class="news-list" id="newsList"></ul>
-    </section>
-    <section>
-      <h2 class="cap">Контроль</h2>
-      <div class="chips" id="factionFilter" role="group" aria-label="Показать системы"></div>
-      <p class="hint">● внутренний кружок — тип планеты · ○ свечение — кто контролирует</p>
-    </section>
-    <section>
-      <h2 class="cap">Типы планет</h2>
-      <div class="types" id="typeList" role="group" aria-label="Фильтр по типу планеты"></div>
-    </section>
-    <section>
-      <h2 class="cap">Маршруты <label class="toggle"><input type="checkbox" id="routesOn" checked> показывать</label></h2>
-      <div class="routes" id="routeList" role="group" aria-label="Гиперпространственные маршруты"></div>
-    </section>
-    <section class="owner" id="ownerSection" hidden></section>
-    <button type="button" class="owner-login" id="ownerLogin" hidden>Вход владельца</button>
-  </aside>
+<div class="tools hud">
+  <div class="search">
+    <label for="search" class="sr">Поиск системы</label>
+    <input id="search" type="search" autocomplete="off" placeholder="Найти систему…" aria-controls="searchResults">
+    <div id="searchResults" class="results" role="listbox" hidden></div>
+  </div>
+  <button type="button" class="side-toggle" id="sideToggle" aria-controls="side" aria-expanded="false" title="Новости и фильтры"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><span>Меню</span></button>
+</div>
 
-  <section class="map-wrap" id="mapWrap">
-    <svg id="galaxy" class="galaxy" role="img" aria-label="Звёздная карта Конфедерации" tabindex="0"></svg>
-    <div class="map-ui">
-      <button type="button" class="side-toggle" id="sideToggle" aria-controls="side" aria-expanded="false"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg> Легенда</button>
-      <div class="zoom" role="group" aria-label="Масштаб">
-        <button type="button" id="zoomIn" aria-label="Приблизить">+</button>
-        <button type="button" id="zoomOut" aria-label="Отдалить">−</button>
-        <button type="button" id="zoomFit" aria-label="Вся Галактика" title="Вся Галактика"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
-        <span id="zoomLabel" aria-live="polite">Зум: 100%</span>
-      </div>
-    </div>
-    <p class="notice" id="notice" hidden></p>
-    <aside class="panel" id="panel" hidden aria-labelledby="panelName">
-      <div class="p-photo" id="panelPhoto"></div>
-      <div id="panelBody" aria-live="polite"></div>
-    </aside>
+<aside class="side hud" id="side" aria-label="Новости и фильтры">
+  <section class="news-section" id="newsSection" hidden>
+    <h2 class="cap">📰 Свежие новости <small id="newsCount"></small></h2>
+    <ul class="news-list" id="newsList"></ul>
   </section>
-</main>
+  <section>
+    <h2 class="cap">Показать</h2>
+    <div class="chips" id="viewFilter" role="group" aria-label="Какие системы показать"></div>
+  </section>
+  <section>
+    <h2 class="cap">Области Галактики</h2>
+    <div class="chips" id="regionList" role="group" aria-label="Фильтр по области"></div>
+  </section>
+  <section>
+    <h2 class="cap">Типы планет</h2>
+    <div class="types" id="typeList" role="group" aria-label="Фильтр по типу планеты"></div>
+  </section>
+  <section>
+    <label class="sw"><input type="checkbox" id="lanesOn" checked><span>Гиперпути</span></label>
+    <label class="sw"><input type="checkbox" id="namesOn"><span>Все названия<small>иначе — только крупные, остальные при приближении</small></span></label>
+  </section>
+  <p class="src">Планеты, места, гиперпути и цифры — с карты «Война клонов» мода Republic at War.</p>
+  <section class="owner" id="ownerSection" hidden></section>
+  <button type="button" class="owner-login" id="ownerLogin" hidden>Вход владельца</button>
+</aside>
 
-<footer class="ticker" aria-label="Свободный ГолоНет">
+<aside class="panel hud" id="panel" hidden aria-labelledby="panelName">
+  <div class="p-bar"><span>Данные о системе</span><button type="button" class="close" id="panelClose" aria-label="Закрыть">×</button></div>
+  <div class="p-photo" id="panelPhoto"></div>
+  <div id="panelBody" aria-live="polite"></div>
+</aside>
+
+<div class="mini hud" id="mini">
+  <div class="mini-head"><span class="mini-led" aria-hidden="true"></span><span id="zoomLabel" aria-live="polite">Зум: 100%</span></div>
+  <div class="mini-body">
+    <div class="mini-col" role="group" aria-label="Масштаб">
+      <button type="button" id="zoomIn" aria-label="Приблизить" title="Приблизить">+</button>
+      <button type="button" id="zoomOut" aria-label="Отдалить" title="Отдалить">−</button>
+      <button type="button" id="zoomFit" aria-label="Вся Галактика" title="Вся Галактика"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+    </div>
+    <svg class="mini-map" id="miniMap" role="img" aria-label="Мини-карта: нажмите, чтобы перейти"></svg>
+    <div class="mini-col" role="group" aria-label="Слои">
+      <button type="button" id="lanesBtn" aria-pressed="true" title="Гиперпути" aria-label="Гиперпути"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><circle cx="5" cy="17" r="2.4" fill="currentColor"/><circle cx="19" cy="7" r="2.4" fill="currentColor"/><circle cx="17" cy="19" r="2" fill="currentColor"/><path d="M5 17L19 7M5 17l12 2" stroke="currentColor" stroke-width="1.6"/></svg></button>
+      <button type="button" id="namesBtn" aria-pressed="false" title="Все названия" aria-label="Все названия">Aa</button>
+      <button type="button" id="newsBtn" aria-pressed="false" title="Только с новостями" aria-label="Только с новостями">📰</button>
+    </div>
+  </div>
+  <div class="mini-name" id="miniName">Конфедерация</div>
+</div>
+
+<footer class="ticker hud" aria-label="Свободный ГолоНет">
   <span class="ticker-label">Свободный ГолоНет <b>● ЭФИР</b></span>
   <div class="ticker-track"><div class="ticker-run" id="ticker"></div></div>
 </footer>
@@ -118,11 +136,11 @@
 </div>
 <div class="toast" id="toast" role="status" hidden></div>
 
-<script src="sync-config.js?v=20261231-maps-90"></script>
-<script src="vendor/cloud-sync.js?v=20261231-maps-90"></script>
-<script src="map-data.js?v=20261231-maps-90"></script>
-<script src="map-planet.js?v=20261231-maps-90"></script>
-<script src="map-cloud.js?v=20261231-maps-90"></script>
-<script src="map.js?v=20261231-maps-90"></script>
+<script src="sync-config.js?v=20261231-maps-92"></script>
+<script src="vendor/cloud-sync.js?v=20261231-maps-92"></script>
+<script src="map-data.js?v=20261231-maps-92"></script>
+<script src="map-planet.js?v=20261231-maps-92"></script>
+<script src="map-cloud.js?v=20261231-maps-92"></script>
+<script src="map.js?v=20261231-maps-92"></script>
 </body>
 </html>

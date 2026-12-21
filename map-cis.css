@@ -1,20 +1,22 @@
-/* Карта Галактики — версия КНС (map-cis.html). Поверх map.css: красно-чёрный «Свободный ГолоНет» с помехами.
-   Те же планеты и проценты, что у Республики; «свои» (КНС) — красные, Республика — синяя. */
+/* Карта Галактики — версия КНС (map-cis.html). Поверх map.css: красно-чёрные рамки, как у интерфейса Конфедерации в моде,
+   и «Свободный ГолоНет» с помехами. Планеты и гиперпути те же, что у Республики. */
 :root {
   --bg: #070203;
-  --panel: rgba(22, 5, 8, 0.88);
+  --panel: rgba(22, 5, 8, 0.9);
   --panel-solid: #1a0508;
-  --line: rgba(255, 70, 85, 0.2);
+  --line: rgba(255, 70, 85, 0.22);
   --text: #f6e7e8;
   --muted: #b08a8e;
-  --holo: #ff3b4a;
+  --holo: #ff4d5b;
   --gold: #ffb341;
   --rep: #5b86ff;
   --cis: #ff3b4a;
-  --con: #c77dff;
+  --metal: linear-gradient(180deg, #4a2228 0%, #2a0e12 38%, #160507 62%, #3a1418 100%);
+  --frame: #8f4a52;
+  --frame-hi: #f0b4ba;
 }
-body { background: radial-gradient(1200px 700px at 60% 45%, #2a0509 0%, #120204 45%, var(--bg) 100%); }
-body::before { opacity: 0.4; }
+.map-wrap { background-color: #070203; }
+.map-wrap::after { content: ""; position: absolute; inset: 0; pointer-events: none; background: radial-gradient(1100px 800px at 50% 50%, rgba(120, 10, 20, 0.22), transparent 70%); }
 /* Строки развёртки и редкий «сбой сигнала» поверх всей страницы. */
 .glitch-scan {
   position: fixed; inset: 0; z-index: 30; pointer-events: none;
@@ -28,12 +30,13 @@ body::before { opacity: 0.4; }
 }
 @keyframes cis-sweep { 0% { top: -80px; } 100% { top: 110%; } }
 
-.top { background: linear-gradient(180deg, rgba(26, 4, 8, 0.96), rgba(18, 3, 6, 0.75)); border-bottom: 1px solid rgba(255, 59, 74, 0.35); }
-.top::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; background: repeating-linear-gradient(90deg, #ff3b4a 0 18px, #0a0203 18px 26px); opacity: 0.7; }
+.hud { box-shadow: inset 0 1px 0 rgba(240, 180, 186, 0.3), inset 0 0 0 1px rgba(0, 0, 0, 0.6), 0 8px 30px rgba(0, 0, 0, 0.6);
+  background: linear-gradient(180deg, rgba(48, 12, 18, 0.95), rgba(14, 3, 5, 0.95)); }
+.top { background: var(--metal); }
+.top::after { background: repeating-linear-gradient(90deg, #ff3b4a 0 18px, transparent 18px 26px); opacity: 0.7; height: 2px; bottom: -3px; }
 .emblem { filter: drop-shadow(0 0 8px rgba(255, 59, 74, 0.55)); }
 .brand h1 {
-  background: none; color: #ff4d5b; -webkit-background-clip: border-box; background-clip: border-box;
-  text-shadow: 0 0 12px rgba(255, 59, 74, 0.45);
+  color: #ff4d5b; text-shadow: 0 0 12px rgba(255, 59, 74, 0.45);
   animation: cis-glitch 5.5s steps(1) infinite;
 }
 @keyframes cis-glitch {
@@ -42,24 +45,34 @@ body::before { opacity: 0.4; }
   94% { text-shadow: 2px 0 #00e5ff, -2px 0 #ff003c; transform: translateX(-2px) skewX(-6deg); }
   96% { text-shadow: -1px 0 #00e5ff, 1px 0 #ff003c; transform: none; }
 }
-.cap { color: #ff5a67; }
-.search input { background: rgba(14, 2, 4, 0.75); }
-.search input:focus { box-shadow: 0 0 0 3px rgba(255, 59, 74, 0.18); }
-.results button:hover, .results button:focus { background: rgba(255, 59, 74, 0.12); }
-.chip[aria-pressed="true"] { background: rgba(255, 59, 74, 0.12); }
-.chip.f-rep[aria-pressed="true"] { border-color: var(--rep); background: rgba(91, 134, 255, 0.16); }
-.chip.f-cis[aria-pressed="true"] { border-color: var(--cis); background: rgba(255, 59, 74, 0.16); }
-.type[aria-pressed="true"], .route-item[aria-pressed="true"] { background: rgba(255, 59, 74, 0.08); }
+.st { background: rgba(14, 2, 4, 0.8); border-color: rgba(143, 74, 82, 0.8); }
+.st-week b { color: #ff6b77; }
+.bars i { background: rgba(255, 59, 74, 0.2); }
+.bars i.on { background: #ff3b4a; box-shadow: 0 0 4px #ff3b4a; }
+.search input { background: rgba(14, 2, 4, 0.85); border-color: rgba(143, 74, 82, 0.9); }
+.search input:focus { border-color: #ff4d5b; box-shadow: 0 0 0 1px rgba(255, 59, 74, 0.4); }
+.results button:hover, .results button:focus-visible { background: rgba(255, 59, 74, 0.12); }
+.side-toggle { border-color: rgba(143, 74, 82, 0.9); color: #f0d4d6; }
+.side-toggle[aria-expanded="true"] { color: #ff6b77; border-color: #ff4d5b; }
+.chip[aria-pressed="true"] { border-color: #ff4d5b; background: rgba(255, 59, 74, 0.14); }
+.type[aria-pressed="true"] { background: rgba(255, 59, 74, 0.1); }
 .galaxy:focus-visible { box-shadow: inset 0 0 0 2px rgba(255, 59, 74, 0.5); }
-.ring { stroke: rgba(255, 110, 120, 0.2); }
-.ring-mid { stroke: rgba(255, 110, 120, 0.26); }
-.ring-outer { stroke: rgba(255, 59, 74, 0.4); }
-.region-label { fill: rgba(255, 160, 168, 0.5); }
-.plabel { fill: #f0d4d6; stroke: rgba(10, 2, 3, 0.9); }
-.planet .aura, .planet .neutral-ring { fill: rgba(12, 2, 4, 0.6); }
-.panel { border-color: rgba(255, 59, 74, 0.32); box-shadow: 0 20px 50px rgba(0, 0, 0, 0.6), inset 0 0 40px rgba(255, 59, 74, 0.05); }
-.focus { border-color: rgba(255, 59, 74, 0.45); background: rgba(255, 59, 74, 0.1); }
-.focus:hover { background: rgba(255, 59, 74, 0.18); }
+.grid line { stroke: rgba(255, 90, 100, 0.06); }
+.region-label { fill: rgba(255, 170, 178, 0.22); }
+.plabel { fill: #f6dcdf; }
+.planet.major .halo { stroke: rgba(255, 90, 105, 0.8); filter: drop-shadow(0 0 4px rgba(255, 59, 74, 0.8)); }
+.tip { background: linear-gradient(180deg, rgba(44, 10, 15, 0.97), rgba(12, 2, 4, 0.97)); box-shadow: inset 0 1px 0 rgba(240, 180, 186, 0.3), 0 10px 30px rgba(0, 0, 0, 0.7); }
+.tip-text b { color: #ff6b77; }
+.p-bonus { border-left-color: #ff4d5b; background: rgba(255, 59, 74, 0.08); }
+.p-bonus span { color: #ff6b77; }
+.ps { background: rgba(14, 2, 4, 0.6); border-color: rgba(143, 74, 82, 0.6); }
+.p-btns .orbit-btn { color: #ff6b77; border-color: rgba(255, 59, 74, 0.6); }
+.p-btns button:hover, .p-bar .close:hover { border-color: #ff4d5b; }
+.mini-led { background: #ff3b4a; box-shadow: 0 0 6px #ff3b4a; }
+.mini-map { background: radial-gradient(circle, #2a0810, #070203 75%); border-color: rgba(143, 74, 82, 0.8); }
+.mini-col button[aria-pressed="true"] { color: #ff6b77; border-color: #ff4d5b; box-shadow: inset 0 0 8px rgba(255, 59, 74, 0.35); }
+.mini-name { background: rgba(14, 2, 4, 0.8); border-color: rgba(143, 74, 82, 0.6); }
+.mini-name.on { border-color: #ff4d5b; }
 .ni-meta b { color: #f0d4d6; }
 .news-item.s-cis { border-left-color: var(--cis); }
 .owner { border-color: rgba(255, 59, 74, 0.3); background: rgba(255, 59, 74, 0.04); }
@@ -72,14 +85,15 @@ body::before { opacity: 0.4; }
 .gate button { border-color: rgba(255, 59, 74, 0.5); background: rgba(255, 59, 74, 0.12); }
 .gate .gate-cancel { background: transparent; border-color: var(--line); }
 .spin { border-color: rgba(255, 59, 74, 0.2); border-top-color: var(--holo); }
-.ticker { border-top-color: rgba(255, 59, 74, 0.4); background: rgba(16, 2, 4, 0.96); }
+.ticker { background: rgba(16, 2, 4, 0.96); }
 .ticker-label { background: #c0001f; color: #fff; }
 .ticker-label b { color: #fff; }
+.sep { color: #ff4d5b; }
 @media (max-width: 760px) {
-  .brand h1 { font-size: 12.5px; letter-spacing: 0.04em; line-height: 1.15; }
+  .brand h1 { font-size: 12px; letter-spacing: 0.03em; line-height: 1.15; }
 }
 @media (max-width: 420px) {
-  .brand h1 { font-size: 11px; letter-spacing: 0.02em; }
+  .brand h1 { font-size: 10.5px; letter-spacing: 0.02em; }
 }
 @media (prefers-reduced-motion: reduce) {
   .brand h1, .glitch-scan::after { animation: none; }

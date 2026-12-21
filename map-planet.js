@@ -407,5 +407,23 @@
     };
   }
 
-  return {texture: texture, globe: globe, hash: hashStr, atmosphere: function (type) { return ATMO[type] || '#9fc4ff'; }};
+  // Маленький неподвижный шар для значка планеты на карте (картинка data:URL). Без canvas — пустая строка.
+  var orbs = {};
+  function orb(planet, size) {
+    size = Math.max(16, Math.round(size || 48));
+    var key = planet.id + ':' + planet.type + ':' + size;
+    if (orbs[key] != null) return orbs[key];
+    var doc = typeof document !== 'undefined' ? document : null;
+    var canvas = doc && doc.createElement ? doc.createElement('canvas') : null;
+    var ctx = null;
+    try { ctx = canvas && canvas.getContext ? canvas.getContext('2d') : null; } catch (_) { ctx = null; }
+    if (!ctx) return (orbs[key] = '');
+    var tex = texture(planet, size >= 64 ? 192 : 128);
+    globe(canvas, tex, {size: size, interactive: false, yaw: (hashStr(String(planet.id)) % 100) / 100, pitch: 0.12});
+    var url = '';
+    try { url = canvas.toDataURL('image/png'); } catch (_) { url = ''; }
+    return (orbs[key] = url);
+  }
+
+  return {texture: texture, globe: globe, orb: orb, hash: hashStr, atmosphere: function (type) { return ATMO[type] || '#9fc4ff'; }};
 });
