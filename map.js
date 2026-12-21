@@ -823,6 +823,7 @@
     orbitScale = 1; zoomOrbit(1);
     $('orbitSpin').setAttribute('aria-pressed', 'true');
     if (orbitGlobe) { orbitGlobe.destroy(); orbitGlobe = null; }
+    stopShips('orbit'); if ($('orbitShips')) $('orbitShips').hidden = true;
     var canvas = $('orbitCanvas');
     $('orbitLoad').hidden = false;
     setTimeout(function () { try { $('orbitClose').focus(); } catch (_) { /* нет фокуса */ } }, 30);
@@ -834,6 +835,8 @@
         yaw: (hashOf(p.id) % 100) / 100, onZoom: zoomOrbit, features: featuresOf(p)});
       orbitGlobe.start();
       $('orbitLoad').hidden = true;
+      stopShips('orbit');
+      orbitShips = startShips('orbitShips', p, orbitGlobe.body || 0.43, small);
     }, 40);
   }
   function pickBuilding(i) {
@@ -849,11 +852,13 @@
   function zoomOrbit(f) {
     orbitScale = Math.max(0.55, Math.min(2.4, orbitScale * f));
     $('orbitCanvas').style.transform = 'scale(' + orbitScale.toFixed(3) + ')';
+    if ($('orbitShips')) $('orbitShips').style.transform = 'translate(-50%, -50%) scale(' + orbitScale.toFixed(3) + ')';
   }
   function closeOrbit() {
     $('orbit').hidden = true;
     doc.body.classList.remove('in-orbit');
     if (orbitGlobe) { orbitGlobe.destroy(); orbitGlobe = null; }
+    stopShips('orbit');
     orbitPlanet = null;
   }
   $('orbitClose').onclick = closeOrbit;
@@ -882,6 +887,43 @@
     markControl();
   }
   function fleetsOf(p) { return p && fleetsBy[p.id] || []; }
+  /* Корабли, которые летают вокруг планеты (обновление 99). Берутся только флоты, которые этой версии карты видны.
+     Крупных — до 3 на класс, истребители — одно звено на класс; всего не больше 10 (на телефоне 5).
+     Крупные идут первыми: если мест не хватает, остаются они, а не истребители. */
+  var FLY_ORDER = {big: 0, ship: 1, small: 2};
+  function flyersOf(p, small) {
+    var per = {}, out = [];
+    fleetsOf(p).forEach(function (f) {
+      f.ships.forEach(function (row) {
+        var c = SHIPS.byId[row && row[0]], n = Math.max(0, Math.floor(+(row && row[1]) || 0));
+        if (!c || !c.img || !n) return;
+        var key = f.side + ':' + c.id, cap = c.role === 'small' ? 1 : 3, have = per[key] || 0, add = Math.min(n, cap - have);
+        for (var i = 0; i < add; i++) out.push({id: c.id, img: c.img, role: c.role, side: f.side});
+        per[key] = have + Math.max(0, add);
+      });
+    });
+    out.sort(function (a, b) { return FLY_ORDER[a.role] - FLY_ORDER[b.role]; });
+    return out.slice(0, small ? 5 : 10);
+  }
+  var orbitShips = null, dosShips = null;
+  function startShips(canvasId, p, body, small) {
+    var c = $(canvasId);
+    if (!Art || !Art.flyby || !c) return null;
+    var list = flyersOf(p, small);
+    c.hidden = !list.length;
+    if (!list.length) return null;
+    // Холст кораблей в 1.7 раза больше холста планеты (см. map.css): радиус планеты на нём делится на 1.7.
+    return Art.flyby(c, {ships: list, body: body / 1.7, seed: p.id});
+  }
+  function stopShips(which) {
+    if (which === 'orbit' && orbitShips) { orbitShips.destroy(); orbitShips = null; }
+    if (which === 'dos' && dosShips) { dosShips.destroy(); dosShips = null; }
+  }
+  function refreshShips() {
+    var small = Math.min(window.innerWidth, window.innerHeight) < 700;
+    if (orbitPlanet && orbitGlobe && !$('orbit').hidden) { stopShips('orbit'); orbitShips = startShips('orbitShips', orbitPlanet, orbitGlobe.body || 0.43, small); }
+    if (dosPlanet && dosGlobe && !$('dossier').hidden) { stopShips('dos'); dosShips = startShips('dosShips', dosPlanet, dosGlobe.body || 0.43, small); }
+  }
   function markControl() {
     planets.forEach(function (p) {
       if (!p.node) return;
@@ -1073,6 +1115,7 @@
     clearTimeout(dosTimer);
     dosTimer = setTimeout(function () { if (dosPlanet === p) $('dosLoadText').textContent = 'Данные о системе получены'; }, 1300);
     if (dosGlobe) { dosGlobe.destroy(); dosGlobe = null; }
+    stopShips('dos'); if ($('dosShips')) $('dosShips').hidden = true;
     var main = box.querySelector('.dos-main');
     main.scrollTop = 0;
     if (Art) setTimeout(function () {
@@ -1080,6 +1123,8 @@
       // Неподвижный большой шар — без постоянной анимации (сайт не подвисает).
       var small = Math.min(window.innerWidth, window.innerHeight) < 700;
       dosGlobe = Art.scene($('dosCanvas'), p, {tex: small ? 384 : 640, size: small ? 300 : 520, spin: 0, yaw: (hashOf(p.id) % 100) / 100, features: featuresOf(p)});
+      stopShips('dos');
+      dosShips = startShips('dosShips', p, dosGlobe.body || 0.43, small);
     }, 30);
     setTimeout(function () {
       var form = toForm && box.querySelector('.map-add');
@@ -1114,6 +1159,7 @@
     $('dossier').hidden = true;
     doc.body.classList.remove('in-dossier');
     if (dosGlobe) { dosGlobe.destroy(); dosGlobe = null; }
+    stopShips('dos');
     clearTimeout(dosTimer);
     dosPlanet = null;
   }
@@ -1613,6 +1659,7 @@
     setNews(data.news);
     setMaps(data.maps);
     setControl(data.control, data.fleets);
+    refreshShips();
     renderView();
     applyFilters();
     renderOwner();
@@ -1674,6 +1721,7 @@
     openOrbit: openOrbit, closeOrbit: closeOrbit, apply: apply, openDossier: openDossier, closeDossier: closeDossier,
     openViewer: openViewer, closeViewer: closeViewer, lore: loreOf, get maps() { return maps; },
     openFleet: openFleet, get control() { return control; }, get fleets() { return fleets; }, get news() { return news; }, side: SIDE,
-    showTip: showTip, hideTip: hideTip
+    showTip: showTip, hideTip: hideTip, flyersOf: flyersOf,
+    get ships() { return {orbit: orbitShips, dossier: dosShips}; }
   };
 })();

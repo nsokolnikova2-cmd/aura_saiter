@@ -331,6 +331,11 @@ body.busy { cursor: progress; }
 .orbit-stage { position: relative; display: grid; place-items: center; min-height: 0; overflow: hidden; }
 #orbitCanvas { width: min(64vmin, 620px); height: min(64vmin, 620px); will-change: transform; cursor: grab; touch-action: none; transition: transform 0.18s ease-out; }
 #orbitCanvas:active { cursor: grabbing; }
+/* Обновление 99: корабли летают вокруг планеты — прозрачный слой в 1.7 раза больше планеты, мышь проходит насквозь. */
+.ships-fly { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); pointer-events: none; }
+.ships-fly[hidden] { display: none; }
+#orbitShips { width: calc(min(64vmin, 620px) * 1.7); height: calc(min(64vmin, 620px) * 1.7); transition: transform 0.18s ease-out; }
+#dosShips { width: calc(82% * 1.7); height: calc(82% * 1.7); }
 .orbit-load { position: absolute; font: 12px var(--mono); color: var(--holo); letter-spacing: 0.1em; }
 .orbit-load[hidden] { display: none; }
 .orbit-ui { position: absolute; left: 10px; bottom: 10px; display: flex; gap: 5px; padding: 5px; }
@@ -531,6 +536,7 @@ body.in-dossier .tools, body.in-dossier .side, body.in-dossier .panel, body.in-d
   .orbit { padding: 6px; gap: 6px; }
   .orbit-main { grid-template-columns: minmax(0, 1fr); grid-template-rows: 38vh minmax(0, 1fr); gap: 6px; }
   #orbitCanvas { width: min(36vh, 86vw); height: min(36vh, 86vw); }
+  #orbitShips { width: calc(min(36vh, 86vw) * 1.7); height: calc(min(36vh, 86vw) * 1.7); }
   .orbit-info { padding: 0 10px 10px; }
   .oi-bar, .ob-bar { margin: 0 -10px 8px; }
   .orbit-build { padding: 0 10px 8px; }
@@ -543,7 +549,7 @@ body.in-dossier .tools, body.in-dossier .side, body.in-dossier .panel, body.in-d
   .ticker-run { animation: none; }
   .ticker-track { overflow-x: auto; }
   .ticker-label b { animation: none; }
-  #orbitCanvas { transition: none; }
+  #orbitCanvas, #orbitShips { transition: none; }
   .panel, .side { animation: none; transition: none; }
 }
 .notice { bottom: calc(var(--ticker-h) + 14px); }

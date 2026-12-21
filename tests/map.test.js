@@ -824,3 +824,87 @@ test('map objects (update 97): stations, asteroid fields, the Wheel, the Maw and
   const src = fs.readFileSync('map-fleet.js', 'utf8');
   assert.doesNotMatch(src, /Republic at War|Empire at War|(^|[^а-яё])мод(а|е|у|ом|ы)?([^а-яё]|$)|урон|броня|щит \d|стоимост|кредит/i);
 });
+
+test('map ships in orbit (update 99): visible fleets fly around the planet — capped per class, big ships first, behind/in front of the planet, stopped on close', async () => {
+  const data = {isOwner: false, open: true, planets: [], news: [], edit: null, control: {},
+    fleets: [
+      {id: 1, planet: 'kamino', side: 'rep', name: 'Охрана', note: '', visible: 'all', ships: [['venator', 7], ['arc170', 40], ['v19', 3], ['pelta', 2]]},
+      {id: 2, planet: 'kamino', side: 'rep', name: 'Резерв', note: '', visible: 'all', ships: [['venator', 2], ['unknown', 5], ['laat', 0]]},
+      {id: 3, planet: 'kamino', side: 'cis', name: 'Разведка', note: '', visible: 'all', ships: [['munificent', 1], ['vulture', 30]]},
+      {id: 4, planet: 'geonosis', side: 'cis', name: 'Армада', note: '', visible: 'all',
+        ships: [['providence', 9], ['lucrehulk', 9], ['subjugator', 9], ['recusant', 9], ['munificent', 9], ['tri', 9]]}
+    ]};
+  const pg = cloudPage({hash: '#kamino', data});
+  await pg.tick(60);
+  const {d, api} = pg;
+  const byIdP = id => api.planets.find(p => p.id === id);
+  const fl = api.flyersOf(byIdP('kamino'), false);
+  const count = (side, id) => fl.filter(f => f.side === side && f.id === id).length;
+  assert.equal(count('rep', 'venator'), 3, 'at most 3 capital ships of a class, even across fleets');
+  assert.equal(count('rep', 'pelta'), 2);
+  assert.equal(count('rep', 'arc170'), 1, 'fighters: one flight per class');
+  assert.equal(count('rep', 'v19'), 1);
+  assert.equal(count('rep', 'laat'), 0, 'zero count — nothing flies');
+  assert.equal(count('cis', 'munificent'), 1);
+  assert.equal(count('cis', 'vulture'), 1);
+  assert.ok(fl.every(f => /^assets\/ships\/[a-z0-9]+\.webp$/.test(f.img) && ['big', 'ship', 'small'].includes(f.role)));
+  const order = {big: 0, ship: 1, small: 2};
+  assert.ok(fl.every((f, i) => !i || order[fl[i - 1].role] <= order[f.role]), 'big ships first');
+  // Общий предел: 10, на телефоне 5 — и крупные остаются, а истребители отпадают первыми.
+  const many = api.flyersOf(byIdP('geonosis'), false), few = api.flyersOf(byIdP('geonosis'), true);
+  assert.equal(many.length, 10);
+  assert.equal(few.length, 5);
+  assert.ok(few.every(f => f.role === 'big'));
+  assert.equal(api.flyersOf(byIdP('naboo'), false).length, 0, 'no fleet — no ships');
+  // Слой кораблей: есть в обеих версиях карты, мышь проходит насквозь, следует за приближением.
+  for (const page of ['map.html', 'map-cis.html']) {
+    const h = fs.readFileSync(page, 'utf8');
+    assert.match(h, /<canvas id="orbitShips" class="ships-fly" aria-hidden="true" hidden><\/canvas>/);
+    assert.match(h, /<canvas id="dosShips" class="ships-fly" aria-hidden="true" hidden><\/canvas>/);
+  }
+  assert.match(fs.readFileSync('map.css', 'utf8'), /\.ships-fly \{[^}]*pointer-events: none/);
+  api.openOrbit(byIdP('kamino'));
+  await pg.tick(120);
+  assert.equal(d.getElementById('orbitShips').hidden, false, 'ships layer shown when the planet has fleets');
+  assert.ok(api.ships.orbit, 'ships started');
+  d.getElementById('orbitIn').click();
+  assert.match(d.getElementById('orbitShips').style.transform, /scale\(1\.250?\)/, 'ships zoom with the planet');
+  api.closeOrbit();
+  assert.equal(api.ships.orbit, null, 'stopped when the orbit closes');
+  api.openOrbit(byIdP('naboo'));
+  await pg.tick(120);
+  assert.equal(d.getElementById('orbitShips').hidden, true, 'no fleets — no layer');
+  api.closeOrbit();
+  api.openDossier(byIdP('geonosis'));
+  await pg.tick(120);
+  assert.ok(api.ships.dossier, 'ships fly in the dossier too');
+  assert.equal(d.getElementById('dosShips').hidden, false);
+  api.closeDossier();
+  assert.equal(api.ships.dossier, null);
+  pg.w.close();
+
+  // Рисование (в Node, с поддельным холстом): за планетой корабль обрезается по диску, нос — по ходу движения.
+  const Art = require('../map-planet.js');
+  const calls = [];
+  const ctx = new Proxy({}, {get: (t, k) => k in t ? t[k] : (k === 'createRadialGradient' ? () => ({addColorStop() {}}) : (...a) => calls.push([k, ...a])), set: (t, k, v) => { t[k] = v; return true; }});
+  const prevImage = global.Image;
+  global.Image = class { set src(v) { this._s = v; this.naturalWidth = 360; this.naturalHeight = 120; if (this.onload) this.onload(); } get src() { return this._s; } };
+  const canvas = {width: 600, height: 600, getContext: () => ctx, getBoundingClientRect: () => ({width: 600, height: 600})};
+  const fb = Art.flyby(canvas, {ships: [{img: 'assets/ships/x1.webp', role: 'big', side: 'rep'}, {img: 'assets/ships/x2.webp', role: 'small', side: 'cis'}], body: 0.25, seed: 't'});
+  assert.equal(fb.count, 4, 'a capital ship + a flight of three fighters');
+  let behind = 0, front = 0;
+  for (let i = 0; i < 6; i++) {
+    calls.length = 0;
+    fb.draw();
+    const clips = calls.filter(c => c[0] === 'clip').length, imgs = calls.filter(c => c[0] === 'drawImage').length;
+    assert.equal(imgs, 4);
+    behind += clips; front += imgs - clips;
+    await new Promise(r => setTimeout(r, 30));
+  }
+  assert.ok(front > 0, 'some ships pass in front of the planet');
+  assert.ok(calls.some(c => c[0] === 'scale'), 'sprites are flipped / squashed by direction');
+  fb.destroy();
+  assert.equal(Art.flyby({getContext: () => null}).count, 0, 'no canvas — does nothing');
+  if (prevImage === undefined) delete global.Image; else global.Image = prevImage;
+  assert.ok(behind > 0, "some ships pass behind the planet (clipped by its disc)");
+});
