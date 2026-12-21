@@ -1,9 +1,12 @@
-// Карта Галактики (map.html) ↔ новости сайтов. Edge Function galaxy-ai. Версия 4.
+// Карта Галактики (map.html) ↔ новости сайтов. Edge Function galaxy-ai. Версия 8.
 // Планету новости определяет база: сначала строка рубрики («ПОЛИТИКА | КОРУСАНТ»), потом заголовок,
 // лид и текст. ИИ зовут, когда планета не нашлась совсем (он выбирает ОДНУ планету из карты, например
 // «столица Республики» = Корусант), а у новых публикаций (mode: 'new', после установки версии 4) — ещё и когда
 // рубрика не называет известную планету: тогда ИИ может предложить ОДИН новый мир, но только прямо названный
 // в самой новости. Выдуманные названия, общие слова и повторы известных планет отбрасываются (здесь и в базе).
+// Версия 8: военные сводки (база отбирает их по словам «захват», «освобождение», «флот»…) ИИ читает ещё раз и сообщает,
+// какая планета сменила хозяина (Республика, КНС, нейтралы, хатты и пираты) и какой флот пришёл к планете или ушёл.
+// Принимаются только планеты карты, прямо названные в новости; изменения база пишет в журнал вместе с заголовком новости.
 // ИИ — тот же Cloudflare Worker, что у ИИ-редакции (секреты CLOUDFLARE_AI_URL / CLOUDFLARE_AI_SECRET).
 // Без зависимостей: этот же код собирается в cloud/galaxy-ai.ts для вставки в редактор Supabase.
 
@@ -78,6 +81,60 @@ export const PROMPT_NEW = `Ты — картограф ролевого мира
 Не бери имена людей, кораблей, городов, баз, организаций и областей (Внешнее Кольцо, Ядро, Республика, Сенат). Не придумывай названий, которых нет в новости.
 Если не уверен или новость не про конкретное место — верни пустые списки.
 Ответ — только JSON: {"known":["…"],"new":[{"name":"…","type":"…","region":"…","near":"…","about":"…","species":"…","lore":"…"}]}`;
+
+// Версия 8: захваты, освобождения и флоты. Классы кораблей — как в map-fleet.js.
+export const SHIPS = {
+  rep: {venator: 'Венатор', victory: 'Виктория', acclamator: 'Аккламатор', arquitens: 'Арквитенс', pelta: 'Пелта', consular: 'Консульский крейсер',
+    laat: 'канонерки LAAT', arc170: 'истребители ARC-170', v19: 'истребители V-19', ywing: 'бомбардировщики Y-wing', eta2: 'перехватчики джедаев'},
+  cis: {providence: 'Провиденс', lucrehulk: 'Лукрехалк', subjugator: 'Субъюгатор', recusant: 'Рекьюзант', munificent: 'Мунификант',
+    hardcell: 'Хардселл', c9979: 'десантные C-9979', vulture: 'дроиды-истребители «Стервятник»', tri: 'дроиды-истребители «Три»', hyena: 'бомбардировщики «Гиена»'}
+};
+export const SIDES = ['rep', 'cis', 'neutral', 'hutt'];
+export const PROMPT_WAR = `Ты — штабной картограф ролевого мира «Звёздных войн» (Война клонов). Тебе дают новость сайта (\"source\" — чей это сайт),
+список планет карты (\"known\") и классы кораблей (\"ships\").
+1. \"control\": планеты, которые по новости ТОЧНО СМЕНИЛИ хозяина: захвачены, освобождены, сдались, перешли на другую сторону, объявили нейтралитет,
+   оказались под властью хаттов или пиратов. \"side\" — новый хозяин: rep (Республика), cis (КНС, Конфедерация, сепаратисты, дроиды),
+   neutral (нейтральный мир), hutt (хатты, пираты, преступные синдикаты). \"why\" — коротко, по новости.
+2. \"fleets\": флоты, которые по новости ПРИБЫЛИ к планете (\"action\":\"arrive\") или УШЛИ, отступили, разбиты у планеты (\"action\":\"leave\").
+   \"side\" — rep или cis; \"name\" — название флота, если оно есть в новости; \"ships\" — [[класс, количество]] только из списка ships
+   и только если корабли названы в новости (количество — как в новости, иначе 1).
+Бери только свершившиеся события, прямо описанные в новости. Угрозы, планы, слухи, бои без итога, прошлые войны и сравнения — не считаются.
+Планету пиши ТОЧНО как в списке known; она должна быть названа в новости. Ничего не придумывай. Нет таких событий — пустые списки.
+Ответ — только JSON: {\"control\":[{\"planet\":\"…\",\"side\":\"…\",\"why\":\"…\"}],\"fleets\":[{\"planet\":\"…\",\"side\":\"…\",\"action\":\"…\",\"name\":\"…\",\"ships\":[[\"…\",1]]}]}`;
+
+// Проверка военной сводки: только планеты карты, названные в самой новости; стороны и классы кораблей — из списка.
+export function warAnswer(value, job, known) {
+  if (!value || typeof value !== 'object') throw Error('AI_INVALID');
+  const byNorm = new Map();
+  for (const p of known || []) for (const f of [p.name].concat(p.forms || [])) byNorm.set(norm(f), p);
+  const text = ' ' + norm([job?.title, job?.lead, job?.text].join(' ')) + ' ';
+  const planet = name => {
+    const p = byNorm.get(norm(plain(name)));
+    return p && [p.name].concat(p.forms || []).some(f => text.includes(' ' + norm(f) + ' ')) ? p.name : '';
+  };
+  const out = {control: [], fleets: []};
+  const seen = new Set();
+  for (const c of Array.isArray(value.control) ? value.control.slice(0, 4) : []) {
+    if (!c || typeof c !== 'object' || !SIDES.includes(c.side)) continue;
+    const name = planet(c.planet);
+    if (!name || seen.has(name)) continue;
+    seen.add(name);
+    out.control.push({planet: name, side: c.side, why: cut(plain(c.why), 200)});
+  }
+  for (const f of Array.isArray(value.fleets) ? value.fleets.slice(0, 4) : []) {
+    if (!f || typeof f !== 'object' || !['rep', 'cis'].includes(f.side) || !['arrive', 'leave'].includes(f.action)) continue;
+    const name = planet(f.planet);
+    if (!name) continue;
+    const ships = [];
+    for (const row of Array.isArray(f.ships) ? f.ships.slice(0, 16) : []) {
+      const id = Array.isArray(row) ? String(row[0] || '') : String(row || '');
+      const n = Array.isArray(row) ? Math.round(Number(row[1]) || 1) : 1;
+      if (SHIPS[f.side][id] && !ships.some(s => s[0] === id)) ships.push([id, Math.min(Math.max(n, 1), 999)]);
+    }
+    out.fleets.push({planet: name, side: f.side, action: f.action, name: cut(plain(f.name), 60), ships});
+  }
+  return out;
+}
 
 // Общие слова — не планеты.
 const NOT_PLANETS = new Set(['республика', 'галактическая республика', 'конфедерация', 'кнс', 'галактика', 'сенат', 'ядро', 'кольцо',
@@ -156,16 +213,19 @@ export function createGalaxyHandler({supabaseUrl, serviceKey, workerUrl, workerS
     try { claim = await rpc('claim', {token}); }
     catch (error) { return reply(error.status === 400 ? 403 : 502, {error: error.message}); }
     const jobs = Array.isArray(claim?.jobs) ? claim.jobs : [];
-    if (!jobs.length) return reply(200, {ok: true, jobs: 0});
+    const war = Array.isArray(claim?.war) ? claim.war : [];
+    if (!jobs.length && !war.length) return reply(200, {ok: true, jobs: 0});
     if (!ready) {
       const message = 'ИИ не настроен: нужны секреты CLOUDFLARE_AI_URL, CLOUDFLARE_AI_SECRET и CLOUDFLARE_FREE_TIER_CONFIRMED=true (как у ИИ-редакции)';
       await rpc('note', {token, error: message}).catch(() => {});
       for (const job of jobs) await rpc('done', {token, site: job.site, postId: job.postId, result: 'retry', reason: message, retryAfter: 3600}).catch(() => {});
+      for (const job of war) await rpc('war', {token, site: job.site, postId: job.postId, result: 'retry', reason: message, retryAfter: 3600}).catch(() => {});
       return reply(200, {ok: false, error: message});
     }
     const known = Array.isArray(claim.known) ? claim.known : [];
     const names = known.map(p => p.name);
     const results = [];
+    let stopped = false;
     for (const job of jobs) {
       const done = data => rpc('done', {token, site: job.site, postId: job.postId, ...data}).then(() => results.push({id: job.postId, ...data}));
       try {
@@ -177,7 +237,23 @@ export function createGalaxyHandler({supabaseUrl, serviceKey, workerUrl, workerS
         await done({result: 'ok', known: answer.known, planets: answer.planets});
       } catch (error) {
         await done({result: error.stop ? 'retry' : 'failed', reason: cut(error.message || String(error), 300), retryAfter: error.retryAfter || 600}).catch(() => {});
-        if (error.stop) break;
+        if (error.stop) { stopped = true; break; }
+      }
+    }
+    // Версия 8: военные сводки — кто захватил или освободил планету, какой флот пришёл или ушёл.
+    const ships = {rep: Object.keys(SHIPS.rep), cis: Object.keys(SHIPS.cis)};
+    for (const job of war) {
+      const send = data => rpc('war', {token, site: job.site, postId: job.postId, ...data});
+      if (stopped) { await send({result: 'retry', reason: 'ИИ занят', retryAfter: 1800}).catch(() => {}); continue; }
+      try {
+        const input = {source: job.site === 'cis' ? 'Вестник Независимых Систем (КНС)' : 'Голос Корусанта (Республика)',
+          title: plain(job.title), lead: plain(job.lead), text: cut(plain(job.text), 5000), known: names, ships};
+        const answer = warAnswer(await ask(input, PROMPT_WAR), job, known);
+        await send({result: 'ok', control: answer.control, fleets: answer.fleets});
+        results.push({id: job.postId, war: answer});
+      } catch (error) {
+        await send({result: error.stop ? 'retry' : 'failed', reason: cut(error.message || String(error), 300), retryAfter: error.retryAfter || 600}).catch(() => {});
+        if (error.stop) stopped = true;
       }
     }
     return reply(200, {ok: true, results});

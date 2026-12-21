@@ -155,6 +155,8 @@ test('galaxy-ai: the cron wakes the function only when there is work; AI picks O
         finally { await db.exec('reset role'); }
       }
       const request = JSON.parse(options.body);
+      // Военные сводки (версия 8) проверяются отдельным тестом.
+      if (request.system === mod.PROMPT_WAR) return {ok: true, status: 200, json: async () => ({text: '{"control":[],"fleets":[]}'})};
       assert.doesNotMatch(request.system, /"new"/, 'the AI is no longer asked for new planets');
       const input = JSON.parse(request.prompt);
       asked.push(input);
@@ -194,7 +196,7 @@ test('galaxy v4: new publications may add ONE new planet named in the news, with
   const db = await database();
   await call(db, owner, 'map');
   const installed = (await db.query('select rules,new_from from voc_private.galaxy_config')).rows[0];
-  assert.equal(installed.rules, 5);
+  assert.equal(installed.rules, 8);
   assert.ok(installed.new_from, 'new planets only from the moment of install');
   // Как будто версию 4 поставили три часа назад: все тестовые публикации — «новые».
   await db.exec("update voc_private.galaxy_config set new_from=now()-interval '3 hours'");
@@ -217,6 +219,8 @@ test('galaxy v4: new publications may add ONE new planet named in the news, with
         finally { await db.exec('reset role'); }
       }
       const request = JSON.parse(options.body);
+      // Военные сводки (версия 8) проверяются отдельным тестом.
+      if (request.system === mod.PROMPT_WAR) return {ok: true, status: 200, json: async () => ({text: '{"control":[],"fleets":[]}'})};
       assert.match(request.system, /"new"/, 'new publications: the AI may name a new world');
       const input = JSON.parse(request.prompt);
       asked.push(input.title);
@@ -516,7 +520,8 @@ test('galaxy v7: each map version shows only its own news; editors set exact con
   await call(db, repEd, 'control_set', {planet: 'kamino', side: 'rep'});
   await call(db, repEd, 'control_set', {planet: 'naboo', side: 'rep'});
   await call(db, owner, 'control_set', {planet: 'naboo', side: ''});
-  assert.deepEqual((await call(db, null, 'map', {side: 'cis'})).control, {geonosis: 'cis', kamino: 'rep'});
+  const ctl = (await call(db, null, 'map', {side: 'cis'})).control;
+  assert.deepEqual([ctl.geonosis, ctl.kamino, ctl.naboo], ['cis', 'rep', undefined], 'cleared by the owner — no side (version 8 lore stays elsewhere)');
   // Флоты: редакция — только своей стороны.
   await assert.rejects(call(db, repEd, 'fleet_add', {planet: 'geonosis', side: 'cis', ships: [['providence', 1]]}), /GALAXY_SIDE_FORBIDDEN/);
   await assert.rejects(call(db, member, 'fleet_add', {planet: 'kamino', side: 'rep', ships: [['venator', 1]]}), /GALAXY_EDITOR_REQUIRED/);
@@ -531,7 +536,10 @@ test('galaxy v7: each map version shows only its own news; editors set exact con
     'tags stripped, counts 1..999, zero rows dropped');
   assert.equal((await call(db, owner, 'map')).fleets.find(x => x.id === shown.id).visible, 'all', 'unknown visibility → both versions');
   // Видимость: скрытый флот КНС видят только карта КНС, её редакция и владелец.
-  const ids = list => list.fleets.map(x => x.id).sort((a, b) => a - b);
+  // Флоты по канону (версия 8) здесь не считаются — только добавленные в тесте.
+  const lore = new Set(all.fleets.map(x => x.id));
+  assert.ok(all.fleets.some(x => x.planet === 'kamino' && x.side === 'rep') && all.fleets.some(x => x.planet === 'geonosis' && x.side === 'cis'), 'lore fleets');
+  const ids = list => list.fleets.filter(x => !lore.has(x.id)).map(x => x.id).sort((a, b) => a - b);
   assert.deepEqual(ids(await call(db, null, 'map', {side: 'rep'})), [open.id, shown.id].sort((a, b) => a - b));
   assert.deepEqual(ids(await call(db, repEd, 'map', {side: 'rep'})), [open.id, shown.id].sort((a, b) => a - b));
   assert.equal(ids(await call(db, null, 'map', {side: 'cis'})).length, 3);
@@ -545,7 +553,7 @@ test('galaxy v7: each map version shows only its own news; editors set exact con
   assert.deepEqual([f.planet, f.name, f.ships], ['raxus', 'Резерв Ракса', [['providence', 2]]]);
   await call(db, owner, 'fleet_delete', {id: shown.id});
   await assert.rejects(call(db, owner, 'fleet_delete', {id: shown.id}), /GALAXY_NOT_FOUND/);
-  for (let i = 0; i < 7; i++) await call(db, repEd, 'fleet_add', {planet: 'kamino', side: 'rep', ships: [['laat', 1]]});
+  for (let i = 0; i < 6; i++) await call(db, repEd, 'fleet_add', {planet: 'kamino', side: 'rep', ships: [['laat', 1]]});
   await assert.rejects(call(db, repEd, 'fleet_add', {planet: 'kamino', side: 'rep', ships: [['laat', 1]]}), /GALAXY_FLEETS_LIMIT/);
   // Таблицы закрыты от прямого доступа.
   await db.exec('set role anon');
@@ -582,6 +590,8 @@ test('galaxy v7: each map version shows only its own news; editors set exact con
         finally { await db.exec('reset role'); }
       }
       const request = JSON.parse(options.body);
+      // Военные сводки (версия 8) проверяются отдельным тестом.
+      if (request.system === mod.PROMPT_WAR) return {ok: true, status: 200, json: async () => ({text: '{"control":[],"fleets":[]}'})};
       seen = {system: request.system, input: JSON.parse(request.prompt)};
       return {ok: true, status: 200, json: async () => ({text: JSON.stringify({known: [], new: [{name: 'Форулон', type: 'rocky', region: 'mid', near: 'Кашиик',
         about: 'Аграрный мир.', species: 'люди', lore: 'Форулон — тихий аграрный мир.\n\nОттуда бегут беженцы.'}]})})};
@@ -612,4 +622,103 @@ test('galaxy v7: each map version shows only its own news; editors set exact con
   const again = await call(db, owner, 'map');
   assert.deepEqual(again.control, ctlBefore);
   assert.equal(again.fleets.length, flBefore);
+});
+
+test('galaxy v8: sides by lore (Республика, КНС, нейтралы, хатты и пираты) and lore fleets; the AI reads war news and changes the owner of a planet named in the news; a later manual fix wins, an older news never overrides a newer one; every change is logged with the news title', async () => {
+  const db = await database();
+  const repEd = 'c3333333-3333-4333-8333-333333333333';
+  await db.query('insert into auth.users values($1)', [repEd]);
+  await db.query("insert into public.voc_profiles(id,username,is_admin,access_role) values($1,'Редактор',false,'editor')", [repEd]);
+  let map = await call(db, owner, 'map');
+  assert.deepEqual([map.control.coruscant, map.control.geonosis, map.control.utapau, map.control.tatooine, map.control.florrum, map.control.dagobah],
+    ['rep', 'cis', 'neutral', 'hutt', 'hutt', undefined], 'lore sides; unclear worlds stay without a side');
+  assert.deepEqual(map.controlWhy, {}, 'lore has no news reason');
+  assert.ok(map.fleets.some(f => f.planet === 'coruscant' && f.side === 'rep') && map.fleets.some(f => f.planet === 'raxus' && f.side === 'cis'));
+  // Только военные сводки идут на проверку ИИ.
+  const queued = (await db.query("select post_id from voc_private.galaxy_seen where war='queued' order by post_id")).rows.map(r => r.post_id);
+  assert.ok(queued.includes('cis-1') && queued.includes('p-war'), queued.join());
+  assert.ok(!queued.includes('p-senate') && !queued.includes('p-capital'), 'politics are not war news');
+  assert.ok(map.status.war > 0);
+  // Новые стороны может ставить и редакция.
+  await call(db, repEd, 'control_set', {planet: 'bespin', side: 'hutt'});
+  await assert.rejects(call(db, repEd, 'control_set', {planet: 'bespin', side: 'pirates'}), /GALAXY_INVALID/);
+  // Ручная правка после новости сильнее этой новости.
+  await call(db, repEd, 'control_set', {planet: 'christophsis', side: 'rep'});
+  await call(db, owner, 'fleet_add', {planet: 'geonosis', side: 'cis', name: 'Резерв редакции', ships: [['providence', 1]]});
+  await db.exec('update voc_private.galaxy_seen set ai=\'done\' where ai=\'queued\'');
+  await db.exec('delete from net.calls');
+  await db.exec('select voc_private.galaxy_tick()');
+  assert.equal((await db.query('select count(*)::int n from net.calls')).rows[0].n, 1, 'the cron wakes the AI for war news too');
+
+  const {createGalaxyHandler, PROMPT_WAR, warAnswer} = await load();
+  const answers = {
+    'Флот КНС у Кашиика': {control: [{planet: 'Кашиик', side: 'cis', why: 'господство дроидов'}, {planet: 'Татуин', side: 'rep'}, {planet: 'Камино', side: 'empire'}],
+      fleets: [{planet: 'Кашиик', side: 'cis', action: 'arrive', name: 'Ударная группа', ships: [['lucrehulk', 2], ['xwing', 3]]}, {planet: 'Неведомая', side: 'rep', action: 'leave'}]},
+    'Бои на Кристофсисе продолжаются': {control: [{planet: 'Кристофсис', side: 'cis'}], fleets: []}
+  };
+  const asked = [];
+  const handler = createGalaxyHandler({supabaseUrl: 'https://project.supabase.co', serviceKey: 'service', workerUrl: 'https://ai.example.workers.dev', workerSecret: 'x'.repeat(40), freeTierConfirmed: 'true',
+    fetch: async (url, options) => {
+      if (url.startsWith('https://project.supabase.co/rest/v1/rpc/voc_galaxy')) {
+        const body = JSON.parse(options.body);
+        await db.exec('set role service_role');
+        try { const row = (await db.query('select public.voc_galaxy($1,$2::jsonb) r', [body.p_action, JSON.stringify(body.p_data)])).rows[0].r; return {ok: true, status: 200, text: async () => JSON.stringify(row)}; }
+        catch (error) { return {ok: false, status: 400, text: async () => JSON.stringify({message: error.message})}; }
+        finally { await db.exec('reset role'); }
+      }
+      const request = JSON.parse(options.body);
+      assert.equal(request.system, PROMPT_WAR);
+      const input = JSON.parse(request.prompt);
+      asked.push(input.title);
+      assert.ok(input.ships.cis.includes('lucrehulk') && input.known.includes('Кашиик'));
+      return {ok: true, status: 200, json: async () => ({text: JSON.stringify(answers[input.title] || {control: [], fleets: []})})};
+    }});
+  for (let i = 0; i < 4; i++) await handler(new Request('https://f.test', {method: 'POST', body: JSON.stringify({token: await token(db)})}));
+  assert.equal(asked[0], 'Флот КНС у Кашиика', 'fresh news first');
+  assert.ok(asked.includes('Бои на Кристофсисе продолжаются'));
+  map = await call(db, owner, 'map');
+  assert.equal(map.status.war, 0);
+  assert.equal(map.control.kashyyyk, 'cis', 'captured by the news');
+  assert.equal(map.controlWhy.kashyyyk, 'Флот КНС у Кашиика');
+  assert.equal(map.control.tatooine, 'hutt', 'a planet not named in the news is refused');
+  assert.equal(map.control.christophsis, 'rep', 'a later manual fix wins over an earlier news');
+  assert.equal(map.control.bespin, 'hutt');
+  const kf = map.fleets.filter(f => f.planet === 'kashyyyk' && f.side === 'cis');
+  assert.deepEqual(kf.map(f => [f.name, f.ships, f.note]), [['Ударная группа', [['lucrehulk', 2]], 'Флот КНС у Кашиика']], 'unknown ship classes dropped');
+  assert.ok(map.status.log.some(l => l.detail === 'Кашиик: Республика → КНС' && l.title === 'Флот КНС у Кашиика'), JSON.stringify(map.status.log));
+  assert.ok(map.status.log.some(l => l.detail === 'Флот КНС у планеты Кашиик'));
+  // Более старая новость не перебивает более новую; уход флота убирает флоты по канону и по новостям, флоты редакции остаются.
+  const secret = await token(db);
+  await db.exec('set role service_role');
+  await db.query("select public.voc_galaxy('war',$1::jsonb)", [JSON.stringify({token: secret, site: 'voc', postId: 'p-body', result: 'ok', control: [{planet: 'Кашиик', side: 'rep'}]})]);
+  await db.query("select public.voc_galaxy('war',$1::jsonb)", [JSON.stringify({token: secret, site: 'cis', postId: 'cis-1', result: 'ok', fleets: [{planet: 'Джеонозис', side: 'cis', action: 'leave'}]})]);
+  await db.exec('reset role');
+  map = await call(db, owner, 'map');
+  assert.equal(map.control.kashyyyk, 'cis', 'older news ignored');
+  assert.deepEqual(map.fleets.filter(f => f.planet === 'geonosis').map(f => f.name), ['Резерв редакции']);
+  // Редакция может всё вернуть руками.
+  await call(db, repEd, 'control_set', {planet: 'kashyyyk', side: 'rep'});
+  map = await call(db, null, 'map', {side: 'rep'});
+  assert.equal(map.control.kashyyyk, 'rep');
+  assert.equal(map.controlWhy.kashyyyk, undefined);
+  // Проверка ответа ИИ в самой функции.
+  const known = [{name: 'Кашиик', forms: ['Кашиика', 'Кашииком']}, {name: 'Татуин', forms: []}];
+  const checked = warAnswer({control: [{planet: 'Кашиик', side: 'hutt'}, {planet: 'Кашиик', side: 'cis'}, {planet: 'Татуин', side: 'cis'}],
+    fleets: [{planet: 'Кашиик', side: 'neutral', action: 'arrive'}, {planet: 'Кашиик', side: 'rep', action: 'leave', ships: ['venator', ['providence', 2]]}]},
+  {title: 'Хатты взяли Кашиик', lead: '', text: 'Над Кашииком флаги картеля.'}, known);
+  assert.deepEqual(checked, {control: [{planet: 'Кашиик', side: 'hutt', why: ''}], fleets: [{planet: 'Кашиик', side: 'rep', action: 'leave', name: '', ships: [['venator', 1]]}]});
+  // Повторная установка не возвращает стороны по канону поверх изменений.
+  await db.exec(galaxySql);
+  assert.equal((await call(db, owner, 'map')).control.kashyyyk, 'rep');
+  // Ссылка на чат с разработчиком: ставит только владелец, только https, видит только владелец.
+  await assert.rejects(call(db, repEd, 'settings', {chatUrl: 'https://arena.ai/c/x'}), /GALAXY_OWNER_REQUIRED/);
+  await call(db, owner, 'settings', {chatUrl: 'https://arena.ai/c/abc-123'});
+  assert.equal((await call(db, owner, 'map')).settings.chatUrl, 'https://arena.ai/c/abc-123');
+  await call(db, owner, 'settings', {chatUrl: 'javascript:alert(1)'});
+  assert.equal((await call(db, owner, 'map')).settings.chatUrl, 'https://arena.ai/c/abc-123', 'bad links ignored');
+  await call(db, owner, 'settings', {open: true});
+  assert.equal((await call(db, owner, 'map')).settings.chatUrl, 'https://arena.ai/c/abc-123', 'other settings keep the link');
+  await call(db, owner, 'settings', {chatUrl: ''});
+  assert.equal((await call(db, owner, 'map')).settings.chatUrl, '');
+  assert.equal((await call(db, repEd, 'map')).settings, null);
 });

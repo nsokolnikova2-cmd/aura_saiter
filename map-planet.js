@@ -749,15 +749,53 @@
       g.addColorStop(0, rgba(mix(o.tone, [255, 255, 255], 0.5), 1)); g.addColorStop(0.55, rgba(o.tone, 1)); g.addColorStop(1, 'rgba(6,8,12,1)');
       ctx.fillStyle = g; ctx.beginPath(); ctx.arc(q.x, q.y, r, 0, TAU); ctx.fill();
     }
+    /* Орбитальная верфь (обновление 101): раньше — контур-прямоугольник. Теперь — настоящая станция: открытый сухой док из
+       двух ферм с раскосами, в нём корабль на стапеле, сзади — жилой модуль с огнями окон, по бокам — солнечные панели,
+       на концах ферм мигают огни. Металл освещён слева-сверху, как планета; за планетой станция темнее. */
     function dock(o, st) {
-      var q = at(o, st), L = Rg * 0.32, w = Rg * 0.07;
+      var q = at(o, st), L = Rg * 0.44, w = Rg * 0.15, rail = w * 0.2, depth = 0.78 + 0.22 * Math.max(0, q.z);
+      var blink = (Math.floor(Date.now() / 700) + (o.ro | 0)) % 2;
       ctx.save(); ctx.translate(q.x, q.y); ctx.rotate(Math.atan2(Math.cos(q.a) * flat(st), -Math.sin(q.a)));
-      ctx.strokeStyle = 'rgba(205,214,228,0.9)'; ctx.lineWidth = 1.4;
-      ctx.strokeRect(-L / 2, -w / 2, L, w);
-      for (var i = 1; i < 5; i++) { ctx.beginPath(); ctx.moveTo(-L / 2 + i * L / 5, -w / 2); ctx.lineTo(-L / 2 + i * L / 5, w / 2); ctx.stroke(); }
-      ctx.fillStyle = 'rgba(230,236,245,0.95)';
-      ctx.beginPath(); ctx.moveTo(-L * 0.3, 0); ctx.lineTo(L * 0.32, -w * 0.22); ctx.lineTo(L * 0.32, w * 0.22); ctx.closePath(); ctx.fill();   // корабль в доке
-      ctx.fillStyle = '#ffd27a'; ctx.fillRect(-L / 2 - 1, -1, 2, 2); ctx.fillRect(L / 2 - 1, -1, 2, 2);
+      ctx.scale(0.9 + 0.1 * q.z, 1);
+      ctx.globalAlpha = depth;
+      function metal(y0, h, a, b) {
+        var g = ctx.createLinearGradient(0, y0, 0, y0 + h);
+        g.addColorStop(0, a); g.addColorStop(1, b); return g;
+      }
+      // Солнечные панели — тёмно-синие крылья у жилого модуля.
+      ctx.fillStyle = metal(-w * 1.25, w * 2.5, 'rgba(70,104,150,0.95)', 'rgba(22,34,58,0.95)');
+      ctx.fillRect(-L * 0.5, -w * 1.15, L * 0.14, w * 0.55); ctx.fillRect(-L * 0.5, w * 0.6, L * 0.14, w * 0.55);
+      ctx.strokeStyle = 'rgba(150,180,220,0.35)'; ctx.lineWidth = 0.6;
+      for (var pnl = 1; pnl < 3; pnl++) {
+        ctx.beginPath(); ctx.moveTo(-L * 0.5 + pnl * L * 0.047, -w * 1.15); ctx.lineTo(-L * 0.5 + pnl * L * 0.047, -w * 0.6);
+        ctx.moveTo(-L * 0.5 + pnl * L * 0.047, w * 0.6); ctx.lineTo(-L * 0.5 + pnl * L * 0.047, w * 1.15); ctx.stroke();
+      }
+      // Две фермы дока с раскосами.
+      [-w / 2, w / 2 - rail].forEach(function (y) {
+        ctx.fillStyle = metal(y, rail, 'rgba(214,222,234,1)', 'rgba(92,102,118,1)');
+        ctx.fillRect(-L * 0.36, y, L * 0.86, rail);
+      });
+      ctx.strokeStyle = 'rgba(160,172,190,0.55)'; ctx.lineWidth = 0.7;
+      ctx.beginPath();
+      for (var i = 0; i < 6; i++) {
+        var x0 = -L * 0.36 + i * L * 0.86 / 6, x1 = x0 + L * 0.86 / 6;
+        ctx.moveTo(x0, -w / 2 + rail); ctx.lineTo(x1, w / 2 - rail); ctx.moveTo(x1, -w / 2 + rail); ctx.lineTo(x0, w / 2 - rail);
+      }
+      ctx.stroke();
+      // Корабль на стапеле — клин со светлым верхом и надстройкой.
+      ctx.fillStyle = metal(-w * 0.26, w * 0.52, 'rgba(236,240,246,1)', 'rgba(120,128,142,1)');
+      ctx.beginPath(); ctx.moveTo(L * 0.42, 0); ctx.lineTo(-L * 0.24, -w * 0.24); ctx.lineTo(-L * 0.3, 0); ctx.lineTo(-L * 0.24, w * 0.24); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = 'rgba(70,78,92,1)'; ctx.fillRect(-L * 0.2, -w * 0.06, L * 0.12, w * 0.12);
+      ctx.fillStyle = 'rgba(150,200,255,0.9)'; ctx.fillRect(-L * 0.31, -w * 0.05, L * 0.02, w * 0.1);
+      // Жилой модуль сзади: цилиндр с окнами.
+      ctx.fillStyle = metal(-w * 0.62, w * 1.24, 'rgba(200,208,220,1)', 'rgba(70,78,92,1)');
+      ctx.fillRect(-L * 0.43, -w * 0.62, L * 0.09, w * 1.24);
+      ctx.fillStyle = 'rgba(255,214,140,0.95)';
+      for (var win = 0; win < 4; win++) ctx.fillRect(-L * 0.41, -w * 0.45 + win * w * 0.28, Math.max(1, L * 0.02), Math.max(1, w * 0.06));
+      // Огни на концах ферм.
+      ctx.globalAlpha = depth * (blink ? 1 : 0.35);
+      ctx.fillStyle = '#ff5a4a'; ctx.beginPath(); ctx.arc(L * 0.5, -w / 2 + rail / 2, Math.max(1, rail * 0.45), 0, TAU); ctx.fill();
+      ctx.fillStyle = '#7dff9a'; ctx.beginPath(); ctx.arc(L * 0.5, w / 2 - rail / 2, Math.max(1, rail * 0.45), 0, TAU); ctx.fill();
       ctx.restore();
     }
     function band(st, front) {
@@ -858,26 +896,41 @@
     var raf = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : function (f) { return setTimeout(function () { f(Date.now()); }, 33); };
     var caf = typeof cancelAnimationFrame === 'function' ? cancelAnimationFrame : clearTimeout;
     var reduced = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
-    // w — длина корабля в долях холста; orbit — радиус орбиты в радиусах планеты; sp — скорость (рад/с); glow — размер огня.
+    // w — длина корабля в долях холста; orbit — прежний радиус орбиты (теперь полосы LANE); sp — прежняя скорость; glow — размер огня.
     var ROLE = {big: {w: 0.15, orbit: [1.32, 1.62], sp: 0.065, glow: 0.05, trail: 1.5}, ship: {w: 0.105, orbit: [1.5, 1.85], sp: 0.09, glow: 0.06, trail: 1.3},
       small: {w: 0.04, orbit: [1.72, 2.2], sp: 0.19, glow: 0.1, trail: 1.4}};
     var GLOW = {rep: [150, 205, 255], cis: [255, 168, 96]};
     var ELEV = Math.sin(20 * Math.PI / 180);
+    /* Обновление 101: корабли не налезают друг на друга. Вся группа идёт по орбите с ОДНОЙ угловой скоростью (никто никого
+       не обгоняет), места на орбите поделены поровну: звено истребителей занимает одно место. Соседи — на разных
+       полосах (ближе / дальше от планеты) и на разной высоте, крупные — ближе, истребители — дальше. */
+    var LANE = {big: 1.4, ship: 1.62, small: 1.92}, OMEGA = 0.075;
     function build(ships) {
       var rnd = rng(hashStr(JSON.stringify(ships.map(function (s) { return s.img; })) + (opts.seed || '')));
       list = [];
-      ships.forEach(function (s) {
+      // Места на орбите: крупные и истребители — вперемешку, чтобы рядом не стояли одинаковые.
+      var units = ships.filter(function (s) { return s; }).slice();
+      var byRole = {big: [], ship: [], small: []};
+      units.forEach(function (s) { (byRole[s.role] || byRole.ship).push(s); });
+      var order = [], left = units.length;
+      while (left > 0) {
+        ['big', 'small', 'ship'].forEach(function (r) { if (byRole[r].length) { order.push(byRole[r].shift()); left--; } });
+      }
+      // Много кораблей — каждый чуть мельче, чтобы мест на орбите хватило всем.
+      var N = Math.max(1, order.length), step = TAU / N, a0 = rnd() * TAU, crowd = N > 4 ? Math.sqrt(4 / N) : 1;
+      order.forEach(function (s, i) {
         var R = ROLE[s.role] || ROLE.ship, sp3 = s.spin && s.spin.src ? s.spin : null;
         var rec = shipImage(sp3 ? sp3.src : s.img);
-        var ro = R.orbit[0] + rnd() * (R.orbit[1] - R.orbit[0]);
-        // Республика и КНС — на разных наклонах орбит, чтобы флоты не смешивались.
-        var tilt = (s.side === 'cis' ? -1 : 1) * (0.05 + rnd() * 0.12);
-        var base = {rec: rec, spin: sp3, role: s.role, side: s.side, R: R, ro: ro, a: rnd() * TAU, sp: R.sp * (0.8 + rnd() * 0.4),
-          w: R.w * (0.9 + rnd() * 0.2), tilt: tilt, bob: rnd() * TAU, lift: 0};
+        var lane = (LANE[s.role] || LANE.ship) + (i % 2 ? 0.07 : -0.05);
+        // Республика и КНС — чуть разный наклон, у соседей — разная высота.
+        var tilt = (s.side === 'cis' ? -1 : 1) * 0.08;
+        var base = {rec: rec, spin: sp3, role: s.role, side: s.side, R: R, ro: lane, a: a0 + i * step + (rnd() - 0.5) * step * 0.12, sp: OMEGA,
+          w: R.w * crowd * (0.94 + rnd() * 0.12), tilt: tilt, bob: rnd() * TAU, lift: (i % 2 ? 0.05 : -0.04) * (N > 3 ? 1 : 0.5), unit: i};
         if (s.role === 'small') {
-          // Истребители — звеном по три: ведущий впереди, ведомые чуть сзади, выше и ниже.
-          for (var k = 0; k < 3; k++) list.push(Object.assign({}, base, {a: base.a + k * 0.075, ro: base.ro + (k === 1 ? 0.07 : k === 2 ? -0.06 : 0),
-            lift: k === 1 ? -0.05 : k === 2 ? 0.045 : 0, w: base.w * (k ? 0.9 : 1), bob: base.bob + k}));
+          // Истребители — звеном по три: ведущий впереди, ведомые чуть сзади, выше и ниже (места звена хватает на всех).
+          var gap = Math.min(0.075, step * 0.22);
+          for (var k = 0; k < 3; k++) list.push(Object.assign({}, base, {a: base.a + k * gap, ro: base.ro + (k === 1 ? 0.06 : k === 2 ? -0.05 : 0),
+            lift: base.lift + (k === 1 ? -0.045 : k === 2 ? 0.04 : 0), w: base.w * (k ? 0.9 : 1), bob: base.bob + k}));
         } else list.push(base);
       });
       api.count = list.length;
@@ -888,6 +941,15 @@
       W = Math.max(64, Math.round((r.width || canvas.width || 300) * dpr)); H = Math.max(64, Math.round((r.height || canvas.height || 300) * dpr));
       if (canvas.width !== W) canvas.width = W;
       if (canvas.height !== H) canvas.height = H;
+    }
+    // Где сейчас каждый корабль (для проверки, что они не налезают друг на друга).
+    function layout(now) {
+      var t = (now - t0) / 1000, S = Math.min(W, H), Rp = body * S, Ro = Math.max(Rp, S * 0.2);
+      var kS = Math.pow(Math.max(0.55, Math.min(1.1, Rp / (S * 0.25))), 0.5), lim = S * 0.47;
+      return list.map(function (o) {
+        var a = o.a - o.sp * t, r = Math.min(Ro * o.ro, lim), sn = Math.sin(a), c = Math.cos(a);
+        return {x: W / 2 + c * r, y: H / 2 + sn * r * 0.36 + c * r * o.tilt + o.lift * Ro, z: sn, unit: o.unit, role: o.role, L: o.w * S * (1 + sn * 0.18) * kS};
+      });
     }
     function rgba(c, a) { return 'rgba(' + c[0] + ',' + c[1] + ',' + c[2] + ',' + a.toFixed(3) + ')'; }
     function draw(now) {
@@ -953,6 +1015,7 @@
     }
     api.setShips = function (ships) { build(Array.isArray(ships) ? ships : []); if (reduced || !frame) { last = 0; tick(t0 || Date.now()); } };
     api.resize = function () { resize(); last = 0; };
+    api.layout = function (now) { return layout(typeof now === 'number' ? now : Date.now()); };
     api.draw = function (now) { draw(typeof now === 'number' ? now : Date.now()); };
     api.destroy = function () { destroyed = true; caf(frame); frame = 0; ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, W, H); };
     resize();

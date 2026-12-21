@@ -570,7 +570,8 @@
     if (!$('viewer').hidden) { closeViewer(); return; }
     if (!$('dossier').hidden) { closeDossier(); return; }
     if (!$('orbit').hidden) { closeOrbit(); return; }
-    select(null); closeSide();
+    if (side.classList.contains('open')) { closeSide(); return; }
+    select(null);
   });
   $('panelClose').onclick = function () { select(null); };
 
@@ -803,6 +804,8 @@
       '<button type="button" class="oi-dossier">📜 Полное досье</button>' +
       '<dl class="oi-facts"><dt>Область</dt><dd>' + esc(zone || '—') + '</dd>' +
       (control[p.id] ? '<dt>Контроль</dt><dd class="c-' + control[p.id] + '">' + esc(CTL_NAME[control[p.id]]) + '</dd>' : '') +
+      // Станция, что летает вокруг планеты, — орбитальная верфь (есть у планет с верфью среди построек).
+      (featuresOf(p).docks ? '<dt>На орбите</dt><dd>' + (featuresOf(p).docks > 1 ? 'орбитальные верфи — строят и чинят корабли' : 'орбитальная верфь — строит и чинит корабли') + '</dd>' : '') +
       (L.climate ? '<dt>Климат</dt><dd>' + esc(L.climate) + '</dd>' : '') +
       (L.population ? '<dt>Население</dt><dd>' + esc(L.population) + '</dd>' : '') +
       (p.species ? '<dt>Жители</dt><dd>' + esc(p.species) + '</dd>' : '') +
@@ -875,12 +878,15 @@
 
   /* ---------- контроль и флоты (обновление 97): ставят редакторы; контроль точный — Республика, КНС или ничья ---------- */
   var SHIPS = window.VocGalaxyShips || {classes: [], byId: {}, sides: {rep: {name: 'Республика', fleet: 'Флот Республики'}, cis: {name: 'КНС', fleet: 'Флот КНС'}}};
-  var control = {}, fleets = [], fleetsBy = {}, edit = null;
-  var CTL_NAME = {rep: 'Республика', cis: 'КНС'};
+  var control = {}, controlWhy = {}, fleets = [], fleetsBy = {}, edit = null;
+  // Обновление 101: ещё две стороны — нейтральные миры и хатты с пиратами.
+  var CTL_NAME = {rep: 'Республика', cis: 'КНС', neutral: 'Нейтралы', hutt: 'Хатты и пираты'};
+  var CTL_SIDES = ['rep', 'cis', 'neutral', 'hutt'];
   function canEdit(side) { return !!(edit && (side ? edit[side] : (edit.rep || edit.cis))); }
-  function setControl(map, list) {
-    control = {};
-    if (map && typeof map === 'object') Object.keys(map).forEach(function (id) { if (map[id] === 'rep' || map[id] === 'cis') control[id] = map[id]; });
+  function setControl(map, list, why) {
+    control = {}; controlWhy = {};
+    if (map && typeof map === 'object') Object.keys(map).forEach(function (id) { if (CTL_SIDES.indexOf(map[id]) >= 0) control[id] = map[id]; });
+    if (why && typeof why === 'object') Object.keys(why).forEach(function (id) { if (typeof why[id] === 'string' && control[id]) controlWhy[id] = why[id]; });
     fleets = (Array.isArray(list) ? list : []).filter(function (f) { return f && (f.side === 'rep' || f.side === 'cis') && f.planet && Array.isArray(f.ships); });
     fleetsBy = {};
     fleets.forEach(function (f) { (fleetsBy[f.planet] = fleetsBy[f.planet] || []).push(f); });
@@ -929,11 +935,10 @@
       if (!p.node) return;
       var c = control[p.id] || '', fl = fleetsOf(p), sides = {};
       fl.forEach(function (f) { sides[f.side] = true; });
-      p.node.classList.toggle('ctl-rep', c === 'rep');
-      p.node.classList.toggle('ctl-cis', c === 'cis');
+      CTL_SIDES.forEach(function (k) { p.node.classList.toggle('ctl-' + k, c === k); });
       p.node.classList.toggle('fl-rep', !!sides.rep);
       p.node.classList.toggle('fl-cis', !!sides.cis);
-      if (p.miniDot) { p.miniDot.classList.toggle('ctl-rep', c === 'rep'); p.miniDot.classList.toggle('ctl-cis', c === 'cis'); }
+      if (p.miniDot) CTL_SIDES.forEach(function (k) { p.miniDot.classList.toggle('ctl-' + k, c === k); });
     });
   }
   function shipCount(f) { return f.ships.reduce(function (n, s) { return n + (+s[1] || 0); }, 0); }
@@ -949,12 +954,14 @@
   function ctlLine(p) {
     var c = control[p.id];
     // Пока редакция ничего не поставила — строки нет (карта без лишнего).
-    return c ? '<p class="p-ctl c-' + c + '"><span>Контроль:</span> <b>' + esc(CTL_NAME[c]) + '</b></p>' : '';
+    // Сторона сменилась по новости — видно, по какой (обновление 101).
+    return c ? '<p class="p-ctl c-' + c + '"><span>Контроль:</span> <b>' + esc(CTL_NAME[c]) + '</b>' +
+      (controlWhy[p.id] ? '<small class="p-why">по новости «' + esc(controlWhy[p.id]) + '»</small>' : '') + '</p>' : '';
   }
   function ctlButtons(p) {
     if (!canEdit() || !Cloud) return '';
     var c = control[p.id] || '';
-    return '<div class="ctl-set" role="group" aria-label="Контроль планеты">' + [['rep', 'Республика'], ['cis', 'КНС'], ['', 'Ничья']].map(function (o) {
+    return '<div class="ctl-set" role="group" aria-label="Контроль планеты">' + [['rep', 'Республика'], ['cis', 'КНС'], ['neutral', 'Нейтралы'], ['hutt', 'Хатты'], ['', 'Нет данных']].map(function (o) {
       return '<button type="button" data-ctl="' + o[0] + '" class="c-' + (o[0] || 'free') + '" aria-pressed="' + (c === o[0]) + '">' + o[1] + '</button>';
     }).join('') + '</div>';
   }
@@ -987,7 +994,7 @@
     Array.prototype.forEach.call(root.querySelectorAll('[data-ctl]'), function (b) {
       b.onclick = function () {
         var v = b.getAttribute('data-ctl');
-        act('control_set', {planet: p.id, side: v}, v ? 'Контроль: ' + CTL_NAME[v] : 'Система теперь ничья');
+        act('control_set', {planet: p.id, side: v}, v ? 'Контроль: ' + CTL_NAME[v] : 'Сторона снята');
       };
     });
   }
@@ -1360,6 +1367,8 @@
     var fresh = news.filter(function (n) { return Date.now() - n.at < FRESH_MS; });
     var show = (fresh.length ? fresh : news).slice(0, 5);
     box.hidden = !show.length;
+    var tab = doc.querySelector('[data-jump="newsSection"]');
+    if (tab) tab.hidden = box.hidden;
     $('newsCount').textContent = fresh.length ? fresh.length + ' за 3 дня' : '';
     $('newsList').innerHTML = show.map(function (n) { return newsItem(n, true); }).join('');
     renderView();
@@ -1370,22 +1379,38 @@
   });
 
   /* ---------- сводка сверху ---------- */
-  function week() {
-    var d = new Date(), day = (d.getDay() + 6) % 7;
-    d.setDate(d.getDate() - day + 3);
-    var first = new Date(d.getFullYear(), 0, 4);
-    return 1 + Math.round(((d - first) / 864e5 - 3 + ((first.getDay() + 6) % 7)) / 7);
+  /* Неделя года по настоящему календарю (ISO: неделя с понедельника, первая — та, где первый четверг января).
+     После последней недели (52-й или 53-й) счёт начинается заново — на первой неделе вместо полосок «Новый год». */
+  function week(now) {
+    var d = new Date(now || Date.now());
+    d = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+    var day = (d.getDay() + 6) % 7;
+    d.setDate(d.getDate() - day + 3);                       // четверг этой недели решает, чей это год
+    var year = d.getFullYear(), first = new Date(year, 0, 4);
+    var n = 1 + Math.round(((d - first) / 864e5 - 3 + ((first.getDay() + 6) % 7)) / 7);
+    // Сколько недель в году: 53, если 1 января или (в високосный) 2 января — четверг.
+    var jan1 = new Date(year, 0, 1).getDay(), leap = new Date(year, 1, 29).getMonth() === 1;
+    var total = jan1 === 4 || (leap && jan1 === 3) ? 53 : 52;
+    return {n: n, year: year, total: total};
   }
+  var shownWeek = '';
   function renderStats() {
     var w = week(), bars = '';
-    for (var b = 0; b < 8; b++) bars += '<i' + (b < (w % 8 || 8) ? ' class="on"' : '') + '></i>';
+    shownWeek = w.year + ':' + w.n;
+    // Полоски — сколько года уже прошло (8 делений).
+    var filled = Math.max(1, Math.round(w.n / w.total * 8));
+    for (var b = 0; b < 8; b++) bars += '<i' + (b < filled ? ' class="on"' : '') + '></i>';
     var lanes = laneNodes.length;
     $('stats').innerHTML =
-      '<span class="st st-week">НЕДЕЛЯ: <b>' + w + '</b><span class="bars" aria-hidden="true">' + bars + '</span></span>' +
+      '<span class="st st-week' + (w.n === 1 ? ' new-year' : '') + '" title="Неделя ' + w.n + ' из ' + w.total + ' · ' + w.year + ' год">НЕДЕЛЯ: <b>' + w.n + '</b>' +
+      '<span class="st-year">· ' + w.year + '</span>' +
+      (w.n === 1 ? '<span class="ny">новый год</span>' : '<span class="bars" aria-hidden="true">' + bars + '</span>') + '</span>' +
       '<span class="st st-sys" title="Систем на карте">🪐 <b>' + planets.length + '</b> систем</span>' +
       '<span class="st st-news" title="Новостей за 3 дня">📰 <b>' + freshCount() + '</b> новостей</span>' +
       '<span class="st st-lanes" title="Гиперпутей">⇄ <b>' + lanes + '</b> гиперпутей</span>';
   }
+  // Неделя сменилась, пока карта открыта (в полночь на понедельник) — сводка обновится сама.
+  setInterval(function () { var w = week(); if (w.year + ':' + w.n !== shownWeek) renderStats(); }, 60000);
 
   /* ---------- фильтры ---------- */
   function renderView() {
@@ -1393,7 +1418,9 @@
     var chips = [['all', 'Все системы', planets.length], ['news', '📰 С новостями', withNews], ['major', 'Крупные системы', planets.filter(function (p) { return p.major || p.capital; }).length],
       ['rep', 'Республика', planets.filter(function (p) { return control[p.id] === 'rep'; }).length],
       ['cis', 'КНС', planets.filter(function (p) { return control[p.id] === 'cis'; }).length],
-      ['free', 'Ничьи', planets.filter(function (p) { return !control[p.id]; }).length],
+      ['neutral', 'Нейтралы', planets.filter(function (p) { return control[p.id] === 'neutral'; }).length],
+      ['hutt', 'Хатты и пираты', planets.filter(function (p) { return control[p.id] === 'hutt'; }).length],
+      ['free', 'Без стороны', planets.filter(function (p) { return !control[p.id]; }).length],
       ['fleets', '⚔ С флотами', planets.filter(function (p) { return fleetsOf(p).length; }).length]];
     $('viewFilter').innerHTML = chips.map(function (s) {
       return '<button type="button" class="chip f-' + s[0] + '" data-show="' + s[0] + '" aria-pressed="' + (s[0] === filters.show) + '">' +
@@ -1460,7 +1487,7 @@
     planets.forEach(function (p) {
       if (!p.node) return;
       var v = filters.show;
-      var show = v === 'all' || (v === 'news' ? (newsBy[p.id] || []).length > 0 : v === 'rep' || v === 'cis' ? control[p.id] === v :
+      var show = v === 'all' || (v === 'news' ? (newsBy[p.id] || []).length > 0 : CTL_SIDES.indexOf(v) >= 0 ? control[p.id] === v :
         v === 'free' ? !control[p.id] : v === 'fleets' ? fleetsOf(p).length > 0 : !!(p.major || p.capital));
       var ok = show && (!anyType || filters.types[p.type]) && (!filters.region || p.region === filters.region);
       p.node.classList.toggle('dim', !ok);
@@ -1498,13 +1525,35 @@
   function go(id) { results.hidden = true; search.value = ''; try { search.blur(); } catch (_) { /* не важно */ } closeSide(); select(id, true); }
 
   /* ---------- меню (новости и фильтры) ---------- */
-  var side = $('side'), sideToggle = $('sideToggle');
-  sideToggle.onclick = function () {
-    var open = !side.classList.contains('open');
-    side.classList.toggle('open', open);
-    sideToggle.setAttribute('aria-expanded', String(open));
-  };
-  function closeSide() { side.classList.remove('open'); sideToggle.setAttribute('aria-expanded', 'false'); }
+  /* Обновление 101: меню удобнее. Крестик в шапке, закрывается по Escape и по нажатию мимо (на телефоне — по затемнению
+     и смахиванием вниз). На телефоне меню выезжает снизу шторкой; сверху — быстрые переходы к разделам. */
+  var side = $('side'), sideToggle = $('sideToggle'), sideBack = $('sideBack');
+  function openSide() {
+    side.classList.add('open'); sideToggle.setAttribute('aria-expanded', 'true');
+    if (sideBack) sideBack.hidden = false;
+    doc.body.classList.add('side-open');
+  }
+  function closeSide() {
+    side.classList.remove('open'); sideToggle.setAttribute('aria-expanded', 'false');
+    if (sideBack) sideBack.hidden = true;
+    doc.body.classList.remove('side-open');
+  }
+  sideToggle.onclick = function () { if (side.classList.contains('open')) closeSide(); else openSide(); };
+  if ($('sideClose')) $('sideClose').onclick = closeSide;
+  if (sideBack) sideBack.onclick = closeSide;
+  side.addEventListener('click', function (e) {
+    var b = e.target.closest && e.target.closest('[data-jump]');
+    if (!b) return;
+    var t = $(b.getAttribute('data-jump'));
+    if (t && !t.hidden && t.scrollIntoView) t.scrollIntoView({block: 'start', behavior: 'smooth'});
+  });
+  var sideY = null, sideHead = side.querySelector('.side-head');
+  if (sideHead) {
+    sideHead.addEventListener('touchstart', function (e) { sideY = e.touches && e.touches[0] ? e.touches[0].clientY : null; }, {passive: true});
+    sideHead.addEventListener('touchmove', function (e) {
+      if (sideY != null && e.touches && e.touches[0] && e.touches[0].clientY - sideY > 50) { sideY = null; closeSide(); }
+    }, {passive: true});
+  }
 
   /* ---------- бегущая строка: сначала свежие новости с планет ---------- */
   function renderTicker() {
@@ -1543,12 +1592,15 @@
       return '<label class="sw"><input type="checkbox" data-set="' + key + '"' + (s[key] ? ' checked' : '') + '><span>' + esc(label) +
         (hint ? '<small>' + esc(hint) + '</small>' : '') + '</span></label>';
     };
-    var log = (st.log || []).slice(0, 4).map(function (l) {
+    var log = (st.log || []).slice(0, 6).map(function (l) {
       return '<li><small>' + esc(ago(l.at)) + '</small> ' + esc(l.detail || l.result) + (l.title ? ' — «' + esc(l.title) + '»' : '') + '</li>';
     }).join('');
     box.innerHTML = '<h2 class="cap">⚙ Связь с новостями <small>видите только вы</small></h2>' +
       '<p class="hint">ИИ: в очереди ' + (st.queue || 0) + ', сегодня ' + (st.today || 0) + ' из ' + (s.dailyLimit || 0) +
       (st.lastRun ? ' · был ' + esc(ago(st.lastRun)) : ' · ещё не запускался') + '</p>' +
+      // Обновление 101: ИИ читает военные сводки — кто захватил или освободил планету, куда пришёл флот.
+      '<p class="hint">Сводки о захватах: в очереди ' + (st.war || 0) + ', сегодня ' + (st.warToday || 0) + ' из ' + (s.dailyLimit || 0) +
+      ' · что поменялось и по какой новости — в журнале ниже</p>' +
       (st.lastError ? '<p class="warn">⚠ ' + esc(st.lastError) + '</p>' : '') +
       row('voc', 'Новости «Голоса Корусанта»') + row('cis', 'Новости «Вестника КНС»') +
       row('ai', 'ИИ: угадать планету и добавить новую', 'новую — только если мир прямо назван в новости') +
@@ -1562,7 +1614,28 @@
       (probeResult ? probeResult : '') + '</form>' +
       '<div class="own-btns"><button type="button" data-own="rescan">↻ Проверить новости заново</button>' +
       '<button type="button" data-own="logout">Выйти</button></div>' +
-      (log ? '<ul class="own-log">' + log + '</ul>' : '');
+      (log ? '<ul class="own-log">' + log + '</ul>' : '') + devBridge(s);
+  }
+  /* Обновление 101: связь с разработчиком. «Заявка разработчику» открывает на GitHub готовую заявку (issue) в репозитории
+     сайта — владельцу остаётся нажать «Submit new issue» (нужно быть вошедшим в GitHub; паролей сайт не хранит).
+     Разработчик (ИИ в чате Арены) читает открытые заявки в начале каждого чата. Ссылку на сам чат владелец сохраняет здесь. */
+  var DEV_REPO = 'https://github.com/nsokolnikova2-cmd/aura_saiter';
+  function devBridge(s) {
+    var chat = s && typeof s.chatUrl === 'string' && /^https:\/\/[^\s"'<>]+$/.test(s.chatUrl) ? s.chatUrl : '';
+    return '<form class="dev-req" autocomplete="off"><label>✉ Заявка разработчику<small>что поправить или добавить; откроется GitHub — нажмите там «Submit new issue». ' +
+      'Разработчик прочитает заявку в начале следующего чата</small>' +
+      '<input name="title" maxlength="120" required placeholder="Коротко: что сделать">' +
+      '<textarea name="body" rows="3" maxlength="1500" placeholder="Подробности (по желанию)"></textarea></label>' +
+      '<div class="own-btns"><button type="submit">Открыть заявку в GitHub</button>' +
+      '<a class="own-link" href="' + esc(DEV_REPO + '/issues') + '" target="_blank" rel="noopener">Все заявки</a></div></form>' +
+      '<form class="chat-url" autocomplete="off"><label>💬 Чат с разработчиком в Арене<small>вставьте ссылку на чат — здесь появится кнопка, чтобы открыть его в один клик</small>' +
+      '<span class="probe-row"><input name="url" type="url" maxlength="500" placeholder="https://…" value="' + esc(chat) + '"><button type="submit">Сохранить</button></span></label>' +
+      (chat ? '<a class="own-link own-chat" href="' + esc(chat) + '" target="_blank" rel="noopener">Открыть чат в Арене ↗</a>' : '') + '</form>';
+  }
+  function devIssueUrl(title, body) {
+    var where = (SIDE === 'cis' ? 'карта КНС (map-cis.html)' : 'карта Республики (map.html)') + (selected ? ', планета «' + selected.name + '»' : '');
+    var text = (body ? body + '\n\n' : '') + '---\nЗаявка с сайта: ' + where + '.\nОтправлено: ' + new Date().toLocaleString('ru-RU') + '.';
+    return DEV_REPO + '/issues/new?labels=site-request&title=' + encodeURIComponent(title) + '&body=' + encodeURIComponent(text);
   }
   // Результат поиска планеты в новостях (обновление 97).
   var probeResult = '';
@@ -1596,6 +1669,21 @@
       '<div class="ai-btns"><button type="submit" class="ok">✓ Добавить на карту</button></div></form>';
   }
   $('ownerSection').addEventListener('submit', function (e) {
+    if (e.target.classList.contains('dev-req')) {
+      e.preventDefault();
+      var t = e.target.elements.title.value.trim().replace(/\s+/g, ' ');
+      if (!t) return;
+      var win = window.open(devIssueUrl(t, e.target.elements.body.value.trim()), '_blank', 'noopener');
+      toast(win === null ? 'Браузер не дал открыть вкладку — разрешите всплывающие окна' : 'Заявка открыта в GitHub — нажмите там «Submit new issue»');
+      return;
+    }
+    if (e.target.classList.contains('chat-url')) {
+      e.preventDefault();
+      var u = e.target.elements.url.value.trim();
+      if (u && !/^https:\/\/[^\s"'<>]+$/.test(u)) { toast('Нужна ссылка, которая начинается с https://', true); return; }
+      act('settings', {chatUrl: u}, u ? 'Ссылка на чат сохранена' : 'Ссылка на чат убрана');
+      return;
+    }
     if (e.target.classList.contains('probe')) {
       e.preventDefault();
       var nm = e.target.elements.name.value.trim().replace(/\s+/g, ' ');
@@ -1658,7 +1746,7 @@
     edit = data.edit && typeof data.edit === 'object' ? {rep: data.edit.rep === true, cis: data.edit.cis === true} : null;
     setNews(data.news);
     setMaps(data.maps);
-    setControl(data.control, data.fleets);
+    setControl(data.control, data.fleets, data.controlWhy);
     refreshShips();
     renderView();
     applyFilters();
@@ -1721,7 +1809,7 @@
     openOrbit: openOrbit, closeOrbit: closeOrbit, apply: apply, openDossier: openDossier, closeDossier: closeDossier,
     openViewer: openViewer, closeViewer: closeViewer, lore: loreOf, get maps() { return maps; },
     openFleet: openFleet, get control() { return control; }, get fleets() { return fleets; }, get news() { return news; }, side: SIDE,
-    showTip: showTip, hideTip: hideTip, flyersOf: flyersOf,
+    showTip: showTip, hideTip: hideTip, flyersOf: flyersOf, week: week, openSide: openSide, closeSide: closeSide,
     get ships() { return {orbit: orbitShips, dossier: dosShips}; }
   };
 })();
