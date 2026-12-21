@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ru" data-side="cis" data-build="20261231-maps-96">
+<html lang="ru" data-side="cis" data-build="20261231-maps-97">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
@@ -8,8 +8,8 @@
 <meta name="theme-color" content="#0a0203">
 <title>Звёздная карта Конфедерации · Свободный ГолоНет</title>
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cpolygon points='50,4 90,27 90,73 50,96 10,73 10,27' fill='%230a0203' stroke='%23ff3b4a' stroke-width='5'/%3E%3Ccircle cx='50' cy='50' r='20' fill='none' stroke='%23ff3b4a' stroke-width='6'/%3E%3Cpath d='M50 8v22M50 70v22M14 29l19 11M67 60l19 11M86 29L67 40M33 60L14 71' stroke='%23ff3b4a' stroke-width='5'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="map.css?v=20261231-maps-96">
-<link rel="stylesheet" href="map-cis.css?v=20261231-maps-96">
+<link rel="stylesheet" href="map.css?v=20261231-maps-97">
+<link rel="stylesheet" href="map-cis.css?v=20261231-maps-97">
 </head>
 <body class="locked">
 <!-- Версия КНС (те же планеты, что map.html): не связана с сайтами, ссылок на неё нет — только прямая ссылка. -->
@@ -67,7 +67,8 @@
   </section>
   <p class="src">Планеты, гиперпути и постройки — справочник ХолоНета.</p>
   <section class="owner" id="ownerSection" hidden></section>
-  <button type="button" class="owner-login" id="ownerLogin" hidden>Вход владельца</button>
+  <button type="button" class="owner-login" id="ownerLogin" hidden>Вход редакции</button>
+  <button type="button" class="owner-login" id="editorOut" hidden>Выйти</button>
 </aside>
 
 <aside class="panel hud" id="panel" hidden aria-labelledby="panelName">
@@ -108,6 +109,8 @@
   <div class="orbit-main">
     <div class="orbit-stage">
       <canvas id="orbitCanvas" aria-label="Планета — тяните, чтобы повернуть" role="img"></canvas>
+      <div class="orbit-fleets" id="orbitFleets" aria-label="Флоты у планеты"></div>
+      <p class="orbit-ctl" id="orbitCtl"></p>
       <p class="orbit-load" id="orbitLoad">Выходим на орбиту…</p>
       <div class="orbit-ui hud" role="group" aria-label="Управление">
         <button type="button" id="orbitIn" aria-label="Приблизить">+</button>
@@ -164,6 +167,21 @@
   <div class="vw-info hud" id="vwInfo"></div>
 </div>
 
+<div class="fleet-dlg" id="fleetDlg" role="dialog" aria-modal="true" aria-labelledby="fleetDlgTitle" hidden>
+  <form class="fleet-form hud" id="fleetForm">
+    <header class="fd-bar"><h2 id="fleetDlgTitle">Флот</h2><button type="button" class="fd-x" id="fleetClose" aria-label="Закрыть">×</button></header>
+    <div class="fd-body">
+      <div class="fd-row fd-sides" id="fleetSides" role="radiogroup" aria-label="Чей флот"></div>
+      <label>Название<input name="name" maxlength="60" placeholder="Например: Открытый круг"></label>
+      <label>У планеты<select name="planet" id="fleetPlanet"></select></label>
+      <p class="fd-cap">Корабли — нажимайте + и −</p>
+      <div class="fd-ships" id="fleetShips"></div>
+      <label>Пояснение<input name="note" maxlength="300" placeholder="Задача флота, командующий…"></label>
+      <label>Кто видит<select name="visible" id="fleetVisible"></select></label>
+    </div>
+    <footer class="fd-foot"><button type="button" class="del" id="fleetDelete">Удалить флот</button><button type="submit" class="ok">✓ Сохранить</button></footer>
+  </form>
+</div>
 <div class="gate" id="gate">
   <div class="gate-box">
     <svg class="emblem" viewBox="0 0 100 100" aria-hidden="true"><polygon points="50,4 90,27 90,73 50,96 10,73 10,27" fill="#0a0203" stroke="#ff3b4a" stroke-width="3"/><circle cx="50" cy="50" r="20" fill="none" stroke="#ff3b4a" stroke-width="4"/><path d="M50 8v22M50 70v22M14 29l19 11M67 60l19 11M86 29L67 40M33 60L14 71" stroke="#ff3b4a" stroke-width="3.5"/><circle cx="50" cy="50" r="6" fill="#ff3b4a"/></svg>
@@ -182,14 +200,15 @@
 </div>
 <div class="toast" id="toast" role="status" hidden></div>
 
-<script src="sync-config.js?v=20261231-maps-96"></script>
-<script src="vendor/cloud-sync.js?v=20261231-maps-96"></script>
-<script src="map-data.js?v=20261231-maps-96"></script>
-<script src="map-lore.js?v=20261231-maps-96"></script>
-<script src="map-planet.js?v=20261231-maps-96"></script>
-<script src="vendor/image-tools.js?v=20261231-maps-96"></script>
-<script src="vendor/media-storage.js?v=20261231-maps-96"></script>
-<script src="map-cloud.js?v=20261231-maps-96"></script>
-<script src="map.js?v=20261231-maps-96"></script>
+<script src="sync-config.js?v=20261231-maps-97"></script>
+<script src="vendor/cloud-sync.js?v=20261231-maps-97"></script>
+<script src="map-data.js?v=20261231-maps-97"></script>
+<script src="map-lore.js?v=20261231-maps-97"></script>
+<script src="map-fleet.js?v=20261231-maps-97"></script>
+<script src="map-planet.js?v=20261231-maps-97"></script>
+<script src="vendor/image-tools.js?v=20261231-maps-97"></script>
+<script src="vendor/media-storage.js?v=20261231-maps-97"></script>
+<script src="map-cloud.js?v=20261231-maps-97"></script>
+<script src="map.js?v=20261231-maps-97"></script>
 </body>
 </html>

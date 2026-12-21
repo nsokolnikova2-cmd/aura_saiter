@@ -336,6 +336,7 @@
         glow.addColorStop(0, a + '0.55)'); glow.addColorStop(0.3, a + '0.22)'); glow.addColorStop(1, a + '0)');
       }
       ctx.save(); ctx.globalCompositeOperation = 'destination-over'; ctx.fillStyle = glow; ctx.beginPath(); ctx.arc(cx, cy, R * 1.16, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+      if (opts.onDraw) opts.onDraw(state);
     }
     var glow = null;
     var raf = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : function (f) { return setTimeout(function () { f(Date.now()); }, 16); };
@@ -370,7 +371,7 @@
       pts[e.pointerId] = {x: e.clientX, y: e.clientY};
       if (Object.keys(pts).length === 1) {
         drag = {x: e.clientX, y: e.clientY, t: Date.now()}; state.dragging = true; state.vyaw = state.vpitch = 0;
-        try { canvas.setPointerCapture(e.pointerId); } catch (_) { /* не важно */ }
+        try { evt.setPointerCapture(e.pointerId); } catch (_) { /* не важно */ }
       } else drag = null;
       e.preventDefault();
     }
@@ -385,7 +386,7 @@
         return;
       }
       if (!drag) return;
-      var rect = canvas.getBoundingClientRect(), scale = (rect.width || size) / size, rad = R * scale;
+      var rect = evt.getBoundingClientRect(), scale = (rect.width || evSize) / evSize, rad = R * scale;
       var dx = e.clientX - prev.x, dy = e.clientY - prev.y;
       var dyaw = -dx / rad / (2 * Math.PI) * 1.6, dp = dy / rad * 0.9;
       state.yaw += dyaw; state.pitch = clampP(state.pitch + dp);
@@ -394,13 +395,15 @@
     }
     function up(e) { delete pts[e.pointerId]; if (!Object.keys(pts).length) { state.dragging = false; drag = null; wake(); } }
     function wheel(e) { if (!opts.onZoom) return; e.preventDefault(); opts.onZoom(Math.exp(-e.deltaY * 0.0015)); }
+    // События — с самого холста или (сцена со спутниками) с внешнего холста opts.events размером opts.eventSize.
+    var evt = opts.events || canvas, evSize = opts.eventSize || size;
     if (opts.interactive !== false) {
-      canvas.style.touchAction = 'none';
-      canvas.addEventListener('pointerdown', down);
-      canvas.addEventListener('pointermove', move);
-      canvas.addEventListener('pointerup', up);
-      canvas.addEventListener('pointercancel', up);
-      canvas.addEventListener('wheel', wheel, {passive: false});
+      evt.style.touchAction = 'none';
+      evt.addEventListener('pointerdown', down);
+      evt.addEventListener('pointermove', move);
+      evt.addEventListener('pointerup', up);
+      evt.addEventListener('pointercancel', up);
+      evt.addEventListener('wheel', wheel, {passive: false});
     }
     draw();
     return {
@@ -411,10 +414,404 @@
       rotate: function (dyaw, dp) { state.yaw += dyaw; state.pitch = clampP(state.pitch + dp); draw(); },
       destroy: function () {
         state.destroyed = true; state.running = false; caf(frame);
-        canvas.removeEventListener('pointerdown', down); canvas.removeEventListener('pointermove', move);
-        canvas.removeEventListener('pointerup', up); canvas.removeEventListener('pointercancel', up); canvas.removeEventListener('wheel', wheel);
+        evt.removeEventListener('pointerdown', down); evt.removeEventListener('pointermove', move);
+        evt.removeEventListener('pointerup', up); evt.removeEventListener('pointercancel', up); evt.removeEventListener('wheel', wheel);
       }
     };
+  }
+
+  /* ---------- не только шары: поля астероидов, станции, скопление чёрных дыр; у планет — кольца, луны, верфи ---------- */
+  // Особые объекты карты. У добавленных по новостям — по названию («Астероиды …», «Станция …»).
+  var KINDS = {'roche-asteroids': 'asteroids', 'vergesso-asteroids': 'asteroids', 'polis-massa': 'asteroids',
+    'centerpoint-station': 'station', 'ringo-vinda': 'ring', 'the-wheel': 'wheel', 'the-maw': 'maw'};
+  var BASES = {'vergesso-asteroids': 'pirate', 'polis-massa': 'domes'};   // база на самом большом астероиде
+  // Луны-миры: за ними на небе висит их планета.
+  var PARENTS = {endor: 'forest', 'yavin-4': 'gas', 'nar-shaddaa': 'swamp', pantora: 'ice', carlac: 'gas', 'ord-mantell': null};
+  var RINGS = {geonosis: 'rocks', bespin: 'band', 'yavin-4': null};
+  function kindOf(p) {
+    if (!p) return 'planet';
+    if (KINDS[p.id]) return KINDS[p.id];
+    var n = String(p.name || '').toLowerCase();
+    if (/(^|[^а-яё])(астероид|пояс)/.test(n)) return 'asteroids';
+    if (/(^|[^а-яё])(станци|колесо)/.test(n)) return 'station';
+    if (/(^|[^а-яё])(скоплени|туманност|утроба)/.test(n)) return 'maw';
+    return 'planet';
+  }
+  // Что видно вокруг планеты: кольцо, луны, планета-хозяин (у лун), орбитальные верфи (features.docks — из построек).
+  function extrasOf(p, features) {
+    var h = hashStr(String(p.id) + '#orbit'), f = features || {};
+    var ring = Object.prototype.hasOwnProperty.call(RINGS, p.id) ? RINGS[p.id] : (p.type === 'gas' && h % 3 === 0 ? 'band' : null);
+    var parent = PARENTS[p.id] || null;
+    var moons = parent ? 0 : (p.type === 'gas' ? 2 + h % 2 : (h >> 3) % 3 === 0 ? 0 : 1 + (h >> 5) % 2);
+    return {ring: ring, parent: parent, moons: moons, docks: f.docks ? Math.min(3, f.docks) : 0, seed: h};
+  }
+  var TAU = Math.PI * 2;
+  function makeCanvas(w, h) {
+    var d = typeof document !== 'undefined' ? document : null;
+    var c = d && d.createElement ? d.createElement('canvas') : null;
+    if (c) { c.width = w; c.height = h || w; }
+    return c;
+  }
+  function ctx2d(c) { try { return c && c.getContext ? c.getContext('2d') : null; } catch (_) { return null; } }
+  function rgba(c, a) { return 'rgba(' + Math.round(c[0]) + ',' + Math.round(c[1]) + ',' + Math.round(c[2]) + ',' + a + ')'; }
+
+  // Общий «мотор» для нарисованных объектов: медленное вращение (yaw), наклон (pitch), перетаскивание, ≤30 кадров/с, сон.
+  function animator(canvas, size, opts, paint) {
+    var ctx = ctx2d(canvas);
+    var state = {yaw: opts.yaw == null ? 0.15 : opts.yaw, pitch: opts.pitch == null ? 0.18 : opts.pitch, spin: opts.spin == null ? 0.018 : opts.spin,
+      vyaw: 0, vpitch: 0, dragging: false, running: false, destroyed: false};
+    var dead = function () {};
+    if (!ctx || typeof ctx.arc !== 'function') return {state: state, start: dead, stop: dead, destroy: dead, draw: dead, wake: dead, rotate: function (a, b) { state.yaw += a; state.pitch += b; }};
+    canvas.width = size; canvas.height = size;
+    function draw() { ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, size, size); paint(ctx, state, size); }
+    var raf = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : function (f) { return setTimeout(function () { f(Date.now()); }, 16); };
+    var caf = typeof cancelAnimationFrame === 'function' ? cancelAnimationFrame : clearTimeout;
+    var reduced = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+    var last = 0, frame = 0, lastDraw = 0, minGap = 1000 / (opts.fps || 30);
+    function clampP(v) { return v > 1.0 ? 1.0 : v < -0.6 ? -0.6 : v; }
+    function tick(now) {
+      frame = 0;
+      if (!state.running || state.destroyed) return;
+      var dt = last ? Math.min(0.1, (now - last) / 1000) : 0; last = now;
+      var moving = state.dragging;
+      if (!state.dragging) {
+        if (Math.abs(state.vyaw) > 1e-5 || Math.abs(state.vpitch) > 1e-5) {
+          state.yaw += state.vyaw; state.pitch = clampP(state.pitch + state.vpitch); state.vyaw *= 0.93; state.vpitch *= 0.9; moving = true;
+        } else if (!reduced && state.spin) { state.yaw += state.spin * dt; moving = true; }
+      }
+      if ((moving || state.dirty) && now - lastDraw >= minGap - 1) { state.dirty = false; lastDraw = now; draw(); }
+      if (moving || state.dirty) frame = raf(tick); else last = 0;
+    }
+    function wake() { if (state.running && !state.destroyed && !frame) frame = raf(tick); }
+    var prev = null, pts = {};
+    function down(e) { pts[e.pointerId] = 1; prev = {x: e.clientX, y: e.clientY}; state.dragging = true; state.vyaw = state.vpitch = 0; try { canvas.setPointerCapture(e.pointerId); } catch (_) { /* не важно */ } e.preventDefault(); }
+    function move(e) {
+      if (!pts[e.pointerId] || !prev) return;
+      var rect = canvas.getBoundingClientRect(), rad = (rect.width || size) * 0.4;
+      var dyaw = -(e.clientX - prev.x) / rad / TAU * 1.6, dp = (e.clientY - prev.y) / rad * 0.6;
+      prev = {x: e.clientX, y: e.clientY};
+      state.yaw += dyaw; state.pitch = clampP(state.pitch + dp); state.vyaw = dyaw; state.vpitch = dp; state.dirty = true;
+      if (!state.running) draw(); else wake();
+    }
+    function up(e) { delete pts[e.pointerId]; if (!Object.keys(pts).length) { state.dragging = false; prev = null; wake(); } }
+    function wheel(e) { if (!opts.onZoom) return; e.preventDefault(); opts.onZoom(Math.exp(-e.deltaY * 0.0015)); }
+    if (opts.interactive !== false && canvas.addEventListener) {
+      canvas.style.touchAction = 'none';
+      canvas.addEventListener('pointerdown', down); canvas.addEventListener('pointermove', move);
+      canvas.addEventListener('pointerup', up); canvas.addEventListener('pointercancel', up);
+      canvas.addEventListener('wheel', wheel, {passive: false});
+    }
+    draw();
+    return {
+      state: state, draw: draw, wake: wake,
+      start: function () { if (state.running || state.destroyed) return; state.running = true; last = 0; wake(); },
+      stop: function () { state.running = false; caf(frame); frame = 0; },
+      rotate: function (a, b) { state.yaw += a; state.pitch = clampP(state.pitch + b); draw(); },
+      destroy: function () {
+        state.destroyed = true; state.running = false; caf(frame);
+        if (canvas.removeEventListener) {
+          canvas.removeEventListener('pointerdown', down); canvas.removeEventListener('pointermove', move);
+          canvas.removeEventListener('pointerup', up); canvas.removeEventListener('pointercancel', up); canvas.removeEventListener('wheel', wheel);
+        }
+      }
+    };
+  }
+
+  // Камень неправильной формы с освещением слева сверху и кратерами.
+  function rockShape(r, seed) {
+    var rnd = rng(seed), n = 9 + Math.floor(rnd() * 4), pts = [];
+    for (var i = 0; i < n; i++) pts.push([i / n * TAU, 0.72 + rnd() * 0.42]);
+    var craters = [];
+    for (var j = 0; j < 3; j++) craters.push([(rnd() - 0.5) * 1.0, (rnd() - 0.5) * 1.0, 0.08 + rnd() * 0.14]);
+    return {pts: pts, craters: craters, spin: (rnd() - 0.5) * 3, tilt: rnd() * TAU};
+  }
+  function drawRock(ctx, x, y, r, shape, turn, base, light) {
+    var a0 = shape.tilt + turn * shape.spin;
+    ctx.beginPath();
+    for (var i = 0; i <= shape.pts.length; i++) {
+      var q = shape.pts[i % shape.pts.length], a = q[0] + a0;
+      var px = x + Math.cos(a) * r * q[1], py = y + Math.sin(a) * r * q[1] * 0.86;
+      if (i) ctx.lineTo(px, py); else ctx.moveTo(px, py);
+    }
+    ctx.closePath();
+    var g = ctx.createRadialGradient(x - r * 0.45, y - r * 0.5, r * 0.1, x, y, r * 1.15);
+    g.addColorStop(0, rgba(mix(base, [255, 245, 230], 0.35), 1));
+    g.addColorStop(0.45, rgba(base, 1));
+    g.addColorStop(1, rgba(mix(base, [8, 8, 12], 0.85), 1));
+    ctx.fillStyle = g; ctx.fill();
+    if (r > 5) {
+      ctx.fillStyle = 'rgba(0,0,0,0.22)';
+      shape.craters.forEach(function (c) {
+        var ca = Math.atan2(c[1], c[0]) + a0, cd = Math.hypot(c[0], c[1]);
+        ctx.beginPath(); ctx.arc(x + Math.cos(ca) * cd * r * 0.6, y + Math.sin(ca) * cd * r * 0.55, c[2] * r, 0, TAU); ctx.fill();
+      });
+    }
+    if (light) { ctx.strokeStyle = 'rgba(255,255,255,0.08)'; ctx.lineWidth = 1; ctx.stroke(); }
+  }
+  var ROCK = {rocky: [126, 112, 98], desert: [150, 112, 76], ice: [170, 186, 200], dark: [92, 80, 104], volcano: [110, 70, 58]};
+
+  // Поле астероидов: облако камней разного размера медленно вращается; на самом большом может стоять база.
+  function paintAsteroids(p) {
+    var rnd = rng(hashStr(p.id + '#rocks')), rocks = [], base = ROCK[p.type] || ROCK.rocky, camp = BASES[p.id] || (/(база|пират)/i.test(p.about || '') ? 'pirate' : null);
+    var N = 54;
+    for (var i = 0; i < N; i++) {
+      var big = i < 5;
+      rocks.push({r: Math.pow(rnd(), 0.6) * (big ? 0.55 : 1), a: rnd() * TAU, h: (rnd() - 0.5) * (big ? 0.12 : 0.3),
+        size: big ? 0.07 + rnd() * 0.06 : 0.012 + Math.pow(rnd(), 2.2) * 0.05, shape: rockShape(0, hashStr(p.id) + i * 7919),
+        tint: 0.75 + rnd() * 0.4});
+    }
+    var dust = [];
+    for (var d = 0; d < 160; d++) dust.push([rnd(), rnd() * TAU, (rnd() - 0.5) * 0.35, rnd()]);
+    return function (ctx, st, S) {
+      var cx = S / 2, cy = S / 2, F = S * 0.44, flat = 0.32 + Math.max(-0.2, Math.min(0.5, st.pitch)) * 0.5, turn = st.yaw * TAU * 0.35;
+      // Пыль и мелкая крошка.
+      dust.forEach(function (q) {
+        var a = q[1] + turn, x = cx + Math.cos(a) * q[0] * F, y = cy + Math.sin(a) * q[0] * F * flat + q[2] * F * 0.4;
+        ctx.fillStyle = 'rgba(210,200,190,' + (0.08 + q[3] * 0.25).toFixed(2) + ')';
+        ctx.fillRect(x, y, 1.2, 1.2);
+      });
+      var list = rocks.map(function (k, i) {
+        var a = k.a + turn, x = cx + Math.cos(a) * k.r * F, y = cy + Math.sin(a) * k.r * F * flat + k.h * F;
+        return {k: k, x: x, y: y, z: Math.sin(a) * k.r, i: i};
+      }).sort(function (u, v) { return u.z - v.z; });
+      list.forEach(function (o) {
+        var k = o.k, r = k.size * S * (1 + o.z * 0.18);
+        drawRock(ctx, o.x, o.y, r, k.shape, st.yaw, mix([0, 0, 0], base, k.tint), true);
+        if (camp && o.i === 0) {
+          // База на главном астероиде: купола (Полис Масса) или огни и посадочные площадки (пираты).
+          ctx.save();
+          if (camp === 'domes') {
+            for (var j = 0; j < 3; j++) {
+              var dx = o.x - r * 0.35 + j * r * 0.32, dy = o.y - r * 0.38 + (j % 2) * r * 0.1;
+              var g = ctx.createRadialGradient(dx - r * 0.05, dy - r * 0.06, 1, dx, dy, r * 0.17);
+              g.addColorStop(0, '#f4f8ff'); g.addColorStop(1, '#6f86a8');
+              ctx.fillStyle = g; ctx.beginPath(); ctx.arc(dx, dy, r * 0.16, Math.PI, 0); ctx.fill();
+            }
+          }
+          ctx.fillStyle = camp === 'domes' ? '#bfe6ff' : '#ffcf6a';
+          for (var m = 0; m < 7; m++) {
+            var la = st.yaw * 3 + m * 0.9, lx = o.x + Math.cos(m * 2.4) * r * 0.5, ly = o.y + Math.sin(m * 2.4) * r * 0.4;
+            ctx.globalAlpha = 0.55 + 0.45 * Math.abs(Math.sin(la));
+            ctx.fillRect(lx - 1, ly - 1, 2.2, 2.2);
+          }
+          ctx.restore();
+        }
+      });
+    };
+  }
+
+  // Металл: шар станции (Сентерпойнт), кольцо (Ринго Винда), колесо (Колесо).
+  function metal(ctx, x, y, r, tone) {
+    var g = ctx.createRadialGradient(x - r * 0.4, y - r * 0.45, r * 0.08, x, y, r * 1.05);
+    g.addColorStop(0, tone[0]); g.addColorStop(0.5, tone[1]); g.addColorStop(1, tone[2]);
+    return g;
+  }
+  function lights(ctx, list, color) {
+    ctx.fillStyle = color;
+    list.forEach(function (q) { ctx.globalAlpha = q[2]; ctx.fillRect(q[0] - 0.9, q[1] - 0.9, 1.8, 1.8); });
+    ctx.globalAlpha = 1;
+  }
+  function paintStation(p) {
+    return function (ctx, st, S) {
+      var cx = S / 2, cy = S / 2, R = S * 0.24, turn = st.yaw * TAU, tilt = Math.max(-0.5, Math.min(0.8, st.pitch));
+      // Ось-веретено через центр (жилые «сады» и причалы).
+      var L = S * 0.46, w = S * 0.07;
+      ctx.save(); ctx.translate(cx, cy); ctx.rotate(-0.42 + tilt * 0.2);
+      var g = ctx.createLinearGradient(0, -w, 0, w);
+      g.addColorStop(0, '#d9dee6'); g.addColorStop(0.45, '#8a93a3'); g.addColorStop(1, '#2b303a');
+      ctx.fillStyle = g;
+      ctx.beginPath(); ctx.moveTo(-L, -w * 0.6); ctx.lineTo(L, -w * 0.6); ctx.lineTo(L + w * 0.5, 0); ctx.lineTo(L, w * 0.6); ctx.lineTo(-L, w * 0.6); ctx.lineTo(-L - w * 0.5, 0); ctx.closePath(); ctx.fill();
+      ctx.strokeStyle = 'rgba(0,0,0,0.35)'; ctx.lineWidth = 1;
+      for (var k = -L + 10; k < L; k += S * 0.035) { ctx.beginPath(); ctx.moveTo(k, -w * 0.6); ctx.lineTo(k, w * 0.6); ctx.stroke(); }
+      var lt = [];
+      for (var q = 0; q < 26; q++) lt.push([-L + (q / 26) * 2 * L + ((turn * 20) % (2 * L / 26)), (q % 2 ? -1 : 1) * w * 0.3, 0.5 + 0.5 * Math.sin(q + turn * 4)]);
+      lights(ctx, lt, '#ffe7a8');
+      ctx.restore();
+      // Шар с поясами и огнями; пояса сдвигаются при вращении.
+      ctx.fillStyle = metal(ctx, cx, cy, R, ['#eef2f7', '#8f99a8', '#1b1f27']);
+      ctx.beginPath(); ctx.arc(cx, cy, R, 0, TAU); ctx.fill();
+      ctx.save(); ctx.beginPath(); ctx.arc(cx, cy, R, 0, TAU); ctx.clip();
+      ctx.strokeStyle = 'rgba(20,24,32,0.45)'; ctx.lineWidth = 1.2;
+      for (var b = -3; b <= 3; b++) { var yy = cy + b * R * 0.26 + tilt * R * 0.1; ctx.beginPath(); ctx.ellipse(cx, yy, R * Math.sqrt(Math.max(0.05, 1 - Math.pow(b * 0.26, 2))), R * 0.08 * (1 + tilt), 0, 0, TAU); ctx.stroke(); }
+      for (var m = 0; m < 8; m++) { var a = m / 8 * TAU + turn; var x = cx + Math.sin(a) * R; if (Math.cos(a) < 0) continue; ctx.beginPath(); ctx.moveTo(x, cy - R); ctx.quadraticCurveTo(cx + Math.sin(a) * R * 1.05, cy, x, cy + R); ctx.stroke(); }
+      var dots = [];
+      for (var d = 0; d < 60; d++) { var da = d * 2.39996 + turn, dz = Math.cos(da); if (dz < 0.1) continue; dots.push([cx + Math.sin(da) * R * 0.92 * Math.sqrt(1 - Math.pow((d % 11) / 11 - 0.45, 2)), cy + ((d % 11) / 11 - 0.45) * R * 1.8, 0.3 + dz * 0.7]); }
+      lights(ctx, dots, '#ffd98a');
+      ctx.restore();
+    };
+  }
+  function ringPath(ctx, cx, cy, R1, R2, k, from, to) {
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, R2, R2 * k, 0, from, to, false);
+    ctx.ellipse(cx, cy, R1, R1 * k, 0, to, from, true);
+    ctx.closePath();
+  }
+  function paintRing(p, wheel) {
+    return function (ctx, st, S) {
+      var cx = S / 2, cy = S / 2, R2 = S * (wheel ? 0.42 : 0.45), R1 = R2 * (wheel ? 0.8 : 0.74);
+      var k = wheel ? 0.5 + Math.max(-0.3, Math.min(0.45, st.pitch)) * 0.6 : 0.3 + Math.max(-0.2, Math.min(0.6, st.pitch)) * 0.55;
+      var turn = st.yaw * TAU * (wheel ? 1 : 0.5);
+      var band = ctx.createLinearGradient(0, cy - R2 * k, 0, cy + R2 * k);
+      band.addColorStop(0, '#5d6676'); band.addColorStop(0.5, '#c9d0db'); band.addColorStop(1, '#3a404c');
+      // Дальняя половина.
+      ctx.fillStyle = band; ringPath(ctx, cx, cy, R1, R2, k, Math.PI, TAU); ctx.fill();
+      ctx.fillStyle = 'rgba(0,0,0,0.35)'; ringPath(ctx, cx, cy, R1, R2, k, Math.PI, TAU); ctx.fill();
+      if (wheel) {
+        // Спицы и ступица.
+        ctx.strokeStyle = '#a7afbd'; ctx.lineWidth = S * 0.018;
+        for (var s2 = 0; s2 < 6; s2++) { var a = s2 / 6 * TAU + turn; ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + Math.cos(a) * R1, cy + Math.sin(a) * R1 * k); ctx.stroke(); }
+        ctx.fillStyle = metal(ctx, cx, cy, S * 0.09, ['#f4f6fa', '#9aa3b2', '#262b35']);
+        ctx.beginPath(); ctx.ellipse(cx, cy, S * 0.09, S * 0.09 * Math.max(0.55, k + 0.2), 0, 0, TAU); ctx.fill();
+        ctx.fillStyle = '#ffcf7a'; ctx.beginPath(); ctx.arc(cx, cy - S * 0.02, S * 0.012, 0, TAU); ctx.fill();
+      } else {
+        // Причальные мачты внутрь кольца.
+        ctx.strokeStyle = 'rgba(190,198,210,0.75)'; ctx.lineWidth = 2;
+        for (var m = 0; m < 10; m++) { var am = m / 10 * TAU + turn; if (Math.sin(am) > 0) continue; ctx.beginPath(); ctx.moveTo(cx + Math.cos(am) * R1, cy + Math.sin(am) * R1 * k); ctx.lineTo(cx + Math.cos(am) * R1 * 0.82, cy + Math.sin(am) * R1 * 0.82 * k); ctx.stroke(); }
+      }
+      // Ближняя половина.
+      ctx.fillStyle = band; ringPath(ctx, cx, cy, R1, R2, k, 0, Math.PI); ctx.fill();
+      if (!wheel) {
+        ctx.strokeStyle = 'rgba(190,198,210,0.85)'; ctx.lineWidth = 2;
+        for (var n2 = 0; n2 < 10; n2++) { var an = n2 / 10 * TAU + turn; if (Math.sin(an) <= 0) continue; ctx.beginPath(); ctx.moveTo(cx + Math.cos(an) * R1, cy + Math.sin(an) * R1 * k); ctx.lineTo(cx + Math.cos(an) * R1 * 0.82, cy + Math.sin(an) * R1 * 0.82 * k); ctx.stroke(); }
+      }
+      // Секции и огни бегут по кольцу.
+      ctx.strokeStyle = 'rgba(10,12,18,0.4)'; ctx.lineWidth = 1;
+      var lt = [];
+      for (var q = 0; q < 48; q++) {
+        var aq = q / 48 * TAU + turn, ca = Math.cos(aq), sa = Math.sin(aq), front = sa > 0;
+        ctx.beginPath(); ctx.moveTo(cx + ca * R1, cy + sa * R1 * k); ctx.lineTo(cx + ca * R2, cy + sa * R2 * k); ctx.stroke();
+        if (q % 2) lt.push([cx + ca * (R1 + R2) / 2, cy + sa * (R1 + R2) / 2 * k, front ? 0.95 : 0.35]);
+      }
+      lights(ctx, lt, wheel ? '#ff9ad5' : '#9fe6ff');
+    };
+  }
+  // Скопление чёрных дыр: тёмные диски с горячими аккреционными кольцами в облаке газа.
+  function paintMaw(p) {
+    var rnd = rng(hashStr(p.id + '#maw')), holes = [];
+    for (var i = 0; i < 4; i++) holes.push({x: (rnd() - 0.5) * 0.55, y: (rnd() - 0.5) * 0.45, r: 0.05 + rnd() * 0.05, tilt: (rnd() - 0.5) * 0.9, sp: 0.6 + rnd()});
+    return function (ctx, st, S) {
+      var cx = S / 2, cy = S / 2, turn = st.yaw * TAU;
+      var g = ctx.createRadialGradient(cx, cy, 0, cx, cy, S * 0.48);
+      g.addColorStop(0, 'rgba(170,90,255,0.35)'); g.addColorStop(0.55, 'rgba(90,40,160,0.18)'); g.addColorStop(1, 'rgba(20,0,40,0)');
+      ctx.fillStyle = g; ctx.fillRect(0, 0, S, S);
+      holes.forEach(function (h) {
+        var x = cx + h.x * S, y = cy + h.y * S, r = h.r * S;
+        ctx.save(); ctx.translate(x, y); ctx.rotate(h.tilt);
+        for (var k = 0; k < 3; k++) {
+          var rr = r * (1.6 + k * 0.55);
+          var ag = ctx.createRadialGradient(0, 0, r, 0, 0, rr * 1.2);
+          ag.addColorStop(0, 'rgba(255,214,140,0.9)'); ag.addColorStop(0.5, 'rgba(255,120,60,0.45)'); ag.addColorStop(1, 'rgba(150,40,200,0)');
+          ctx.strokeStyle = ag; ctx.lineWidth = r * 0.35;
+          ctx.beginPath(); ctx.ellipse(0, 0, rr, rr * 0.32, 0, turn * h.sp + k, turn * h.sp + k + Math.PI * 1.5); ctx.stroke();
+        }
+        ctx.fillStyle = '#000'; ctx.beginPath(); ctx.arc(0, 0, r, 0, TAU); ctx.fill();
+        ctx.strokeStyle = 'rgba(255,220,170,0.8)'; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.arc(0, 0, r * 1.05, 0, TAU); ctx.stroke();
+        ctx.restore();
+      });
+    };
+  }
+
+  // Сцена «планета + что вокруг»: шар рисуется отдельно и вклеивается между дальними и ближними объектами.
+  function planetScene(canvas, p, tex, opts, ex) {
+    var S = Math.max(64, Math.round(opts.size || canvas.width || 256));
+    var ctx = ctx2d(canvas);
+    var gk = ex.ring ? 0.5 : ex.parent ? 0.62 : 0.68;
+    var G = Math.round(S * gk), off = (S - G) / 2, Rg = G / 2 * 0.86, cx = S / 2, cy = S / 2;
+    var oc = makeCanvas(G);
+    if (!ctx || !ctx2d(oc)) return globe(canvas, tex, opts);
+    canvas.width = S; canvas.height = S;
+    var rnd = rng(ex.seed), moons = [], docks = [], rocks = [];
+    for (var m = 0; m < ex.moons; m++) moons.push({ro: Rg * (1.55 + m * 0.42 + rnd() * 0.12), a: rnd() * TAU, sp: 0.55 / (1 + m * 0.7), r: Rg * (0.09 + rnd() * 0.08),
+      tone: mix([150, 145, 140], hex(ATMO[p.type] || '#9fc4ff'), 0.25 + rnd() * 0.2), incl: (rnd() - 0.5) * 0.25});
+    for (var d = 0; d < ex.docks; d++) docks.push({ro: Rg * (1.22 + d * 0.08), a: d / Math.max(1, ex.docks) * TAU + rnd(), sp: 0.9});
+    if (ex.ring === 'rocks') for (var q = 0; q < 320; q++) rocks.push({r: Rg * (1.32 + Math.pow(rnd(), 0.8) * 0.75), a: rnd() * TAU, s: 0.6 + Math.pow(rnd(), 3) * 2.4, b: 0.45 + rnd() * 0.5});
+    var parentImg = null;
+    if (ex.parent) {
+      // Планета-хозяин в небе: рисуется один раз (неподвижная), целиком внутри кадра, тень — только на ней самой.
+      var P = Math.round(S * 0.44), pc = makeCanvas(P), pctx = ctx2d(pc);
+      if (pctx) {
+        var pg = globe(pc, texture({id: p.id + '~sky', type: ex.parent}, P > 300 ? 512 : 384), {size: P, interactive: false, spin: 0, yaw: 0.3, pitch: 0.25});
+        if (pg.destroy) pg.destroy();
+        pctx.save(); pctx.globalCompositeOperation = 'source-atop';
+        var sh = pctx.createLinearGradient(0, P, P, 0); sh.addColorStop(0, 'rgba(0,0,0,0.6)'); sh.addColorStop(1, 'rgba(0,0,0,0.05)');
+        pctx.fillStyle = sh; pctx.fillRect(0, 0, P, P); pctx.restore();
+        parentImg = pc;
+      }
+    }
+    function flat(st) { return 0.22 + Math.max(-0.4, Math.min(0.9, st.pitch)) * 0.32; }
+    function at(o, st) {
+      var a = o.a + st.yaw * TAU * o.sp, k = flat(st);
+      return {x: cx + Math.cos(a) * o.ro, y: cy + Math.sin(a) * o.ro * k + (o.incl || 0) * o.ro * Math.cos(a), z: Math.sin(a), a: a};
+    }
+    function moon(o, st) {
+      var q = at(o, st), r = o.r * (1 + q.z * 0.1);
+      var g = ctx.createRadialGradient(q.x - r * 0.4, q.y - r * 0.45, r * 0.1, q.x, q.y, r * 1.1);
+      g.addColorStop(0, rgba(mix(o.tone, [255, 255, 255], 0.5), 1)); g.addColorStop(0.55, rgba(o.tone, 1)); g.addColorStop(1, 'rgba(6,8,12,1)');
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(q.x, q.y, r, 0, TAU); ctx.fill();
+    }
+    function dock(o, st) {
+      var q = at(o, st), L = Rg * 0.32, w = Rg * 0.07;
+      ctx.save(); ctx.translate(q.x, q.y); ctx.rotate(Math.atan2(Math.cos(q.a) * flat(st), -Math.sin(q.a)));
+      ctx.strokeStyle = 'rgba(205,214,228,0.9)'; ctx.lineWidth = 1.4;
+      ctx.strokeRect(-L / 2, -w / 2, L, w);
+      for (var i = 1; i < 5; i++) { ctx.beginPath(); ctx.moveTo(-L / 2 + i * L / 5, -w / 2); ctx.lineTo(-L / 2 + i * L / 5, w / 2); ctx.stroke(); }
+      ctx.fillStyle = 'rgba(230,236,245,0.95)';
+      ctx.beginPath(); ctx.moveTo(-L * 0.3, 0); ctx.lineTo(L * 0.32, -w * 0.22); ctx.lineTo(L * 0.32, w * 0.22); ctx.closePath(); ctx.fill();   // корабль в доке
+      ctx.fillStyle = '#ffd27a'; ctx.fillRect(-L / 2 - 1, -1, 2, 2); ctx.fillRect(L / 2 - 1, -1, 2, 2);
+      ctx.restore();
+    }
+    function band(st, front) {
+      var k = flat(st), R1 = Rg * 1.3, R2 = Rg * 2.0;
+      var tone = hex(ATMO[p.type] || '#f2c6ff');
+      ctx.save();
+      if (front) { ctx.beginPath(); ctx.rect(0, cy, S, S); ctx.clip(); }
+      for (var i = 0; i < 6; i++) {
+        var r1 = R1 + (R2 - R1) * i / 6, r2 = R1 + (R2 - R1) * (i + 1) / 6;
+        ctx.fillStyle = rgba(mix(tone, [255, 255, 255], 0.2 + (i % 2) * 0.25), (front ? 0.55 : 0.35) * (i === 2 ? 0.4 : 1));
+        ringPath(ctx, cx, cy, r1, r2, k, 0, TAU); ctx.fill();
+      }
+      ctx.restore();
+    }
+    function rockRing(st, front) {
+      var k = flat(st), turn = st.yaw * TAU * 0.25;
+      rocks.forEach(function (o) {
+        var a = o.a + turn, z = Math.sin(a);
+        if ((z > 0) !== front) return;
+        var x = cx + Math.cos(a) * o.r, y = cy + z * o.r * k;
+        ctx.fillStyle = 'rgba(' + Math.round(170 * o.b + 40) + ',' + Math.round(140 * o.b + 30) + ',' + Math.round(115 * o.b + 25) + ',0.95)';
+        ctx.fillRect(x - o.s / 2, y - o.s / 2, o.s, o.s * 0.8);
+      });
+    }
+    function compose(st) {
+      ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, S, S);
+      if (parentImg) {
+        ctx.save(); ctx.globalAlpha = 0.8; ctx.drawImage(parentImg, S - parentImg.width - S * 0.03, S * 0.03); ctx.restore();
+      }
+      if (ex.ring === 'band') band(st, false);
+      if (ex.ring === 'rocks') rockRing(st, false);
+      moons.forEach(function (o) { if (at(o, st).z <= 0) moon(o, st); });
+      docks.forEach(function (o) { if (at(o, st).z <= 0) dock(o, st); });
+      ctx.drawImage(oc, off, off);
+      if (ex.ring === 'band') band(st, true);
+      if (ex.ring === 'rocks') rockRing(st, true);
+      docks.forEach(function (o) { if (at(o, st).z > 0) dock(o, st); });
+      moons.forEach(function (o) { if (at(o, st).z > 0) moon(o, st); });
+    }
+    return globe(oc, tex, Object.assign({}, opts, {size: G, events: canvas, eventSize: S, onDraw: compose}));
+  }
+
+  // Единая точка для окна планеты, орбиты и досье: шар со спутниками или нарисованный объект. Тот же интерфейс, что у globe().
+  function scene(canvas, p, opts) {
+    opts = opts || {};
+    var kind = kindOf(p), size = Math.max(64, Math.round(opts.size || canvas.width || 256));
+    if (kind === 'asteroids') return animator(canvas, size, opts, paintAsteroids(p));
+    if (kind === 'station') return animator(canvas, size, opts, paintStation(p));
+    if (kind === 'ring') return animator(canvas, size, opts, paintRing(p, false));
+    if (kind === 'wheel') return animator(canvas, size, opts, paintRing(p, true));
+    if (kind === 'maw') return animator(canvas, size, opts, paintMaw(p));
+    var tex = texture(p, opts.tex || 512), ex = extrasOf(p, opts.features);
+    if (!ex.ring && !ex.parent && !ex.moons && !ex.docks) return globe(canvas, tex, opts);
+    return planetScene(canvas, p, tex, opts, ex);
   }
 
   // Маленький неподвижный шар для значка планеты на карте (картинка data:URL). Без canvas — пустая строка.
@@ -428,12 +825,12 @@
     var ctx = null;
     try { ctx = canvas && canvas.getContext ? canvas.getContext('2d') : null; } catch (_) { ctx = null; }
     if (!ctx) return (orbs[key] = '');
-    var tex = texture(planet, size >= 64 ? 128 : 96);
-    globe(canvas, tex, {size: size, interactive: false, yaw: (hashStr(String(planet.id)) % 100) / 100, pitch: 0.12});
+    if (kindOf(planet) !== 'planet') scene(canvas, planet, {size: size, interactive: false, spin: 0, yaw: 0.1, pitch: 0.25});
+    else globe(canvas, texture(planet, size >= 64 ? 128 : 96), {size: size, interactive: false, yaw: (hashStr(String(planet.id)) % 100) / 100, pitch: 0.12});
     var url = '';
     try { url = canvas.toDataURL('image/png'); } catch (_) { url = ''; }
     return (orbs[key] = url);
   }
 
-  return {texture: texture, globe: globe, orb: orb, hash: hashStr, atmosphere: function (type) { return ATMO[type] || '#9fc4ff'; }};
+  return {texture: texture, globe: globe, orb: orb, scene: scene, kind: kindOf, extras: extrasOf, hash: hashStr, atmosphere: function (type) { return ATMO[type] || '#9fc4ff'; }};
 });

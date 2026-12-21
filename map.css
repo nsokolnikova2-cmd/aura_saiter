@@ -547,3 +547,113 @@ body.in-dossier .tools, body.in-dossier .side, body.in-dossier .panel, body.in-d
   .panel, .side { animation: none; transition: none; }
 }
 .notice { bottom: calc(var(--ticker-h) + 14px); }
+
+/* ---------- обновление 97: контроль, флоты, объекты ---------- */
+.ctl-ring { display: none; fill: none; stroke-width: 1.8; pointer-events: none; }
+.planet.ctl-rep .ctl-ring { display: block; stroke: var(--rep); }
+.planet.ctl-cis .ctl-ring { display: block; stroke: var(--cis); }
+.fleet-mark { pointer-events: none; display: none; }
+.fleet-mark path { display: none; stroke: #000; stroke-width: 0.6; }
+.planet.fl-rep .fleet-mark, .planet.fl-cis .fleet-mark { display: block; }
+.planet.fl-rep .fm-rep { display: block; fill: var(--rep); }
+.planet.fl-cis .fm-cis { display: block; fill: var(--cis); }
+.mini-dots circle.ctl-rep { stroke: var(--rep); stroke-width: 8; }
+.mini-dots circle.ctl-cis { stroke: var(--cis); stroke-width: 8; }
+.chip.f-rep[aria-pressed="true"] { border-color: var(--rep); color: var(--rep); }
+.chip.f-cis[aria-pressed="true"] { border-color: var(--cis); color: var(--cis); }
+
+.p-ctl { margin: 6px 0; font-size: 13px; color: var(--muted); }
+.p-ctl b { color: var(--text); }
+.p-ctl.c-rep b, .c-rep { color: var(--rep); }
+.p-ctl.c-cis b, .c-cis { color: var(--cis); }
+.ctl-set { display: flex; gap: 4px; margin: 4px 0 10px; }
+.ctl-set button { flex: 1; padding: 5px 4px; font-size: 12px; border: 1px solid var(--line); background: rgba(0, 0, 0, 0.35); color: var(--muted); }
+.ctl-set button[aria-pressed="true"].c-rep { border-color: var(--rep); color: var(--rep); }
+.ctl-set button[aria-pressed="true"].c-cis { border-color: var(--cis); color: var(--cis); }
+.ctl-set button[aria-pressed="true"].c-free { border-color: var(--text); color: var(--text); }
+
+/* Панель флота — как плашки флотов на экране галактики: рамка цвета стороны, корабли, «×N». */
+.fleet-list { display: grid; gap: 6px; }
+.fleet-panel { --side: var(--rep); position: relative; border: 1px solid color-mix(in srgb, var(--side) 70%, transparent);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--side) 16%, rgba(0, 0, 0, 0.7)), rgba(0, 0, 0, 0.72)); padding: 6px 8px 5px; min-width: 0; }
+.fleet-panel.fp-cis { --side: var(--cis); }
+.fleet-panel::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--side); }
+.fp-ships { display: flex; flex-wrap: wrap; gap: 2px 8px; align-items: center; }
+.fp-ship { display: inline-flex; align-items: center; gap: 2px; }
+.fp-ship b { font: 700 11px var(--mono); color: var(--text); }
+.ship { width: 46px; height: 18px; display: block; }
+.ship.r-small { width: 30px; height: 12px; }
+.ship.r-big { width: 54px; height: 22px; }
+.ship .hull { fill: color-mix(in srgb, var(--side, #9ab) 55%, #c9d2dc); stroke: rgba(0, 0, 0, 0.7); stroke-width: 1; fill-rule: evenodd; }
+.ship .dt { fill: none; stroke: rgba(0, 0, 0, 0.55); stroke-width: 1.2; }
+.ship.sd-rep { --side: var(--rep); }
+.ship.sd-cis { --side: var(--cis); }
+.fp-name { display: flex; align-items: center; gap: 6px; margin: 3px 0 0; font: 700 11px var(--mono); letter-spacing: 0.06em; text-transform: uppercase; color: var(--side); min-width: 0; }
+.fp-name span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fp-secret { font: 400 10px var(--mono); color: var(--muted); border: 1px dashed var(--muted); padding: 0 4px; text-transform: none; }
+.fp-edit { margin-left: auto; border: 0; background: none; color: var(--muted); font-size: 14px; padding: 0 2px; }
+.fp-edit:hover { color: var(--text); }
+.fp-note { margin: 3px 0 0; font-size: 12px; color: var(--muted); }
+.fleet-add-btn, .map-add-btn { margin-top: 6px; }
+.fleet-add-btn { width: 100%; padding: 6px; border: 1px dashed var(--line); background: none; color: var(--muted); }
+.fleet-add-btn:hover { color: var(--text); border-color: var(--text); }
+
+/* Флоты на орбите — плашки сверху над планетой, как на экране галактики. */
+.orbit-fleets { position: absolute; left: 10px; right: 10px; top: 10px; display: flex; flex-wrap: wrap; gap: 6px; pointer-events: none; z-index: 2; }
+.orbit-fleets > * { pointer-events: auto; }
+.orbit-fleets .fleet-panel { max-width: 300px; }
+.fleet-slot { width: 64px; min-height: 44px; border: 1px dashed var(--line); background: rgba(0, 0, 0, 0.45); color: var(--muted); font-size: 18px; line-height: 1; }
+.fleet-slot span { display: block; font-size: 10px; margin-top: 2px; }
+.orbit-ctl { position: absolute; right: 12px; bottom: 12px; margin: 0; padding: 3px 9px; font: 700 11px var(--mono); letter-spacing: 0.08em; text-transform: uppercase;
+  border: 1px solid var(--line); background: rgba(0, 0, 0, 0.55); color: var(--muted); z-index: 2; }
+.orbit-ctl.c-rep { border-color: var(--rep); }
+.orbit-ctl.c-cis { border-color: var(--cis); }
+
+/* Окно редактора флота. */
+.fleet-dlg { position: fixed; inset: 0; z-index: 80; display: grid; place-items: center; background: rgba(0, 0, 0, 0.6); padding: 12px; }
+.fleet-dlg[hidden] { display: none; }
+.fleet-form { width: min(560px, 100%); max-height: calc(100dvh - 24px); display: flex; flex-direction: column; border: 1px solid var(--frame); }
+.fd-bar { display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; border-bottom: 1px solid var(--line); }
+.fd-bar h2 { margin: 0; font-size: 15px; }
+.fd-x { border: 0; background: none; color: var(--muted); font-size: 22px; line-height: 1; }
+.fd-body { overflow: auto; padding: 10px 12px; display: grid; gap: 8px; }
+.fd-body label { display: grid; gap: 3px; font-size: 12px; color: var(--muted); }
+.fd-body input, .fd-body select { width: 100%; padding: 6px 8px; background: rgba(0, 0, 0, 0.45); color: var(--text); border: 1px solid var(--line); font: inherit; font-size: 14px; }
+.fd-sides { display: flex; gap: 6px; }
+.fd-sides button { flex: 1; padding: 7px; border: 1px solid var(--line); background: rgba(0, 0, 0, 0.4); color: var(--muted); }
+.fd-sides .fs-rep[aria-pressed="true"] { border-color: var(--rep); color: var(--rep); }
+.fd-sides .fs-cis[aria-pressed="true"] { border-color: var(--cis); color: var(--cis); }
+.fd-cap { margin: 4px 0 0; font-size: 12px; color: var(--muted); }
+.fd-ships { display: grid; gap: 3px; }
+.fd-ship { display: grid; grid-template-columns: 58px minmax(0, 1fr) auto; align-items: center; gap: 8px; padding: 3px 6px; border: 1px solid transparent; }
+.fd-ship.on { border-color: var(--line); background: rgba(255, 255, 255, 0.04); }
+.fd-ship .ship { width: 54px; height: 22px; }
+.fd-name { font-size: 13px; min-width: 0; }
+.fd-count { display: inline-flex; align-items: center; gap: 4px; }
+.fd-count button { width: 28px; height: 28px; border: 1px solid var(--line); background: rgba(0, 0, 0, 0.4); color: var(--text); }
+.fd-count b { min-width: 28px; text-align: center; font: 700 13px var(--mono); }
+.fd-foot { display: flex; justify-content: space-between; gap: 8px; padding: 8px 12px; border-top: 1px solid var(--line); }
+.fd-foot .ok { margin-left: auto; padding: 7px 14px; border: 1px solid var(--lane); background: rgba(0, 0, 0, 0.4); color: var(--lane); }
+.fd-foot .del { padding: 7px 10px; border: 1px solid var(--line); background: none; color: var(--muted); }
+.fd-foot .del[hidden] { display: none; }
+body.in-fleet { overflow: hidden; }
+
+/* Поиск планеты в новостях (владелец). */
+.probe { margin: 10px 0; }
+.probe label { display: grid; gap: 3px; font-size: 13px; }
+.probe small { color: var(--muted); font-size: 11px; }
+.probe-row { display: flex; gap: 6px; }
+.probe-row input { flex: 1; min-width: 0; padding: 6px 8px; background: rgba(0, 0, 0, 0.45); color: var(--text); border: 1px solid var(--line); }
+.probe-row button { padding: 6px 12px; }
+.probe-out { margin: 6px 0 0; font-size: 12px; color: var(--muted); }
+.probe-out.ok { color: var(--text); }
+.probe-out.bad { color: var(--rep); }
+.probe-out button { border: 0; background: none; color: var(--lane); text-decoration: underline; padding: 0; }
+.probe-posts { margin: 4px 0 0; padding-left: 16px; font-size: 12px; }
+
+/* Станции, астероиды и прочие объекты — значок на карте ромбом. */
+.planet.k-obj .orb-base { opacity: 0.2; }
+@media (max-width: 640px) {
+  .orbit-fleets .fleet-panel { max-width: calc(50% - 4px); }
+  .orbit-fleets .fp-note { display: none; }
+}
