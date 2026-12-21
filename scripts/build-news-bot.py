@@ -6,6 +6,7 @@ BUNDLES = [
     ('news-bot', 'cloud/news-bot.ts', 'Бот новостей «Голос Корусанта» → Discord. Вставьте ВЕСЬ этот файл в index.ts функции news-bot.'),
     ('shadow-ai', 'cloud/shadow-ai.ts', 'ИИ «Вестника Независимых Систем» (сайт КНС). Вставьте ВЕСЬ этот файл в index.ts функции shadow-ai.'),
     ('galaxy-ai', 'cloud/galaxy-ai.ts', 'ИИ карты Галактики (map.html): угадывает планету, только если в новости её нет ни в рубрике, ни в тексте. Новых планет не добавляет. Вставьте ВЕСЬ этот файл в index.ts функции galaxy-ai.'),
+    ('bv-reader', 'cloud/bv-reader.ts', 'Боевые вылеты из Discord → черновики новостей. Бот только читает два канала. Вставьте ВЕСЬ этот файл в index.ts функции bv-reader.'),
     ('shadow-bot', 'cloud/shadow-bot.ts', 'Бот КНС «Вестник Независимых Систем» → Discord. Вставьте ВЕСЬ этот файл в index.ts функции shadow-bot.'),
 ]
 for name, target, title in BUNDLES:
