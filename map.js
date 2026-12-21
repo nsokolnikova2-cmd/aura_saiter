@@ -99,7 +99,7 @@
   var svg = $('galaxy'), wrap = $('mapWrap');
   var view = {k: 1, tx: 0, ty: 0, fit: 1, w: 0, h: 0, cx: 0, cy: 0};
   var filters = {show: 'all', region: null, types: {}, lanes: true, names: false};
-  var selected = null, hovered = null, isOwner = false, news = [], newsBy = {}, settings = null, status = null;
+  var selected = null, hovered = null, isOwner = false, news = [], newsBy = {}, settings = null, status = null, requests = [];
 
   /* ---------- построение SVG ---------- */
   var defs = el('defs', {}, svg);
@@ -377,6 +377,7 @@
       miniView.setAttribute('width', Math.max(0, x1 - x0).toFixed(0)); miniView.setAttribute('height', Math.max(0, y1 - y0).toFixed(0));
     }
     if (hovered) placeTip(hovered);
+    if (mapShips) mapShips.redraw();
   }
   // Подписи не налезают друг на друга: важная планета (выбранная, под мышью, столица, крупная, с новостями) подписывается,
   // а соседняя подпись прячется до приближения.
@@ -620,7 +621,7 @@
     setTimeout(function () {
       if (selected !== p) return;
       // Неподвижный шар (крутится, если потянуть) — анимация здесь не нужна и только грузит компьютер.
-      cardGlobe = Art.scene(canvas, p, {tex: 384, size: 220, spin: 0, yaw: (hashOf(p.id) % 100) / 100, features: featuresOf(p)});
+      cardGlobe = Art.scene(canvas, p, {tex: 384, size: 220, spin: 0, interactive: false, parked: true, yaw: (hashOf(p.id) % 100) / 100, features: featuresOf(p)});
     }, 0);
   }
   function newsItem(n, withPlanet) {
@@ -784,7 +785,9 @@
     return all.filter(function (f, i) { return all.indexOf(f) === i && /^[А-Яа-яЁёA-Za-z0-9 -]{2,48}$/.test(f); });
   }
 
-  /* ---------- орбита: крутящаяся планета, справа — данные, внизу — постройки ---------- */
+  /* ---------- орбита: планета крупным планом, справа — данные, внизу — постройки ----------
+     Обновление 103: планета больше не крутится. Открывается «приближением» — экран вырастает из шарика планеты на карте;
+     флот стоит у планеты строем, как блокада; станция-верфь — на месте справа сверху. */
   var orbitGlobe = null, orbitScale = 1, orbitPlanet = null, orbitBuilds = [];
   function openOrbit(p, buildIndex) {
     if (!p) return;
@@ -824,7 +827,7 @@
     }).join('');
     pickBuilding(typeof buildIndex === 'number' ? buildIndex : -1);
     orbitScale = 1; zoomOrbit(1);
-    $('orbitSpin').setAttribute('aria-pressed', 'true');
+    zoomFrom(p);
     if (orbitGlobe) { orbitGlobe.destroy(); orbitGlobe = null; }
     stopShips('orbit'); if ($('orbitShips')) $('orbitShips').hidden = true;
     var canvas = $('orbitCanvas');
@@ -834,8 +837,8 @@
     setTimeout(function () {
       if (orbitPlanet !== p || o.hidden) return;
       var small = Math.min(window.innerWidth, window.innerHeight) < 700;
-      orbitGlobe = Art.scene(canvas, p, {tex: small ? 512 : 768, size: small ? 380 : 540, spin: 0.02,
-        yaw: (hashOf(p.id) % 100) / 100, onZoom: zoomOrbit, features: featuresOf(p)});
+      orbitGlobe = Art.scene(canvas, p, {tex: small ? 512 : 768, size: small ? 380 : 540, spin: 0, interactive: false, parked: true,
+        yaw: (hashOf(p.id) % 100) / 100, pitch: 0.16, features: featuresOf(p)});
       orbitGlobe.start();
       $('orbitLoad').hidden = true;
       stopShips('orbit');
@@ -867,13 +870,23 @@
   $('orbitClose').onclick = closeOrbit;
   $('orbitIn').onclick = function () { zoomOrbit(1.25); };
   $('orbitOut').onclick = function () { zoomOrbit(0.8); };
-  $('orbitSpin').onclick = function () {
-    if (!orbitGlobe) return;
-    var on = this.getAttribute('aria-pressed') !== 'true';
-    this.setAttribute('aria-pressed', String(on));
-    orbitGlobe.state.spin = on ? 0.02 : 0;
-    if (on && orbitGlobe.wake) orbitGlobe.wake();
-  };
+  // Колесо мыши над планетой — ближе / дальше (крутить планету больше нельзя).
+  $('orbitCanvas').parentNode.addEventListener('wheel', function (e) { if (!orbitPlanet) return; e.preventDefault(); zoomOrbit(Math.exp(-e.deltaY * 0.0015)); }, {passive: false});
+  /* «Приближение»: сцена орбиты вырастает из того места, где шарик планеты стоит на карте. */
+  function zoomFrom(p) {
+    var stage = $('orbitCanvas').parentNode, o = $('orbit');
+    var reduced = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    o.classList.remove('zoom-in');
+    if (reduced || !p.node || !p.node.getBoundingClientRect || !stage.getBoundingClientRect) return;
+    var a = p.node.getBoundingClientRect(), b = stage.getBoundingClientRect();
+    if (!b.width || !a.width) return;
+    o.style.setProperty('--zx', Math.round(a.left + a.width / 2 - (b.left + b.width / 2)) + 'px');
+    o.style.setProperty('--zy', Math.round(a.top + a.height / 2 - (b.top + b.height / 2)) + 'px');
+    void o.offsetWidth;
+    o.classList.add('zoom-in');
+    // Анимация закончилась — класс снимаем, чтобы браузер перерисовал корабли и планету в полную чёткость.
+    clearTimeout(zoomFrom.t); zoomFrom.t = setTimeout(function () { o.classList.remove('zoom-in'); }, 950);
+  }
 
 
   /* ---------- контроль и флоты (обновление 97): ставят редакторы; контроль точный — Республика, КНС или ничья ---------- */
@@ -919,7 +932,41 @@
     c.hidden = !list.length;
     if (!list.length) return null;
     // Холст кораблей в 1.7 раза больше холста планеты (см. map.css): радиус планеты на нём делится на 1.7.
-    return Art.flyby(c, {ships: list, body: body / 1.7, seed: p.id});
+    return Art.flyby(c, {ships: list, body: body / 1.7, seed: p.id, blockade: true});
+  }
+  /* Маленькие 3D-корабли у планет на общей карте (обновление 103): у каждой планеты с флотом — до трёх крошечных моделей
+     (крупные классы первыми, обе стороны, если флоты у обеих). Рисуются на своём холсте поверх карты. */
+  var mapShips = null, mapShipsCanvas = null;
+  function mapFlyers(p) {
+    var seen = {}, out = [];
+    fleetsOf(p).forEach(function (f) {
+      f.ships.forEach(function (row) {
+        var c = SHIPS.byId[row && row[0]];
+        if (!c || !c.img || !(+(row && row[1]) > 0) || seen[f.side + c.id]) return;
+        seen[f.side + c.id] = 1;
+        out.push({id: c.id, img: c.img, spin: c.spin || null, role: c.role, side: f.side});
+      });
+    });
+    out.sort(function (a, b) { return FLY_ORDER[a.role] - FLY_ORDER[b.role]; });
+    var rep = out.filter(function (x) { return x.side === 'rep'; }), cis = out.filter(function (x) { return x.side === 'cis'; });
+    return rep.length && cis.length ? rep.slice(0, 2).concat(cis.slice(0, 1 + (rep.length < 2 ? 1 : 0))).slice(0, 3) : out.slice(0, 3);
+  }
+  function mapShipItems() {
+    if (doc.body.classList.contains('in-orbit') || doc.body.classList.contains('in-dossier') || doc.body.classList.contains('locked')) return [];
+    var s = scale(), m = iconScale(s), out = [];
+    planets.forEach(function (p) {
+      if (!p.flyers || !p.flyers.length || !p.node || p.node.classList.contains('dim')) return;
+      out.push({x: view.tx + p.x * s, y: view.ty + p.y * s, r: radius(p) * m, m: m, ships: p.flyers, seed: (hashOf(p.id) % 628) / 100});
+    });
+    return out;
+  }
+  function startMapShips() {
+    if (!Art || !Art.galaxyShips || mapShips) return;
+    mapShipsCanvas = doc.createElement('canvas');
+    mapShipsCanvas.className = 'map-ships'; mapShipsCanvas.setAttribute('aria-hidden', 'true');
+    svg.parentNode.insertBefore(mapShipsCanvas, svg.nextSibling);
+    mapShips = Art.galaxyShips(mapShipsCanvas, {items: mapShipItems});
+    if (mapShips.ok) svg.classList.add('ships-on');
   }
   function stopShips(which) {
     if (which === 'orbit' && orbitShips) { orbitShips.destroy(); orbitShips = null; }
@@ -936,6 +983,7 @@
       var c = control[p.id] || '', fl = fleetsOf(p), sides = {};
       fl.forEach(function (f) { sides[f.side] = true; });
       CTL_SIDES.forEach(function (k) { p.node.classList.toggle('ctl-' + k, c === k); });
+      p.flyers = mapFlyers(p);
       p.node.classList.toggle('fl-rep', !!sides.rep);
       p.node.classList.toggle('fl-cis', !!sides.cis);
       if (p.miniDot) CTL_SIDES.forEach(function (k) { p.miniDot.classList.toggle('ctl-' + k, c === k); });
@@ -1129,7 +1177,7 @@
       if (dosPlanet !== p || box.hidden) return;
       // Неподвижный большой шар — без постоянной анимации (сайт не подвисает).
       var small = Math.min(window.innerWidth, window.innerHeight) < 700;
-      dosGlobe = Art.scene($('dosCanvas'), p, {tex: small ? 384 : 640, size: small ? 300 : 520, spin: 0, yaw: (hashOf(p.id) % 100) / 100, features: featuresOf(p)});
+      dosGlobe = Art.scene($('dosCanvas'), p, {tex: small ? 384 : 640, size: small ? 300 : 520, spin: 0, interactive: false, parked: true, yaw: (hashOf(p.id) % 100) / 100, features: featuresOf(p)});
       stopShips('dos');
       dosShips = startShips('dosShips', p, dosGlobe.body || 0.43, small);
     }, 30);
@@ -1616,26 +1664,64 @@
       '<button type="button" data-own="logout">Выйти</button></div>' +
       (log ? '<ul class="own-log">' + log + '</ul>' : '') + devBridge(s);
   }
-  /* Обновление 101: связь с разработчиком. «Заявка разработчику» открывает на GitHub готовую заявку (issue) в репозитории
-     сайта — владельцу остаётся нажать «Submit new issue» (нужно быть вошедшим в GitHub; паролей сайт не хранит).
-     Разработчик (ИИ в чате Арены) читает открытые заявки в начале каждого чата. Ссылку на сам чат владелец сохраняет здесь. */
-  var DEV_REPO = 'https://github.com/nsokolnikova2-cmd/aura_saiter';
+  /* Связь с разработчиком. Обновление 103: заявки — прямо на сайте, без GitHub. Владелец пишет заявку здесь, она хранится
+     в базе карты со статусом: «новая» → «передана» (после «Скопировать для чата») → «готово». Кнопка «Скопировать для чата»
+     собирает все новые заявки в один текст — его остаётся вставить в чат с разработчиком в Арене (ссылка на чат — ниже). */
+  var REQ_STATUS = {'new': 'Новая', sent: 'Передана', done: 'Готово'};
   function devBridge(s) {
     var chat = s && typeof s.chatUrl === 'string' && /^https:\/\/[^\s"'<>]+$/.test(s.chatUrl) ? s.chatUrl : '';
-    return '<form class="dev-req" autocomplete="off"><label>✉ Заявка разработчику<small>что поправить или добавить; откроется GitHub — нажмите там «Submit new issue». ' +
-      'Разработчик прочитает заявку в начале следующего чата</small>' +
+    var fresh = requests.filter(function (q) { return q.status === 'new'; }).length;
+    var items = requests.map(function (q) {
+      var st = REQ_STATUS[q.status] ? q.status : 'new';
+      return '<li class="req req-' + st + '"><div class="req-head"><b>' + esc(q.title) + '</b><span class="req-st">' + esc(REQ_STATUS[st]) + '</span></div>' +
+        (q.details ? '<p>' + esc(q.details) + '</p>' : '') +
+        '<small>' + esc(ago(q.at)) + (q.place ? ' · ' + esc(q.place) : '') + '</small>' +
+        '<span class="req-btns">' + (st !== 'done' ? '<button type="button" data-req="done" data-id="' + esc(q.id) + '">✓ Готово</button>' : '<button type="button" data-req="new" data-id="' + esc(q.id) + '">↺ Вернуть</button>') +
+        '<button type="button" data-req="delete" data-id="' + esc(q.id) + '" aria-label="Удалить заявку">×</button></span></li>';
+    }).join('');
+    return '<div class="dev-box"><form class="dev-req" autocomplete="off"><label>✉ Заявка разработчику<small>что поправить или добавить на сайте. Заявка сохранится здесь; ' +
+      'потом нажмите «Скопировать для чата» и вставьте текст в чат с разработчиком</small>' +
       '<input name="title" maxlength="120" required placeholder="Коротко: что сделать">' +
-      '<textarea name="body" rows="3" maxlength="1500" placeholder="Подробности (по желанию)"></textarea></label>' +
-      '<div class="own-btns"><button type="submit">Открыть заявку в GitHub</button>' +
-      '<a class="own-link" href="' + esc(DEV_REPO + '/issues') + '" target="_blank" rel="noopener">Все заявки</a></div></form>' +
+      '<textarea name="body" rows="3" maxlength="2000" placeholder="Подробности (по желанию)"></textarea></label>' +
+      '<div class="own-btns"><button type="submit">Сохранить заявку</button>' +
+      '<button type="button" data-req="copy"' + (fresh ? '' : ' disabled') + '>📋 Скопировать для чата' + (fresh ? ' (' + fresh + ')' : '') + '</button></div></form>' +
+      (items ? '<ul class="req-list">' + items + '</ul>' : '<p class="hint">Заявок пока нет.</p>') + '</div>' +
       '<form class="chat-url" autocomplete="off"><label>💬 Чат с разработчиком в Арене<small>вставьте ссылку на чат — здесь появится кнопка, чтобы открыть его в один клик</small>' +
       '<span class="probe-row"><input name="url" type="url" maxlength="500" placeholder="https://…" value="' + esc(chat) + '"><button type="submit">Сохранить</button></span></label>' +
       (chat ? '<a class="own-link own-chat" href="' + esc(chat) + '" target="_blank" rel="noopener">Открыть чат в Арене ↗</a>' : '') + '</form>';
   }
-  function devIssueUrl(title, body) {
-    var where = (SIDE === 'cis' ? 'карта КНС (map-cis.html)' : 'карта Республики (map.html)') + (selected ? ', планета «' + selected.name + '»' : '');
-    var text = (body ? body + '\n\n' : '') + '---\nЗаявка с сайта: ' + where + '.\nОтправлено: ' + new Date().toLocaleString('ru-RU') + '.';
-    return DEV_REPO + '/issues/new?labels=site-request&title=' + encodeURIComponent(title) + '&body=' + encodeURIComponent(text);
+  function devPlace() {
+    return (SIDE === 'cis' ? 'карта КНС' : 'карта Республики') + (selected ? ', планета «' + selected.name + '»' : '');
+  }
+  // Текст для чата: все новые заявки списком.
+  function requestsText(list) {
+    return 'Заявки с карты Галактики (' + list.length + '):\n' + list.map(function (q, i) {
+      return (i + 1) + '. ' + q.title + (q.details ? '\n   ' + q.details.replace(/\n+/g, '\n   ') : '') + (q.place ? '\n   (' + q.place + ')' : '');
+    }).join('\n');
+  }
+  function copyText(text) {
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) return navigator.clipboard.writeText(text).then(function () { return true; }, function () { return copyOld(text); });
+    } catch (_) { /* старый способ ниже */ }
+    return Promise.resolve(copyOld(text));
+  }
+  function copyOld(text) {
+    var t = doc.createElement('textarea'); t.value = text; t.setAttribute('readonly', ''); t.style.position = 'fixed'; t.style.opacity = '0';
+    doc.body.appendChild(t); t.select();
+    var ok = false; try { ok = doc.execCommand('copy'); } catch (_) { ok = false; }
+    doc.body.removeChild(t); return ok;
+  }
+  function requestAction(what, id) {
+    if (what === 'copy') {
+      var fresh = requests.filter(function (q) { return q.status === 'new'; });
+      if (!fresh.length) return;
+      copyText(requestsText(fresh)).then(function (ok) {
+        if (!ok) { toast('Не получилось скопировать — выделите текст заявки вручную', true); return; }
+        act('request_status', {ids: fresh.map(function (q) { return q.id; }), status: 'sent'}, 'Скопировано: вставьте текст в чат с разработчиком (Ctrl+V)');
+      });
+    } else if (what === 'delete') {
+      if (window.confirm('Удалить заявку?')) act('request_delete', {id: id}, 'Заявка удалена');
+    } else act('request_status', {id: id, status: what}, what === 'done' ? 'Заявка отмечена как готовая' : 'Заявка снова открыта');
   }
   // Результат поиска планеты в новостях (обновление 97).
   var probeResult = '';
@@ -1673,8 +1759,7 @@
       e.preventDefault();
       var t = e.target.elements.title.value.trim().replace(/\s+/g, ' ');
       if (!t) return;
-      var win = window.open(devIssueUrl(t, e.target.elements.body.value.trim()), '_blank', 'noopener');
-      toast(win === null ? 'Браузер не дал открыть вкладку — разрешите всплывающие окна' : 'Заявка открыта в GitHub — нажмите там «Submit new issue»');
+      act('request_add', {title: t, details: e.target.elements.body.value.trim(), place: devPlace()}, 'Заявка сохранена');
       return;
     }
     if (e.target.classList.contains('chat-url')) {
@@ -1715,6 +1800,8 @@
   $('ownerSection').addEventListener('click', function (e) {
     var go = e.target.closest('[data-probe-go]');
     if (go) { select(go.getAttribute('data-probe-go'), true); return; }
+    var rq = e.target.closest('[data-req]');
+    if (rq) { requestAction(rq.getAttribute('data-req'), rq.getAttribute('data-id')); return; }
     var b = e.target.closest('[data-own]'); if (!b) return;
     var what = b.getAttribute('data-own');
     if (what === 'rescan') act('rescan', {}, 'Готово: новости проверены заново');
@@ -1736,6 +1823,7 @@
     data = data || {};
     isOwner = data.isOwner === true;
     settings = data.settings || null; status = data.status || null;
+    requests = Array.isArray(data.requests) ? data.requests.filter(function (q) { return q && q.id != null && typeof q.title === 'string'; }) : [];
     var nextExtra = Array.isArray(data.planets) ? data.planets : [];
     if (!sameExtra(nextExtra, extraRaw)) {
       extraRaw = nextExtra;
@@ -1779,10 +1867,12 @@
       var f = view.fit / oldFit;
       view.tx = view.w / 2 + (view.tx - ow / 2) * f; view.ty = view.cy + (view.ty - oc) * f;
       render(true);
+      if (mapShips) mapShips.resize();
     }, 80);
   });
   measure();
   buildPlanets();
+  startMapShips();
   renderFilters();
   renderStats();
   renderTicker();

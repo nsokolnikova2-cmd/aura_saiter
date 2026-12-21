@@ -1,4 +1,6 @@
--- Карта Галактики ↔ новости «Голоса Корусанта» и «Вестника Независимых Систем». Версия 7.
+-- Карта Галактики ↔ новости «Голоса Корусанта» и «Вестника НезависимыхСистем». Версия 9.
+-- • Версия 9: заявки разработчику — прямо на сайте (без GitHub): владелец пишет заявку в своей панели, она хранится здесь
+--   со статусом (новая → передана → готово); кнопка «Скопировать для чата» собирает новые заявки в текст для чата.
 -- • Версия 7: у каждой версии карты свои новости (Республика — «Голос Корусанта», КНС — «Вестник»);
 --   контроль планет (точный: Республика, КНС или ничей) и флоты у планет — их ставят редакторы
 --   (Республика — редакторы «Голоса», КНС — редакторы «Вестника», владелец — всё);
@@ -191,6 +193,17 @@ create table if not exists voc_private.galaxy_log(
 revoke all on voc_private.galaxy_maps,voc_private.galaxy_control,voc_private.galaxy_fleets from public,anon,authenticated;
 revoke all on voc_private.galaxy_config,voc_private.galaxy_catalog,voc_private.galaxy_planets,voc_private.galaxy_news,
   voc_private.galaxy_hidden,voc_private.galaxy_seen,voc_private.galaxy_log from public,anon,authenticated;
+-- Версия 9: заявки разработчику (видит и пишет только владелец карты).
+create table if not exists voc_private.galaxy_requests(
+  id bigserial primary key,
+  title text not null,
+  details text not null default '',
+  place text not null default '',
+  status text not null default 'new' check (status in ('new','sent','done')),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+revoke all on voc_private.galaxy_requests from public,anon,authenticated;
 
 -- CATALOG-BEGIN
 delete from voc_private.galaxy_catalog;
@@ -916,6 +929,11 @@ begin
       'control',v_ctl,'controlWhy',v_why,'fleets',v_fleets,
       'edit',case when v_ed_rep or v_ed_cis then jsonb_build_object('rep',v_ed_rep,'cis',v_ed_cis) end,
       'settings',case when v_is_owner then jsonb_build_object('open',c.open,'ai',c.ai_enabled,'voc',c.site_voc,'cis',c.site_cis,'dailyLimit',c.daily_limit,'chatUrl',c.chat_url) end,
+      -- Версия 9: заявки разработчику — только владельцу (новые и переданные сверху, готовые — последние 20).
+      'requests',case when v_is_owner then (select coalesce(jsonb_agg(jsonb_build_object('id',q.id,'title',q.title,'details',q.details,'place',q.place,
+          'status',q.status,'at',(extract(epoch from q.created_at)*1000)::bigint) order by q.status='done',q.id desc),'[]')
+        from (select * from voc_private.galaxy_requests where status<>'done'
+          union all (select * from voc_private.galaxy_requests where status='done' order by id desc limit 20)) q) end,
       'status',case when v_is_owner then jsonb_build_object(
         'queue',(select count(*) from voc_private.galaxy_seen where ai='queued'),
         'war',(select count(*) from voc_private.galaxy_seen where war='queued'),
@@ -1008,6 +1026,26 @@ begin
       update voc_private.galaxy_seen set ai='skip' where ai='queued' and locked_until is null;
       update voc_private.galaxy_seen set war='skip' where war='queued' and war_lock is null;
     end if;
+    return jsonb_build_object('ok',true);
+  elsif p_action='request_add' then
+    -- Версия 9: заявка разработчику прямо на сайте.
+    v_title:=left(regexp_replace(btrim(coalesce(p_data->>'title','')),'\s+',' ','g'),120);
+    if v_title='' then raise exception 'GALAXY_BAD_DATA'; end if;
+    if (select count(*) from voc_private.galaxy_requests where status<>'done')>=100 then raise exception 'GALAXY_LIMIT'; end if;
+    insert into voc_private.galaxy_requests(title,details,place)
+    values(v_title,left(btrim(coalesce(p_data->>'details','')),2000),left(btrim(coalesce(p_data->>'place','')),200)) returning id into n;
+    return jsonb_build_object('ok',true,'id',n);
+  elsif p_action='request_status' then
+    -- ids: несколько заявок разом (например, все новые после «Скопировать для чата»).
+    if coalesce(p_data->>'status','') not in ('new','sent','done') then raise exception 'GALAXY_BAD_DATA'; end if;
+    update voc_private.galaxy_requests set status=p_data->>'status',updated_at=now()
+    where id in (select (e#>>'{}')::bigint from jsonb_array_elements(case when jsonb_typeof(p_data->'ids')='array' then p_data->'ids'
+      else jsonb_build_array(p_data->'id') end) e where (e#>>'{}') ~ '^[0-9]{1,18}$');
+    if not found then raise exception 'GALAXY_NOT_FOUND'; end if;
+    return jsonb_build_object('ok',true);
+  elsif p_action='request_delete' then
+    delete from voc_private.galaxy_requests where id::text=coalesce(p_data->>'id','');
+    if not found then raise exception 'GALAXY_NOT_FOUND'; end if;
     return jsonb_build_object('ok',true);
   elsif p_action='unlink' then
     delete from voc_private.galaxy_news where site=p_data->>'site' and post_id=p_data->>'postId' and planet_id=p_data->>'planet';
@@ -1275,4 +1313,5 @@ select jsonb_build_object('планет_на_карте',(select count(*) from v
   'стороны',(select jsonb_object_agg(x.side,x.n) from (select case side when 'rep' then 'Республика' when 'cis' then 'КНС'
     when 'neutral' then 'нейтралы' else 'хатты и пираты' end side,count(*) n from voc_private.galaxy_control group by 1) x),
   'военных_новостей_в_очереди_ИИ',(select count(*) from voc_private.galaxy_seen where war='queued'),
-  'версия',8) as "карта галактики";
+  'заявок разработчику',(select count(*) from voc_private.galaxy_requests where status<>'done'),
+  'версия',9) as "карта галактики";

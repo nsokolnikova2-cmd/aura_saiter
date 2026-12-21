@@ -1040,18 +1040,14 @@ test('map update 101: real week of the year with the year («новый год»
   assert.match(own.textContent, /Сводки о захватах: в очереди 3, сегодня 2/);
   assert.match(own.textContent, /Кашиик: Республика → КНС — «Флот КНС у Кашиика»/);
   assert.equal(own.querySelector('.own-chat').getAttribute('href'), 'https://arena.ai/c/chat-1');
-  const opened = [];
-  w.open = (url, target, feat) => { opened.push([url, target, feat]); return {}; };
+  // Обновление 103: заявка разработчику сохраняется прямо на сайте (без GitHub).
   const req = own.querySelector('form.dev-req');
-  req.elements.title.value = 'Добавить планету Зерон';
+  req.elements.title.value = '  Добавить   планету Зерон ';
   req.elements.body.value = 'Её назвали в новости';
   req.dispatchEvent(new w.Event('submit', {bubbles: true, cancelable: true}));
-  assert.equal(opened.length, 1);
-  const u = new URL(opened[0][0]);
-  assert.equal(u.origin + u.pathname, 'https://github.com/nsokolnikova2-cmd/aura_saiter/issues/new');
-  assert.equal(u.searchParams.get('title'), 'Добавить планету Зерон');
-  assert.match(u.searchParams.get('body'), /Её назвали в новости[\s\S]*карта Республики[\s\S]*Кашиик/);
-  assert.equal(opened[0][2], 'noopener');
+  await pg.tick(30);
+  assert.deepEqual(calls.filter(c => c[0] === 'request_add').pop()[1], {title: 'Добавить планету Зерон', details: 'Её назвали в новости', place: 'карта Республики, планета «Кашиик»'});
+  assert.doesNotMatch(fs.readFileSync('map.js', 'utf8'), /issues\/new|Submit new issue/, 'no GitHub round trip any more');
   const chat = own.querySelector('form.chat-url');
   chat.elements.url.value = 'javascript:alert(1)';
   chat.dispatchEvent(new w.Event('submit', {bubbles: true, cancelable: true}));
@@ -1111,4 +1107,99 @@ test('map update 102: the orbital shipyard is a real 3D station sheet (24 views,
   const css = fs.readFileSync('map.css', 'utf8');
   assert.match(css, /body\.side-open \.mini \{ left: 344px; \}/, 'minimap moves right of the open menu');
   assert.match(css, /\.news-item\.s-cis \.ni-ph/, 'КНС news badge is red');
+});
+
+test('map update 103: developer requests live on the site (save, list with statuses, copy for the chat marks them sent, done, delete); planets no longer spin; the orbit opens with a zoom from the map; the fleet stands as a blockade; tiny 3D ships fly around planets on the galaxy map', async () => {
+  const now = Date.now();
+  const data = {isOwner: true, open: true, edit: {rep: true, cis: true}, planets: [], news: [],
+    settings: {open: true, ai: true, voc: true, cis: true, dailyLimit: 40, chatUrl: ''}, status: {queue: 0, today: 0, log: []},
+    requests: [{id: 7, title: 'Сделать заявки на сайте', details: 'Без GitHub', place: 'карта Республики', status: 'new', at: now - 60e3},
+      {id: 6, title: 'Новая <b>станция</b>', details: '', place: '', status: 'new', at: now - 120e3},
+      {id: 5, title: 'Красивее меню', details: '', place: '', status: 'sent', at: now - 86400e3},
+      {id: 4, title: 'Убрать пинги', details: '', place: '', status: 'done', at: now - 3 * 86400e3},
+      {id: 'x', bad: true}],
+    control: {kuat: 'rep', christophsis: 'rep'},
+    fleets: [{id: 1, planet: 'kuat', side: 'rep', name: 'Флот', note: '', visible: 'all', ships: [['venator', 2], ['victory', 1], ['arc170', 12], ['pelta', 1]]},
+      {id: 2, planet: 'christophsis', side: 'rep', name: 'Флот', note: '', visible: 'all', ships: [['venator', 2]]},
+      {id: 3, planet: 'christophsis', side: 'cis', name: 'Блокада', note: '', visible: 'all', ships: [['munificent', 2], ['recusant', 1], ['vulture', 20]]}]};
+  const pg = cloudPage({data, hash: '#kuat'});
+  await pg.tick(80);
+  const {d, w, api, calls, click} = pg;
+  const own = () => d.getElementById('ownerSection');
+  const items = [...own().querySelectorAll('.req-list .req')];
+  assert.equal(items.length, 4, 'broken rows skipped');
+  assert.match(items[0].textContent, /Сделать заявки на сайте.*Новая.*Без GitHub/);
+  assert.ok(own().querySelector('.req-list').innerHTML.includes('&lt;b&gt;'), 'request text is escaped');
+  assert.match(items[2].textContent, /Передана/);
+  assert.match(items[3].textContent, /Готово/);
+  assert.ok(items[3].classList.contains('req-done'));
+  const copyBtn = own().querySelector('[data-req="copy"]');
+  assert.match(copyBtn.textContent, /Скопировать для чата \(2\)/);
+  let copied = '';
+  Object.defineProperty(w.navigator, 'clipboard', {configurable: true, value: {writeText: async t => { copied = t; }}});
+  click(copyBtn);
+  await pg.tick(40);
+  assert.match(copied, /^Заявки с карты Галактики \(2\):\n1\. Сделать заявки на сайте\n {3}Без GitHub\n {3}\(карта Республики\)\n2\. Новая <b>станция<\/b>$/);
+  assert.deepEqual(calls.filter(c => c[0] === 'request_status').pop()[1], {ids: [7, 6], status: 'sent'});
+  click(own().querySelector('[data-req="done"][data-id="5"]'));
+  await pg.tick(30);
+  assert.deepEqual(calls.filter(c => c[0] === 'request_status').pop()[1], {id: '5', status: 'done'});
+  click(own().querySelector('[data-req="new"][data-id="4"]'));
+  await pg.tick(30);
+  assert.deepEqual(calls.filter(c => c[0] === 'request_status').pop()[1], {id: '4', status: 'new'});
+  w.confirm = () => true;
+  click(own().querySelector('[data-req="delete"][data-id="6"]'));
+  await pg.tick(30);
+  assert.deepEqual(calls.filter(c => c[0] === 'request_delete').pop()[1], {id: '6'});
+  data.requests = [];
+  pg.state.requests = [];
+  click(own().querySelector('[data-req="delete"][data-id="7"]'));
+  await pg.tick(30);
+  assert.match(own().textContent, /Заявок пока нет/);
+  assert.ok(own().querySelector('[data-req="copy"]').disabled);
+
+  // Планеты не крутятся: нет кнопки вращения, шары без вращения и без перетаскивания.
+  assert.equal(d.getElementById('orbitSpin'), null);
+  for (const f of ['map.html', 'map-cis.html']) assert.doesNotMatch(fs.readFileSync(f, 'utf8'), /orbitSpin|тяните, чтобы повернуть/);
+  const js = fs.readFileSync('map.js', 'utf8');
+  for (const m of js.matchAll(/Art\.scene\([^;]+;/g)) assert.match(m[0], /spin: 0, interactive: false/, m[0]);
+  // Приближение: орбита открывается с анимацией из точки планеты на карте.
+  api.openOrbit(api.planets.find(p => p.id === 'kuat'));
+  await pg.tick(20);
+  assert.match(fs.readFileSync('map.css', 'utf8'), /@keyframes orbit-zoom \{ from \{ translate: var\(--zx, 0\) var\(--zy, 0\); scale: 0\.06/);
+  assert.match(js, /function zoomFrom\(p\)/);
+  assert.match(js, /blockade: true/);
+  // Маленькие корабли на общей карте: до трёх, крупные первыми, при двух сторонах — обе.
+  const fly = id => JSON.parse(JSON.stringify(api.planets.find(p => p.id === id).flyers.map(f => f.side + ':' + f.id)));
+  assert.deepEqual(fly('kuat'), ['rep:venator', 'rep:victory', 'rep:pelta']);
+  assert.deepEqual(fly('christophsis'), ['rep:venator', 'cis:recusant', 'cis:munificent']);
+  assert.deepEqual(fly('naboo'), []);
+  w.close();
+
+  // Блокада: корабли стоят на месте полукругом перед планетой, КНС справа, Республика слева, не налезают друг на друга.
+  const Art = require('../map-planet.js');
+  const fw = {};
+  new Function('window', fs.readFileSync('map-fleet.js', 'utf8'))(fw);
+  const S = fw.VocGalaxyShips.byId;
+  const prevImage = global.Image;
+  global.Image = class { set src(v) { this._s = v; this.naturalWidth = 1440; this.naturalHeight = 600; if (this.onload) this.onload(); } get src() { return this._s; } };
+  const canvas = {width: 1000, height: 1000, getContext: () => new Proxy({}, {get: () => () => ({addColorStop() {}}), set: () => true}), getBoundingClientRect: () => ({width: 1000, height: 1000})};
+  const ships = ['venator', 'victory', 'munificent', 'recusant', 'pelta', 'vulture'].map((id, i) => ({img: S[id].img, spin: S[id].spin, role: S[id].role, side: i % 2 ? 'cis' : 'rep'}));
+  const fb = Art.flyby(canvas, {ships, body: 0.43 / 1.7, seed: 'christophsis', blockade: true});
+  const a = fb.layout(Date.now()), b = fb.layout(Date.now() + 20000);
+  fb.destroy();
+  assert.deepEqual(a.map(p => [Math.round(p.x), Math.round(p.y)]), b.map(p => [Math.round(p.x), Math.round(p.y)]), 'the blockade does not move');
+  assert.ok(a.every(p => p.z >= 0), 'all in front of the planet');
+  const cisX = a.filter(p => p.side === 'cis').map(p => p.x), repX = a.filter(p => p.side === 'rep').map(p => p.x);
+  assert.ok(cisX.length && repX.length && Math.min(...cisX) > Math.max(...repX), 'КНС on the right, Республика on the left');
+  const byUnit = {};
+  a.forEach(p => { (byUnit[p.unit] = byUnit[p.unit] || []).push(p); });
+  const leads = Object.values(byUnit).map(g => g[0]);
+  for (let i = 0; i < leads.length; i++) for (let j = i + 1; j < leads.length; j++) {
+    const p = leads[i], q = leads[j];
+    assert.ok(Math.hypot(p.x - q.x, (p.y - q.y) * 2.2) >= (p.L + q.L) / 2 * 0.8, 'blockade ships keep apart ' + i + '/' + j);
+  }
+  assert.equal(typeof Art.galaxyShips, 'function');
+  assert.equal(Art.galaxyShips({getContext: () => null}).ok, false, 'no canvas — nothing breaks');
+  if (prevImage === undefined) delete global.Image; else global.Image = prevImage;
 });
