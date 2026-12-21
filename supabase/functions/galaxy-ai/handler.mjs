@@ -49,6 +49,8 @@ export function planetForms(name) {
 const plain = value => String(value ?? '').replace(/<br\s*\/?>/gi, ' ').replace(/<[^>]*>/g, ' ')
   .replace(/&nbsp;/g, ' ').replace(/&laquo;/g, '«').replace(/&raquo;/g, '»').replace(/&quot;/g, '"').replace(/&amp;/g, '&')
   .replace(/\s+/g, ' ').trim();
+// Досье: те же правила, но абзацы (пустая строка между ними) сохраняются.
+const paragraphs = value => String(value ?? '').split(/\n\s*\n/).map(plain).filter(Boolean).slice(0, 6).join('\n\n');
 const cut = (text, limit) => { const chars = [...String(text || '')]; return chars.length <= limit ? chars.join('') : chars.slice(0, limit - 1).join('').trimEnd() + '…'; };
 const norm = s => String(s || '').toLowerCase().replace(/ё/g, 'е').replace(/[^а-яa-z0-9]+/g, ' ').trim();
 
@@ -69,10 +71,13 @@ export const PROMPT_NEW = `Ты — картограф ролевого мира
    mid (Среднее Кольцо), outer (Внешнее Кольцо), unknown (Неизведанные Регионы);
    "near" — ближайшая планета из known (по канону «Звёздных войн» или по тексту);
    "about" — одно-два коротких предложения: что это за мир (по тексту новости и канону, без событий новости);
-   "species" — кто там живёт, коротко (если неизвестно — пусто).
+   "species" — кто там живёт, коротко (если неизвестно — пусто);
+   "lore" — подробное досье мира для экрана планеты: 3–5 предложений о природе, городах, жителях и истории мира
+   (по канону «Звёздных войн», если мир известен, иначе — по тексту новости; без событий самой новости, без цифр и игровых данных).
+Если есть "hint" — владелец карты сообщает, что в новости названа планета с таким названием: проверь её в первую очередь.
 Не бери имена людей, кораблей, городов, баз, организаций и областей (Внешнее Кольцо, Ядро, Республика, Сенат). Не придумывай названий, которых нет в новости.
 Если не уверен или новость не про конкретное место — верни пустые списки.
-Ответ — только JSON: {"known":["…"],"new":[{"name":"…","type":"…","region":"…","near":"…","about":"…","species":"…"}]}`;
+Ответ — только JSON: {"known":["…"],"new":[{"name":"…","type":"…","region":"…","near":"…","about":"…","species":"…","lore":"…"}]}`;
 
 // Общие слова — не планеты.
 const NOT_PLANETS = new Set(['республика', 'галактическая республика', 'конфедерация', 'кнс', 'галактика', 'сенат', 'ядро', 'кольцо',
@@ -105,7 +110,7 @@ export function galaxyAnswer(value, job, known) {
     const near = knownByNorm.get(norm(plain(p.near))) || '';
     out.planets = [{
       name, type: TYPES.includes(p.type) ? p.type : 'rocky', region: REGIONS.includes(p.region) ? p.region : '',
-      near, about: cut(plain(p.about), 300), species: cut(plain(p.species), 60), forms
+      near, about: cut(plain(p.about), 300), species: cut(plain(p.species), 60), lore: cut(paragraphs(p.lore), 1200), forms
     }];
     break;
   }
@@ -167,6 +172,7 @@ export function createGalaxyHandler({supabaseUrl, serviceKey, workerUrl, workerS
         const fresh = job.mode === 'new';
         const input = {title: plain(job.title), lead: plain(job.lead), text: cut(plain(job.text), 5000), known: names};
         if (fresh) input.tag = plain(job.tag);
+        if (fresh && job.hint) input.hint = cut(plain(job.hint), 40);
         const answer = galaxyAnswer(await ask(input, fresh ? PROMPT_NEW : PROMPT), job, known);
         await done({result: 'ok', known: answer.known, planets: answer.planets});
       } catch (error) {

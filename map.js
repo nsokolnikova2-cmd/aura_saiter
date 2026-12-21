@@ -190,17 +190,23 @@
   function radius(p) { return p.capital ? 12 : p.major ? 10 : p.ai ? 6.5 : 7.5; }
   function makeNode(p) {
     var type = typeOf(p), rr = radius(p);
-    var gp = el('g', {'class': 'planet' + (p.major ? ' major' : '') + (p.capital ? ' capital' : '') + (p.ai ? ' ai' : ''), tabindex: 0, role: 'button',
+    var kind = Art && Art.kind ? Art.kind(p) : 'planet';
+    var gp = el('g', {'class': 'planet' + (p.major ? ' major' : '') + (p.capital ? ' capital' : '') + (p.ai ? ' ai' : '') + (kind !== 'planet' ? ' k-obj k-' + kind : ''), tabindex: 0, role: 'button',
       'aria-label': p.name + ', ' + type.name + (p.zone ? ', ' + p.zone : '') + (p.ai ? ', добавлена ИИ по новостям' : ''), 'data-id': p.id}, planetLayer);
     el('circle', {r: rr + 11, 'class': 'hit'}, gp);
     el('circle', {r: rr + 13, 'class': 'sel'}, gp);
     el('circle', {r: rr + 7, 'class': 'news-ring'}, gp);
     el('circle', {r: rr + 3.5, 'class': 'halo'}, gp);
     if (p.ai) el('circle', {r: rr + 1.5, 'class': 'ai-ring'}, gp);
+    el('circle', {r: rr + 2.6, 'class': 'ctl-ring'}, gp);
     el('circle', {r: rr, fill: 'url(#o-' + (D.types[p.type] ? p.type : 'rocky') + ')', 'class': 'orb-base'}, gp);
     var s = rr * 2 / 0.86;
     p.orbImg = el('image', {'class': 'orb', x: (-s / 2).toFixed(2), y: (-s / 2).toFixed(2), width: s.toFixed(2), height: s.toFixed(2)}, gp);
     p.orbPx = Math.min(96, Math.round(s * 2));
+    // Флоты у планеты — шевроны слева сверху (цвет стороны).
+    var fm = el('g', {'class': 'fleet-mark', transform: 'translate(' + (-rr - 6) + ' ' + (-rr - 2) + ')'}, gp);
+    el('path', {'class': 'fm-rep', d: 'M-5 -6 L5 -3 L-5 0 L-2 -3 Z'}, fm);
+    el('path', {'class': 'fm-cis', d: 'M-5 1 L5 4 L-5 7 L-2 4 Z'}, fm);
     var badge = el('g', {'class': 'news-badge', transform: 'translate(' + (rr + 1) + ' ' + (-rr - 1) + ')'}, gp);
     el('circle', {r: 7}, badge);
     p.badgeText = el('text', {y: 3.5, 'text-anchor': 'middle'}, badge);
@@ -237,6 +243,7 @@
     buildLanes();
     buildMini();
     markNews();
+    markControl();
     applyFilters();
     if (selected) { selected = byId[selected.id] || null; if (selected) { selected.node.classList.add('selected'); planetLayer.appendChild(selected.node); } }
     highlightLanes();
@@ -494,7 +501,7 @@
     var text = p.about || (p.ai ? 'Добавлена ИИ по новостям.' : '');
     var fresh = (newsBy[p.id] || []).filter(function (n) { return Date.now() - n.at < FRESH_MS; }).length;
     return '<div class="tip-head"><i class="tip-orb" style="--c:' + esc(type.color) + '"></i><b>' + esc(p.name) + '</b></div>' +
-      '<p class="tip-zone">' + esc(type.name) + ' · ' + esc(p.zone || (regions[p.region] ? regions[p.region].name : '')) + '</p>' +
+      '<p class="tip-zone">' + esc(kindName(p)) + ' · ' + esc(p.zone || (regions[p.region] ? regions[p.region].name : '')) + '</p>' +
       (text ? '<p class="tip-text">' + esc(text) + '</p>' : '') +
       (p.species ? '<p class="tip-sp">Жители: ' + esc(p.species) + '</p>' : '') +
       (fresh ? '<p class="tip-news">Свежих новостей: ' + fresh + '</p>' : '');
@@ -559,6 +566,7 @@
   });
   doc.addEventListener('keydown', function (e) {
     if (e.key !== 'Escape') return;
+    if (!$('fleetDlg').hidden) { closeFleet(); return; }
     if (!$('viewer').hidden) { closeViewer(); return; }
     if (!$('dossier').hidden) { closeDossier(); return; }
     if (!$('orbit').hidden) { closeOrbit(); return; }
@@ -611,7 +619,7 @@
     setTimeout(function () {
       if (selected !== p) return;
       // Неподвижный шар (крутится, если потянуть) — анимация здесь не нужна и только грузит компьютер.
-      cardGlobe = Art.globe(canvas, Art.texture(p, 384), {size: 220, spin: 0, yaw: (hashOf(p.id) % 100) / 100});
+      cardGlobe = Art.scene(canvas, p, {tex: 384, size: 220, spin: 0, yaw: (hashOf(p.id) % 100) / 100, features: featuresOf(p)});
     }, 0);
   }
   function newsItem(n, withPlanet) {
@@ -683,18 +691,20 @@
     var facts = [['Климат', L.climate], ['Население', L.population], ['Столица', L.capital]].filter(function (f) { return f[1]; });
     body.innerHTML =
       '<h2 id="panelName">' + esc(p.name) + '</h2>' +
-      '<p class="p-type"><i style="background:' + esc(type.color) + '"></i>' + esc(type.name) + ' · ' + esc(zone) + '</p>' +
+      '<p class="p-type"><i style="background:' + esc(type.color) + '"></i>' + esc(kindName(p)) + ' · ' + esc(zone) + '</p>' +
       (p.ai ? '<p class="ai-note">✦ Добавлена ИИ по новостям' + (p.approx ? ' · <b>примерное положение</b>' : ' · положение подтверждено') + '</p>' : '') +
       (p.about ? '<p class="p-about">' + esc(p.about) + '</p>' : '') +
       (p.species ? '<p class="p-species"><span>Жители:</span> ' + esc(p.species) + '</p>' : '') +
       (near ? '<p class="muted">Рядом: ' + esc(near) + '</p>' : '') +
+      ctlLine(p) + ctlButtons(p) +
       (facts.length ? '<dl class="p-facts">' + facts.map(function (f) { return '<dt>' + esc(f[0]) + '</dt><dd>' + esc(f[1]) + '</dd>'; }).join('') + '</dl>' : '') +
       '<div class="p-builds" aria-label="Постройки">' + builds.map(function (b, i) {
         return '<button type="button" class="p-build" data-build="' + i + '" title="' + esc(b.name) + '">' + icon(b.icon, 18) + '<span>' + esc(b.name) + '</span></button>';
       }).join('') + '</div>' +
       '<div class="p-btns"><button type="button" class="orbit-btn">' + icon('orbit', 16) + ' На орбиту</button><button type="button" class="dossier-btn">📜 Досье</button><button type="button" class="focus">◎ На карте</button></div>' +
+      fleetsBlock(p, true) +
       (ms.length || (isOwner && Cloud) ? '<h3 class="cap">Карты и схемы' + (ms.length ? ' <small>' + ms.length + '</small>' : '') + '</h3>' + thumbs(p) +
-        (isOwner && Cloud ? '<button type="button" class="map-add-btn">＋ Добавить карту</button>' : '') : '') +
+        (isOwner && Cloud ? '<button type="button" class="map-add-btn">+ Добавить карту</button>' : '') : '') +
       '<h3 class="cap">Новости' + (list.length ? ' <small>' + list.length + '</small>' : '') + '</h3>' +
       (list.length ? '<ul class="news-list">' + list.slice(0, 8).map(function (n) { return newsItem(n, false); }).join('') + '</ul>'
         : '<p class="muted">' + (Cloud ? 'Пока новостей об этой системе нет.' : 'Новости не подключены.') + '</p>') +
@@ -708,6 +718,7 @@
     var addMap = body.querySelector('.map-add-btn');
     if (addMap) addMap.onclick = function () { openDossier(selected, true); };
     bindThumbs(body, p);
+    bindFleets(body, p);
     Array.prototype.forEach.call(body.querySelectorAll('[data-build]'), function (b) {
       b.onclick = function () { openOrbit(selected, +b.getAttribute('data-build')); };
     });
@@ -784,13 +795,14 @@
     var zone = p.zone || (regions[p.region] ? regions[p.region].name : '');
     $('orbitKicker').textContent = zone;
     $('orbitName').textContent = p.name;
-    $('orbitSub').textContent = type.name + (p.ai ? ' · добавлена ИИ' : '');
+    $('orbitSub').textContent = kindName(p) + (p.ai ? ' · добавлена ИИ' : '');
     var list = newsBy[p.id] || [];
     var nears = p.lanes.map(function (id) { return byId[id]; }).filter(Boolean).sort(function (a, b) { return a.name.localeCompare(b.name, 'ru'); });
     var L = loreOf(p);
     $('orbitInfo').innerHTML =
       '<button type="button" class="oi-dossier">📜 Полное досье</button>' +
       '<dl class="oi-facts"><dt>Область</dt><dd>' + esc(zone || '—') + '</dd>' +
+      (control[p.id] ? '<dt>Контроль</dt><dd class="c-' + control[p.id] + '">' + esc(CTL_NAME[control[p.id]]) + '</dd>' : '') +
       (L.climate ? '<dt>Климат</dt><dd>' + esc(L.climate) + '</dd>' : '') +
       (L.population ? '<dt>Население</dt><dd>' + esc(L.population) + '</dd>' : '') +
       (p.species ? '<dt>Жители</dt><dd>' + esc(p.species) + '</dd>' : '') +
@@ -799,6 +811,7 @@
       (list.length ? '<h3 class="cap">Новости <small>' + list.length + '</small></h3><ul class="news-list">' + list.slice(0, 5).map(function (n) { return newsItem(n, false); }).join('') + '</ul>' : '');
     Array.prototype.forEach.call($('orbitInfo').querySelectorAll('[data-unlink]'), function (b) { b.onclick = function () { unlink(b.getAttribute('data-unlink')); }; });
     $('orbitInfo').querySelector('.oi-dossier').onclick = function () { openDossier(p); };
+    orbitTop(p);
     // Постройки внизу: нажмите — снизу появится описание.
     orbitBuilds = buildingsOf(p);
     $('orbitBuildCount').textContent = String(orbitBuilds.length);
@@ -817,8 +830,8 @@
     setTimeout(function () {
       if (orbitPlanet !== p || o.hidden) return;
       var small = Math.min(window.innerWidth, window.innerHeight) < 700;
-      orbitGlobe = Art.globe(canvas, Art.texture(p, small ? 512 : 768), {size: small ? 380 : 540, spin: 0.02,
-        yaw: (hashOf(p.id) % 100) / 100, onZoom: zoomOrbit});
+      orbitGlobe = Art.scene(canvas, p, {tex: small ? 512 : 768, size: small ? 380 : 540, spin: 0.02,
+        yaw: (hashOf(p.id) % 100) / 100, onZoom: zoomOrbit, features: featuresOf(p)});
       orbitGlobe.start();
       $('orbitLoad').hidden = true;
     }, 40);
@@ -855,6 +868,163 @@
   };
 
 
+  /* ---------- контроль и флоты (обновление 97): ставят редакторы; контроль точный — Республика, КНС или ничья ---------- */
+  var SHIPS = window.VocGalaxyShips || {classes: [], byId: {}, sides: {rep: {name: 'Республика', fleet: 'Флот Республики'}, cis: {name: 'КНС', fleet: 'Флот КНС'}}};
+  var control = {}, fleets = [], fleetsBy = {}, edit = null;
+  var CTL_NAME = {rep: 'Республика', cis: 'КНС'};
+  function canEdit(side) { return !!(edit && (side ? edit[side] : (edit.rep || edit.cis))); }
+  function setControl(map, list) {
+    control = {};
+    if (map && typeof map === 'object') Object.keys(map).forEach(function (id) { if (map[id] === 'rep' || map[id] === 'cis') control[id] = map[id]; });
+    fleets = (Array.isArray(list) ? list : []).filter(function (f) { return f && (f.side === 'rep' || f.side === 'cis') && f.planet && Array.isArray(f.ships); });
+    fleetsBy = {};
+    fleets.forEach(function (f) { (fleetsBy[f.planet] = fleetsBy[f.planet] || []).push(f); });
+    markControl();
+  }
+  function fleetsOf(p) { return p && fleetsBy[p.id] || []; }
+  function markControl() {
+    planets.forEach(function (p) {
+      if (!p.node) return;
+      var c = control[p.id] || '', fl = fleetsOf(p), sides = {};
+      fl.forEach(function (f) { sides[f.side] = true; });
+      p.node.classList.toggle('ctl-rep', c === 'rep');
+      p.node.classList.toggle('ctl-cis', c === 'cis');
+      p.node.classList.toggle('fl-rep', !!sides.rep);
+      p.node.classList.toggle('fl-cis', !!sides.cis);
+      if (p.miniDot) { p.miniDot.classList.toggle('ctl-rep', c === 'rep'); p.miniDot.classList.toggle('ctl-cis', c === 'cis'); }
+    });
+  }
+  function shipCount(f) { return f.ships.reduce(function (n, s) { return n + (+s[1] || 0); }, 0); }
+  function shipSvg(c, side) {
+    return '<svg class="ship sd-' + esc(side || c.side) + ' r-' + esc(c.role) + '" viewBox="0 0 100 40" aria-hidden="true"><path class="hull" d="' + esc(c.d) + '"/>' +
+      (c.x ? '<path class="dt" d="' + esc(c.x) + '"/>' : '') + '</svg>';
+  }
+  function ctlLine(p) {
+    var c = control[p.id];
+    // Пока редакция ничего не поставила — строки нет (карта без лишнего).
+    return c ? '<p class="p-ctl c-' + c + '"><span>Контроль:</span> <b>' + esc(CTL_NAME[c]) + '</b></p>' : '';
+  }
+  function ctlButtons(p) {
+    if (!canEdit() || !Cloud) return '';
+    var c = control[p.id] || '';
+    return '<div class="ctl-set" role="group" aria-label="Контроль планеты">' + [['rep', 'Республика'], ['cis', 'КНС'], ['', 'Ничья']].map(function (o) {
+      return '<button type="button" data-ctl="' + o[0] + '" class="c-' + (o[0] || 'free') + '" aria-pressed="' + (c === o[0]) + '">' + o[1] + '</button>';
+    }).join('') + '</div>';
+  }
+  // Панель флота, как на загрузочных экранах: рамка цвета стороны, название, силуэты кораблей с «×N».
+  function fleetPanel(f, compact) {
+    var side = SHIPS.sides[f.side] || {fleet: 'Флот'};
+    var hidden = f.visible !== 'all' ? '<em class="fp-secret" title="Видно только на карте ' + (f.visible === 'cis' ? 'КНС' : 'Республики') + '">скрыт</em>' : '';
+    return '<div class="fleet-panel fp-' + esc(f.side) + (compact ? ' compact' : '') + '" data-fleet="' + esc(String(f.id)) + '">' +
+      '<div class="fp-ships">' + f.ships.map(function (s) {
+        var c = SHIPS.byId[s[0]];
+        if (!c) return '';
+        return '<span class="fp-ship" title="' + esc(c.name) + '">' + shipSvg(c, f.side) + (+s[1] > 1 ? '<b>x' + esc(String(s[1])) + '</b>' : '') + '</span>';
+      }).join('') + '</div>' +
+      '<p class="fp-name"><span>' + esc(f.name || side.fleet) + '</span>' + hidden +
+      (canEdit(f.side) && Cloud ? '<button type="button" class="fp-edit" data-fedit="' + esc(String(f.id)) + '" aria-label="Изменить флот">✎</button>' : '') + '</p>' +
+      (f.note && !compact ? '<p class="fp-note">' + esc(f.note) + '</p>' : '') + '</div>';
+  }
+  function fleetsBlock(p, compact) {
+    var list = fleetsOf(p);
+    if (!list.length && !(canEdit() && Cloud)) return '';
+    return '<h3 class="cap">Флоты' + (list.length ? ' <small>' + list.length + '</small>' : '') + '</h3>' +
+      (list.length ? '<div class="fleet-list">' + list.map(function (f) { return fleetPanel(f, compact); }).join('') + '</div>' : '<p class="muted">У планеты флотов нет.</p>') +
+      (canEdit() && Cloud ? '<button type="button" class="fleet-add-btn" data-fadd="1">+ Флот у планеты</button>' : '');
+  }
+  function bindFleets(root, p) {
+    Array.prototype.forEach.call(root.querySelectorAll('[data-fedit]'), function (b) {
+      b.onclick = function (e) { e.stopPropagation(); openFleet(p, b.getAttribute('data-fedit')); };
+    });
+    Array.prototype.forEach.call(root.querySelectorAll('[data-fadd]'), function (b) { b.onclick = function () { openFleet(p, null); }; });
+    Array.prototype.forEach.call(root.querySelectorAll('[data-ctl]'), function (b) {
+      b.onclick = function () {
+        var v = b.getAttribute('data-ctl');
+        act('control_set', {planet: p.id, side: v}, v ? 'Контроль: ' + CTL_NAME[v] : 'Система теперь ничья');
+      };
+    });
+  }
+
+  // Окно редактора флота.
+  var fleetDraft = null;
+  function openFleet(p, id) {
+    if (!canEdit() || !Cloud) return;
+    var f = id ? fleets.filter(function (x) { return String(x.id) === String(id); })[0] : null;
+    var sides = ['rep', 'cis'].filter(function (s) { return canEdit(s); });
+    var side = f ? f.side : (sides.indexOf(SIDE) >= 0 ? SIDE : sides[0]);
+    fleetDraft = {id: f ? f.id : null, planet: f ? f.planet : p.id, side: side, counts: {}};
+    (f ? f.ships : []).forEach(function (s) { fleetDraft.counts[s[0]] = +s[1] || 0; });
+    var form = $('fleetForm');
+    $('fleetDlgTitle').textContent = f ? 'Флот: ' + (f.name || SHIPS.sides[f.side].fleet) : 'Новый флот у планеты ' + p.name;
+    form.elements.name.value = f ? f.name || '' : '';
+    form.elements.note.value = f ? f.note || '' : '';
+    $('fleetPlanet').innerHTML = planets.slice().sort(function (a, b) { return a.name.localeCompare(b.name, 'ru'); })
+      .map(function (q) { return '<option value="' + esc(q.id) + '"' + (q.id === fleetDraft.planet ? ' selected' : '') + '>' + esc(q.name) + '</option>'; }).join('');
+    $('fleetSides').innerHTML = (f ? [f.side] : sides).map(function (s) {
+      return '<button type="button" data-fside="' + s + '" class="fs-' + s + '" aria-pressed="' + (s === side) + '">' + esc(SHIPS.sides[s].fleet) + '</button>';
+    }).join('');
+    $('fleetDelete').hidden = !f;
+    renderFleetForm(f ? f.visible : 'all');
+    $('fleetDlg').hidden = false;
+    doc.body.classList.add('in-fleet');
+    setTimeout(function () { try { form.elements.name.focus(); } catch (_) { /* нет фокуса */ } }, 30);
+  }
+  function renderFleetForm(visible) {
+    var side = fleetDraft.side;
+    $('fleetVisible').innerHTML = options([['all', 'Обе версии карты'], [side, 'Только карта ' + (side === 'cis' ? 'КНС' : 'Республики') + ' (противник не видит)']],
+      visible === side ? side : 'all');
+    $('fleetShips').innerHTML = SHIPS.classes.filter(function (c) { return c.side === side; }).map(function (c) {
+      var n = fleetDraft.counts[c.id] || 0;
+      return '<div class="fd-ship' + (n ? ' on' : '') + '">' + shipSvg(c, side) + '<span class="fd-name">' + esc(c.name) + '</span>' +
+        '<span class="fd-count"><button type="button" data-dec="' + c.id + '" aria-label="Меньше">−</button><b>' + n + '</b>' +
+        '<button type="button" data-inc="' + c.id + '" aria-label="Больше">+</button></span></div>';
+    }).join('');
+  }
+  function closeFleet() { $('fleetDlg').hidden = true; doc.body.classList.remove('in-fleet'); fleetDraft = null; }
+  $('fleetClose').onclick = closeFleet;
+  $('fleetSides').addEventListener('click', function (e) {
+    var b = e.target.closest('[data-fside]'); if (!b || !fleetDraft || fleetDraft.id) return;
+    fleetDraft.side = b.getAttribute('data-fside'); fleetDraft.counts = {};
+    Array.prototype.forEach.call($('fleetSides').children, function (n) { n.setAttribute('aria-pressed', String(n === b)); });
+    renderFleetForm('all');
+  });
+  $('fleetShips').addEventListener('click', function (e) {
+    var b = e.target.closest('[data-inc],[data-dec]'); if (!b || !fleetDraft) return;
+    var id = b.getAttribute('data-inc') || b.getAttribute('data-dec'), d = b.hasAttribute('data-inc') ? 1 : -1;
+    fleetDraft.counts[id] = Math.max(0, Math.min(999, (fleetDraft.counts[id] || 0) + d));
+    var row = b.closest('.fd-ship');
+    row.querySelector('b').textContent = String(fleetDraft.counts[id]);
+    row.classList.toggle('on', fleetDraft.counts[id] > 0);
+  });
+  $('fleetForm').addEventListener('submit', function (e) {
+    e.preventDefault();
+    if (!fleetDraft) return;
+    var f = this.elements, d = fleetDraft;
+    var ships = SHIPS.classes.filter(function (c) { return c.side === d.side && d.counts[c.id] > 0; }).map(function (c) { return [c.id, d.counts[c.id]]; });
+    if (!ships.length) { toast('Добавьте хотя бы один корабль (кнопка +).', true); return; }
+    var data = {name: f.name.value.trim(), note: f.note.value.trim(), visible: f.visible.value, ships: ships, planet: f.planet.value};
+    var go = d.id ? act('fleet_update', Object.assign({id: d.id}, data), 'Флот сохранён') : act('fleet_add', Object.assign({side: d.side}, data), 'Флот добавлен');
+    go.then(function (ok) { if (ok) closeFleet(); });
+  });
+  $('fleetDelete').onclick = function () {
+    if (!fleetDraft || !fleetDraft.id || !window.confirm('Удалить этот флот?')) return;
+    act('fleet_delete', {id: fleetDraft.id}, 'Флот удалён').then(function (ok) { if (ok) closeFleet(); });
+  };
+  // Не планета, а объект: станция, астероиды, скопление… — так и подписываем.
+  var KIND_NAME = {station: 'Космическая станция', asteroids: 'Поле астероидов', ring: 'Кольцо-станция', wheel: 'Станция-казино', maw: 'Скопление чёрных дыр'};
+  function kindName(p) { var k = Art && Art.kind ? Art.kind(p) : 'planet'; return KIND_NAME[k] || typeOf(p).name; }
+  // Окрестности планеты для «сцены»: орбитальные доки у миров с верфями.
+  function featuresOf(p) { return {docks: buildingsOf(p).filter(function (b) { return b.icon === 'shipyard'; }).length}; }
+  function orbitTop(p) {
+    var list = fleetsOf(p), c = control[p.id];
+    $('orbitCtl').className = 'orbit-ctl' + (c ? ' c-' + c : '');
+    $('orbitCtl').textContent = c ? 'Контроль: ' + CTL_NAME[c] : '';
+    $('orbitCtl').hidden = !c;
+    $('orbitFleets').innerHTML = list.map(function (f) { return fleetPanel(f, true); }).join('') +
+      (canEdit() && Cloud ? '<button type="button" class="fleet-slot" data-fadd="1" aria-label="Добавить флот">+<span>Флот</span></button>' : '');
+    bindFleets($('orbitFleets'), p);
+  }
+
   /* ---------- досье планеты (как загрузочный экран): большой рассказ, климат, население, постройки, карты ---------- */
   var LORE = window.VocGalaxyLore || {};
   // Подробные сведения: из map-lore.js у планет карты; у добавленных планет — «Подробное досье» владельца или описание.
@@ -879,9 +1049,9 @@
     box.style.setProperty('--atmo', Art ? Art.atmosphere(p.type) : '#9fc4ff');
     $('dosKicker').textContent = zone;
     $('dosName').textContent = p.name;
-    $('dosSub').textContent = type.name + (p.ai ? ' · добавлена по новостям' : '');
+    $('dosSub').textContent = kindName(p) + (p.ai ? ' · добавлена по новостям' : '');
     $('dosText').innerHTML = paragraphs(L.text);
-    var facts = [['Область', zone], ['Климат', L.climate], ['Рельеф', L.terrain], ['Население', L.population], ['Столица', L.capital],
+    var facts = [['Область', zone], ['Контроль', control[p.id] ? CTL_NAME[control[p.id]] : ''], ['Климат', L.climate], ['Рельеф', L.terrain], ['Население', L.population], ['Столица', L.capital],
       ['Жители', p.species], ['Гиперпути', nears.map(function (q) { return q.name; }).join(', ')], ['Новости', (newsBy[p.id] || []).length ? String((newsBy[p.id] || []).length) + ' за 30 дней' : '']];
     $('dosFacts').innerHTML = facts.filter(function (f) { return f[1]; }).map(function (f) {
       return '<div><dt>' + esc(f[0]) + '</dt><dd>' + esc(f[1]) + '</dd></div>';
@@ -902,7 +1072,7 @@
       if (dosPlanet !== p || box.hidden) return;
       // Неподвижный большой шар — без постоянной анимации (сайт не подвисает).
       var small = Math.min(window.innerWidth, window.innerHeight) < 700;
-      dosGlobe = Art.globe($('dosCanvas'), Art.texture(p, small ? 384 : 640), {size: small ? 300 : 520, spin: 0, yaw: (hashOf(p.id) % 100) / 100});
+      dosGlobe = Art.scene($('dosCanvas'), p, {tex: small ? 384 : 640, size: small ? 300 : 520, spin: 0, yaw: (hashOf(p.id) % 100) / 100, features: featuresOf(p)});
     }, 30);
     setTimeout(function () {
       var form = toForm && box.querySelector('.map-add');
@@ -922,11 +1092,13 @@
       '<h3 class="cap">Постройки <small>' + builds.length + '</small></h3><ul class="dos-builds">' + builds.map(function (b) {
         return '<li>' + icon(b.icon, 22) + '<div><b>' + esc(b.name) + '</b><span>' + esc(b.text) + '</span></div></li>';
       }).join('') + '</ul>' +
+      fleetsBlock(p, false) +
       '<h3 class="cap">Карты и схемы' + (ms.length ? ' <small>' + ms.length + '</small>' : '') + '</h3>' +
       (ms.length ? thumbs(p) : '<p class="muted">' + (isOwner ? 'Карт пока нет — добавьте фото ниже.' : 'Карт и схем этой системы пока нет.') + '</p>') +
       (isOwner && Cloud ? mapForm() : '') +
       (list.length ? '<h3 class="cap">Новости <small>' + list.length + '</small></h3><ul class="news-list">' + list.slice(0, 4).map(function (n) { return newsItem(n, false); }).join('') + '</ul>' : '');
     bindThumbs(more, p);
+    bindFleets(more, p);
     Array.prototype.forEach.call(more.querySelectorAll('[data-unlink]'), function (b) { b.onclick = function () { unlink(b.getAttribute('data-unlink')); }; });
     var form = more.querySelector('.map-add');
     if (form) bindMapForm(form, p);
@@ -1108,9 +1280,9 @@
 
   /* ---------- новости на карте ---------- */
   function setNews(list) {
-    news = (Array.isArray(list) ? list : []).filter(function (n) { return n && byId[n.planet] && n.title; })
-      // Сначала новости «своего» сайта (у Республики — «Голос Корусанта», у КНС — «Вестник»), внутри — свежие выше.
-      .sort(function (a, b) { return (a.site === OWN_SITE ? 0 : 1) - (b.site === OWN_SITE ? 0 : 1) || b.at - a.at; });
+    // У каждой версии карты свои новости: Республика — «Голос Корусанта», КНС — «Вестник» (обновление 97). Свежие выше.
+    news = (Array.isArray(list) ? list : []).filter(function (n) { return n && byId[n.planet] && n.title && n.site === OWN_SITE; })
+      .sort(function (a, b) { return b.at - a.at; });
     newsBy = {};
     news.forEach(function (n) { (newsBy[n.planet] = newsBy[n.planet] || []).push(n); });
     markNews();
@@ -1165,7 +1337,11 @@
   /* ---------- фильтры ---------- */
   function renderView() {
     var withNews = planets.filter(function (p) { return (newsBy[p.id] || []).length; }).length;
-    var chips = [['all', 'Все системы', planets.length], ['news', '📰 С новостями', withNews], ['major', 'Крупные системы', planets.filter(function (p) { return p.major || p.capital; }).length]];
+    var chips = [['all', 'Все системы', planets.length], ['news', '📰 С новостями', withNews], ['major', 'Крупные системы', planets.filter(function (p) { return p.major || p.capital; }).length],
+      ['rep', 'Республика', planets.filter(function (p) { return control[p.id] === 'rep'; }).length],
+      ['cis', 'КНС', planets.filter(function (p) { return control[p.id] === 'cis'; }).length],
+      ['free', 'Ничьи', planets.filter(function (p) { return !control[p.id]; }).length],
+      ['fleets', '⚔ С флотами', planets.filter(function (p) { return fleetsOf(p).length; }).length]];
     $('viewFilter').innerHTML = chips.map(function (s) {
       return '<button type="button" class="chip f-' + s[0] + '" data-show="' + s[0] + '" aria-pressed="' + (s[0] === filters.show) + '">' +
         esc(s[1]) + ' <small>' + s[2] + '</small></button>';
@@ -1230,7 +1406,9 @@
     var any = anyType || filters.show !== 'all' || !!filters.region;
     planets.forEach(function (p) {
       if (!p.node) return;
-      var show = filters.show === 'all' || (filters.show === 'news' ? (newsBy[p.id] || []).length > 0 : !!(p.major || p.capital));
+      var v = filters.show;
+      var show = v === 'all' || (v === 'news' ? (newsBy[p.id] || []).length > 0 : v === 'rep' || v === 'cis' ? control[p.id] === v :
+        v === 'free' ? !control[p.id] : v === 'fleets' ? fleetsOf(p).length > 0 : !!(p.major || p.capital));
       var ok = show && (!anyType || filters.types[p.type]) && (!filters.region || p.region === filters.region);
       p.node.classList.toggle('dim', !ok);
       p.node.classList.toggle('hl', ok && any);
@@ -1323,11 +1501,29 @@
       row('ai', 'ИИ: угадать планету и добавить новую', 'новую — только если мир прямо назван в новости') +
       row('open', 'Карта открыта всем по ссылке', 'map.html — Республика, map-cis.html — КНС; выключите — увидите только вы') +
       '<div class="own-btns"><button type="button" data-own="discover">✦ Найти новые планеты в новостях</button>' +
-      '<button type="button" data-own="add">＋ Добавить планету</button></div>' +
+      '<button type="button" data-own="add">+ Добавить планету</button></div>' +
       (addOpen ? addForm() : '') +
+      // Найти конкретную планету в новостях (например, Форулон): ИИ перечитает новости, где она названа, и добавит её с досье.
+      '<form class="probe" autocomplete="off"><label>🔎 Найти планету в новостях<small>напишите название — ИИ перечитает до 5 новостей, где оно встречается, и добавит планету с досье</small>' +
+      '<span class="probe-row"><input name="name" maxlength="40" required placeholder="Например: Форулон"><button type="submit">Найти</button></span></label>' +
+      (probeResult ? probeResult : '') + '</form>' +
       '<div class="own-btns"><button type="button" data-own="rescan">↻ Проверить новости заново</button>' +
       '<button type="button" data-own="logout">Выйти</button></div>' +
       (log ? '<ul class="own-log">' + log + '</ul>' : '');
+  }
+  // Результат поиска планеты в новостях (обновление 97).
+  var probeResult = '';
+  function probeHtml(name, r) {
+    if (r && r.known) {
+      var k = byId[r.known];
+      return '<p class="probe-out ok">«' + esc(name) + '» уже есть на карте' + (k ? ': <button type="button" data-probe-go="' + esc(k.id) + '">' + esc(k.name) + '</button>' : '') + '.</p>';
+    }
+    var posts = (r && r.posts || []).map(function (x) {
+      return '<li><small>' + (x.site === 'cis' ? 'Вестник' : 'Голос') + ' · ' + esc(ago(x.at)) + '</small> ' + esc(x.title || '') + '</li>';
+    }).join('');
+    if (!r || !r.found) return '<p class="probe-out">В новостях за 60 дней «' + esc(name) + '» не нашлось. Если планета точно была — проверьте написание или добавьте её вручную.</p>';
+    return '<p class="probe-out ok">Нашлось новостей: ' + r.found + '. ' + (r.queued ? 'ИИ перечитает ' + r.queued + ' — планета появится через несколько минут.' : 'ИИ уже в очереди.') + '</p>' +
+      (posts ? '<ul class="probe-posts">' + posts + '</ul>' : '');
   }
   // Добавить планету вручную (видит только владелец): новости, где она названа, сразу встанут на неё.
   var addOpen = false;
@@ -1347,6 +1543,19 @@
       '<div class="ai-btns"><button type="submit" class="ok">✓ Добавить на карту</button></div></form>';
   }
   $('ownerSection').addEventListener('submit', function (e) {
+    if (e.target.classList.contains('probe')) {
+      e.preventDefault();
+      var nm = e.target.elements.name.value.trim().replace(/\s+/g, ' ');
+      if (!nm || !Cloud || busy) return;
+      nm = nm.charAt(0).toUpperCase() + nm.slice(1);
+      busy = true; doc.body.classList.add('busy');
+      Cloud.call('probe', {name: nm, forms: formsOf(nm), ask: true}).then(function (r) {
+        probeResult = probeHtml(nm, r || {});
+        return refresh();
+      }, function (error) { probeResult = '<p class="probe-out bad">' + esc(Cloud.message(error)) + '</p>'; })
+        .then(function () { busy = false; doc.body.classList.remove('busy'); renderOwner(); });
+      return;
+    }
     if (!e.target.classList.contains('add-planet')) return;
     e.preventDefault();
     var f = e.target.elements, name = f.name.value.trim().replace(/\s+/g, ' ');
@@ -1363,6 +1572,8 @@
     act('settings', data, on ? 'Включено' : 'Выключено');
   });
   $('ownerSection').addEventListener('click', function (e) {
+    var go = e.target.closest('[data-probe-go]');
+    if (go) { select(go.getAttribute('data-probe-go'), true); return; }
     var b = e.target.closest('[data-own]'); if (!b) return;
     var what = b.getAttribute('data-own');
     if (what === 'rescan') act('rescan', {}, 'Готово: новости проверены заново');
@@ -1391,17 +1602,24 @@
       buildPlanets();
       renderFilters();
     }
+    edit = data.edit && typeof data.edit === 'object' ? {rep: data.edit.rep === true, cis: data.edit.cis === true} : null;
     setNews(data.news);
     setMaps(data.maps);
+    setControl(data.control, data.fleets);
+    renderView();
     applyFilters();
     renderOwner();
     if (dosPlanet) { if (byId[dosPlanet.id]) renderDossierMore(); else closeDossier(); }
     if (!$('viewer').hidden) syncViewer();
     var login = $('ownerLogin');
     if (login) login.hidden = !Cloud || isOwner || !!Cloud.user;
+    var out = $('editorOut');
+    if (out) out.hidden = !(Cloud && Cloud.user && !isOwner);
     var nt = $('notice');
     nt.hidden = !notice; nt.textContent = notice || '';
     if (selected) { if (byId[selected.id]) cardBody(); else select(null); }
+    if (orbitPlanet && !$('orbit').hidden) orbitTop(orbitPlanet);
+    doc.body.classList.toggle('can-edit', canEdit());
   }
   function refresh() {
     if (!Cloud) return Promise.resolve();
@@ -1436,17 +1654,19 @@
       var start = decodeURIComponent((location.hash || '').slice(1));
       if (start && byId[start]) select(start, true);
       // Новости обновляются сами раз в 2 минуты.
-      setInterval(function () { if (!doc.hidden && !busy && $('orbit').hidden && $('viewer').hidden && !dosForm() && !doc.body.classList.contains('locked')) refresh().catch(function () {}); }, 120000);
+      setInterval(function () { if (!doc.hidden && !busy && $('orbit').hidden && $('viewer').hidden && $('fleetDlg').hidden && !dosForm() && !doc.body.classList.contains('locked')) refresh().catch(function () {}); }, 120000);
     }
   }
   if ($('ownerLogin')) $('ownerLogin').addEventListener('click', function () { if (Cloud && Cloud.login) Cloud.login(); });
+  if ($('editorOut')) $('editorOut').addEventListener('click', function () { if (Cloud) { closeFleet(); Cloud.logout(); } });
   if (Cloud) Cloud.start({ready: ready});
   else { $('gate').hidden = true; doc.body.classList.remove('locked'); ready({news: [], planets: []}, null); }
 
   window.VocGalaxyMap = {
     get planets() { return planets; }, select: select, setView: setView, view: view, filters: filters,
     openOrbit: openOrbit, closeOrbit: closeOrbit, apply: apply, openDossier: openDossier, closeDossier: closeDossier,
-    openViewer: openViewer, closeViewer: closeViewer, lore: loreOf, get maps() { return maps; }, get news() { return news; }, side: SIDE,
+    openViewer: openViewer, closeViewer: closeViewer, lore: loreOf, get maps() { return maps; },
+    openFleet: openFleet, get control() { return control; }, get fleets() { return fleets; }, get news() { return news; }, side: SIDE,
     showTip: showTip, hideTip: hideTip
   };
 })();

@@ -24,18 +24,18 @@ test('map page: a hidden separate site — noindex, no links to it, only its own
     assert.match(html, /<meta name="robots" content="noindex,nofollow,noarchive">/, page);
     assert.doesNotMatch(html, /ПРЕДПРОСМОТР/, page + ': no preview badge, the map is open by link');
     const scripts = [...html.matchAll(/<script[^>]*src="([^"?]+)/g)].map(m => m[1]);
-    assert.deepEqual(scripts, ['sync-config.js', 'vendor/cloud-sync.js', 'map-data.js', 'map-lore.js', 'map-planet.js',
+    assert.deepEqual(scripts, ['sync-config.js', 'vendor/cloud-sync.js', 'map-data.js', 'map-lore.js', 'map-fleet.js', 'map-planet.js',
       'vendor/image-tools.js', 'vendor/media-storage.js', 'map-cloud.js', 'map.js'], page);
     const styles = [...html.matchAll(/<link rel="stylesheet" href="([^"?]+)/g)].map(m => m[1]);
     assert.deepEqual(styles, css, page + ': only its own styles');
   }
-  for (const file of ['map.html', 'map-cis.html', 'map.js', 'map-data.js', 'map-lore.js', 'map-planet.js', 'map-cloud.js']) {
+  for (const file of ['map.html', 'map-cis.html', 'map.js', 'map-data.js', 'map-lore.js', 'map-fleet.js', 'map-planet.js', 'map-cloud.js']) {
     const src = fs.readFileSync(file, 'utf8');
     assert.doesNotMatch(src, /app\.js|signal-page|cantina\.js|localStorage|fetch\(|voc_room|voc_snapshot|\.send\(/i, file + ' must not touch the main site');
     assert.doesNotMatch(src, /http:\/\/(?!www\.w3\.org)/, file + ' loads nothing over plain http');
   }
   // Карта и 3D-шар ничего не знают об облаке — связь только через map-cloud.js и общий транспорт.
-  for (const file of ['map.js', 'map-data.js', 'map-lore.js', 'map-planet.js']) {
+  for (const file of ['map.js', 'map-data.js', 'map-lore.js', 'map-fleet.js', 'map-planet.js']) {
     assert.doesNotMatch(fs.readFileSync(file, 'utf8'), /cloud-sync|sync-config|supabase|VocCloudSync/i, file);
   }
   assert.match(fs.readFileSync('map-cloud.js', 'utf8'), /client\.galaxy\(/, 'map talks to the database only through voc_galaxy');
@@ -108,7 +108,7 @@ test('map page: HUD look — glowing planets, hyperlanes, minimap, top bar; hove
   assert.ok(d.querySelector('#miniMap .mini-view'), 'viewport frame on the minimap');
   assert.ok(planet('coruscant').classList.contains('capital'));
   assert.ok(planet('geonosis').classList.contains('major'));
-  assert.ok(!/side-|aura|ctl/.test(d.querySelector('#galaxy').innerHTML), 'no control marks');
+  assert.ok(!/side-|aura|ctl-rep|ctl-cis|fl-rep|fl-cis/.test(d.querySelector('#galaxy').innerHTML), 'no control marks until an editor sets them');
   // Сводка сверху: неделя, системы, новости, гиперпути — без процентов контроля.
   const stats = d.getElementById('stats').textContent;
   assert.match(stats, /НЕДЕЛЯ/); assert.match(stats, /130/); assert.match(stats, /гиперпутей/);
@@ -214,10 +214,11 @@ function cloudPage({user = {key: 'u1', accessRole: 'owner'}, fail = null, data =
     version: 1, isOwner: true, open: false,
     settings: {open: false, ai: true, voc: true, cis: true, dailyLimit: 40},
     status: {queue: 2, today: 5, lastError: null, lastRun: now - 60e3, log: [{at: now - 60e3, result: 'ok', detail: 'Новая планета: Зефф', title: 'Флот у Зеффа'}]},
-    planets: [{id: 'x-abc', name: 'Зефф', type: 'ice', region: 'outer', near: 'hoth', about: 'Ледяной мир у Хота.', approx: true, ai: true, site: 'cis', postId: 'p9', at: now - H}],
+    planets: [{id: 'x-abc', name: 'Зефф', type: 'ice', region: 'outer', near: 'hoth', about: 'Ледяной мир у Хота.', approx: true, ai: true, site: 'voc', postId: 'p9', at: now - H}],
     news: [
       {site: 'voc', postId: 'a1', planet: 'naboo', title: 'Королева Набу в Сенате', at: now - H, method: 'name', url: 'index.html?post=a1', image: 'https://img.test/a.jpg'},
-      {site: 'cis', postId: 'p9', planet: 'x-abc', title: 'Флот у Зеффа', at: now - 2 * H, method: 'ai', url: 'signal.html#post=p9'},
+      {site: 'voc', postId: 'p9', planet: 'x-abc', title: 'Флот у Зеффа', at: now - 2 * H, method: 'ai', url: 'index.html?post=p9'},
+      {site: 'cis', postId: 'c9', planet: 'x-abc', title: 'Вестник: Зефф наш', at: now - H, method: 'ai', url: 'signal.html#post=c9'},
       {site: 'voc', postId: 'a2', planet: 'ryloth', title: 'Старая новость о Рилоте', at: now - 10 * 24 * H, method: 'name', url: 'javascript:alert(1)', image: 'data:x'}
     ]
   };
@@ -236,7 +237,7 @@ function cloudPage({user = {key: 'u1', accessRole: 'owner'}, fail = null, data =
     }
   });
   if (upload) { w.VocImageTools = {read: async (file, opts) => upload(file, opts)}; w.VocMediaStorage = (config, auth) => ({uploadPhoto: async () => 'https://db.test/storage/v1/object/public/voc-images/u1/x.webp', auth}); }
-  for (const f of ['map-data.js', 'map-lore.js', 'map-planet.js', 'map-cloud.js', 'map.js']) w.eval(fs.readFileSync(f, 'utf8'));
+  for (const f of ['map-data.js', 'map-lore.js', 'map-fleet.js', 'map-planet.js', 'map-cloud.js', 'map.js']) w.eval(fs.readFileSync(f, 'utf8'));
   const d = w.document;
   const click = node => node.dispatchEvent(new w.MouseEvent('click', {bubbles: true, cancelable: true}));
   const tick = (ms = 30) => new Promise(r => setTimeout(r, ms));
@@ -246,7 +247,8 @@ function cloudPage({user = {key: 'u1', accessRole: 'owner'}, fail = null, data =
 test('map access: open to everyone with the link — no login; the owner can close it; guests then see «закрыта» and a login form', async () => {
   // Открыта (по умолчанию): гость сразу видит карту, без формы входа и без панели владельца; есть тихий «Вход владельца».
   for (const page of ['map.html', 'map-cis.html']) {
-    const guest = cloudPage({page, user: null, data: {isOwner: false, open: true, news: [{site: 'voc', postId: 'a1', planet: 'naboo', title: 'Новость', at: Date.now(), url: 'index.html?post=a1'}], planets: []}});
+    const site = page === 'map.html' ? 'voc' : 'cis';
+    const guest = cloudPage({page, user: null, data: {isOwner: false, open: true, news: [{site, postId: 'a1', planet: 'naboo', title: 'Новость', at: Date.now(), url: 'index.html?post=a1'}], planets: []}});
     await guest.tick(60);
     assert.equal(guest.d.getElementById('gate').hidden, true, page + ': no login gate');
     assert.ok(!guest.d.body.classList.contains('locked'));
@@ -303,8 +305,12 @@ test('map access: open to everyone with the link — no login; the owner can clo
   other.w.close();
 });
 
-test('map КНС version: same planets and hyperlanes, red-black page, its own ticker, КНС news first', async () => {
-  const rep = cloudPage({hash: '#utapau'});
+test('map КНС version: same planets and hyperlanes, red-black page, its own ticker, ONLY its own news (update 97)', async () => {
+  const both = [
+    {site: 'voc', postId: 'v1', planet: 'utapau', title: 'Республика: бои за Утапау', at: Date.now() - 60e3, url: 'index.html?post=v1'},
+    {site: 'cis', postId: 'c1', planet: 'utapau', title: 'Конфедерация: Утапау держится', at: Date.now() - 3600e3, url: 'signal.html#post=c1'}
+  ];
+  const rep = cloudPage({hash: '#utapau', data: {isOwner: false, open: true, planets: [], news: both}});
   const cis = cloudPage({page: 'map-cis.html', hash: '#utapau', data: {isOwner: false, open: true, planets: [], news: [
     {site: 'voc', postId: 'v1', planet: 'utapau', title: 'Республика: бои за Утапау', at: Date.now() - 60e3, url: 'index.html?post=v1'},
     {site: 'cis', postId: 'c1', planet: 'utapau', title: 'Конфедерация: Утапау держится', at: Date.now() - 3600e3, url: 'signal.html#post=c1'}
@@ -321,15 +327,20 @@ test('map КНС version: same planets and hyperlanes, red-black page, its own t
   assert.doesNotMatch(cis.d.getElementById('ticker').textContent, /\[ХОЛОНЕТ\]/);
   assert.doesNotMatch(cis.d.getElementById('stats').textContent, /%/, 'no control in the top bar');
   assert.equal(cis.d.getElementById('miniName').textContent, 'Утапау', 'the selected system is named under the minimap');
-  // КНС-новость выше, хотя республиканская свежее; у Республики наоборот (свой сайт первым).
-  assert.deepEqual([...cis.d.querySelectorAll('#panel .news-item a')].map(a => a.textContent), ['Конфедерация: Утапау держится', 'Республика: бои за Утапау']);
+  // У каждой версии — только новости своего сайта: КНС — «Вестник», Республика — «Голос». И в бегущей строке тоже.
+  assert.deepEqual([...cis.d.querySelectorAll('#panel .news-item a')].map(a => a.textContent), ['Конфедерация: Утапау держится']);
+  assert.deepEqual([...rep.d.querySelectorAll('#panel .news-item a')].map(a => a.textContent), ['Республика: бои за Утапау']);
+  assert.match(cis.d.getElementById('ticker').textContent, /Утапау держится/);
+  assert.doesNotMatch(cis.d.getElementById('ticker').textContent, /бои за Утапау/);
+  assert.match(rep.d.getElementById('ticker').textContent, /бои за Утапау/);
+  assert.doesNotMatch(rep.d.getElementById('ticker').textContent, /Утапау держится/);
   cis.api.select(null);
   assert.equal(cis.d.getElementById('miniName').textContent, 'Конфедерация');
   rep.api.select(null);
   assert.equal(rep.d.getElementById('miniName').textContent, 'Галактика');
   cis.api.select('felucia');
   assert.match(cis.d.getElementById('panel').textContent, /Фелуция/);
-  assert.doesNotMatch(cis.d.getElementById('panel').textContent, /контрол/i);
+  assert.doesNotMatch(cis.d.getElementById('panel').textContent, /контрол/i, 'no control until an editor sets it');
   rep.w.close(); cis.w.close();
 });
 
@@ -362,7 +373,8 @@ test('map news: fresh news marks planets, card lists them with safe links, AI pl
   assert.match(panel.textContent, /Добавлена ИИ по новостям/);
   assert.match(panel.textContent, /примерное положение/);
   assert.match(panel.textContent, /Рядом: Хот/);
-  assert.equal(panel.querySelector('.news-item a').getAttribute('href'), 'signal.html#post=p9');
+  assert.equal(panel.querySelector('.news-item a').getAttribute('href'), 'index.html?post=p9');
+  assert.doesNotMatch(panel.textContent, /Вестник: Зефф наш/, 'the КНС post is not on the Republic map');
   // Список «Свежие новости» и фильтр «С новостями».
   assert.equal(d.getElementById('newsSection').hidden, false);
   assert.equal(d.querySelectorAll('#newsList .news-item').length, 2, 'only the last 3 days');
@@ -661,4 +673,148 @@ test('map photos (update 96): owner adds several maps per planet (upload or link
   assert.equal(guest.d.querySelector('.vw-edit'), null, 'no edit tools for guests');
   assert.equal(guest.d.querySelector('.vw-note').textContent, 'Ульи');
   guest.w.close();
+});
+
+test('map control & fleets (update 97): exact control set by editors, fleet panels with ship silhouettes, editor window, hidden from guests; «find a planet in the news»', async () => {
+  const now = Date.now();
+  const data = {isOwner: false, open: true, planets: [], news: [], edit: {rep: true, cis: false},
+    control: {geonosis: 'cis', kamino: 'rep', bad: 'empire'},
+    fleets: [
+      {id: 1, planet: 'kamino', side: 'rep', name: 'Открытый круг', note: 'Охрана верфей', visible: 'all', ships: [['venator', 3], ['arc170', 12]]},
+      {id: 2, planet: 'geonosis', side: 'cis', name: 'Резерв', note: '', visible: 'cis', ships: [['lucrehulk', 1], ['unknown', 4]]}
+    ]};
+  const ed = cloudPage({user: {key: 'u5', accessRole: 'editor'}, hash: '#kamino', data});
+  await ed.tick(60);
+  const {d, api, planet, click, calls, w} = ed;
+  assert.ok(planet('kamino').classList.contains('ctl-rep'));
+  assert.ok(planet('geonosis').classList.contains('ctl-cis'));
+  assert.ok(planet('kamino').classList.contains('fl-rep'));
+  assert.ok(planet('geonosis').classList.contains('fl-cis'));
+  assert.ok(!planet('naboo').classList.contains('ctl-rep') && !planet('naboo').classList.contains('ctl-cis'));
+  assert.deepEqual(JSON.parse(JSON.stringify(api.control)), {geonosis: 'cis', kamino: 'rep'}, 'only rep / cis');
+  // Карточка: контроль, кнопки редакции, плашка флота с силуэтами и «x3».
+  const panel = d.getElementById('panel');
+  assert.match(panel.textContent, /Контроль: Республика/);
+  assert.equal(panel.querySelectorAll('.ctl-set button').length, 3);
+  const fp = panel.querySelector('.fleet-panel.fp-rep');
+  assert.ok(fp, 'fleet panel');
+  assert.equal(fp.querySelectorAll('svg.ship').length, 2);
+  assert.match(fp.textContent, /x3/); assert.match(fp.textContent, /x12/);
+  assert.match(fp.textContent, /Открытый круг/);
+  assert.doesNotMatch(panel.textContent, /\d+\s*(%|кредит)/i, 'no game numbers');
+  // Поставить контроль.
+  click(panel.querySelector('.ctl-set [data-ctl=""]'));
+  await ed.tick(30);
+  assert.deepEqual(calls.find(c => c[0] === 'control_set'), ['control_set', {planet: 'kamino', side: ''}]);
+  // Окно флота: только корабли Республики (редакция КНС не дана), ＋/−, сохранение.
+  api.select('kamino');
+  click(d.querySelector('#panel [data-fadd]'));
+  assert.equal(d.getElementById('fleetDlg').hidden, false);
+  assert.deepEqual([...d.querySelectorAll('#fleetSides button')].map(b => b.textContent), ['Флот Республики']);
+  const rows = [...d.querySelectorAll('#fleetShips .fd-ship')];
+  assert.ok(rows.length >= 8 && rows.every(r => r.querySelector('svg.ship.sd-rep')), 'Republic ship classes with silhouettes');
+  assert.ok(rows.some(r => /Венатор/.test(r.textContent)));
+  assert.ok(!rows.some(r => /Провиденс|Лукрехалк/.test(r.textContent)), 'no КНС ships for a Republic editor');
+  const form = d.getElementById('fleetForm');
+  form.dispatchEvent(new w.Event('submit', {cancelable: true}));
+  assert.equal(calls.some(c => c[0] === 'fleet_add'), false, 'an empty fleet is not sent');
+  click(d.querySelector('#fleetShips [data-inc="venator"]'));
+  click(d.querySelector('#fleetShips [data-inc="venator"]'));
+  click(d.querySelector('#fleetShips [data-inc="pelta"]'));
+  click(d.querySelector('#fleetShips [data-dec="pelta"]'));
+  click(d.querySelector('#fleetShips [data-inc="laat"]'));
+  form.elements.name.value = ' Второй флот ';
+  form.dispatchEvent(new w.Event('submit', {cancelable: true}));
+  await ed.tick(30);
+  assert.deepEqual(calls.find(c => c[0] === 'fleet_add'), ['fleet_add', {side: 'rep', name: 'Второй флот', note: '', visible: 'all', ships: [['venator', 2], ['laat', 1]], planet: 'kamino'}]);
+  assert.equal(d.getElementById('fleetDlg').hidden, true, 'closes after saving');
+  // Правка существующего флота, Escape закрывает окно.
+  click(d.querySelector('#panel [data-fedit="1"]'));
+  assert.equal(d.getElementById('fleetForm').elements.name.value, 'Открытый круг');
+  assert.equal(d.querySelector('#fleetShips [data-inc="venator"]').previousElementSibling.textContent, '3');
+  d.dispatchEvent(new w.KeyboardEvent('keydown', {key: 'Escape', bubbles: true}));
+  assert.equal(d.getElementById('fleetDlg').hidden, true);
+  // Флот КНС редакция Республики не правит.
+  api.select('geonosis');
+  assert.ok(d.querySelector('#panel .fleet-panel.fp-cis'));
+  assert.equal(d.querySelector('#panel [data-fedit="2"]'), null);
+  assert.match(d.querySelector('#panel .fleet-panel.fp-cis').textContent, /скрыт/);
+  // Орбита: плашки флотов сверху, контроль.
+  api.select('kamino');
+  api.openOrbit(api.planets.find(p => p.id === 'kamino'));
+  assert.ok(d.querySelector('#orbitFleets .fleet-panel.fp-rep'));
+  assert.ok(d.querySelector('#orbitFleets [data-fadd]'), 'editor can add from the orbit');
+  assert.match(d.getElementById('orbitCtl').textContent, /Республика/);
+  api.closeOrbit();
+  // Фильтры: Республика / КНС / С флотами.
+  click(d.querySelector('#viewFilter [data-show="cis"]'));
+  assert.ok(!planet('geonosis').classList.contains('dim'));
+  assert.ok(planet('kamino').classList.contains('dim'));
+  click(d.querySelector('#viewFilter [data-show="fleets"]'));
+  assert.ok(!planet('kamino').classList.contains('dim'));
+  assert.ok(planet('naboo').classList.contains('dim'));
+  ed.w.close();
+
+  // Гость: видит контроль и флоты, но без кнопок.
+  const guest = cloudPage({user: null, hash: '#kamino', data: Object.assign({}, data, {edit: null})});
+  await guest.tick(60);
+  const gp = guest.d.getElementById('panel');
+  assert.ok(gp.querySelector('.fleet-panel'));
+  assert.equal(gp.querySelector('.ctl-set'), null);
+  assert.equal(gp.querySelector('[data-fadd]'), null);
+  assert.equal(gp.querySelector('[data-fedit]'), null);
+  // Станции и астероиды подписаны как объекты, а не как «каменистая планета».
+  guest.api.select('centerpoint-station');
+  assert.match(gp.querySelector('.p-type').textContent, /Космическая станция/);
+  guest.api.select('roche-asteroids');
+  assert.match(gp.querySelector('.p-type').textContent, /Поле астероидов/);
+  guest.w.close();
+
+  // Владелец: «Найти планету в новостях» (Форулон) → probe с формами и ask.
+  const owner = cloudPage();
+  await owner.tick(60);
+  const probe = owner.d.querySelector('#ownerSection form.probe');
+  assert.ok(probe, 'probe form');
+  assert.match(owner.d.getElementById('ownerSection').textContent, /Найти планету в новостях/);
+  probe.elements.name.value = 'форулон';
+  probe.dispatchEvent(new owner.w.Event('submit', {bubbles: true, cancelable: true}));
+  await owner.tick(60);
+  const call = owner.calls.find(c => c[0] === 'probe');
+  assert.equal(call[1].name, 'Форулон');
+  assert.equal(call[1].ask, true);
+  assert.ok(call[1].forms.includes('Форулона') && call[1].forms.includes('Форулоне'), 'case forms are sent');
+  owner.w.close();
+});
+
+test('map objects (update 97): stations, asteroid fields, the Wheel, the Maw and moons are drawn as their own kind, not as plain planets; ship classes are clean', () => {
+  const w = {};
+  new Function('window', fs.readFileSync('map-fleet.js', 'utf8'))(w);
+  const Art = require('../map-planet.js'), S = w.VocGalaxyShips;
+  const kind = id => Art.kind({id, name: id, type: 'rocky'});
+  assert.equal(kind('centerpoint-station'), 'station');
+  assert.equal(kind('roche-asteroids'), 'asteroids');
+  assert.equal(kind('polis-massa'), 'asteroids');
+  assert.equal(kind('the-wheel'), 'wheel');
+  assert.equal(kind('the-maw'), 'maw');
+  assert.equal(kind('ringo-vinda'), 'ring');
+  assert.equal(kind('naboo'), 'planet');
+  assert.ok(Art.extras({id: 'endor', type: 'forest'}).parent, 'Endor is a moon with its host in the sky');
+  assert.ok(Art.extras({id: 'geonosis', type: 'desert'}).ring, 'Geonosis has a ring');
+  const stub = {width: 0, height: 0, getContext: () => null, addEventListener() {}, removeEventListener() {}, style: {}};
+  for (const id of ['naboo', 'endor', 'centerpoint-station', 'roche-asteroids', 'the-wheel', 'the-maw']) {
+    const sc = Art.scene(stub, {id, name: id, type: 'rocky'}, {size: 200});
+    assert.equal(typeof sc.destroy, 'function', id + ': safe without canvas');
+  }
+  // Корабли: id, русские названия, обе стороны, силуэты; без цифр.
+  const ids = new Set();
+  for (const c of S.classes) {
+    assert.match(c.id, /^[a-z0-9-]{1,30}$/);
+    assert.ok(!ids.has(c.id)); ids.add(c.id);
+    assert.ok(['rep', 'cis'].includes(c.side));
+    assert.match(c.name, /[А-Яа-яЁё]/);
+    assert.ok(/^M/.test(c.d), c.id + ' has a silhouette');
+  }
+  assert.ok(S.classes.filter(c => c.side === 'rep').length >= 8 && S.classes.filter(c => c.side === 'cis').length >= 8);
+  const src = fs.readFileSync('map-fleet.js', 'utf8');
+  assert.doesNotMatch(src, /Republic at War|Empire at War|(^|[^а-яё])мод(а|е|у|ом|ы)?([^а-яё]|$)|урон|броня|щит \d|стоимост|кредит/i);
 });
