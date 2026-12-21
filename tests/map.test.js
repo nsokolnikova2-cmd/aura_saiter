@@ -886,7 +886,7 @@ test('map ships in orbit (update 99): visible fleets fly around the planet — c
   // Рисование (в Node, с поддельным холстом): за планетой корабль обрезается по диску, нос — по ходу движения.
   const Art = require('../map-planet.js');
   const calls = [];
-  const ctx = new Proxy({}, {get: (t, k) => k in t ? t[k] : (k === 'createRadialGradient' ? () => ({addColorStop() {}}) : (...a) => calls.push([k, ...a])), set: (t, k, v) => { t[k] = v; return true; }});
+  const ctx = new Proxy({}, {get: (t, k) => k in t ? t[k] : (/create(Linear|Radial)Gradient/.test(k) ? () => ({addColorStop() {}}) : (...a) => calls.push([k, ...a])), set: (t, k, v) => { t[k] = v; return true; }});
   const prevImage = global.Image;
   global.Image = class { set src(v) { this._s = v; this.naturalWidth = 360; this.naturalHeight = 120; if (this.onload) this.onload(); } get src() { return this._s; } };
   const canvas = {width: 600, height: 600, getContext: () => ctx, getBoundingClientRect: () => ({width: 600, height: 600})};
@@ -907,4 +907,64 @@ test('map ships in orbit (update 99): visible fleets fly around the planet — c
   assert.equal(Art.flyby({getContext: () => null}).count, 0, 'no canvas — does nothing');
   if (prevImage === undefined) delete global.Image; else global.Image = prevImage;
   assert.ok(behind > 0, "some ships pass behind the planet (clipped by its disc)");
+});
+
+test('map 3D ships (update 100): every class has a 24-view turntable; the view follows the course on the orbit; planet shadow; no blending ghosts', async () => {
+  const w = {};
+  new Function('window', fs.readFileSync('map-fleet.js', 'utf8'))(w);
+  const S = w.VocGalaxyShips, Art = require('../map-planet.js');
+  for (const c of S.classes) {
+    assert.ok(c.spin, c.id + ': turntable');
+    assert.equal(c.spin.src, 'assets/ships/3d/' + c.id + '.webp');
+    assert.equal(c.spin.n, 24); assert.equal(c.spin.cols, 6);
+    const b = fs.readFileSync(c.spin.src);
+    assert.ok(b.length > 20e3 && b.length < 160e3, c.id + ': ' + b.length + ' bytes');
+    assert.equal(b.toString('ascii', 0, 4) + b.toString('ascii', 8, 12), 'RIFFWEBP');
+    assert.equal(b.toString('ascii', 12, 16), 'VP8X', 'with transparency');
+    assert.equal(b.readUIntLE(24, 3) + 1, c.spin.w * 6, c.id + ': 6 views in a row');
+    assert.equal(b.readUIntLE(27, 3) + 1, c.spin.h * 4, c.id + ': 4 rows');
+    assert.ok(c.spin.len > 0 && c.spin.len <= c.spin.w);
+    assert.ok(c.spin.w >= (c.role === 'small' ? 120 : 190), 'sharp enough');
+  }
+  // Курс: на ближней половине орбиты корабль идёт вправо бортом (кадр 0), справа уходит от нас (кормой к нам, кадр 6),
+  // на дальней — влево (кадр 12), слева идёт на нас (носом к нам, кадр 18).
+  const fr = a => Art.flyFrame(a, 24).i;
+  assert.equal(fr(Math.PI / 2), 0);
+  assert.equal(fr(0), 6);
+  assert.equal(fr(-Math.PI / 2), 12);
+  assert.equal(fr(Math.PI), 18);
+  assert.equal(fr(Math.PI / 2 - 0.01), 0, 'nearest view, not the next one');
+  assert.ok(Art.flyHeading(-1) >= 0 && Art.flyHeading(10) < Math.PI * 2);
+  // Тень: свет слева-спереди-сверху, как у шара. Справа за планетой — тень, слева спереди — свет.
+  assert.equal(Art.flyShade(-1.6, 0, 0.5), 1);
+  assert.ok(Art.flyShade(1.2, -0.6, -1.4) < 0.4, 'in the planet shadow');
+  assert.equal(Art.flyShade(0, 3, -2), 1, 'far above the shadow');
+  // Рисование вертушки: из листа берётся ровно один кадр (без двойной картинки), огонь двигателей и след — светом.
+  const calls = [], ops = new Set();
+  const ctx = new Proxy({}, {get: (t, k) => k in t ? t[k] : (/create(Linear|Radial)Gradient/.test(k) ? () => ({addColorStop() {}}) : (...a) => calls.push([k, ...a])),
+    set: (t, k, v) => { if (k === 'globalCompositeOperation') ops.add(v); t[k] = v; return true; }});
+  const prevImage = global.Image;
+  global.Image = class { set src(v) { this._s = v; this.naturalWidth = 1440; this.naturalHeight = 600; if (this.onload) this.onload(); } get src() { return this._s; } };
+  const canvas = {width: 800, height: 800, getContext: () => ctx, getBoundingClientRect: () => ({width: 800, height: 800})};
+  const v = S.byId.venator;
+  const fb = Art.flyby(canvas, {ships: [{img: v.img, spin: v.spin, role: 'big', side: 'rep'}], body: 0.25, seed: 'spin'});
+  calls.length = 0;
+  fb.draw(Date.now());
+  const img = calls.filter(c => c[0] === 'drawImage');
+  assert.equal(img.length, 1, 'one view per ship');
+  assert.equal(img[0].length, 10, 'cut from the sheet');
+  assert.equal(img[0][4], 240); assert.equal(img[0][5], 150);
+  assert.equal(img[0][2] % 240, 0); assert.equal(img[0][3] % 150, 0);
+  assert.ok(ops.has('lighter'), 'glowing engines and trail');
+  assert.ok(calls.some(c => c[0] === 'quadraticCurveTo'), 'engine trail along the orbit');
+  fb.destroy();
+  if (prevImage === undefined) delete global.Image; else global.Image = prevImage;
+  // Флоты на карте отдают вертушку кораблям, которые летают.
+  const pg = cloudPage({hash: '#kamino', data: {isOwner: false, open: true, planets: [], news: [], edit: null, control: {},
+    fleets: [{id: 1, planet: 'kamino', side: 'rep', name: 'Охрана', note: '', visible: 'all', ships: [['venator', 1], ['arc170', 5]]}]}});
+  await pg.tick(60);
+  const fl = pg.api.flyersOf(pg.api.planets.find(p => p.id === 'kamino'), false);
+  assert.deepEqual(JSON.parse(JSON.stringify(fl.map(f => f.spin && f.spin.src))), ['assets/ships/3d/venator.webp', 'assets/ships/3d/arc170.webp']);
+  pg.w.close();
+  assert.match(fs.readFileSync('assets/ships/CREDITS.md', 'utf8'), /3d/, 'turntables credited too');
 });

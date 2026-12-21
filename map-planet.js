@@ -817,11 +817,14 @@
     return res;
   }
 
-  /* ---------- корабли флотов летают вокруг планеты (обновление 99) ----------
-     Отдельный прозрачный холст поверх планеты: шар не перерисовывается, рисуются только картинки кораблей (дёшево).
-     За планетой корабль «прячется»: его часть над диском планеты вырезается. Нос по ходу движения; у краёв орбиты корабль
-     сужается — как будто разворачивается к нам или от нас. opts.ships: [{img, role: big|ship|small, side: rep|cis}],
-     opts.body — радиус планеты в долях ширины холста. В тестах (без canvas) ничего не делает. */
+  /* ---------- корабли флотов летают вокруг планеты (обновления 99–100) ----------
+     Отдельный прозрачный холст поверх планеты: шар не перерисовывается, рисуются только корабли (дёшево).
+     Обновление 100: у каждого корабля — «вертушка» из 24 настоящих 3D-ракурсов (assets/ships/3d), снятых при том же свете,
+     что у планеты (слева сверху). По ходу орбиты корабль честно поворачивается: бортом, носом к нам, кормой к нам.
+     Ещё: светящийся след двигателей, огонь в соплах (ярче, когда корма к нам),
+     тень планеты (на ночной стороне корабль темнеет, огни двигателей — нет), за планетой корабль прячется по её диску.
+     opts.ships: [{img, spin: {src, w, h, len, n, cols}, role: big|ship|small, side: rep|cis}]; opts.body — радиус планеты
+     в долях ширины холста. В тестах (без canvas) ничего не делает. */
   var SHIP_IMG = {};
   function shipImage(src) {
     if (SHIP_IMG[src]) return SHIP_IMG[src];
@@ -833,6 +836,19 @@
     }
     return (SHIP_IMG[src] = rec);
   }
+  // Геометрия полёта — отдельно от рисования, чтобы её можно было проверить в тестах.
+  // a — угол на орбите (со временем убывает), z>0 — ближняя к нам половина. Курс корабля относительно камеры:
+  // 0 — нос вправо (бортом), π/2 — нос от нас, π — нос влево, 3π/2 — нос к нам.
+  function flyHeading(a) { var h = Math.PI / 2 - a; h %= TAU; return h < 0 ? h + TAU : h; }
+  // Берётся ближайший ракурс (без смешивания — смешивание соседних кадров давало «двоение»).
+  function flyFrame(a, n) { var f = flyHeading(a) / TAU * n; return {i: Math.round(f) % n, exact: f}; }
+  // Тень планеты: свет — тот же, что у шара (LIGHT). Точка (x, y, z) в радиусах планеты. 1 — на свету, ~0.3 — в тени.
+  function flyShade(x, y, z) {
+    var d = x * LIGHT[0] + y * LIGHT[1] + z * LIGHT[2];
+    if (d >= 0) return 1;
+    var px = x - d * LIGHT[0], py = y - d * LIGHT[1], pz = z - d * LIGHT[2], off = Math.sqrt(px * px + py * py + pz * pz);
+    return 0.3 + 0.7 * smooth(0.82, 1.12, off);
+  }
   function flyby(canvas, opts) {
     opts = opts || {};
     var ctx = ctx2d(canvas), dead = function () {};
@@ -842,20 +858,26 @@
     var raf = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : function (f) { return setTimeout(function () { f(Date.now()); }, 33); };
     var caf = typeof cancelAnimationFrame === 'function' ? cancelAnimationFrame : clearTimeout;
     var reduced = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
-    var ROLE = {big: {w: 0.135, orbit: [1.3, 1.6], sp: 0.07}, ship: {w: 0.09, orbit: [1.5, 1.85], sp: 0.1}, small: {w: 0.038, orbit: [1.7, 2.2], sp: 0.2}};
-    var GLOW = {rep: '150,200,255', cis: '255,170,110'};
+    // w — длина корабля в долях холста; orbit — радиус орбиты в радиусах планеты; sp — скорость (рад/с); glow — размер огня.
+    var ROLE = {big: {w: 0.15, orbit: [1.32, 1.62], sp: 0.065, glow: 0.05, trail: 1.5}, ship: {w: 0.105, orbit: [1.5, 1.85], sp: 0.09, glow: 0.06, trail: 1.3},
+      small: {w: 0.04, orbit: [1.72, 2.2], sp: 0.19, glow: 0.1, trail: 1.4}};
+    var GLOW = {rep: [150, 205, 255], cis: [255, 168, 96]};
+    var ELEV = Math.sin(20 * Math.PI / 180);
     function build(ships) {
       var rnd = rng(hashStr(JSON.stringify(ships.map(function (s) { return s.img; })) + (opts.seed || '')));
       list = [];
-      ships.forEach(function (s, i) {
-        var R = ROLE[s.role] || ROLE.ship, rec = shipImage(s.img);
+      ships.forEach(function (s) {
+        var R = ROLE[s.role] || ROLE.ship, sp3 = s.spin && s.spin.src ? s.spin : null;
+        var rec = shipImage(sp3 ? sp3.src : s.img);
         var ro = R.orbit[0] + rnd() * (R.orbit[1] - R.orbit[0]);
-        // Республика и КНС — на чуть разных наклонах орбит, чтобы флоты не смешивались.
+        // Республика и КНС — на разных наклонах орбит, чтобы флоты не смешивались.
         var tilt = (s.side === 'cis' ? -1 : 1) * (0.05 + rnd() * 0.12);
-        var base = {rec: rec, role: s.role, side: s.side, ro: ro, a: rnd() * TAU, sp: R.sp * (0.8 + rnd() * 0.4), w: R.w * (0.9 + rnd() * 0.2), tilt: tilt};
+        var base = {rec: rec, spin: sp3, role: s.role, side: s.side, R: R, ro: ro, a: rnd() * TAU, sp: R.sp * (0.8 + rnd() * 0.4),
+          w: R.w * (0.9 + rnd() * 0.2), tilt: tilt, bob: rnd() * TAU, lift: 0};
         if (s.role === 'small') {
-          // Истребители — звеном по три.
-          for (var k = 0; k < 3; k++) list.push(Object.assign({}, base, {a: base.a - k * 0.07, ro: base.ro + (k - 1) * 0.05, w: base.w * (k ? 0.85 : 1)}));
+          // Истребители — звеном по три: ведущий впереди, ведомые чуть сзади, выше и ниже.
+          for (var k = 0; k < 3; k++) list.push(Object.assign({}, base, {a: base.a + k * 0.075, ro: base.ro + (k === 1 ? 0.07 : k === 2 ? -0.06 : 0),
+            lift: k === 1 ? -0.05 : k === 2 ? 0.045 : 0, w: base.w * (k ? 0.9 : 1), bob: base.bob + k}));
         } else list.push(base);
       });
       api.count = list.length;
@@ -867,34 +889,57 @@
       if (canvas.width !== W) canvas.width = W;
       if (canvas.height !== H) canvas.height = H;
     }
+    function rgba(c, a) { return 'rgba(' + c[0] + ',' + c[1] + ',' + c[2] + ',' + a.toFixed(3) + ')'; }
     function draw(now) {
       var t = (now - t0) / 1000;
       ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, W, H);
-      var S = Math.min(W, H), cx = W / 2, cy = H / 2, Rp = body * S, lim = S * 0.48, flat = 0.36;
-      var items = list.map(function (o) {
-        var a = o.a - o.sp * t, r = Math.min(Rp * o.ro, lim), s = Math.sin(a), c = Math.cos(a);
-        return {o: o, x: cx + c * r, y: cy + s * r * flat + c * r * o.tilt, z: s};
-      }).sort(function (p, q) { return p.z - q.z; });
+      var S = Math.min(W, H), cx = W / 2, cy = H / 2, Rp = body * S, lim = S * 0.47, flat = 0.36;
+      // Маленькая планета (с кольцом или лунами) — орбиты не уже 0.2 холста, корабли чуть мельче, чтобы не казались огромными.
+      var Ro = Math.max(Rp, S * 0.2), kS = Math.pow(Math.max(0.55, Math.min(1.1, Rp / (S * 0.25))), 0.5);
+      function at(o, a) {
+        var r = Math.min(Ro * o.ro, lim), s = Math.sin(a), c = Math.cos(a);
+        return {x: cx + c * r, y: cy + s * r * flat + c * r * o.tilt + o.lift * Ro + Math.sin(t * 1.1 + o.bob) * S * 0.002, z: s, r: r, wx: c * r / Rp, wz: s * r / Rp};
+      }
+      var items = list.map(function (o) { var a = o.a - o.sp * t, p = at(o, a); p.o = o; p.a = a; return p; }).sort(function (p, q) { return p.z - q.z; });
       items.forEach(function (it) {
         var o = it.o, im = o.rec.img;
         if (!o.rec.ok || !im) return;
-        var behind = it.z < 0, depth = 1 + it.z * 0.16;
-        var w = o.w * S * depth, h = w * im.naturalHeight / im.naturalWidth;
-        // Движение вправо на ближней стороне, влево — на дальней; у краёв орбиты корабль «разворачивается» (сужается).
-        var dir = it.z >= 0 ? 1 : -1, squash = 0.28 + 0.72 * Math.min(1, Math.abs(it.z) * 1.6);
+        var behind = it.z < 0, depth = 1 + it.z * 0.18, L = o.w * S * depth * kS, col = GLOW[o.side] || GLOW.rep;
+        var light = flyShade(it.wx, -o.lift - o.tilt * it.wx, it.wz), fade = behind ? 0.72 + 0.28 * (1 + it.z) : 1;
         ctx.save();
-        if (behind) {
-          ctx.beginPath(); ctx.rect(0, 0, W, H); ctx.arc(cx, cy, Rp * 0.985, 0, TAU, true); ctx.clip();
-          ctx.globalAlpha = 0.62 + 0.3 * (1 + it.z);
-        }
+        if (behind) { ctx.beginPath(); ctx.rect(0, 0, W, H); ctx.arc(cx, cy, Rp * 0.985, 0, TAU, true); ctx.clip(); }
+        // След двигателей — светящаяся дуга по орбите позади корабля.
+        var tail = at(o, it.a + o.R.trail * L / Math.max(1, it.r)), mid = at(o, it.a + o.R.trail * L / Math.max(1, it.r) * 0.5);
+        var tg = ctx.createLinearGradient(it.x, it.y, tail.x, tail.y);
+        tg.addColorStop(0, rgba(col, 0.5 * fade)); tg.addColorStop(1, rgba(col, 0));
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.strokeStyle = tg; ctx.lineCap = 'round'; ctx.lineWidth = Math.max(1, L * (o.role === 'small' ? 0.07 : 0.035));
+        ctx.beginPath(); ctx.moveTo(it.x, it.y); ctx.quadraticCurveTo(2 * mid.x - (it.x + tail.x) / 2, 2 * mid.y - (it.y + tail.y) / 2, tail.x, tail.y); ctx.stroke();
+        ctx.globalCompositeOperation = 'source-over';
         ctx.translate(it.x, it.y);
-        // Огонь двигателей — за кормой.
-        var gx = -dir * w * squash * 0.5, gr = Math.max(2, h * (o.role === 'small' ? 0.5 : 0.22));
-        var g = ctx.createRadialGradient(gx, 0, 0, gx, 0, gr);
-        g.addColorStop(0, 'rgba(' + (GLOW[o.side] || GLOW.rep) + ',0.95)'); g.addColorStop(1, 'rgba(' + (GLOW[o.side] || GLOW.rep) + ',0)');
-        ctx.fillStyle = g; ctx.beginPath(); ctx.arc(gx, 0, gr, 0, TAU); ctx.fill();
-        ctx.scale(dir * squash, 1);
-        ctx.drawImage(im, -w / 2, -h / 2, w, h);
+        ctx.rotate(Math.atan(o.tilt) * 0.8);
+        // Огонь в соплах: корма — сзади по курсу; виднее, когда корма повёрнута к нам.
+        var hd = o.spin ? flyHeading(it.a) : (it.z >= 0 ? 0 : Math.PI);
+        var gx = -Math.cos(hd) * L * 0.5, gy = Math.sin(hd) * ELEV * L * 0.5, toward = Math.sin(hd);
+        var gr = Math.max(2, L * o.R.glow * (1 + Math.max(0, toward) * 0.6)), ga = (0.5 + 0.5 * Math.max(0, toward)) * fade;
+        function glow(alpha) {
+          var g = ctx.createRadialGradient(gx, gy, 0, gx, gy, gr * 2.2);
+          g.addColorStop(0, rgba([255, 255, 255], alpha)); g.addColorStop(0.18, rgba(col, alpha * 0.9)); g.addColorStop(1, rgba(col, 0));
+          ctx.globalCompositeOperation = 'lighter'; ctx.fillStyle = g; ctx.beginPath(); ctx.arc(gx, gy, gr * 2.2, 0, TAU); ctx.fill();
+          ctx.globalCompositeOperation = 'source-over';
+        }
+        if (toward < 0) glow(ga * 0.5);
+        ctx.globalAlpha = fade * light;
+        if (o.spin) {
+          var sp3 = o.spin, n = sp3.n || 24, cols = sp3.cols || 6, f = flyFrame(it.a, n), cw = L * sp3.w / Math.max(sp3.len, sp3.w * 0.62), ch = cw * sp3.h / sp3.w;
+          ctx.drawImage(im, (f.i % cols) * sp3.w, Math.floor(f.i / cols) * sp3.h, sp3.w, sp3.h, -cw / 2, -ch / 2, cw, ch);
+        } else {
+          // Запасной вариант (нет вертушки): плоская картинка, нос по ходу, у краёв орбиты сужается.
+          var w = L, h = w * im.naturalHeight / im.naturalWidth, dir = it.z >= 0 ? 1 : -1, squash = 0.28 + 0.72 * Math.min(1, Math.abs(it.z) * 1.6);
+          ctx.save(); ctx.scale(dir * squash, 1); ctx.drawImage(im, -w / 2, -h / 2, w, h); ctx.restore();
+        }
+        ctx.globalAlpha = 1;
+        if (toward >= 0) glow(ga);
         ctx.restore();
       });
     }
@@ -908,7 +953,7 @@
     }
     api.setShips = function (ships) { build(Array.isArray(ships) ? ships : []); if (reduced || !frame) { last = 0; tick(t0 || Date.now()); } };
     api.resize = function () { resize(); last = 0; };
-    api.draw = function () { draw(Date.now()); };
+    api.draw = function (now) { draw(typeof now === 'number' ? now : Date.now()); };
     api.destroy = function () { destroyed = true; caf(frame); frame = 0; ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, W, H); };
     resize();
     build(Array.isArray(opts.ships) ? opts.ships : []);
@@ -936,5 +981,5 @@
     return (orbs[key] = url);
   }
 
-  return {texture: texture, globe: globe, orb: orb, scene: scene, flyby: flyby, kind: kindOf, extras: extrasOf, hash: hashStr, atmosphere: function (type) { return ATMO[type] || '#9fc4ff'; }};
+  return {texture: texture, globe: globe, orb: orb, scene: scene, flyby: flyby, flyHeading: flyHeading, flyFrame: flyFrame, flyShade: flyShade, kind: kindOf, extras: extrasOf, hash: hashStr, atmosphere: function (type) { return ATMO[type] || '#9fc4ff'; }};
 });

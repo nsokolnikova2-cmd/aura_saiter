@@ -55,7 +55,37 @@
     ]
   };
   S.byId = {};
-  S.classes.forEach(function (c) { c.img = 'assets/ships/' + c.id + '.webp'; S.byId[c.id] = c; });
+  // «Вертушки» (обновление 100): assets/ships/3d/<id>.webp — 24 ракурса той же 3D-модели по кругу (6 в ряд), снятых под углом 20°
+  // сверху при свете слева сверху. [ширина кадра, высота кадра, длина корабля в кадре при виде бортом] — в пикселях.
+  var SPIN = {
+    venator: [240, 150, 214.6],
+    victory: [240, 150, 203.1],
+    acclamator: [240, 150, 201.8],
+    arquitens: [200, 125, 182.7],
+    pelta: [200, 125, 188.1],
+    consular: [200, 125, 169.2],
+    laat: [136, 85, 90],
+    arc170: [136, 85, 70.5],
+    v19: [136, 85, 41.8],
+    ywing: [136, 85, 123.2],
+    eta2: [136, 85, 100.3],
+    providence: [240, 150, 224.6],
+    lucrehulk: [240, 150, 176.3],
+    subjugator: [240, 150, 226.8],
+    recusant: [240, 150, 234.8],
+    munificent: [200, 125, 175.9],
+    hardcell: [200, 125, 161.2],
+    c9979: [136, 85, 125.9],
+    vulture: [136, 85, 119.6],
+    tri: [136, 85, 92.6],
+    hyena: [136, 85, 112]
+  };
+  S.classes.forEach(function (c) {
+    c.img = 'assets/ships/' + c.id + '.webp';
+    var m = SPIN[c.id];
+    if (m) c.spin = {src: 'assets/ships/3d/' + c.id + '.webp', w: m[0], h: m[1], len: m[2], n: 24, cols: 6};
+    S.byId[c.id] = c;
+  });
   // Откуда модели (лицензия требует указать автора).
   S.credit = {text: 'Модели кораблей: ArmadaNexus-TTS (spacenavy90), CC BY-NC-SA 4.0', url: 'https://github.com/spacenavy90/ArmadaNexus-TTS'};
   root.VocGalaxyShips = S;
