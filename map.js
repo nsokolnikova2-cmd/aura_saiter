@@ -1052,12 +1052,40 @@
       (st.lastRun ? ' · был ' + esc(ago(st.lastRun)) : ' · ещё не запускался') + '</p>' +
       (st.lastError ? '<p class="warn">⚠ ' + esc(st.lastError) + '</p>' : '') +
       row('voc', 'Новости «Голоса Корусанта»') + row('cis', 'Новости «Вестника КНС»') +
-      row('ai', 'ИИ: угадать планету, если её нет ни в рубрике, ни в тексте', 'новых планет ИИ не добавляет') +
+      row('ai', 'ИИ: угадать планету и добавить новую', 'новую — только если мир прямо назван в новости') +
       row('open', 'Карта открыта всем по ссылке', 'map.html — Республика, map-cis.html — КНС; выключите — увидите только вы') +
+      '<div class="own-btns"><button type="button" data-own="discover">✦ Найти новые планеты в новостях</button>' +
+      '<button type="button" data-own="add">＋ Добавить планету</button></div>' +
+      (addOpen ? addForm() : '') +
       '<div class="own-btns"><button type="button" data-own="rescan">↻ Проверить новости заново</button>' +
       '<button type="button" data-own="logout">Выйти</button></div>' +
       (log ? '<ul class="own-log">' + log + '</ul>' : '');
   }
+  // Добавить планету вручную (видит только владелец): новости, где она названа, сразу встанут на неё.
+  var addOpen = false;
+  function addForm() {
+    var types = Object.keys(D.types).map(function (k) { return [k, D.types[k].name]; });
+    var regs = D.regions.map(function (r) { return [r.id, r.name]; });
+    var nears = [['', '— не рядом с известной —']].concat(planets.slice()
+      .sort(function (a, b) { return a.name.localeCompare(b.name, 'ru'); }).map(function (q) { return [q.id, q.name]; }));
+    return '<form class="ai-tools add-planet"><h3 class="cap">Новая планета</h3>' +
+      '<label>Название<input name="name" maxlength="40" required placeholder="Форулон"></label>' +
+      '<label>Вид<select name="type">' + options(types, 'rocky') + '</select></label>' +
+      '<label>Область<select name="region">' + options(regs, 'outer') + '</select></label>' +
+      '<label>Рядом с<select name="near">' + options(nears, '') + '</select></label>' +
+      '<label>Описание<input name="about" maxlength="300" placeholder="Пара слов о мире"></label>' +
+      '<label>Жители<input name="species" maxlength="60"></label>' +
+      '<div class="ai-btns"><button type="submit" class="ok">✓ Добавить на карту</button></div></form>';
+  }
+  $('ownerSection').addEventListener('submit', function (e) {
+    if (!e.target.classList.contains('add-planet')) return;
+    e.preventDefault();
+    var f = e.target.elements, name = f.name.value.trim().replace(/\s+/g, ' ');
+    if (name) name = name.charAt(0).toUpperCase() + name.slice(1);
+    var data = {name: name, type: f.type.value, region: f.region.value, near: f.near.value, about: f.about.value.trim(),
+      species: f.species.value.trim(), forms: formsOf(name)};
+    act('planet_add', data, 'Планета «' + name + '» добавлена').then(function (ok) { if (ok) { addOpen = false; renderOwner(); } });
+  });
   $('ownerSection').addEventListener('change', function (e) {
     var key = e.target.getAttribute('data-set'); if (!key) return;
     var on = e.target.checked;
@@ -1067,7 +1095,17 @@
   });
   $('ownerSection').addEventListener('click', function (e) {
     var b = e.target.closest('[data-own]'); if (!b) return;
-    if (b.getAttribute('data-own') === 'rescan') act('rescan', {}, 'Готово: новости проверены заново');
+    var what = b.getAttribute('data-own');
+    if (what === 'rescan') act('rescan', {}, 'Готово: новости проверены заново');
+    else if (what === 'add') { addOpen = !addOpen; renderOwner(); }
+    else if (what === 'discover') {
+      if (!Cloud || busy) return;
+      Cloud.call('discover', {}).then(function (r) {
+        toast(r && r.queued ? 'ИИ проверит новостей: ' + r.queued + '. Новые планеты появятся в течение нескольких минут (лимит — 40 в сутки).'
+          : 'Новых названий в новостях за 30 дней не нашлось. Планету можно добавить вручную.');
+        return refresh();
+      }, function (error) { toast(Cloud.message(error), true); });
+    }
     else if (Cloud) { select(null); closeOrbit(); Cloud.logout(); }
   });
 

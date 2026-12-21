@@ -14,6 +14,7 @@
     GALAXY_NOT_FOUND: 'Уже удалено или не найдено.',
     GALAXY_INVALID: 'Проверьте название: русские или латинские буквы, с заглавной.',
     GALAXY_DUPLICATE: 'Планета с таким названием уже есть на карте.',
+    GALAXY_AI_OFF: 'Сначала включите галочку «ИИ» в панели.',
     GALAXY_NOT_INSTALLED: 'Связь с новостями ещё не установлена (cloud/galaxy.sql).'
   };
   function message(error) {
