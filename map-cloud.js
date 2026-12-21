@@ -15,6 +15,8 @@
     GALAXY_INVALID: 'Проверьте название: русские или латинские буквы, с заглавной.',
     GALAXY_DUPLICATE: 'Планета с таким названием уже есть на карте.',
     GALAXY_AI_OFF: 'Сначала включите галочку «ИИ» в панели.',
+    GALAXY_BAD_IMAGE: 'Нужна ссылка на картинку, начинающаяся с https://',
+    GALAXY_MAPS_LIMIT: 'У планеты уже 12 карт — удалите лишнюю.',
     GALAXY_NOT_INSTALLED: 'Связь с новостями ещё не установлена (cloud/galaxy.sql).'
   };
   function message(error) {
@@ -28,6 +30,8 @@
   }
 
   var client = null, user = null, api = null, voluntary = false, shown = false;
+  // Версия карты: база показывает карты и схемы, отмеченные для этой версии (rep — Республика, cis — КНС).
+  var SIDE = doc.documentElement.getAttribute('data-side') === 'cis' ? 'cis' : 'rep';
   var CLOSED_LOGIN = 'Карта сейчас закрыта. Владелец сайта может войти тем же аккаунтом, что на сайте.';
   var config = window.VOC_SYNC_CONFIG && window.VOC_SYNC_CONFIG.supabase;
   var factory = window.__VOC_GALAXY_CLOUD__ || window.VocCloudSync;
@@ -57,7 +61,7 @@
 
   function open() {
     gate('wait', 'Проверяем доступ…');
-    return rpc('map', {}).then(function (data) {
+    return rpc('map', {side: SIDE}).then(function (data) {
       unlock();
       shown = true;
       api.ready(data, null);
@@ -120,13 +124,25 @@
     gate('login', 'Вход для владельца сайта — тот же логин и пароль, что на сайте.');
   }
 
+  // Фото карты/схемы → общее хранилище фото сайта (voc-images, папка аккаунта владельца). Возвращает https-ссылку.
+  // Сжатие делает vendor/image-tools.js (длинная сторона до 2400 px — мелкие подписи на схемах остаются читаемыми).
+  function upload(file) {
+    var tools = window.VocImageTools, storage = window.VocMediaStorage;
+    if (!client || !tools || !storage || !config) return Promise.reject(new Error('Загрузка фото недоступна — вставьте ссылку на картинку.'));
+    var media;
+    try { media = storage(config, {user: function () { return user; }, token: function () { return client.accessToken(); }}); }
+    catch (error) { return Promise.reject(error); }
+    return tools.read(file, {upload: function (blob) { return media.uploadPhoto(blob); }, side: 2400, bytes: 2400 * 1024});
+  }
+
   window.VocGalaxyCloud = {
+    upload: upload,
     start: start,
     call: rpc,
     message: message,
     logout: logout,
     login: login,
-    reload: function () { return rpc('map', {}); },
+    reload: function () { return rpc('map', {side: SIDE}); },
     get user() { return user; }
   };
 })();

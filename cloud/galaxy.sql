@@ -1,4 +1,6 @@
--- Карта Галактики ↔ новости «Голоса Корусанта» и «Вестника Независимых Систем». Версия 5.
+-- Карта Галактики ↔ новости «Голоса Корусанта» и «Вестника Независимых Систем». Версия 6.
+-- • Версия 6: подробное досье у добавленных планет (lore) и карты/схемы планет — фото, до 12 на планету;
+--   каждой можно указать, на какой версии карты её видно (обе, только Республика, только КНС).
 -- • Две страницы с одними планетами: map.html — версия Республики, map-cis.html — версия КНС.
 -- • Доступ: всем, у кого есть ссылка. Владелец может закрыть карту галочкой в своей панели.
 --   Панель владельца (настройки, правка связей) видит только владелец.
@@ -76,6 +78,20 @@ create table if not exists voc_private.galaxy_planets(
 );
 create unique index if not exists galaxy_planets_name on voc_private.galaxy_planets(lower(name));
 alter table voc_private.galaxy_planets add column if not exists species text not null default '';
+-- Версия 6: подробный рассказ о добавленной планете (для экрана «Досье»).
+alter table voc_private.galaxy_planets add column if not exists lore text not null default '';
+-- Версия 6: карты и схемы планет (фото) — военные объекты, базы, города. Добавляет владелец.
+-- side: all — видно на обеих версиях карты, rep — только на карте Республики, cis — только на карте КНС.
+create table if not exists voc_private.galaxy_maps(
+  id bigserial primary key,
+  planet_id text not null,
+  title text not null default '',
+  note text not null default '',
+  url text not null check (url ~ '^https://[^\s"''<>]+$' and length(url)<=2000),
+  side text not null default 'all' check (side in ('all','rep','cis')),
+  created_at timestamptz not null default now()
+);
+create index if not exists galaxy_maps_planet on voc_private.galaxy_maps(planet_id,id);
 -- Новость ↔ планета.
 create table if not exists voc_private.galaxy_news(
   site text not null check (site in ('voc','cis')),
@@ -127,6 +143,7 @@ create table if not exists voc_private.galaxy_log(
   result text not null default '',
   detail text not null default ''
 );
+revoke all on voc_private.galaxy_maps from public,anon,authenticated;
 revoke all on voc_private.galaxy_config,voc_private.galaxy_catalog,voc_private.galaxy_planets,voc_private.galaxy_news,
   voc_private.galaxy_hidden,voc_private.galaxy_seen,voc_private.galaxy_log from public,anon,authenticated;
 
@@ -573,7 +590,7 @@ create or replace function public.voc_galaxy(p_action text,p_data jsonb default 
 returns jsonb language plpgsql security definer set search_path='' as $$
 declare
   c voc_private.galaxy_config; v_uid uuid:=auth.uid(); v_owner uuid; v_is_owner boolean; v_list jsonb; v_known jsonb;
-  r record; x jsonb; v_src jsonb; v_id text; v_name text; v_near text; v_region text; v_type text; v_forms text[]; n int;
+  r record; x jsonb; v_src jsonb; v_maps jsonb; v_id text; v_name text; v_near text; v_region text; v_type text; v_forms text[]; n int;
   v_today int; v_site text; v_post text; v_fresh boolean; v_new_id text;
   -- Общие слова и названия областей — не планеты.
   v_stop constant text[]:=array['республика','галактическая республика','конфедерация','кнс','галактика','сенат','ядро','кольцо',
@@ -709,9 +726,13 @@ begin
         where g.posted_at>=now()-interval '30 days' and ((g.site='voc' and c.site_voc) or (g.site='cis' and c.site_cis))
         order by g.posted_at desc limit 400) g;
     select coalesce(jsonb_agg(jsonb_build_object('id',p.id,'name',p.name,'type',p.type,'region',p.region,'near',p.near,'about',p.about,
-        'species',p.species,'approx',p.approx,'ai',true,'site',p.site,'postId',p.post_id,'at',(extract(epoch from p.created_at)*1000)::bigint) order by p.created_at),'[]')
+        'species',p.species,'lore',p.lore,'approx',p.approx,'ai',true,'site',p.site,'postId',p.post_id,'at',(extract(epoch from p.created_at)*1000)::bigint) order by p.created_at),'[]')
       into v_known from voc_private.galaxy_planets p;
-    return jsonb_build_object('version',1,'isOwner',v_is_owner,'open',c.open,'news',v_list,'planets',v_known,
+    -- Карты и схемы: своя версия карты (side: rep/cis) видит общие и свои; владелец — все.
+    select coalesce(jsonb_agg(jsonb_build_object('id',m.id,'planet',m.planet_id,'title',m.title,'note',m.note,'url',m.url,'side',m.side) order by m.planet_id,m.id),'[]')
+      into v_maps from voc_private.galaxy_maps m
+      where v_is_owner or m.side='all' or m.side=case when p_data->>'side'='cis' then 'cis' else 'rep' end;
+    return jsonb_build_object('version',1,'isOwner',v_is_owner,'open',c.open,'news',v_list,'planets',v_known,'maps',v_maps,
       'settings',case when v_is_owner then jsonb_build_object('open',c.open,'ai',c.ai_enabled,'voc',c.site_voc,'cis',c.site_cis,'dailyLimit',c.daily_limit) end,
       'status',case when v_is_owner then jsonb_build_object(
         'queue',(select count(*) from voc_private.galaxy_seen where ai='queued'),
@@ -762,6 +783,7 @@ begin
       near=v_near,
       about=coalesce(left(p_data->>'about',300),about),
       species=coalesce(left(voc_private.galaxy_plain(p_data->>'species'),60),species),
+      lore=coalesce(left(btrim(regexp_replace(replace(coalesce(p_data->>'lore',lore),'<',''),'[ \t]+',' ','g')),1500),lore),
       approx=coalesce((p_data->>'approx')::boolean,approx),
       updated_at=now()
     where id=v_id;
@@ -788,17 +810,42 @@ begin
         where f ~ '^[А-Яа-яЁёA-Za-z0-9 -]{2,48}$' limit 24)
       union select v_name union select upper(v_name)) t;
     v_id:='x-'||left(md5(lower(v_name)),10);
-    insert into voc_private.galaxy_planets(id,name,type,region,near,about,species,forms,approx)
+    insert into voc_private.galaxy_planets(id,name,type,region,near,about,species,lore,forms,approx)
     values(v_id,v_name,case when p_data->>'type'=any(types) then p_data->>'type' else 'rocky' end,
       case when p_data->>'region'=any(regions) then p_data->>'region'
         when voc_private.galaxy_region_of(v_near)=any(regions) then voc_private.galaxy_region_of(v_near) else 'outer' end,
-      v_near,left(voc_private.galaxy_plain(p_data->>'about'),300),left(voc_private.galaxy_plain(p_data->>'species'),60),v_forms,false);
+      v_near,left(voc_private.galaxy_plain(p_data->>'about'),300),left(voc_private.galaxy_plain(p_data->>'species'),60),
+      left(btrim(replace(coalesce(p_data->>'lore',''),'<','')),1500),v_forms,false);
     insert into voc_private.galaxy_log(result,detail) values('new','Владелец добавил планету: '||v_name);
     update voc_private.galaxy_seen set sig='' where posted_at>=now()-interval '30 days';
     update voc_private.galaxy_config set voc_revision=-1 where id=1;
     perform voc_private.galaxy_scan();
     return jsonb_build_object('ok',true,'id',v_id,
       'links',(select count(*) from voc_private.galaxy_news where planet_id=v_id));
+  elsif p_action='map_add' then
+    -- Карта или схема планеты (фото по ссылке https; файл загружается в хранилище фото сайта). До 12 на планету.
+    v_id:=p_data->>'planet';
+    if not exists(select 1 from voc_private.galaxy_catalog where id=v_id) and not exists(select 1 from voc_private.galaxy_planets where id=v_id) then
+      raise exception 'GALAXY_NOT_FOUND'; end if;
+    if coalesce(p_data->>'url','') !~ '^https://[^\s"''<>]+$' or length(p_data->>'url')>2000 then raise exception 'GALAXY_BAD_IMAGE'; end if;
+    if (select count(*) from voc_private.galaxy_maps where planet_id=v_id)>=12 then raise exception 'GALAXY_MAPS_LIMIT'; end if;
+    insert into voc_private.galaxy_maps(planet_id,title,note,url,side)
+    values(v_id,left(voc_private.galaxy_plain(p_data->>'title'),80),left(voc_private.galaxy_plain(p_data->>'note'),500),p_data->>'url',
+      case when p_data->>'side' in ('all','rep','cis') then p_data->>'side' else 'all' end)
+    returning id into n;
+    return jsonb_build_object('ok',true,'id',n);
+  elsif p_action='map_update' then
+    update voc_private.galaxy_maps set
+      title=case when p_data ? 'title' then left(voc_private.galaxy_plain(p_data->>'title'),80) else title end,
+      note=case when p_data ? 'note' then left(voc_private.galaxy_plain(p_data->>'note'),500) else note end,
+      side=case when p_data->>'side' in ('all','rep','cis') then p_data->>'side' else side end
+    where id=(p_data->>'id')::bigint;
+    if not found then raise exception 'GALAXY_NOT_FOUND'; end if;
+    return jsonb_build_object('ok',true);
+  elsif p_action='map_delete' then
+    delete from voc_private.galaxy_maps where id=(p_data->>'id')::bigint;
+    if not found then raise exception 'GALAXY_NOT_FOUND'; end if;
+    return jsonb_build_object('ok',true);
   elsif p_action='discover' then
     -- Поискать новые планеты в публикациях за 30 дней (каждую ИИ смотрит один раз).
     if not c.ai_enabled then raise exception 'GALAXY_AI_OFF'; end if;
@@ -815,6 +862,7 @@ begin
       perform voc_private.galaxy_poke(x->>'s',x->>'p');
     end loop;
     update voc_private.galaxy_planets set near='' where near=p_data->>'id';
+    delete from voc_private.galaxy_maps where planet_id=p_data->>'id';
     return jsonb_build_object('ok',true);
   elsif p_action='rescan' then
     -- Заново разложить новости за 30 дней (без повторной траты квоты ИИ).
@@ -903,4 +951,5 @@ select jsonb_build_object('планет_на_карте',(select count(*) from v
   'правила','планета из рубрики новости → заголовок → лид → текст; ИИ — если планеты нет нигде; новые планеты — только у новых публикаций',
   'новые_планеты_с',(select to_char(new_from at time zone 'Europe/Moscow','DD.MM.YYYY HH24:MI') from voc_private.galaxy_config where id=1),
   'новые_планеты_ищутся_в',(select count(*) from voc_private.galaxy_seen where ai='queued' and force_new)||' публикациях',
-  'версия',5) as "карта галактики";
+  'карт_и_схем',(select count(*) from voc_private.galaxy_maps),
+  'версия',6) as "карта галактики";

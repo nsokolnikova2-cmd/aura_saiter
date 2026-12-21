@@ -232,7 +232,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .bi { display: inline-block; vertical-align: middle; }
 .p-btns .bi { vertical-align: -3px; }
 .p-btns { display: flex; gap: 6px; margin: 12px 0 4px; }
-.p-btns button { flex: 1; padding: 8px 10px; border: 1px solid var(--frame); background: var(--metal); font: 600 12.5px var(--sans); }
+.p-btns button { flex: 1 1 auto; white-space: nowrap; padding: 8px 6px; border: 1px solid var(--frame); background: var(--metal); font: 600 12.5px var(--sans); }
 .p-btns .orbit-btn { color: var(--lane); border-color: rgba(13, 221, 253, 0.6); }
 .p-btns button:hover { border-color: var(--lane); }
 .panel .cap { margin: 16px 0 8px; }
@@ -403,6 +403,96 @@ body.busy { cursor: progress; }
 
 body.locked .top, body.locked .tools, body.locked .side, body.locked .panel, body.locked .mini { visibility: hidden; }
 body.in-orbit .tools, body.in-orbit .side, body.in-orbit .panel, body.in-orbit .mini { visibility: hidden; }
+
+/* ---------- досье системы: как загрузочный экран — большой шар, название, рассказ, сведения ---------- */
+.p-facts { display: grid; grid-template-columns: auto 1fr; gap: 3px 10px; margin: 8px 0 0; font-size: 12.5px; }
+.p-facts dt { font: 10px var(--mono); letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); padding-top: 2px; }
+.p-facts dd { margin: 0; color: #dbe5ff; }
+.p-btns .dossier-btn { color: var(--gold); border-color: rgba(244, 201, 93, 0.5); }
+.oi-dossier { width: 100%; margin: 0 0 10px; padding: 8px 10px; border: 1px solid rgba(244, 201, 93, 0.5); background: var(--metal); color: var(--gold); font: 600 12.5px var(--sans); }
+.map-add-btn { width: 100%; margin-top: 8px; padding: 7px 10px; border-radius: 8px; border: 1px dashed rgba(244, 201, 93, 0.5); background: rgba(244, 201, 93, 0.05); color: var(--gold); font-size: 12.5px; }
+.dossier { position: fixed; inset: 0; z-index: 25; overflow: hidden; display: grid; grid-template-rows: auto minmax(0, 1fr) auto;
+  background: radial-gradient(1200px 900px at 78% 45%, #0b1a33 0%, #040814 55%, #010207 100%); }
+.dossier[hidden] { display: none; }
+.dos-art { position: absolute; right: -4vw; top: 50%; transform: translateY(-50%); width: min(62vw, 92vh); aspect-ratio: 1; display: grid; place-items: center; pointer-events: none; }
+.dos-art::before { content: ""; position: absolute; inset: 9%; border-radius: 50%; box-shadow: 0 0 120px 10px var(--atmo, #9fc4ff); opacity: 0.22; }
+#dosCanvas { position: relative; width: 82%; height: 82%; }
+.dos-shade { position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(90deg, rgba(1, 3, 9, 0.96) 0%, rgba(1, 3, 9, 0.86) 38%, rgba(1, 3, 9, 0.2) 70%, transparent 100%),
+    repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.025) 0 1px, transparent 1px 3px); }
+.dossier > :not(.dos-art):not(.dos-shade) { position: relative; min-width: 0; }
+.dos-top { display: flex; align-items: center; gap: 14px; padding: 12px 18px; }
+.dos-label { margin: 0; font: 700 11px var(--mono); letter-spacing: 0.22em; text-transform: uppercase; color: var(--frame-hi); }
+.dos-main { min-height: 0; overflow-y: auto; width: min(680px, 100%); padding: 6px 28px 24px 34px; scrollbar-width: thin; }
+.dos-kicker { margin: 0; font: 700 12px var(--mono); letter-spacing: 0.24em; text-transform: uppercase; color: var(--holo); }
+.dos-main h2 { margin: 4px 0 8px; font: 900 clamp(34px, 6vw, 66px)/1.12 var(--sans); letter-spacing: 0.06em; text-transform: uppercase; color: #f2f6ff;
+  text-shadow: 0 0 24px rgba(95, 216, 255, 0.25); }
+.dos-sub { margin: 0 0 16px; font: 12px var(--mono); color: var(--gold); letter-spacing: 0.08em; text-transform: uppercase; }
+.dos-text { border-left: 2px solid var(--holo); padding-left: 16px; }
+.dos-text p { margin: 0 0 10px; color: #d8e1f8; font-size: 15px; line-height: 1.6; }
+.dos-text p:first-child { color: #eef3ff; }
+.dos-facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; margin: 18px 0 6px; }
+.dos-facts > div { padding: 8px 10px; border: 1px solid var(--line); background: rgba(5, 12, 26, 0.72); }
+.dos-facts dt { font: 700 10px var(--mono); letter-spacing: 0.14em; text-transform: uppercase; color: var(--holo); }
+.dos-facts dd { margin: 3px 0 0; color: #e6eeff; font-size: 13.5px; line-height: 1.4; }
+.dos-main .cap { margin: 20px 0 8px; }
+.dos-builds { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 6px; }
+.dos-builds li { display: grid; grid-template-columns: 30px 1fr; gap: 8px; align-items: start; padding: 7px 9px; border: 1px solid var(--line); background: rgba(5, 12, 26, 0.6); color: var(--holo); }
+.dos-builds b { display: block; color: var(--text); font-size: 13px; }
+.dos-builds span { display: block; color: var(--muted); font-size: 12px; line-height: 1.35; }
+.dos-foot { display: flex; align-items: center; gap: 16px; padding: 12px 18px 16px; background: linear-gradient(0deg, rgba(1, 3, 9, 0.9), transparent); }
+.dos-load { flex: 1; max-width: 560px; font: 11px var(--mono); letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); }
+.dos-bar { height: 4px; margin-top: 6px; background: rgba(95, 216, 255, 0.12); }
+.dos-bar i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, var(--holo), var(--lane)); transition: width 1.2s ease-out; box-shadow: 0 0 8px var(--lane); }
+.dos-go { margin-left: auto; padding: 10px 18px; border: 1px solid var(--lane); background: var(--metal); color: var(--lane); font: 700 13px var(--sans); letter-spacing: 0.06em; }
+body.in-dossier .tools, body.in-dossier .side, body.in-dossier .panel, body.in-dossier .mini { visibility: hidden; }
+
+/* карты и схемы — миниатюры */
+.map-thumbs { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 6px; }
+.dos-main .map-thumbs { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+.map-thumb { position: relative; display: grid; padding: 0; border: 1px solid var(--frame); background: #050913; text-align: left; overflow: hidden; }
+.map-thumb img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; display: block; background: #0a1222; }
+.map-thumb span { padding: 4px 6px; font-size: 11.5px; line-height: 1.25; color: #dbe5ff; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.map-thumb em { position: absolute; top: 4px; left: 4px; padding: 1px 5px; font: 600 9.5px var(--mono); font-style: normal; background: rgba(0, 0, 0, 0.75); color: var(--gold); }
+.map-thumb:hover, .map-thumb:focus-visible { border-color: var(--lane); }
+.map-add { margin-top: 10px; }
+.map-add input[type="file"] { padding: 5px; }
+.map-progress { margin: 0; font-size: 12px; color: var(--holo); }
+.ai-tools textarea { width: 100%; padding: 7px 9px; border-radius: 8px; border: 1px solid var(--line); background: rgba(5, 9, 19, 0.7); color: var(--text); font: 13px/1.4 var(--sans); resize: vertical; }
+
+/* просмотр карты на весь экран */
+.viewer { position: fixed; inset: 0; z-index: 28; background: rgba(1, 2, 6, 0.96); }
+.viewer[hidden] { display: none; }
+.vw-stage { position: absolute; inset: 0; display: grid; place-items: center; overflow: hidden; touch-action: none; cursor: grab; }
+.vw-stage:active { cursor: grabbing; }
+.vw-stage img { max-width: 96vw; max-height: calc(100vh - 120px); transform-origin: 50% 50%; user-select: none; will-change: transform; }
+.vw-bar { position: absolute; left: 10px; right: 10px; top: 10px; display: flex; align-items: center; gap: 6px; padding: 6px 8px; }
+.vw-title { flex: 1; min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vw-title small { color: var(--muted); font: 11px var(--mono); margin-left: 6px; }
+.vw-bar button { width: 36px; height: 36px; border: 1px solid var(--frame); background: rgba(2, 6, 14, 0.7); font-size: 18px; }
+.vw-nav { position: absolute; top: 50%; transform: translateY(-50%); width: 44px; height: 64px; border: 1px solid var(--frame); background: rgba(2, 6, 14, 0.7); font-size: 30px; color: var(--lane); }
+.vw-nav[hidden] { display: none; }
+.vw-prev { left: 10px; }
+.vw-next { right: 10px; }
+.vw-info { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); width: min(720px, 94vw); padding: 8px 12px; }
+.vw-info[hidden] { display: none; }
+.vw-note { margin: 0; color: #dbe5ff; font-size: 13.5px; }
+.vw-edit { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.vw-edit input, .vw-edit select { flex: 1 1 160px; padding: 6px 8px; border-radius: 6px; border: 1px solid var(--line); background: rgba(5, 9, 19, 0.8); color: var(--text); font: 12.5px var(--sans); }
+.vw-edit button { padding: 6px 10px; border-radius: 6px; border: 1px solid var(--line); background: rgba(255, 255, 255, 0.05); font-size: 12.5px; }
+.vw-edit .ok { color: var(--holo); border-color: rgba(95, 240, 224, 0.5); }
+.vw-edit .del { color: #ff9a9a; }
+@media (max-width: 760px) {
+  .dos-art { right: 50%; top: 4px; transform: translateX(50%); width: min(78vw, 46vh); opacity: 0.55; }
+  .dos-shade { background: linear-gradient(180deg, transparent 0%, rgba(1, 3, 9, 0.7) 26%, rgba(1, 3, 9, 0.94) 48%); }
+  .dos-main { padding: 18vh 16px 18px; }
+  .dos-main h2 { font-size: 34px; }
+  .dos-text p { font-size: 14px; }
+  .dos-foot { padding: 8px 12px 12px; gap: 10px; }
+  .dos-load { font-size: 9.5px; }
+  .vw-nav { width: 36px; height: 52px; font-size: 24px; }
+}
+@media (prefers-reduced-motion: reduce) { .dos-bar i { transition: none; } }
 
 /* ---------- телефон и планшет ---------- */
 @media (max-width: 1100px) {
