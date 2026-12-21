@@ -803,15 +803,119 @@
   // Единая точка для окна планеты, орбиты и досье: шар со спутниками или нарисованный объект. Тот же интерфейс, что у globe().
   function scene(canvas, p, opts) {
     opts = opts || {};
-    var kind = kindOf(p), size = Math.max(64, Math.round(opts.size || canvas.width || 256));
-    if (kind === 'asteroids') return animator(canvas, size, opts, paintAsteroids(p));
-    if (kind === 'station') return animator(canvas, size, opts, paintStation(p));
-    if (kind === 'ring') return animator(canvas, size, opts, paintRing(p, false));
-    if (kind === 'wheel') return animator(canvas, size, opts, paintRing(p, true));
-    if (kind === 'maw') return animator(canvas, size, opts, paintMaw(p));
+    var kind = kindOf(p), size = Math.max(64, Math.round(opts.size || canvas.width || 256)), res;
+    // res.body — радиус «тела» в долях ширины холста: по нему летающие корабли прячутся за планету.
+    if (kind === 'asteroids') { res = animator(canvas, size, opts, paintAsteroids(p)); res.body = 0.3; return res; }
+    if (kind === 'station') { res = animator(canvas, size, opts, paintStation(p)); res.body = 0.24; return res; }
+    if (kind === 'ring') { res = animator(canvas, size, opts, paintRing(p, false)); res.body = 0.2; return res; }
+    if (kind === 'wheel') { res = animator(canvas, size, opts, paintRing(p, true)); res.body = 0.2; return res; }
+    if (kind === 'maw') { res = animator(canvas, size, opts, paintMaw(p)); res.body = 0.22; return res; }
     var tex = texture(p, opts.tex || 512), ex = extrasOf(p, opts.features);
-    if (!ex.ring && !ex.parent && !ex.moons && !ex.docks) return globe(canvas, tex, opts);
-    return planetScene(canvas, p, tex, opts, ex);
+    if (!ex.ring && !ex.parent && !ex.moons && !ex.docks) { res = globe(canvas, tex, opts); res.body = 0.43; return res; }
+    res = planetScene(canvas, p, tex, opts, ex);
+    res.body = (ex.ring ? 0.5 : ex.parent ? 0.62 : 0.68) * 0.43;
+    return res;
+  }
+
+  /* ---------- корабли флотов летают вокруг планеты (обновление 99) ----------
+     Отдельный прозрачный холст поверх планеты: шар не перерисовывается, рисуются только картинки кораблей (дёшево).
+     За планетой корабль «прячется»: его часть над диском планеты вырезается. Нос по ходу движения; у краёв орбиты корабль
+     сужается — как будто разворачивается к нам или от нас. opts.ships: [{img, role: big|ship|small, side: rep|cis}],
+     opts.body — радиус планеты в долях ширины холста. В тестах (без canvas) ничего не делает. */
+  var SHIP_IMG = {};
+  function shipImage(src) {
+    if (SHIP_IMG[src]) return SHIP_IMG[src];
+    var rec = {ok: false, img: null};
+    if (typeof Image === 'function') {
+      var im = new Image(); im.decoding = 'async';
+      im.onload = function () { rec.ok = im.naturalWidth > 0; };
+      im.src = src; rec.img = im;
+    }
+    return (SHIP_IMG[src] = rec);
+  }
+  function flyby(canvas, opts) {
+    opts = opts || {};
+    var ctx = ctx2d(canvas), dead = function () {};
+    var api = {count: 0, setShips: dead, destroy: dead, resize: dead, draw: dead};
+    if (!ctx || typeof ctx.drawImage !== 'function') return api;
+    var body = opts.body || 0.3, list = [], W = 0, H = 0, dpr = 1, destroyed = false, frame = 0, last = 0, t0 = 0;
+    var raf = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : function (f) { return setTimeout(function () { f(Date.now()); }, 33); };
+    var caf = typeof cancelAnimationFrame === 'function' ? cancelAnimationFrame : clearTimeout;
+    var reduced = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+    var ROLE = {big: {w: 0.135, orbit: [1.3, 1.6], sp: 0.07}, ship: {w: 0.09, orbit: [1.5, 1.85], sp: 0.1}, small: {w: 0.038, orbit: [1.7, 2.2], sp: 0.2}};
+    var GLOW = {rep: '150,200,255', cis: '255,170,110'};
+    function build(ships) {
+      var rnd = rng(hashStr(JSON.stringify(ships.map(function (s) { return s.img; })) + (opts.seed || '')));
+      list = [];
+      ships.forEach(function (s, i) {
+        var R = ROLE[s.role] || ROLE.ship, rec = shipImage(s.img);
+        var ro = R.orbit[0] + rnd() * (R.orbit[1] - R.orbit[0]);
+        // Республика и КНС — на чуть разных наклонах орбит, чтобы флоты не смешивались.
+        var tilt = (s.side === 'cis' ? -1 : 1) * (0.05 + rnd() * 0.12);
+        var base = {rec: rec, role: s.role, side: s.side, ro: ro, a: rnd() * TAU, sp: R.sp * (0.8 + rnd() * 0.4), w: R.w * (0.9 + rnd() * 0.2), tilt: tilt};
+        if (s.role === 'small') {
+          // Истребители — звеном по три.
+          for (var k = 0; k < 3; k++) list.push(Object.assign({}, base, {a: base.a - k * 0.07, ro: base.ro + (k - 1) * 0.05, w: base.w * (k ? 0.85 : 1)}));
+        } else list.push(base);
+      });
+      api.count = list.length;
+    }
+    function resize() {
+      var r = canvas.getBoundingClientRect ? canvas.getBoundingClientRect() : {width: 0, height: 0};
+      dpr = Math.min(1.5, (typeof devicePixelRatio === 'number' && devicePixelRatio) || 1);
+      W = Math.max(64, Math.round((r.width || canvas.width || 300) * dpr)); H = Math.max(64, Math.round((r.height || canvas.height || 300) * dpr));
+      if (canvas.width !== W) canvas.width = W;
+      if (canvas.height !== H) canvas.height = H;
+    }
+    function draw(now) {
+      var t = (now - t0) / 1000;
+      ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, W, H);
+      var S = Math.min(W, H), cx = W / 2, cy = H / 2, Rp = body * S, lim = S * 0.48, flat = 0.36;
+      var items = list.map(function (o) {
+        var a = o.a - o.sp * t, r = Math.min(Rp * o.ro, lim), s = Math.sin(a), c = Math.cos(a);
+        return {o: o, x: cx + c * r, y: cy + s * r * flat + c * r * o.tilt, z: s};
+      }).sort(function (p, q) { return p.z - q.z; });
+      items.forEach(function (it) {
+        var o = it.o, im = o.rec.img;
+        if (!o.rec.ok || !im) return;
+        var behind = it.z < 0, depth = 1 + it.z * 0.16;
+        var w = o.w * S * depth, h = w * im.naturalHeight / im.naturalWidth;
+        // Движение вправо на ближней стороне, влево — на дальней; у краёв орбиты корабль «разворачивается» (сужается).
+        var dir = it.z >= 0 ? 1 : -1, squash = 0.28 + 0.72 * Math.min(1, Math.abs(it.z) * 1.6);
+        ctx.save();
+        if (behind) {
+          ctx.beginPath(); ctx.rect(0, 0, W, H); ctx.arc(cx, cy, Rp * 0.985, 0, TAU, true); ctx.clip();
+          ctx.globalAlpha = 0.62 + 0.3 * (1 + it.z);
+        }
+        ctx.translate(it.x, it.y);
+        // Огонь двигателей — за кормой.
+        var gx = -dir * w * squash * 0.5, gr = Math.max(2, h * (o.role === 'small' ? 0.5 : 0.22));
+        var g = ctx.createRadialGradient(gx, 0, 0, gx, 0, gr);
+        g.addColorStop(0, 'rgba(' + (GLOW[o.side] || GLOW.rep) + ',0.95)'); g.addColorStop(1, 'rgba(' + (GLOW[o.side] || GLOW.rep) + ',0)');
+        ctx.fillStyle = g; ctx.beginPath(); ctx.arc(gx, 0, gr, 0, TAU); ctx.fill();
+        ctx.scale(dir * squash, 1);
+        ctx.drawImage(im, -w / 2, -h / 2, w, h);
+        ctx.restore();
+      });
+    }
+    function tick(now) {
+      frame = 0;
+      if (destroyed) return;
+      if (!t0) t0 = now;
+      var hidden = typeof document !== 'undefined' && document.hidden;
+      if (!hidden && now - last >= 32) { last = now; draw(now); }
+      if (!reduced) frame = raf(tick);
+    }
+    api.setShips = function (ships) { build(Array.isArray(ships) ? ships : []); if (reduced || !frame) { last = 0; tick(t0 || Date.now()); } };
+    api.resize = function () { resize(); last = 0; };
+    api.draw = function () { draw(Date.now()); };
+    api.destroy = function () { destroyed = true; caf(frame); frame = 0; ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, W, H); };
+    resize();
+    build(Array.isArray(opts.ships) ? opts.ships : []);
+    // Без движения (настройка «меньше анимации») — корабли стоят на орбите, картинку дорисуем, когда загрузятся.
+    if (reduced) { var tries = 0; (function again() { draw(t0 = 1); if (++tries < 20 && list.some(function (o) { return !o.rec.ok; })) setTimeout(again, 250); })(); }
+    else frame = raf(tick);
+    return api;
   }
 
   // Маленький неподвижный шар для значка планеты на карте (картинка data:URL). Без canvas — пустая строка.
@@ -832,5 +936,5 @@
     return (orbs[key] = url);
   }
 
-  return {texture: texture, globe: globe, orb: orb, scene: scene, kind: kindOf, extras: extrasOf, hash: hashStr, atmosphere: function (type) { return ATMO[type] || '#9fc4ff'; }};
+  return {texture: texture, globe: globe, orb: orb, scene: scene, flyby: flyby, kind: kindOf, extras: extrasOf, hash: hashStr, atmosphere: function (type) { return ATMO[type] || '#9fc4ff'; }};
 });
