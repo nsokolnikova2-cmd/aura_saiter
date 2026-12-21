@@ -786,9 +786,11 @@
   }
 
   /* ---------- орбита: планета крупным планом, справа — данные, внизу — постройки ----------
-     Обновление 103: планета больше не крутится. Открывается «приближением» — экран вырастает из шарика планеты на карте;
-     флот стоит у планеты строем, как блокада; станция-верфь — на месте справа сверху. */
-  var orbitGlobe = null, orbitScale = 1, orbitPlanet = null, orbitBuilds = [];
+     Обновление 103: планета больше не крутится. Открывается «приближением» — экран вырастает из шарика планеты на карте.
+     Обновление 104 — экран как у стратегий про галактику: позади виден только край огромной планеты, сверху — три рамки
+     флотов (корабли в них стоят строем, как блокада), посередине — участок поверхности с постройками, справа — сведения,
+     внизу — постройки кружками. Наземных войск нет — только постройки. */
+  var orbitGlobe = null, orbitPlanet = null, orbitBuilds = [], orbitArts = [];
   function openOrbit(p, buildIndex) {
     if (!p) return;
     orbitPlanet = p;
@@ -824,54 +826,63 @@
     $('orbitBuild').innerHTML = orbitBuilds.map(function (b, i) {
       return '<button type="button" class="ob-item" role="listitem" data-b="' + i + '" aria-pressed="false">' +
         '<span class="ob-icon">' + icon(b.icon, 30) + '</span><span class="ob-name">' + esc(b.name) + '</span></button>';
+    }).join('') || '<p class="ob-none">Построек нет — дикая планета.</p>';
+    // Те же постройки стоят на участке поверхности (метки-голограммы); места — свои у каждой планеты, но всегда одни и те же.
+    var spots = buildSpots(p, orbitBuilds.length);
+    $('orbitPins').innerHTML = orbitBuilds.map(function (b, i) {
+      return '<button type="button" class="og-pin" data-b="' + i + '" tabindex="-1" style="left:' + spots[i][0] + '%;top:' + spots[i][1] + '%" title="' + esc(b.name) + '">' +
+        '<span class="og-mark">' + icon(b.icon, 22) + '</span></button>';
     }).join('');
     pickBuilding(typeof buildIndex === 'number' ? buildIndex : -1);
-    orbitScale = 1; zoomOrbit(1);
     zoomFrom(p);
     if (orbitGlobe) { orbitGlobe.destroy(); orbitGlobe = null; }
-    stopShips('orbit'); if ($('orbitShips')) $('orbitShips').hidden = true;
     var canvas = $('orbitCanvas');
     $('orbitLoad').hidden = false;
+    o.classList.toggle('o-obj', !!(Art && Art.kindOf && Art.kindOf(p) !== 'planet'));
     setTimeout(function () { try { $('orbitClose').focus(); } catch (_) { /* нет фокуса */ } }, 30);
     if (!Art) { $('orbitLoad').hidden = true; return; }
     setTimeout(function () {
       if (orbitPlanet !== p || o.hidden) return;
       var small = Math.min(window.innerWidth, window.innerHeight) < 700;
-      orbitGlobe = Art.scene(canvas, p, {tex: small ? 512 : 768, size: small ? 380 : 540, spin: 0, interactive: false, parked: true,
-        yaw: (hashOf(p.id) % 100) / 100, pitch: 0.16, features: featuresOf(p)});
+      // Планета огромная и неподвижная: рисуется один раз. Наклон — чтобы в видимой дуге был экватор, а не полюс.
+      orbitGlobe = Art.scene(canvas, p, {tex: small ? 640 : 1024, size: small ? 760 : 1280, spin: 0, interactive: false, bare: true,
+        yaw: (hashOf(p.id) % 100) / 100, pitch: 0.55});
       orbitGlobe.start();
+      if (Art.ground) Art.ground($('orbitGround'), $('orbitRidge'), p, small ? 360 : 520, small ? 220 : 300);
       $('orbitLoad').hidden = true;
-      stopShips('orbit');
-      orbitShips = startShips('orbitShips', p, orbitGlobe.body || 0.43, small);
+      drawFleetArt();
     }, 40);
+  }
+  // Места построек на участке: сетка 3×2 с небольшим сдвигом (по названию планеты), чтобы метки не налезали друг на друга.
+  function buildSpots(p, n) {
+    var h = hashOf(p.id), cells = [[22, 34], [52, 30], [80, 38], [32, 72], [64, 68], [86, 76], [12, 60], [46, 52]], out = [];
+    for (var i = 0; i < n; i++) {
+      var c = cells[(i + (h % 3)) % cells.length];
+      out.push([c[0] + ((h >> (i + 2)) % 9) - 4, c[1] + ((h >> (i + 5)) % 9) - 4]);
+    }
+    return out;
   }
   function pickBuilding(i) {
     var b = orbitBuilds[i];
-    Array.prototype.forEach.call($('orbitBuild').children, function (n) { n.setAttribute('aria-pressed', String(+n.getAttribute('data-b') === i)); });
-    $('orbitBuildDesc').innerHTML = b ? '<b>' + esc(b.name) + '.</b> ' + esc(b.text) : 'Нажмите на постройку, чтобы узнать о ней.';
+    Array.prototype.forEach.call($('orbitBuild').querySelectorAll('[data-b]'), function (n) { n.setAttribute('aria-pressed', String(+n.getAttribute('data-b') === i)); });
+    Array.prototype.forEach.call($('orbitPins').children, function (n) { n.classList.toggle('on', +n.getAttribute('data-b') === i); });
+    $('orbitBuildDesc').innerHTML = b ? '<b>' + esc(b.name) + '.</b> ' + esc(b.text) : (orbitBuilds.length ? 'Нажмите на постройку, чтобы узнать о ней.' : '');
   }
-  $('orbitBuild').addEventListener('click', function (e) {
+  function onBuildClick(e) {
     var n = e.target.closest('[data-b]'); if (!n) return;
-    var i = +n.getAttribute('data-b');
-    pickBuilding(n.getAttribute('aria-pressed') === 'true' ? -1 : i);
-  });
-  function zoomOrbit(f) {
-    orbitScale = Math.max(0.55, Math.min(2.4, orbitScale * f));
-    $('orbitCanvas').style.transform = 'scale(' + orbitScale.toFixed(3) + ')';
-    if ($('orbitShips')) $('orbitShips').style.transform = 'translate(-50%, -50%) scale(' + orbitScale.toFixed(3) + ')';
+    var i = +n.getAttribute('data-b'), on = $('orbitBuild').querySelector('[data-b="' + i + '"]');
+    pickBuilding(on && on.getAttribute('aria-pressed') === 'true' ? -1 : i);
   }
+  $('orbitBuild').addEventListener('click', onBuildClick);
+  $('orbitPins').addEventListener('click', onBuildClick);
   function closeOrbit() {
     $('orbit').hidden = true;
     doc.body.classList.remove('in-orbit');
     if (orbitGlobe) { orbitGlobe.destroy(); orbitGlobe = null; }
-    stopShips('orbit');
+    orbitArts = [];
     orbitPlanet = null;
   }
   $('orbitClose').onclick = closeOrbit;
-  $('orbitIn').onclick = function () { zoomOrbit(1.25); };
-  $('orbitOut').onclick = function () { zoomOrbit(0.8); };
-  // Колесо мыши над планетой — ближе / дальше (крутить планету больше нельзя).
-  $('orbitCanvas').parentNode.addEventListener('wheel', function (e) { if (!orbitPlanet) return; e.preventDefault(); zoomOrbit(Math.exp(-e.deltaY * 0.0015)); }, {passive: false});
   /* «Приближение»: сцена орбиты вырастает из того места, где шарик планеты стоит на карте. */
   function zoomFrom(p) {
     var stage = $('orbitCanvas').parentNode, o = $('orbit');
@@ -924,7 +935,7 @@
     out.sort(function (a, b) { return FLY_ORDER[a.role] - FLY_ORDER[b.role]; });
     return out.slice(0, small ? 5 : 10);
   }
-  var orbitShips = null, dosShips = null;
+  var dosShips = null;
   function startShips(canvasId, p, body, small) {
     var c = $(canvasId);
     if (!Art || !Art.flyby || !c) return null;
@@ -969,12 +980,11 @@
     if (mapShips.ok) svg.classList.add('ships-on');
   }
   function stopShips(which) {
-    if (which === 'orbit' && orbitShips) { orbitShips.destroy(); orbitShips = null; }
     if (which === 'dos' && dosShips) { dosShips.destroy(); dosShips = null; }
   }
   function refreshShips() {
     var small = Math.min(window.innerWidth, window.innerHeight) < 700;
-    if (orbitPlanet && orbitGlobe && !$('orbit').hidden) { stopShips('orbit'); orbitShips = startShips('orbitShips', orbitPlanet, orbitGlobe.body || 0.43, small); }
+    if (orbitPlanet && !$('orbit').hidden) orbitArts.forEach(function (a) { a.draw(); });
     if (dosPlanet && dosGlobe && !$('dossier').hidden) { stopShips('dos'); dosShips = startShips('dosShips', dosPlanet, dosGlobe.body || 0.43, small); }
   }
   function markControl() {
@@ -1021,7 +1031,8 @@
       '<div class="fp-ships">' + f.ships.map(function (s) {
         var c = SHIPS.byId[s[0]];
         if (!c) return '';
-        return '<span class="fp-ship" title="' + esc(c.name) + '">' + shipPic(c, f.side) + (+s[1] > 1 ? '<b>x' + esc(String(s[1])) + '</b>' : '') + '</span>';
+        var short = (c.name.match(/«([^»]+)»/) || [0, c.name])[1];
+        return '<span class="fp-ship" title="' + esc(c.name) + '" data-short="' + esc(short) + '">' + shipPic(c, f.side) + (+s[1] > 1 ? '<b>x' + esc(String(s[1])) + '</b>' : '') + '</span>';
       }).join('') + '</div>' +
       '<p class="fp-name"><span>' + esc(f.name || side.fleet) + '</span>' + hidden +
       (canEdit(f.side) && Cloud ? '<button type="button" class="fp-edit" data-fedit="' + esc(String(f.id)) + '" aria-label="Изменить флот">✎</button>' : '') + '</p>' +
@@ -1124,9 +1135,38 @@
     $('orbitCtl').className = 'orbit-ctl' + (c ? ' c-' + c : '');
     $('orbitCtl').textContent = c ? 'Контроль: ' + CTL_NAME[c] : '';
     $('orbitCtl').hidden = !c;
-    $('orbitFleets').innerHTML = list.map(function (f) { return fleetPanel(f, true); }).join('') +
-      (canEdit() && Cloud ? '<button type="button" class="fleet-slot" data-fadd="1" aria-label="Добавить флот">+<span>Флот</span></button>' : '');
+    // Обновление 104: всегда не меньше трёх рамок «Флот 1, 2, 3»; пустая рамка у редактора — кнопка «добавить флот».
+    var ed = canEdit() && Cloud, n = Math.max(3, list.length + (ed && list.length >= 3 && list.length < 8 ? 1 : 0)), html = '', added = false;
+    for (var i = 0; i < n; i++) {
+      var f = list[i], cap = '<span class="fs-tab">Флот ' + (i + 1) + '</span>';
+      if (f) html += '<div class="fleet-slot fs-' + esc(f.side) + '"><canvas class="fs-art" data-art="' + i + '" aria-hidden="true"></canvas>' + fleetPanel(f, true) + cap + '</div>';
+      else if (ed && !added) { added = true; html += '<button type="button" class="fleet-slot fs-empty fs-add" data-fadd="1" aria-label="Добавить флот"><span class="fs-plus">+</span><span class="fs-hint">Поставить флот</span>' + cap + '</button>'; }
+      else html += '<div class="fleet-slot fs-empty"><span class="fs-hint">Орбита свободна</span>' + cap + '</div>';
+    }
+    $('orbitFleets').innerHTML = html;
+    $('orbitFleets').classList.toggle('many', n > 3);
     bindFleets($('orbitFleets'), p);
+    // Станция-верфь — в своей рамке рядом с флотами (если среди построек есть верфь).
+    var docks = featuresOf(p).docks;
+    $('orbitDock').hidden = !docks;
+    $('orbitDock').innerHTML = docks ? '<i class="od-st" aria-hidden="true"></i><span>' + (docks > 1 ? 'Верфи ×' + docks : 'Верфь') + '</span>' : '';
+    if (orbitGlobe) drawFleetArt();
+  }
+  // Корабли в рамках флотов: настоящие модели строем (крупные — до 2 на класс, корабли поменьше — до 3, истребители — звенья).
+  var ART_CAP = {big: 2, ship: 3, small: 2};
+  function drawFleetArt() {
+    orbitArts = [];
+    if (!Art || !Art.fleetArt || !orbitPlanet) return;
+    var list = fleetsOf(orbitPlanet);
+    Array.prototype.forEach.call($('orbitFleets').querySelectorAll('canvas[data-art]'), function (c) {
+      var f = list[+c.getAttribute('data-art')], ships = [];
+      if (!f) return;
+      f.ships.forEach(function (row) {
+        var k = SHIPS.byId[row[0]], n = Math.min(ART_CAP[k && k.role] || 0, Math.max(0, Math.floor(+row[1] || 0)));
+        for (var i = 0; i < n; i++) ships.push({img: k.img, spin: k.spin || null, role: k.role});
+      });
+      orbitArts.push(Art.fleetArt(c, ships, f.side));
+    });
   }
 
   /* ---------- досье планеты (как загрузочный экран): большой рассказ, климат, население, постройки, карты ---------- */
@@ -1900,6 +1940,6 @@
     openViewer: openViewer, closeViewer: closeViewer, lore: loreOf, get maps() { return maps; },
     openFleet: openFleet, get control() { return control; }, get fleets() { return fleets; }, get news() { return news; }, side: SIDE,
     showTip: showTip, hideTip: hideTip, flyersOf: flyersOf, week: week, openSide: openSide, closeSide: closeSide,
-    get ships() { return {orbit: orbitShips, dossier: dosShips}; }
+    get ships() { return {orbit: orbitArts.length ? orbitArts : null, dossier: dosShips}; }
   };
 })();
