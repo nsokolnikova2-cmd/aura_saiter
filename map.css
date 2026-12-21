@@ -703,7 +703,8 @@ body.in-fleet { overflow: hidden; }
 .probe small { color: var(--muted); font-size: 11px; }
 .probe-row { display: flex; gap: 6px; }
 .probe-row input { flex: 1; min-width: 0; padding: 6px 8px; background: rgba(0, 0, 0, 0.45); color: var(--text); border: 1px solid var(--line); }
-.probe-row button { padding: 6px 12px; }
+.probe-row button { padding: 6px 12px; border: 1px solid var(--line); background: rgba(255, 255, 255, 0.06); color: var(--text); font-size: 12.5px; cursor: pointer; }
+.probe-row button:hover { border-color: var(--lane); }
 .probe-out { margin: 6px 0 0; font-size: 12px; color: var(--muted); }
 .probe-out.ok { color: var(--text); }
 .probe-out.bad { color: var(--rep); }
@@ -742,3 +743,31 @@ body.in-fleet { overflow: hidden; }
   background: radial-gradient(40% 30% at 78% 82%, color-mix(in srgb, var(--atmo, #9fc4ff) 16%, transparent), transparent 70%),
     radial-gradient(35% 28% at 20% 85%, rgba(120, 80, 200, 0.12), transparent 70%),
     radial-gradient(30% 22% at 60% 12%, rgba(60, 140, 220, 0.08), transparent 70%); }
+/* Заявки разработчику — прямо на сайте (обновление 103). */
+.own-btns button[disabled] { opacity: 0.45; cursor: default; }
+.req-list { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; max-height: 320px; overflow-y: auto; }
+.req { position: relative; padding: 7px 9px; border: 1px solid var(--line); border-left: 3px solid var(--gold); background: rgba(255, 255, 255, 0.03); font-size: 12.5px; }
+.req-sent { border-left-color: var(--lane); }
+.req-done { border-left-color: #4fd18b; opacity: 0.7; }
+.req-head { display: flex; gap: 8px; align-items: baseline; justify-content: space-between; }
+.req-head b { font-weight: 600; overflow-wrap: anywhere; }
+.req-st { flex: none; font: 600 10px var(--mono); letter-spacing: 0.06em; text-transform: uppercase; color: var(--gold); }
+.req-sent .req-st { color: var(--lane); }
+.req-done .req-st { color: #4fd18b; }
+.req p { margin: 4px 0 2px; color: #c9d3f0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.req small { color: var(--muted); font-size: 11px; }
+.req-btns { display: flex; gap: 4px; margin-top: 5px; }
+.req-btns button { padding: 3px 8px; border: 1px solid var(--line); background: rgba(255, 255, 255, 0.04); color: var(--text); font-size: 11.5px; }
+.req-btns button:hover { border-color: var(--lane); }
+/* Обновление 103: «приближение» к планете — сцена орбиты вырастает из шарика на карте, панели проявляются следом. */
+.orbit.zoom-in { animation: orbit-fade 0.45s ease-out backwards; }
+.orbit.zoom-in .orbit-stage > #orbitCanvas, .orbit.zoom-in .orbit-stage > .ships-fly { animation: orbit-zoom 0.75s cubic-bezier(0.2, 0.7, 0.2, 1) backwards; }
+.orbit.zoom-in .orbit-info, .orbit.zoom-in .orbit-build, .orbit.zoom-in .orbit-bar { animation: orbit-panel 0.5s ease-out 0.35s backwards; }
+@keyframes orbit-fade { from { background-color: transparent; opacity: 0.2; } to { opacity: 1; } }
+@keyframes orbit-zoom { from { translate: var(--zx, 0) var(--zy, 0); scale: 0.06; opacity: 0.4; } to { translate: 0 0; scale: 1; opacity: 1; } }
+@keyframes orbit-panel { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+#orbitCanvas { cursor: default; }
+/* Маленькие 3D-корабли у планет на общей карте (обновление 103): свой холст поверх карты, мышь проходит насквозь. */
+.map-ships { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 1; }
+.galaxy.ships-on .fleet-mark { display: none !important; }
+body.in-orbit .map-ships, body.in-dossier .map-ships { visibility: hidden; }

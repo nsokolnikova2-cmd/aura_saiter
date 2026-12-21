@@ -4,7 +4,7 @@
    Весь текст выводится только через textContent. */
 (function(){
  'use strict';
- const build='20261231-maps-102';window.VocBuildGuard?.loaded(build);
+ const build='20261231-maps-103';window.VocBuildGuard?.loaded(build);
  if(window.VocBuildGuard&&window.VocBuildGuard.build!==build)return;
  const config=window.VOC_SYNC_CONFIG?.supabase;
  const SITE='index.html?post=';

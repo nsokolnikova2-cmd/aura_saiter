@@ -722,3 +722,38 @@ test('galaxy v8: sides by lore (Республика, КНС, нейтралы, 
   assert.equal((await call(db, owner, 'map')).settings.chatUrl, '');
   assert.equal((await call(db, repEd, 'map')).settings, null);
 });
+
+test('galaxy v9: developer requests live in the map database — only the owner adds, sees, marks (one or several at once) and deletes them; guests and editors never see them', async () => {
+  const db = await database();
+  const repEd = 'c4444444-4444-4444-8444-444444444444';
+  await db.query('insert into auth.users values($1)', [repEd]);
+  await db.query("insert into public.voc_profiles(id,username,is_admin,access_role) values($1,'Редактор',false,'editor')", [repEd]);
+  assert.deepEqual((await call(db, owner, 'map')).requests, []);
+  await assert.rejects(call(db, repEd, 'request_add', {title: 'Хочу'}), /GALAXY_OWNER_REQUIRED/);
+  await assert.rejects(call(db, null, 'request_add', {title: 'Хочу'}), /GALAXY_LOGIN/);
+  await assert.rejects(call(db, owner, 'request_add', {title: '   '}), /GALAXY_BAD_DATA/);
+  const a = await call(db, owner, 'request_add', {title: '  Заявки   на сайте ', details: 'Без GitHub', place: 'карта Республики'});
+  const b = await call(db, owner, 'request_add', {title: 'Станция' + 'ы'.repeat(200), details: 'x'.repeat(3000)});
+  const c = await call(db, owner, 'request_add', {title: 'Меню'});
+  let list = (await call(db, owner, 'map')).requests;
+  assert.deepEqual(list.map(q => q.id), [c.id, b.id, a.id], 'newest first');
+  assert.equal(list[2].title, 'Заявки на сайте');
+  assert.equal(list[2].details, 'Без GitHub');
+  assert.equal(list[2].place, 'карта Республики');
+  assert.equal(list[2].status, 'new');
+  assert.equal(list[1].title.length, 120);
+  assert.equal(list[1].details.length, 2000);
+  assert.equal((await call(db, repEd, 'map')).requests, null, 'editors do not see requests');
+  assert.equal((await call(db, null, 'map')).requests, null, 'guests do not see requests');
+  await call(db, owner, 'request_status', {ids: [a.id, b.id], status: 'sent'});
+  await call(db, owner, 'request_status', {id: c.id, status: 'done'});
+  list = (await call(db, owner, 'map')).requests;
+  assert.deepEqual(list.map(q => [q.id, q.status]), [[b.id, 'sent'], [a.id, 'sent'], [c.id, 'done']], 'open first, done last');
+  await assert.rejects(call(db, owner, 'request_status', {id: a.id, status: 'lost'}), /GALAXY_BAD_DATA/);
+  await assert.rejects(call(db, owner, 'request_status', {ids: ['1; drop table x'], status: 'done'}), /GALAXY_NOT_FOUND/);
+  await assert.rejects(call(db, repEd, 'request_status', {id: a.id, status: 'done'}), /GALAXY_OWNER_REQUIRED/);
+  await assert.rejects(call(db, repEd, 'request_delete', {id: a.id}), /GALAXY_OWNER_REQUIRED/);
+  await call(db, owner, 'request_delete', {id: a.id});
+  await assert.rejects(call(db, owner, 'request_delete', {id: a.id}), /GALAXY_NOT_FOUND/);
+  assert.deepEqual((await call(db, owner, 'map')).requests.map(q => q.id), [b.id, c.id]);
+});

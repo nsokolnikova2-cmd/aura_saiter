@@ -21,6 +21,9 @@
     GALAXY_SIDE_FORBIDDEN: 'Флоты другой стороны меняет только её редакция.',
     GALAXY_FLEET_EMPTY: 'Добавьте во флот хотя бы один корабль.',
     GALAXY_FLEETS_LIMIT: 'У планеты уже 8 флотов — удалите лишний.',
+    GALAXY_LIMIT: 'Слишком много незакрытых заявок — отметьте готовые.',
+    GALAXY_BAD_DATA: 'Напишите хотя бы коротко, что сделать.',
+    GALAXY_ACTION: 'Сначала обновите в Supabase файл cloud/galaxy.sql (версия 9).',
     GALAXY_NOT_INSTALLED: 'Связь с новостями ещё не установлена (cloud/galaxy.sql).'
   };
   function message(error) {
