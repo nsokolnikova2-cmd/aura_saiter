@@ -141,7 +141,7 @@
 ## Установка / обновление до версии 4 (~3 минуты)
 
 ### 1. Сайт
-GitHub → репозиторий сайта → **Actions** → **static.yml** → **Run workflow**. Версия: `20261231-maps-90`.
+GitHub → репозиторий сайта → **Actions** → **static.yml** → **Run workflow**. Версия: `20261231-maps-92`.
 
 ### 2. SQL в Supabase
 Supabase → **SQL Editor** → **New query** → вставьте весь файл

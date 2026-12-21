@@ -158,7 +158,7 @@ test('galaxy-ai: the cron wakes the function only when there is work; AI picks O
       assert.doesNotMatch(request.system, /"new"/, 'the AI is no longer asked for new planets');
       const input = JSON.parse(request.prompt);
       asked.push(input);
-      assert.ok(input.known.includes('Корусант') && input.known.includes('Раксус') && input.known.length >= 78);
+      assert.ok(input.known.includes('Корусант') && input.known.includes('Раксус Прайм') && input.known.length >= 107);
       return {ok: true, status: 200, json: async () => ({text: '```json\n' + JSON.stringify(answers[input.title] || {known: []}) + '\n```'})};
     }});
   const res = await handler(new Request('https://f.test', {method: 'POST', body: JSON.stringify({token: await token(db)})}));
