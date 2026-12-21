@@ -1,5 +1,4 @@
-/* Карта Галактики — версия КНС (map-cis.html). Поверх map.css: красно-чёрные рамки, как у интерфейса Конфедерации в моде,
-   и «Свободный ГолоНет» с помехами. Планеты и гиперпути те же, что у Республики. */
+/* Карта Галактики — версия КНС (map-cis.html). Поверх map.css: красно-чёрные рамки «Свободного ГолоНета». Планеты и гиперпути те же, что у Республики. */
 :root {
   --bg: #070203;
   --panel: rgba(22, 5, 8, 0.9);
@@ -16,35 +15,13 @@
   --frame-hi: #f0b4ba;
 }
 .map-wrap { background-color: #070203; }
-.map-wrap::after { content: ""; position: absolute; inset: 0; pointer-events: none; background: radial-gradient(1100px 800px at 50% 50%, rgba(120, 10, 20, 0.22), transparent 70%); }
-/* Строки развёртки и редкий «сбой сигнала» поверх всей страницы. */
-.glitch-scan {
-  position: fixed; inset: 0; z-index: 30; pointer-events: none;
-  background: repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.025) 0 1px, transparent 1px 3px);
-  mix-blend-mode: overlay;
-}
-.glitch-scan::after {
-  content: ""; position: absolute; left: 0; right: 0; height: 64px; top: -80px;
-  background: linear-gradient(180deg, transparent, rgba(255, 59, 74, 0.08), transparent);
-  animation: cis-sweep 7s linear infinite;
-}
-@keyframes cis-sweep { 0% { top: -80px; } 100% { top: 110%; } }
-
+.map-wrap::after { content: ""; position: absolute; inset: 0; pointer-events: none; will-change: transform; background: radial-gradient(1100px 800px at 50% 50%, rgba(120, 10, 20, 0.22), transparent 70%); }
 .hud { box-shadow: inset 0 1px 0 rgba(240, 180, 186, 0.3), inset 0 0 0 1px rgba(0, 0, 0, 0.6), 0 8px 30px rgba(0, 0, 0, 0.6);
   background: linear-gradient(180deg, rgba(48, 12, 18, 0.95), rgba(14, 3, 5, 0.95)); }
 .top { background: var(--metal); }
 .top::after { background: repeating-linear-gradient(90deg, #ff3b4a 0 18px, transparent 18px 26px); opacity: 0.7; height: 2px; bottom: -3px; }
 .emblem { filter: drop-shadow(0 0 8px rgba(255, 59, 74, 0.55)); }
-.brand h1 {
-  color: #ff4d5b; text-shadow: 0 0 12px rgba(255, 59, 74, 0.45);
-  animation: cis-glitch 5.5s steps(1) infinite;
-}
-@keyframes cis-glitch {
-  0%, 91%, 100% { text-shadow: 0 0 12px rgba(255, 59, 74, 0.45); transform: none; }
-  92% { text-shadow: -2px 0 #00e5ff, 2px 0 #ff003c; transform: translateX(1px); }
-  94% { text-shadow: 2px 0 #00e5ff, -2px 0 #ff003c; transform: translateX(-2px) skewX(-6deg); }
-  96% { text-shadow: -1px 0 #00e5ff, 1px 0 #ff003c; transform: none; }
-}
+.brand h1 { color: #ff4d5b; text-shadow: 0 0 12px rgba(255, 59, 74, 0.45); }
 .st { background: rgba(14, 2, 4, 0.8); border-color: rgba(143, 74, 82, 0.8); }
 .st-week b { color: #ff6b77; }
 .bars i { background: rgba(255, 59, 74, 0.2); }
@@ -60,12 +37,15 @@
 .grid line { stroke: rgba(255, 90, 100, 0.06); }
 .region-label { fill: rgba(255, 170, 178, 0.22); }
 .plabel { fill: #f6dcdf; }
-.planet.major .halo { stroke: rgba(255, 90, 105, 0.8); filter: drop-shadow(0 0 4px rgba(255, 59, 74, 0.8)); }
+.planet.major .halo { stroke: rgba(255, 90, 105, 0.85); }
+.p-build .bi, .ob-icon, .orbit-close, .orbit-ui button[aria-pressed="true"] { color: #ff6b77; }
+.ob-item:hover, .ob-item[aria-pressed="true"], .p-build:hover, .orbit-close:hover, .orbit-ui button[aria-pressed="true"] { border-color: #ff4d5b; }
+.ob-bar small { color: #ff6b77; }
 .tip { background: linear-gradient(180deg, rgba(44, 10, 15, 0.97), rgba(12, 2, 4, 0.97)); box-shadow: inset 0 1px 0 rgba(240, 180, 186, 0.3), 0 10px 30px rgba(0, 0, 0, 0.7); }
-.tip-text b { color: #ff6b77; }
-.p-bonus { border-left-color: #ff4d5b; background: rgba(255, 59, 74, 0.08); }
-.p-bonus span { color: #ff6b77; }
-.ps { background: rgba(14, 2, 4, 0.6); border-color: rgba(143, 74, 82, 0.6); }
+.p-build, .ob-item { border-color: rgba(143, 74, 82, 0.7); }
+.ob-item { background: linear-gradient(180deg, rgba(48, 12, 18, 0.9), rgba(12, 2, 4, 0.9)); }
+.ob-item[aria-pressed="true"] { background: linear-gradient(180deg, rgba(120, 20, 32, 0.6), rgba(12, 2, 4, 0.9)); }
+.ob-icon { border-color: rgba(255, 59, 74, 0.4); background: rgba(255, 59, 74, 0.07); }
 .p-btns .orbit-btn { color: #ff6b77; border-color: rgba(255, 59, 74, 0.6); }
 .p-btns button:hover, .p-bar .close:hover { border-color: #ff4d5b; }
 .mini-led { background: #ff3b4a; box-shadow: 0 0 6px #ff3b4a; }
@@ -94,7 +74,4 @@
 }
 @media (max-width: 420px) {
   .brand h1 { font-size: 10.5px; letter-spacing: 0.02em; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .brand h1, .glitch-scan::after { animation: none; }
 }

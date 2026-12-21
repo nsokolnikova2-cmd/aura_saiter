@@ -329,30 +329,39 @@
         buf32[I[q]] = (255 << 24) | ((b > 255 ? 255 : b) << 16) | ((g > 255 ? 255 : g) << 8) | (r > 255 ? 255 : r);
       }
       ctx.putImageData(img, 0, 0);
-      // Свечение атмосферы вокруг шара.
-      var grad = ctx.createRadialGradient(cx, cy, R * 0.97, cx, cy, R * 1.16);
-      var a = 'rgba(' + at[0] + ',' + at[1] + ',' + at[2] + ',';
-      grad.addColorStop(0, a + '0.55)'); grad.addColorStop(0.3, a + '0.22)'); grad.addColorStop(1, a + '0)');
-      ctx.save(); ctx.globalCompositeOperation = 'destination-over'; ctx.fillStyle = grad; ctx.beginPath(); ctx.arc(cx, cy, R * 1.16, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+      // Свечение атмосферы вокруг шара (градиент создаётся один раз).
+      if (!glow) {
+        glow = ctx.createRadialGradient(cx, cy, R * 0.97, cx, cy, R * 1.16);
+        var a = 'rgba(' + at[0] + ',' + at[1] + ',' + at[2] + ',';
+        glow.addColorStop(0, a + '0.55)'); glow.addColorStop(0.3, a + '0.22)'); glow.addColorStop(1, a + '0)');
+      }
+      ctx.save(); ctx.globalCompositeOperation = 'destination-over'; ctx.fillStyle = glow; ctx.beginPath(); ctx.arc(cx, cy, R * 1.16, 0, Math.PI * 2); ctx.fill(); ctx.restore();
     }
+    var glow = null;
     var raf = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : function (f) { return setTimeout(function () { f(Date.now()); }, 16); };
     var caf = typeof cancelAnimationFrame === 'function' ? cancelAnimationFrame : clearTimeout;
     var reduced = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
-    var last = 0, frame = 0;
+    // Кадры — не чаще opts.fps (по умолчанию 30); если шар не крутится и его не трогают, цикл засыпает.
+    var last = 0, frame = 0, lastDraw = 0, minGap = 1000 / (opts.fps || 30);
     function tick(now) {
+      frame = 0;
       if (!state.running || state.destroyed) return;
-      var dt = last ? Math.min(0.05, (now - last) / 1000) : 0; last = now;
-      var changed = false;
+      var dt = last ? Math.min(0.1, (now - last) / 1000) : 0; last = now;
+      var changed = false, moving = false;
       if (!state.dragging) {
         if (Math.abs(state.vyaw) > 1e-5 || Math.abs(state.vpitch) > 1e-5) {
           state.yaw += state.vyaw; state.pitch = clampP(state.pitch + state.vpitch);
-          state.vyaw *= 0.93; state.vpitch *= 0.9; changed = true;
-        } else if (!reduced && state.spin) { state.yaw += state.spin * dt; changed = true; }
-      }
-      if (!reduced && cl) { state.cloudShift += 0.004 * dt; changed = true; }
-      if (changed || state.dirty) { state.dirty = false; draw(); }
-      frame = raf(tick);
+          state.vyaw *= 0.93; state.vpitch *= 0.9; changed = moving = true;
+        } else if (!reduced && state.spin) {
+          state.yaw += state.spin * dt; changed = moving = true;
+          if (cl) state.cloudShift += 0.004 * dt;   // облака плывут, только пока шар крутится
+        }
+      } else moving = true;
+      if ((changed || state.dirty) && now - lastDraw >= minGap - 1) { state.dirty = false; lastDraw = now; draw(); }
+      if (moving || state.dirty) frame = raf(tick);
+      else last = 0;
     }
+    function wake() { if (state.running && !state.destroyed && !frame) frame = raf(tick); }
     function clampP(p) { return p > 1.25 ? 1.25 : p < -1.25 ? -1.25 : p; }
 
     // Крутить: мышь, палец; колесо/щипок — масштаб (через opts.onZoom).
@@ -381,9 +390,9 @@
       var dyaw = -dx / rad / (2 * Math.PI) * 1.6, dp = dy / rad * 0.9;
       state.yaw += dyaw; state.pitch = clampP(state.pitch + dp);
       state.vyaw = dyaw; state.vpitch = dp; state.dirty = true;
-      if (!state.running) draw();
+      if (!state.running) draw(); else wake();
     }
-    function up(e) { delete pts[e.pointerId]; if (!Object.keys(pts).length) { state.dragging = false; drag = null; } }
+    function up(e) { delete pts[e.pointerId]; if (!Object.keys(pts).length) { state.dragging = false; drag = null; wake(); } }
     function wheel(e) { if (!opts.onZoom) return; e.preventDefault(); opts.onZoom(Math.exp(-e.deltaY * 0.0015)); }
     if (opts.interactive !== false) {
       canvas.style.touchAction = 'none';
@@ -396,8 +405,9 @@
     draw();
     return {
       state: state, draw: draw,
-      start: function () { if (state.running || state.destroyed) return; state.running = true; last = 0; frame = raf(tick); },
-      stop: function () { state.running = false; caf(frame); },
+      start: function () { if (state.running || state.destroyed) return; state.running = true; last = 0; wake(); },
+      stop: function () { state.running = false; caf(frame); frame = 0; },
+      wake: wake,
       rotate: function (dyaw, dp) { state.yaw += dyaw; state.pitch = clampP(state.pitch + dp); draw(); },
       destroy: function () {
         state.destroyed = true; state.running = false; caf(frame);
@@ -418,7 +428,7 @@
     var ctx = null;
     try { ctx = canvas && canvas.getContext ? canvas.getContext('2d') : null; } catch (_) { ctx = null; }
     if (!ctx) return (orbs[key] = '');
-    var tex = texture(planet, size >= 64 ? 192 : 128);
+    var tex = texture(planet, size >= 64 ? 128 : 96);
     globe(canvas, tex, {size: size, interactive: false, yaw: (hashStr(String(planet.id)) % 100) / 100, pitch: 0.12});
     var url = '';
     try { url = canvas.toDataURL('image/png'); } catch (_) { url = ''; }

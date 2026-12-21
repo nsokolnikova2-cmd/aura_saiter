@@ -46,52 +46,57 @@ test('map page: a hidden separate site — noindex, no links to it, only its own
   }
 });
 
-test('map data: all Republic at War planets with their stats, hyperlanes join real systems, no control at all', () => {
+test('map data: every planet with its own buildings, hyperlanes join real systems; no control, no game numbers, no outside game', () => {
   const ctx = {window: {}};
-  new Function('window', fs.readFileSync('map-data.js', 'utf8'))(ctx.window);
+  const src = fs.readFileSync('map-data.js', 'utf8');
+  new Function('window', src)(ctx.window);
   const D = ctx.window.VocGalaxyData;
+  assert.equal(D.version, 3);
   assert.equal(Object.keys(D.types).length, 11);
-  assert.equal(D.size, 3127, 'coordinates of the mod map');
+  assert.equal(D.size, 3127);
+  assert.doesNotMatch(src, /Republic at War|Empire at War|(^|[^а-яё])мод(а|е|у|ом|ы)?([^а-яё]|$)/i, 'no mention of any game or mod');
   const regions = new Set(D.regions.map(r => r.id));
+  const ICONS = 'port city factory shield cantina market farm seacity mine refinery outpost village gas crystal ruins garrison medical shipyard academy dome temple palace clone droid arena hive tree bank lab casino'.split(' ');
+  const okBuilding = b => {
+    const v = typeof b === 'string' ? D.buildings[b] : b;
+    return Array.isArray(v) && v.length === 3 && v[0] && ICONS.includes(v[1]) && v[2];
+  };
+  for (const k of Object.keys(D.buildings)) assert.ok(okBuilding(k), 'building ' + k);
+  for (const t of Object.keys(D.types)) assert.ok(D.typeBuildings[t] && D.typeBuildings[t].every(okBuilding), 'buildings for type ' + t);
   const ids = new Set();
   for (const p of D.planets) {
     assert.ok(!ids.has(p.id), 'duplicate ' + p.id); ids.add(p.id);
     assert.ok(D.types[p.type], p.id + ' type');
     assert.ok(regions.has(p.region), p.id + ' region');
     assert.ok(p.x >= 0 && p.x <= D.size && p.y >= 0 && p.y <= D.size, p.id + ' position');
-    assert.equal(p.control, undefined, p.id + ': no control');
-    assert.equal(p.faction, undefined, p.id + ': no owner');
-    if (!p.nomod) {
-      assert.ok(p.en && p.zone, p.id + ' english name and zone');
-      assert.ok(p.station >= 1 && p.station <= 5, p.id + ' station');
-      assert.ok(p.space === true || (p.slots >= 1 && p.slots <= 8), p.id + ' slots');
-      assert.ok(typeof p.income === 'number' || p.income === 'var', p.id + ' income');
-    }
+    assert.ok(p.about, p.id + ' has a description');
+    for (const f of ['control', 'faction', 'station', 'slots', 'income', 'capture', 'bonus', 'space', 'nomod', 'en']) assert.equal(p[f], undefined, p.id + ': no ' + f);
+    if (p.build) assert.ok(p.build.length && p.build.every(okBuilding), p.id + ' buildings');
   }
-  assert.equal(D.planets.filter(p => !p.nomod).length, 107, 'every planet of the Clone Wars map of the mod');
+  assert.equal(D.planets.length, 130, 'all planets stay on the map');
+  assert.ok(D.planets.filter(p => p.build).length >= 80, 'most planets have their own buildings');
   assert.equal(D.routes, undefined); assert.equal(D.factions, undefined);
   for (const name of ['Корусант', 'Джеонозис', 'Камино', 'Мандалор', 'Татуин', 'Набу', 'Кашиик', 'Экзегол', 'Эриаду', 'Ринго Винда']) {
     assert.ok(D.planets.some(p => p.name === name), name);
   }
   const by = Object.fromEntries(D.planets.map(p => [p.id, p]));
-  assert.equal(by.coruscant.income, 250); assert.equal(by.coruscant.slots, 6); assert.equal(by.coruscant.station, 5);
-  assert.equal(by.tatooine.income, -10);
-  assert.ok(by.kessel.capture < 0, 'penalty for capturing Kessel');
-  assert.equal(by['ringo-vinda'].space, true, 'space-only system');
-  assert.match(by.eriadu.bonus, /Джаггернаут|A6/);
-  // Гиперпути: только между настоящими системами, без повторов; у каждой системы мода есть хотя бы один.
+  const names = id => by[id].build.map(b => typeof b === 'string' ? D.buildings[b][0] : b[0]).join(' | ');
+  assert.match(names('coruscant'), /Сенат/);
+  assert.match(names('kamino'), /Типока/);
+  assert.match(names('geonosis'), /арена|Арена/);
+  // Гиперпути: только между настоящими системами, без повторов.
   const seen = new Set(), linked = new Set();
-  assert.ok(D.lanes.length >= 110);
+  assert.equal(D.lanes.length, 128);
   for (const [a, b] of D.lanes) {
     assert.ok(ids.has(a) && ids.has(b) && a !== b, a + '–' + b);
     const k = [a, b].sort().join('|'); assert.ok(!seen.has(k), 'duplicate lane ' + k); seen.add(k);
     linked.add(a); linked.add(b);
   }
-  for (const p of D.planets) if (!p.nomod) assert.ok(linked.has(p.id), p.id + ' has a hyperlane');
+  assert.equal(D.planets.filter(p => linked.has(p.id)).length, 107, 'every system of the hyperlane network keeps its lanes');
   assert.ok(D.ticker.length >= 8 && D.ticker.every(t => t.length === 2 && t[0] && t[1]));
 });
 
-test('map page: Republic at War look — glowing planets, hyperlanes, minimap, top bar; hover tip, click opens «Данные о системе», filters, search', () => {
+test('map page: HUD look — glowing planets, hyperlanes, minimap, top bar; hover tip, click opens «Данные о системе», filters, search', () => {
   const {w, d, planet, click, api} = mapPage();
   assert.equal(d.querySelectorAll('.planet').length, api.planets.length);
   assert.ok(api.planets.length >= 107);
@@ -104,13 +109,14 @@ test('map page: Republic at War look — glowing planets, hyperlanes, minimap, t
   assert.ok(!/side-|aura|ctl/.test(d.querySelector('#galaxy').innerHTML), 'no control marks');
   // Сводка сверху: неделя, системы, новости, гиперпути — без процентов контроля.
   const stats = d.getElementById('stats').textContent;
-  assert.match(stats, /НЕДЕЛЯ/); assert.match(stats, /107/); assert.match(stats, /гиперпутей/);
+  assert.match(stats, /НЕДЕЛЯ/); assert.match(stats, /130/); assert.match(stats, /гиперпутей/);
   assert.doesNotMatch(stats, /РЕП|КНС|%/);
   // Подсказка при наведении.
   api.showTip(api.planets.find(p => p.id === 'eriadu'));
   const tip = d.getElementById('tip');
   assert.equal(tip.hidden, false);
-  assert.match(tip.textContent, /Эриаду/); assert.match(tip.textContent, /Особенность/);
+  assert.match(tip.textContent, /Эриаду/); assert.match(tip.textContent, /Промышленная столица/);
+  assert.doesNotMatch(tip.textContent, /Особенность|Доход|💰|🏗|★/, 'no game numbers in the tip');
   assert.equal(d.getElementById('miniName').textContent, 'Эриаду');
   api.hideTip();
   assert.equal(tip.hidden, true);
@@ -120,11 +126,12 @@ test('map page: Republic at War look — glowing planets, hyperlanes, minimap, t
   assert.equal(panel.hidden, false);
   assert.match(panel.textContent, /Данные о системе/);
   assert.match(panel.textContent, /Корусант/);
-  assert.match(panel.textContent, /Coruscant/);
-  assert.match(panel.textContent, /Доход в неделю250/);
-  assert.match(panel.textContent, /Места для построек6/);
-  assert.match(panel.textContent, /уровень 5/);
-  assert.match(panel.textContent, /\+6 200/);
+  assert.match(panel.textContent, /Здание Сената/, 'buildings of the planet');
+  assert.match(panel.textContent, /Жители: люди/);
+  assert.equal(panel.querySelectorAll('.p-build').length, 6);
+  assert.ok(panel.querySelector('.p-build svg path'), 'building icons are drawn');
+  assert.doesNotMatch(panel.textContent, /Coruscant|Доход|Места для построек|Станция, макс|За захват|Особенность|уровень \d/);
+  assert.equal(panel.querySelector('.p-stats'), null);
   assert.match(panel.textContent, /Гиперпути/);
   assert.doesNotMatch(panel.textContent, /контрол|РЕП \d|КНС \d/i);
   assert.equal(w.location.hash, '#coruscant', 'link to a planet can be shared');
@@ -135,9 +142,10 @@ test('map page: Republic at War look — glowing planets, hyperlanes, minimap, t
   click(next);
   assert.equal(w.location.hash, '#' + nextId);
   click(planet('kessel'));
-  assert.match(panel.textContent, /−2 800/, 'penalty is shown with a minus');
-  click(planet('ringo-vinda'));
-  assert.match(panel.textContent, /только космос/);
+  assert.match(panel.textContent, /Пряные шахты/);
+  click(planet('lothal'));   // планета без своих построек получает постройки по своему виду
+  assert.ok(panel.querySelectorAll('.p-build').length >= 1);
+  assert.doesNotMatch(panel.textContent, /нет в моде|Republic at War/);
   click(d.getElementById('panelClose'));
   assert.equal(panel.hidden, true);
   assert.equal(d.querySelectorAll('.lane.on').length, 0);
@@ -166,7 +174,7 @@ test('map page: Republic at War look — glowing planets, hyperlanes, minimap, t
   assert.ok(hit);
   click(hit);
   assert.match(panel.textContent, /Набу/);
-  search.value = 'Eriadu';   // английское название из мода тоже ищется
+  search.value = 'эриад';
   search.dispatchEvent(new w.Event('input', {bubbles: true}));
   assert.ok(d.querySelector('#searchResults [data-id="eriadu"]'));
 
@@ -363,7 +371,7 @@ test('map news: fresh news marks planets, card lists them with safe links, AI pl
   w.close();
 });
 
-test('map orbit: the planet opens full screen, closes with the button and Escape', async () => {
+test('map orbit: spinning planet, facts on the right, buildings below with descriptions; closes with the button and Escape', async () => {
   const {d, w, click, tick} = cloudPage({hash: '#kamino'});
   await tick(60);
   click(d.querySelector('#panel .orbit-btn'));
@@ -371,11 +379,30 @@ test('map orbit: the planet opens full screen, closes with the button and Escape
   assert.equal(orbit.hidden, false);
   assert.equal(d.getElementById('orbitName').textContent, 'Камино');
   assert.ok(d.body.classList.contains('in-orbit'));
+  // Справа — данные о планете.
+  const info = d.getElementById('orbitInfo').textContent;
+  assert.match(info, /каминоанцы/); assert.match(info, /Клонировочные комплексы/);
+  assert.doesNotMatch(orbit.textContent, /Доход|Станция, макс|За захват|Особенность|Republic at War|Empire at War/);
+  // Внизу — постройки; нажатие показывает описание, повторное — прячет.
+  const cards = d.querySelectorAll('#orbitBuild .ob-item');
+  assert.equal(cards.length, 4);
+  assert.match(cards[0].textContent, /Типока-Сити/);
+  assert.ok(cards[1].querySelector('svg path'), 'icon');
+  assert.equal(d.getElementById('orbitBuildCount').textContent, '4');
+  click(cards[1]);
+  assert.equal(cards[1].getAttribute('aria-pressed'), 'true');
+  assert.match(d.getElementById('orbitBuildDesc').textContent, /Клонические фабрики\. Здесь выращивают солдат-клонов/);
+  click(cards[1]);
+  assert.equal(cards[1].getAttribute('aria-pressed'), 'false');
+  assert.match(d.getElementById('orbitBuildDesc').textContent, /Нажмите на постройку/);
   click(d.getElementById('orbitIn'));
   assert.match(d.getElementById('orbitCanvas').style.transform, /scale\(1\.25/);
   click(d.getElementById('orbitClose'));
   assert.equal(orbit.hidden, true);
-  click(d.querySelector('#panel .orbit-btn'));
+  // Постройка в окне планеты открывает орбиту сразу с её описанием.
+  click(d.querySelectorAll('#panel .p-build')[2]);
+  assert.equal(orbit.hidden, false);
+  assert.match(d.getElementById('orbitBuildDesc').textContent, /Учебные залы/);
   d.dispatchEvent(new w.KeyboardEvent('keydown', {key: 'Escape'}));
   assert.equal(orbit.hidden, true);
   assert.equal(d.getElementById('panel').hidden, false, 'Escape leaves orbit first, card stays');

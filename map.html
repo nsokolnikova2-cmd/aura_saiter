@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ru" data-build="20261231-maps-92">
+<html lang="ru" data-build="20261231-maps-93">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
@@ -8,11 +8,10 @@
 <meta name="theme-color" content="#050913">
 <title>Карта Галактики · Война клонов</title>
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ccircle cx='50' cy='50' r='46' fill='%23050913' stroke='%235ff0e0' stroke-width='4'/%3E%3Ccircle cx='50' cy='50' r='9' fill='%23f4c95d'/%3E%3Cpath d='M50 22a28 28 0 0 1 28 28M50 78a28 28 0 0 1-28-28' fill='none' stroke='%235ff0e0' stroke-width='5' stroke-linecap='round'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="map.css?v=20261231-maps-92">
+<link rel="stylesheet" href="map.css?v=20261231-maps-93">
 </head>
 <body class="locked">
-<!-- Отдельная страница (версия Республики): не связана с «Голосом Корусанта» и «Вестником КНС», ссылок на неё нет — только прямая ссылка. Версия КНС — map-cis.html.
-     Вид — как экран галактического завоевания мода Republic at War: звёзды, гиперпути, мини-карта слева внизу, сводка сверху. -->
+<!-- Отдельная страница (версия Республики): не связана с «Голосом Корусанта» и «Вестником КНС», ссылок на неё нет — только прямая ссылка. Версия КНС — map-cis.html. -->
 <section class="map-wrap" id="mapWrap">
   <svg id="galaxy" class="galaxy" role="img" aria-label="Карта Галактики" tabindex="0"></svg>
   <div class="tip" id="tip" hidden></div>
@@ -28,7 +27,7 @@
     </svg>
     <div>
       <h1 id="mapTitle">Карта Галактики</h1>
-      <p class="sub" id="mapSubtitle">Война клонов · по карте Republic at War</p>
+      <p class="sub" id="mapSubtitle">Война клонов · звёздная карта ХолоНета</p>
     </div>
   </div>
   <div class="stats" id="stats" aria-label="Сводка по Галактике"></div>
@@ -64,7 +63,7 @@
     <label class="sw"><input type="checkbox" id="lanesOn" checked><span>Гиперпути</span></label>
     <label class="sw"><input type="checkbox" id="namesOn"><span>Все названия<small>иначе — только крупные, остальные при приближении</small></span></label>
   </section>
-  <p class="src">Планеты, места, гиперпути и цифры — с карты «Война клонов» мода Republic at War.</p>
+  <p class="src">Планеты, гиперпути и постройки — справочник ХолоНета.</p>
   <section class="owner" id="ownerSection" hidden></section>
   <button type="button" class="owner-login" id="ownerLogin" hidden>Вход владельца</button>
 </aside>
@@ -100,20 +99,32 @@
 
 <div class="orbit" id="orbit" role="dialog" aria-modal="true" aria-labelledby="orbitName" hidden>
   <div class="orbit-stars" aria-hidden="true"></div>
-  <div class="orbit-stage"><canvas id="orbitCanvas" aria-label="Планета — тяните, чтобы повернуть" role="img"></canvas><p class="orbit-load" id="orbitLoad">Выходим на орбиту…</p></div>
-  <header class="orbit-head">
-    <p class="kicker" id="orbitKicker"></p>
-    <h2 id="orbitName"></h2>
-    <p class="sub" id="orbitSub"></p>
+  <header class="orbit-bar hud">
+    <button type="button" class="orbit-close" id="orbitClose" aria-label="Вернуться к карте"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg> К карте</button>
+    <p class="orbit-title"><span class="kicker" id="orbitKicker"></span><b>Орбита</b></p>
   </header>
-  <aside class="orbit-info" id="orbitInfo" hidden></aside>
-  <div class="orbit-ui" role="group" aria-label="Управление">
-    <button type="button" id="orbitIn" aria-label="Приблизить">+</button>
-    <button type="button" id="orbitOut" aria-label="Отдалить">−</button>
-    <button type="button" id="orbitSpin" aria-pressed="true" title="Вращение" aria-label="Вращение"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66M20 4v5h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
-    <span class="orbit-hint">тяните, чтобы повернуть · колёсико или два пальца — зум</span>
+  <div class="orbit-main">
+    <div class="orbit-stage">
+      <canvas id="orbitCanvas" aria-label="Планета — тяните, чтобы повернуть" role="img"></canvas>
+      <p class="orbit-load" id="orbitLoad">Выходим на орбиту…</p>
+      <div class="orbit-ui hud" role="group" aria-label="Управление">
+        <button type="button" id="orbitIn" aria-label="Приблизить">+</button>
+        <button type="button" id="orbitOut" aria-label="Отдалить">−</button>
+        <button type="button" id="orbitSpin" aria-pressed="true" title="Вращение" aria-label="Вращение"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66M20 4v5h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+      </div>
+    </div>
+    <aside class="orbit-info hud" aria-label="О планете">
+      <div class="oi-bar">Данные о планете</div>
+      <h2 id="orbitName"></h2>
+      <p class="sub" id="orbitSub"></p>
+      <div id="orbitInfo"></div>
+    </aside>
   </div>
-  <button type="button" class="orbit-close" id="orbitClose" aria-label="Вернуться к карте"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg> К карте</button>
+  <section class="orbit-build hud" aria-labelledby="orbitBuildTitle">
+    <div class="ob-bar"><span id="orbitBuildTitle">Постройки</span><small id="orbitBuildCount"></small></div>
+    <div class="ob-list" id="orbitBuild" role="list"></div>
+    <p class="ob-desc" id="orbitBuildDesc" aria-live="polite"></p>
+  </section>
 </div>
 
 <div class="gate" id="gate">
@@ -134,11 +145,11 @@
 </div>
 <div class="toast" id="toast" role="status" hidden></div>
 
-<script src="sync-config.js?v=20261231-maps-92"></script>
-<script src="vendor/cloud-sync.js?v=20261231-maps-92"></script>
-<script src="map-data.js?v=20261231-maps-92"></script>
-<script src="map-planet.js?v=20261231-maps-92"></script>
-<script src="map-cloud.js?v=20261231-maps-92"></script>
-<script src="map.js?v=20261231-maps-92"></script>
+<script src="sync-config.js?v=20261231-maps-93"></script>
+<script src="vendor/cloud-sync.js?v=20261231-maps-93"></script>
+<script src="map-data.js?v=20261231-maps-93"></script>
+<script src="map-planet.js?v=20261231-maps-93"></script>
+<script src="map-cloud.js?v=20261231-maps-93"></script>
+<script src="map.js?v=20261231-maps-93"></script>
 </body>
 </html>

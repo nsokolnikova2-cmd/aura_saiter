@@ -1,13 +1,12 @@
 /* Карта Галактики — самостоятельная страница: map.html (версия Республики) и map-cis.html (версия КНС, <html data-side="cis">).
-   Вид — как экран галактического завоевания мода Republic at War: звёздное небо, шары планет с подписями, гиперпути,
-   мини-карта слева внизу, сводка сверху, подсказка при наведении и окно «Данные о системе» по нажатию.
-   Контроля (процентов) нет. Не использует скрипты основного сайта и не меняет данные «Голоса Корусанта» / «Вестника КНС».
+   Звёздное небо, шары планет с подписями, гиперпути, мини-карта слева внизу, сводка сверху, подсказка при наведении,
+   окно «Данные о системе» по нажатию и орбита планеты с постройками. Контроля (процентов) нет. Не использует скрипты основного сайта и не меняет данные «Голоса Корусанта» / «Вестника КНС».
    Планеты и гиперпути — map-data.js; вид планет и 3D-шар — map-planet.js; доступ и новости — map-cloud.js. */
 (function () {
   'use strict';
   var D = window.VocGalaxyData, Art = window.VocPlanetArt || null, Cloud = window.VocGalaxyCloud || null;
   var NS = 'http://www.w3.org/2000/svg';
-  var R = 1000;                 // половина карты мода в мировых единицах (карта — квадрат 2R × 2R)
+  var R = 1000;                 // половина карты в мировых единицах (карта — квадрат 2R × 2R)
   var MIN = 0.7, MAX = 9;       // пределы зума (1 = вся Галактика)
   var LABEL_ZOOM = 1.9;         // с какого зума подписываются все системы
   var FRESH_MS = 72 * 3600e3;   // «свежая новость» — за последние 3 суток
@@ -59,9 +58,8 @@
   var regions = {}; D.regions.forEach(function (r) { regions[r.id] = r; });
   function hashOf(s) { if (Art) return Art.hash(String(s)); var h = 7; for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0; return h; }
   var base = D.planets.map(function (p) { var q = Object.assign({}, p); q.x = wx(p.x); q.y = wx(p.y); q.lanes = []; return q; });
-  var MOD_COUNT = base.filter(function (p) { return !p.nomod; }).length;
   var planets = [], byId = {};
-  // Центр области — по планетам мода в ней (для планет от ИИ без соседа).
+  // Центр области — по известным планетам в ней (для планет от ИИ без соседа).
   var centers = {};
   base.forEach(function (p) {
     var c = centers[p.region] = centers[p.region] || {x: 0, y: 0, n: 0};
@@ -110,32 +108,49 @@
     stops.forEach(function (s) { el('stop', {offset: s[0], 'stop-color': s[1], 'stop-opacity': s[2] == null ? 1 : s[2]}, g); });
   }
   grad('gCore', [['0', '#fff4d6', 0.55], ['0.1', '#ffd98a', 0.28], ['0.38', '#6a4cff', 0.1], ['1', '#0a1030', 0]]);
-  grad('gNeb1', [['0', '#3a2a8a', 0.32], ['1', '#3a2a8a', 0]]);
-  grad('gNeb2', [['0', '#1d4f8a', 0.28], ['1', '#1d4f8a', 0]]);
   // Шар планеты (пока рисуется настоящая картинка): свет слева сверху, тень справа снизу.
   Object.keys(D.types).forEach(function (k) {
     grad('o-' + k, [['0', '#ffffff', 0.95], ['0.18', D.types[k].color], ['0.72', D.types[k].color], ['1', '#05070d']], {cx: '0.34', cy: '0.3', r: '0.78'});
   });
-  var blur = el('filter', {id: 'soft', x: '-50%', y: '-50%', width: '200%', height: '200%'}, defs);
-  el('feGaussianBlur', {stdDeviation: 3}, blur);
 
   var world = el('g', {'class': 'world'}, svg);     // масштабируемый слой (фон, сетка, гиперпути)
   var screen = el('g', {'class': 'screen'}, svg);   // планеты и подписи — постоянного размера на экране
 
-  // Фон: туманности, светящийся диск Галактики со спиральными рукавами и тонкая сетка — как на карте мода.
-  var seed = 87;
-  function rnd() { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; }
+  // Фон: туманности, светящийся диск Галактики со спиральными рукавами — одной картинкой (быстрее, чем сотни точек).
   var dust = el('g', {'class': 'dust'}, world);
-  el('circle', {cx: -520, cy: -380, r: 760, fill: 'url(#gNeb1)'}, dust);
-  el('circle', {cx: 560, cy: 520, r: 820, fill: 'url(#gNeb2)'}, dust);
-  el('circle', {cx: 0, cy: 0, r: R * 1.05, fill: 'url(#gCore)'}, dust);
-  for (var i = 0; i < 900; i++) {
-    var arm = i % 4, t = rnd();
-    var rr = 0.05 + Math.pow(t, 0.75) * 0.95;
-    var th = arm * Math.PI / 2 + rr * 5.2 + (rnd() - 0.5) * (0.9 - rr * 0.45);
-    el('circle', {cx: (Math.cos(th) * rr * R).toFixed(1), cy: (Math.sin(th) * rr * R).toFixed(1), r: (0.6 + rnd() * 1.8).toFixed(2),
-      fill: rnd() > 0.85 ? '#ffe3a8' : (rnd() > 0.5 ? '#9fc4ff' : '#d7d0ff'), opacity: (0.12 + rnd() * 0.4).toFixed(2)}, dust);
-  }
+  (function paintDust() {
+    var canvas = doc.createElement('canvas'), ctx = null;
+    try { ctx = canvas.getContext ? canvas.getContext('2d') : null; } catch (_) { ctx = null; }
+    var E = R * 1.15;
+    if (!ctx) {   // нет canvas — только мягкое свечение
+      el('circle', {cx: 0, cy: 0, r: R * 1.05, fill: 'url(#gCore)'}, dust);
+      return;
+    }
+    var N = 1536, k = N / (2 * E);
+    canvas.width = N; canvas.height = N;
+    var g = function (x, y, r, stops) {
+      var gr = ctx.createRadialGradient((x + E) * k, (y + E) * k, 0, (x + E) * k, (y + E) * k, r * k);
+      stops.forEach(function (st) { gr.addColorStop(st[0], st[1]); });
+      ctx.fillStyle = gr; ctx.fillRect(0, 0, N, N);
+    };
+    g(-520, -380, 760, [[0, 'rgba(58,42,138,0.32)'], [1, 'rgba(58,42,138,0)']]);
+    g(560, 520, 820, [[0, 'rgba(29,79,138,0.28)'], [1, 'rgba(29,79,138,0)']]);
+    g(0, 0, R * 1.05, [[0, 'rgba(255,244,214,0.55)'], [0.1, 'rgba(255,217,138,0.28)'], [0.38, 'rgba(106,76,255,0.1)'], [1, 'rgba(10,16,48,0)']]);
+    var seed = 87;
+    var rnd = function () { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; };
+    for (var i = 0; i < 1400; i++) {
+      var arm = i % 4, t = rnd();
+      var rr = 0.05 + Math.pow(t, 0.75) * 0.95;
+      var th = arm * Math.PI / 2 + rr * 5.2 + (rnd() - 0.5) * (0.9 - rr * 0.45);
+      var x = Math.cos(th) * rr * R, y = Math.sin(th) * rr * R, r = 0.6 + rnd() * 1.8;
+      ctx.globalAlpha = 0.12 + rnd() * 0.4;
+      ctx.fillStyle = rnd() > 0.85 ? '#ffe3a8' : (rnd() > 0.5 ? '#9fc4ff' : '#d7d0ff');
+      ctx.beginPath(); ctx.arc((x + E) * k, (y + E) * k, r * k, 0, Math.PI * 2); ctx.fill();
+    }
+    var url = '';
+    try { url = canvas.toDataURL('image/png'); } catch (_) { url = ''; }
+    if (url) el('image', {href: url, x: -E, y: -E, width: 2 * E, height: 2 * E, preserveAspectRatio: 'none'}, dust);
+  })();
   var grid = el('g', {'class': 'grid'}, world);
   for (var gx = -R; gx <= R + 1; gx += R / 6) {
     el('line', {x1: gx, y1: -R, x2: gx, y2: R, 'vector-effect': 'non-scaling-stroke'}, grid);
@@ -172,11 +187,10 @@
   var planetLayer = el('g', {'class': 'planets'}, screen);
   var nameLayer = el('g', {'class': 'pnames', 'aria-hidden': 'true'}, screen);   // подписи — поверх всех шаров
   function typeOf(p) { return D.types[p.type] || {name: p.type, color: '#ccc'}; }
-  function radius(p) { return p.capital ? 12 : p.major ? 10 : p.space ? 6 : (p.nomod || p.ai) ? 6.5 : 7.5; }
+  function radius(p) { return p.capital ? 12 : p.major ? 10 : p.ai ? 6.5 : 7.5; }
   function makeNode(p) {
     var type = typeOf(p), rr = radius(p);
-    var gp = el('g', {'class': 'planet' + (p.major ? ' major' : '') + (p.capital ? ' capital' : '') + (p.ai ? ' ai' : '') +
-      (p.nomod ? ' nomod' : '') + (p.space ? ' space' : ''), tabindex: 0, role: 'button',
+    var gp = el('g', {'class': 'planet' + (p.major ? ' major' : '') + (p.capital ? ' capital' : '') + (p.ai ? ' ai' : ''), tabindex: 0, role: 'button',
       'aria-label': p.name + ', ' + type.name + (p.zone ? ', ' + p.zone : '') + (p.ai ? ', добавлена ИИ по новостям' : ''), 'data-id': p.id}, planetLayer);
     el('circle', {r: rr + 11, 'class': 'hit'}, gp);
     el('circle', {r: rr + 13, 'class': 'sel'}, gp);
@@ -200,18 +214,22 @@
   function paintOrbs() {
     if (!Art || !Art.orb) return;
     var run = ++orbRun, list = planets.slice().sort(function (a, b) { return (b.major ? 1 : 0) - (a.major ? 1 : 0); }), at = 0;
-    (function step() {
+    var idle = window.requestIdleCallback ? function (f) { window.requestIdleCallback(f, {timeout: 600}); } : function (f) { setTimeout(function () { f(null); }, 40); };
+    function step(deadline) {
       if (run !== orbRun) return;
-      var end = Math.min(list.length, at + 6);
-      for (; at < end; at++) {
-        var p = list[at];
+      var n = 0;
+      // Рисуем, только пока браузер свободен — карта не подтормаживает, пока её двигают.
+      while (at < list.length && (deadline ? (deadline.timeRemaining() > 3 || (deadline.didTimeout && n < 2)) : n < 2)) {
+        var p = list[at++];
         if (!p.orbImg) continue;
         var url = Art.orb(p, p.orbPx);
         if (!url) { orbRun++; return; }   // нет canvas — остаются нарисованные шары
         p.orbImg.setAttribute('href', url);
+        n++;
       }
-      if (at < list.length) setTimeout(step, 16);
-    })();
+      if (at < list.length) idle(step);
+    }
+    idle(step);
   }
   function buildPlanets() {
     planetLayer.textContent = ''; nameLayer.textContent = '';
@@ -222,11 +240,11 @@
     applyFilters();
     if (selected) { selected = byId[selected.id] || null; if (selected) { selected.node.classList.add('selected'); planetLayer.appendChild(selected.node); } }
     highlightLanes();
-    render();
+    render(true);
     paintOrbs();
   }
 
-  /* ---------- мини-карта (слева внизу, как в моде) ---------- */
+  /* ---------- мини-карта (слева внизу) ---------- */
   var mini = $('miniMap'), miniDots = null, miniView = null;
   function buildMini() {
     if (!mini) return;
@@ -253,7 +271,7 @@
     var miniDrag = false;
     var goMini = function (e, animate) {
       var pt = miniPoint(e), s = scale();
-      setView(view.k, view.w / 2 - pt.x * s, view.cy - pt.y * s, animate);
+      setView(view.k, view.w / 2 - pt.x * s, view.cy - pt.y * s, animate, !animate);
     };
     mini.addEventListener('pointerdown', function (e) { miniDrag = true; try { mini.setPointerCapture(e.pointerId); } catch (_) { /* не страшно */ } goMini(e, true); });
     mini.addEventListener('pointermove', function (e) { if (miniDrag) goMini(e, false); });
@@ -275,12 +293,12 @@
     var small = view.w <= 760;
     TOP = small ? 104 : 66; BOTTOM = small ? 44 : 60;
     var availH = Math.max(200, view.h - TOP - BOTTOM);
-    // Вписываем не весь квадрат карты мода, а сами системы (с полями под подписи).
+    // Вписываем не весь квадрат карты, а сами системы (с полями под подписи).
     view.fit = Math.min((view.w - 40) / (view.bw + 120), availH / (view.bh + 90));
     view.cy = TOP + availH / 2;
   }
   function fit(animate) { measure(); setView(1, view.w / 2 - view.cx * view.fit, view.cy - view.cy0 * view.fit, animate); }
-  // Центр карты — середина всех систем мода.
+  // Центр карты — середина всех известных систем.
   (function () {
     var x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
     base.forEach(function (p) { x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y); });
@@ -291,9 +309,9 @@
   var raf = window.requestAnimationFrame ? window.requestAnimationFrame.bind(window) : function (f) { return setTimeout(function () { f(Date.now()); }, 16); };
   var caf = window.cancelAnimationFrame ? window.cancelAnimationFrame.bind(window) : clearTimeout;
   function reducedMotion() { return !!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches); }
-  function setView(k, tx, ty, animate) {
+  function setView(k, tx, ty, animate, lazy) {
     k = Math.max(MIN, Math.min(MAX, k));
-    if (!animate || reducedMotion()) { caf(anim); view.k = k; view.tx = tx; view.ty = ty; render(); return; }
+    if (!animate || reducedMotion()) { caf(anim); view.k = k; view.tx = tx; view.ty = ty; if (lazy) requestRender(); else render(); return; }
     var s = {k: view.k, tx: view.tx, ty: view.ty}, t0 = Date.now();
     caf(anim);
     (function step() {
@@ -303,9 +321,9 @@
       if (t < 1) anim = raf(step);
     })();
   }
-  function zoomAt(factor, sx, sy, animate) {
+  function zoomAt(factor, sx, sy, animate, lazy) {
     var k = Math.max(MIN, Math.min(MAX, view.k * factor)), f = k / view.k;
-    setView(k, sx - (sx - view.tx) * f, sy - (sy - view.ty) * f, animate);
+    setView(k, sx - (sx - view.tx) * f, sy - (sy - view.ty) * f, animate, lazy);
   }
   function centerOn(p, k) {
     measure();
@@ -315,31 +333,42 @@
     var offY = view.w <= 760 && !$('panel').hidden ? -view.h * 0.27 : 0;
     setView(k, view.w / 2 + offX - p.x * s, view.cy + offY - p.y * s, true);
   }
-  function render() {
-    var s = scale();
-    world.setAttribute('transform', 'translate(' + view.tx.toFixed(2) + ' ' + view.ty.toFixed(2) + ') scale(' + s.toFixed(5) + ')');
-    var m = Math.max(0.7, Math.min(1, s / 0.34));   // на маленьком экране значки планет чуть меньше
+  // Перерисовка. Сдвиг карты — это смена двух атрибутов (фон и слой планет); места планет и подписи
+  // пересчитываются только при смене масштаба. Частые события (мышь, колёсико) рисуются не чаще кадра.
+  var lastS = 0, lastZoomText = '', frameReq = 0;
+  function requestRender() { if (!frameReq) frameReq = raf(function () { frameReq = 0; render(); }); }
+  function iconScale(s) { return Math.max(0.7, Math.min(1, s / 0.34)); }   // на маленьком экране значки планет чуть меньше
+  function placeNodes(s) {
+    var m = iconScale(s), sc = m < 1 ? ' scale(' + m.toFixed(3) + ')' : '';
     planets.forEach(function (p) {
       if (!p.node) return;
-      var t = 'translate(' + (p.x * s + view.tx).toFixed(1) + ' ' + (p.y * s + view.ty).toFixed(1) + ')' + (m < 1 ? ' scale(' + m.toFixed(3) + ')' : '');
+      var t = 'translate(' + (p.x * s).toFixed(1) + ' ' + (p.y * s).toFixed(1) + ')' + sc;
       p.node.setAttribute('transform', t);
       p.label.setAttribute('transform', t);
     });
     regionLabels.forEach(function (l) {
-      l.node.setAttribute('x', (l.x * s + view.tx).toFixed(1));
-      l.node.setAttribute('y', (l.y * s + view.ty).toFixed(1));
+      l.node.setAttribute('x', (l.x * s).toFixed(1));
+      l.node.setAttribute('y', (l.y * s).toFixed(1));
     });
     svg.classList.toggle('zoomed', view.k >= LABEL_ZOOM);
     svg.classList.toggle('far', view.k < 1.3);
     svg.classList.toggle('tiny', s < 0.3);   // телефон, вся Галактика — мелкие подписи только по наведению/выбору
-    $('zoomLabel').textContent = 'Зум: ' + Math.round(view.k * 100) + '%';
+    layoutLabels();
+  }
+  function render(force) {
+    if (frameReq) { caf(frameReq); frameReq = 0; }
+    var s = scale();
+    world.setAttribute('transform', 'translate(' + view.tx.toFixed(2) + ' ' + view.ty.toFixed(2) + ') scale(' + s.toFixed(5) + ')');
+    screen.setAttribute('transform', 'translate(' + view.tx.toFixed(2) + ' ' + view.ty.toFixed(2) + ')');
+    if (force === true || s !== lastS) { lastS = s; placeNodes(s); }
+    var zt = 'Зум: ' + Math.round(view.k * 100) + '%';
+    if (zt !== lastZoomText) { lastZoomText = zt; $('zoomLabel').textContent = zt; }
     if (miniView) {
       var x0 = Math.max(-R, -view.tx / s), y0 = Math.max(-R, -view.ty / s);
       var x1 = Math.min(R, (view.w - view.tx) / s), y1 = Math.min(R, (view.h - view.ty) / s);
       miniView.setAttribute('x', x0.toFixed(0)); miniView.setAttribute('y', y0.toFixed(0));
       miniView.setAttribute('width', Math.max(0, x1 - x0).toFixed(0)); miniView.setAttribute('height', Math.max(0, y1 - y0).toFixed(0));
     }
-    layoutLabels(s, m);
     if (hovered) placeTip(hovered);
   }
   // Подписи не налезают друг на друга: важная планета (выбранная, под мышью, столица, крупная, с новостями) подписывается,
@@ -351,41 +380,42 @@
     if (p.major) return 3;
     if (p.node && p.node.classList.contains('has-news')) return 4;
     if (p.node && p.node.classList.contains('hl')) return 5;
-    return p.nomod || p.ai ? 7 : 6;
+    return p.ai ? 7 : 6;
   }
-  function layoutLabels(s, m) {
-    s = s || scale(); m = m || Math.max(0.7, Math.min(1, s / 0.34));
+  function layoutLabels() {
+    var s = scale(), m = iconScale(s);
     var all = filters.names || view.k >= LABEL_ZOOM;
-    var placed = [], orbs = [];
-    planets.forEach(function (p) { if (p.label) p.label.classList.remove('on'); });
+    var placed = [], orbs = [], on = {};
     var vis = planets.filter(function (p) { return p.node && !p.node.classList.contains('dim'); });
     vis.forEach(function (p) {
-      var x = p.x * s + view.tx, y = p.y * s + view.ty, rr = (radius(p) + 2) * m;
+      var x = p.x * s, y = p.y * s, rr = (radius(p) + 2) * m;
       orbs.push([x - rr, y - rr, x + rr, y + rr, p]);
     });
     var hit = function (box, b) { return box[0] < b[2] && box[2] > b[0] && box[1] < b[3] && box[3] > b[1]; };
     vis.sort(function (a, b) { return labelRank(a) - labelRank(b); })
       .forEach(function (p) {
-        var rank = labelRank(p), want = all || rank <= 5;
-        var off = false;
-        if (want) {
-          var x = p.x * s + view.tx, y = p.y * s + view.ty, rr = radius(p) * m;
-          var w = (p.name.length + (p.ai ? 2 : 0)) * (p.major ? 7.2 : 6.6) * m, h = 13 * m;
-          var box = [x - w / 2 - 2, y + rr + 2, x + w / 2 + 2, y + rr + 3 + h];
-          off = rank > 1 && (placed.some(function (b) { return hit(box, b); }) ||
-            (rank > 3 && orbs.some(function (b) { return b[4] !== p && hit(box, b); })));
-          if (!off) placed.push(box);
-        }
-        p.label.classList.toggle('on', want && !off);
-        p.label.classList.toggle('sel', p === selected);
+        var rank = labelRank(p);
+        if (!(all || rank <= 5)) return;
+        var x = p.x * s, y = p.y * s, rr = radius(p) * m;
+        var w = (p.name.length + (p.ai ? 2 : 0)) * (p.major ? 7.2 : 6.6) * m, h = 13 * m;
+        var box = [x - w / 2 - 2, y + rr + 2, x + w / 2 + 2, y + rr + 3 + h];
+        var off = rank > 1 && (placed.some(function (b) { return hit(box, b); }) ||
+          (rank > 3 && orbs.some(function (b) { return b[4] !== p && hit(box, b); })));
+        if (!off) { placed.push(box); on[p.id] = true; }
       });
+    // Меняем только те подписи, у которых что-то поменялось.
+    planets.forEach(function (p) {
+      if (!p.label) return;
+      p.label.classList.toggle('on', !!on[p.id]);
+      p.label.classList.toggle('sel', p === selected);
+    });
   }
 
   svg.addEventListener('wheel', function (e) {
     e.preventDefault();
     var b = svg.getBoundingClientRect();
     var dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
-    zoomAt(Math.exp(-dy * 0.0015), e.clientX - b.left, e.clientY - b.top, false);
+    zoomAt(Math.exp(-dy * 0.0015), e.clientX - b.left, e.clientY - b.top, false, true);
   }, {passive: false});
 
   // Перетаскивание мышью и пальцами, щипок двумя пальцами.
@@ -416,7 +446,7 @@
       var dx = list[0].x - gesture.x, dy = list[0].y - gesture.y;
       if (!moved && Math.hypot(dx, dy) < 5) return;
       if (!moved) { moved = true; hideTip(); svg.classList.add('dragging'); try { svg.setPointerCapture(e.pointerId); } catch (err) { /* нет захвата — не страшно */ } }
-      view.tx = gesture.tx + dx; view.ty = gesture.ty + dy; render();
+      view.tx = gesture.tx + dx; view.ty = gesture.ty + dy; requestRender();
     } else if (gesture.mode === 'pinch' && list.length >= 2) {
       moved = true;
       var b = svg.getBoundingClientRect();
@@ -426,7 +456,7 @@
       view.k = k;
       view.tx = cx - (gesture.cx - gesture.tx) * f;
       view.ty = cy - (gesture.cy - gesture.ty) * f;
-      render();
+      requestRender();
     }
   });
   function endPointer(e) {
@@ -457,23 +487,17 @@
     else if (e.key === '0') fit(true);
   });
 
-  /* ---------- подсказка при наведении (как в моде) ---------- */
+  /* ---------- подсказка при наведении ---------- */
   var tip = $('tip');
-  function incomeText(p) {
-    if (p.income === 'var') return 'меняется';
-    return typeof p.income === 'number' ? (p.income < 0 ? '−' : '') + num(p.income) : '—';
-  }
   function tipHtml(p) {
     var type = typeOf(p);
-    var text = p.bonus || p.about || (p.ai ? 'Добавлена ИИ по новостям.' : '');
+    var text = p.about || (p.ai ? 'Добавлена ИИ по новостям.' : '');
     var fresh = (newsBy[p.id] || []).filter(function (n) { return Date.now() - n.at < FRESH_MS; }).length;
-    return '<div class="tip-head"><i class="tip-orb" style="--c:' + esc(type.color) + '"></i><b>' + esc(p.name) + '</b>' +
-      (p.station ? '<span class="tip-st" title="Уровень станции">★' + p.station + '</span>' : '') + '</div>' +
-      '<p class="tip-zone">' + esc(p.zone || (regions[p.region] ? regions[p.region].name : '')) + (p.en ? ' · ' + esc(p.en) : '') + '</p>' +
-      (text ? '<p class="tip-text">' + (p.bonus ? '<b>Особенность.</b> ' : '') + esc(text) + '</p>' : '') +
-      (p.nomod || p.ai ? '' : '<p class="tip-icons"><span title="Доход">💰 ' + esc(incomeText(p)) + '</span>' +
-        '<span title="Места для построек">🏗 ' + (p.slots || '—') + '</span><span title="Население">👥 ' + esc(p.species || '—') + '</span></p>') +
-      (fresh ? '<p class="tip-news">📰 Новостей: ' + fresh + '</p>' : '');
+    return '<div class="tip-head"><i class="tip-orb" style="--c:' + esc(type.color) + '"></i><b>' + esc(p.name) + '</b></div>' +
+      '<p class="tip-zone">' + esc(type.name) + ' · ' + esc(p.zone || (regions[p.region] ? regions[p.region].name : '')) + '</p>' +
+      (text ? '<p class="tip-text">' + esc(text) + '</p>' : '') +
+      (p.species ? '<p class="tip-sp">Жители: ' + esc(p.species) + '</p>' : '') +
+      (fresh ? '<p class="tip-news">Свежих новостей: ' + fresh + '</p>' : '');
   }
   function placeTip(p) {
     if (!tip || tip.hidden) return;
@@ -574,7 +598,7 @@
     history.replaceState(null, '', '#' + encodeURIComponent(selected.id));
     if (center) centerOn(selected);
   }
-  // «Фото» планеты в окне — маленький живой шар, его тоже можно крутить.
+  // «Фото» планеты в окне — маленький шар, его можно покрутить пальцем или мышью.
   function photo(p) {
     if (cardGlobe) { cardGlobe.destroy(); cardGlobe = null; }
     var box = $('panelPhoto');
@@ -584,8 +608,8 @@
     var canvas = box.firstChild;
     setTimeout(function () {
       if (selected !== p) return;
-      cardGlobe = Art.globe(canvas, Art.texture(p, 512), {size: 300, spin: 0.012, yaw: (hashOf(p.id) % 100) / 100});
-      cardGlobe.start();
+      // Неподвижный шар (крутится, если потянуть) — анимация здесь не нужна и только грузит компьютер.
+      cardGlobe = Art.globe(canvas, Art.texture(p, 384), {size: 220, spin: 0, yaw: (hashOf(p.id) % 100) / 100});
     }, 0);
   }
   function newsItem(n, withPlanet) {
@@ -599,39 +623,72 @@
       (isOwner && !withPlanet ? '<button type="button" class="ni-x" data-unlink="' + esc(n.site + '|' + n.postId + '|' + n.planet) + '" title="Новость не про эту планету" aria-label="Убрать связь">×</button>' : '') +
       '</li>';
   }
-  function stat(icon, label, value, cls) {
-    return '<div class="ps' + (cls ? ' ' + cls : '') + '"><span class="ps-i" aria-hidden="true">' + icon + '</span><span class="ps-l">' + esc(label) + '</span><b>' + esc(value) + '</b></div>';
+  /* ---------- постройки планеты ---------- */
+  var ICON = {
+    port: 'M3 20h18M5 20v-6h14v6M8 14V9h8v5M12 9V4M9 6h6',
+    city: 'M3 21V10l4-2v13M7 21V5l5-2v18M12 21V8l5 2v11M17 21v-8l4 1v7',
+    factory: 'M3 21V11l5 3v-3l5 3v-3l5 3V5h3v16zM7 18h2M12 18h2M17 18h2',
+    shield: 'M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z',
+    cantina: 'M7 3h10l-1 7a4 4 0 0 1-8 0zM12 14v5M8 21h8',
+    market: 'M3 9l2-5h14l2 5M3 9h18M5 9v12h14V9M10 21v-5h4v5M3 9c0 2 3 2 3 0M9 9c0 2 3 2 3 0M15 9c0 2 3 2 3 0',
+    farm: 'M12 21V9M12 13c-3 0-5-2-5-5 3 0 5 2 5 5zM12 11c3 0 5-2 5-5-3 0-5 2-5 5zM5 21h14',
+    seacity: 'M4 15a8 8 0 0 1 16 0zM2 19c2 0 2-1 4-1s2 1 4 1 2-1 4-1 2 1 4 1 2-1 4-1M12 7V3',
+    mine: 'M4 20l8-8M13 4c4 0 7 3 7 7-2-1-4-1-6 1l-4-4c2-2 2-3 3-4zM15 15l5 5',
+    refinery: 'M4 21V10h4v11M10 21V6h4v15M16 21v-8h4v8M3 21h18M6 10V6M12 6V3',
+    outpost: 'M12 21V10M8 21l4-11 4 11M7 9a5 5 0 0 1 10 0M5 6a8 8 0 0 1 14 0',
+    village: 'M3 21v-7l5-4 5 4v7zM13 21v-5l4-3 4 3v5M6 21v-3h4v3',
+    gas: 'M6 12a6 3 0 1 0 12 0 6 3 0 1 0-12 0M12 9V4M9 15l-2 5M15 15l2 5',
+    crystal: 'M12 3l5 6-5 12-5-12zM7 9h10M5 14l2-5M19 14l-2-5',
+    ruins: 'M3 21h18M5 21V9M9 21v-9M15 21v-9M19 21V9M4 9h6M14 9h6M5 6l2-2 3 2',
+    garrison: 'M3 21V10l4-3 4 3v11M13 21V10l4-3 4 3v11M3 21h18M7 13v2M17 13v2',
+    medical: 'M9 3h6v6h6v6h-6v6H9v-6H3V9h6z',
+    shipyard: 'M2 13l9-4 11 4-11 4zM11 9V4M11 17v3M6 11v4M17 11v4',
+    academy: 'M2 9l10-5 10 5-10 5zM6 11v5c3 2 9 2 12 0v-5M22 9v6',
+    dome: 'M3 18h18M5 18a7 7 0 0 1 14 0M12 11V6M10 6h4M4 21h16',
+    temple: 'M12 3l8 6H4zM5 9v10M9 9v10M15 9v10M19 9v10M3 21h18',
+    palace: 'M3 21V11h3V7l3-3 3 3 3-3 3 3v4h3v10zM10 21v-4h4v4',
+    clone: 'M8 8a4 4 0 0 1 8 0v4H8zM8 10h8M6 21v-3a6 6 0 0 1 12 0v3',
+    droid: 'M9 4h6l1 4H8zM8 8v6h8V8M10 14l-2 7M14 14l2 7M11 11h2',
+    arena: 'M3 10a9 4 0 1 0 18 0 9 4 0 1 0-18 0M3 10v6c0 2 4 4 9 4s9-2 9-4v-6M8 13v5M12 14v6M16 13v5',
+    hive: 'M6 21l2-14 2 14M11 21l2-17 2 17M15 21l2-11 2 11M3 21h18',
+    tree: 'M12 21v-6M12 15c-4 0-7-2-7-6s3-6 7-6 7 2 7 6-3 6-7 6zM8 21h8',
+    bank: 'M3 9l9-5 9 5zM5 9v9M9 9v9M15 9v9M19 9v9M3 21h18M3 18h18',
+    lab: 'M9 3h6M10 3v6l-5 10a2 2 0 0 0 2 3h10a2 2 0 0 0 2-3l-5-10V3M7 15h10',
+    casino: 'M4 4h16v16H4zM8 8h1M15 15h1M12 12h1M15 8h1M8 15h1',
+    orbit: 'M8 12a4 4 0 1 0 8 0 4 4 0 1 0-8 0M3 12c0-2 4-4 9-4s9 2 9 4-4 4-9 4-9-2-9-4'
+  };
+  function icon(name, size) {
+    return '<svg class="bi" viewBox="0 0 24 24" width="' + (size || 22) + '" height="' + (size || 22) + '" aria-hidden="true"><path d="' +
+      (ICON[name] || ICON.port) + '" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  }
+  // Свои постройки планеты (build) или постройки по её виду (typeBuildings).
+  function buildingsOf(p) {
+    var list = Array.isArray(p.build) && p.build.length ? p.build : ((D.typeBuildings || {})[p.type] || ['spaceport']);
+    return list.map(function (b) {
+      var v = typeof b === 'string' ? (D.buildings || {})[b] : b;
+      return Array.isArray(v) ? {name: String(v[0]), icon: String(v[1]), text: String(v[2] || '')} : null;
+    }).filter(Boolean);
   }
   function cardBody() {
     var p = selected; if (!p) return;
     var body = $('panelBody'), type = typeOf(p);
     var zone = p.zone || (regions[p.region] ? regions[p.region].name : '—');
-    var stats = '';
-    if (!p.ai && !p.nomod) {
-      var cap = typeof p.capture === 'number' ? (p.capture < 0 ? '−' : '+') + num(p.capture) : '—';
-      stats = '<div class="p-stats">' +
-        stat('💰', 'Доход в неделю', incomeText(p)) +
-        stat('🏗', 'Места для построек', p.slots ? String(p.slots) : 'только космос') +
-        stat('🛰', 'Станция, макс.', p.station ? 'уровень ' + p.station : '—') +
-        stat('🏆', 'За захват', cap, typeof p.capture === 'number' && p.capture < 0 ? 'neg' : '') +
-        '</div>' +
-        (p.species ? '<p class="p-species"><span>👥 Население:</span> ' + esc(p.species) + '</p>' : '');
-    }
     var nears = p.lanes.map(function (id) { return byId[id]; }).filter(Boolean)
       .sort(function (a, b) { return a.name.localeCompare(b.name, 'ru'); });
     var list = newsBy[p.id] || [];
     var near = p.ai && byId[p.near] ? byId[p.near].name : '';
-    var nomodNear = p.nomod && byId[p.near] ? byId[p.near].name : '';
+    var builds = buildingsOf(p);
     body.innerHTML =
       '<h2 id="panelName">' + esc(p.name) + '</h2>' +
-      '<p class="p-type"><i style="background:' + esc(type.color) + '"></i>' + esc(type.name) + ' · ' + esc(zone) + (p.en ? ' · <span class="p-en">' + esc(p.en) + '</span>' : '') + '</p>' +
+      '<p class="p-type"><i style="background:' + esc(type.color) + '"></i>' + esc(type.name) + ' · ' + esc(zone) + '</p>' +
       (p.ai ? '<p class="ai-note">✦ Добавлена ИИ по новостям' + (p.approx ? ' · <b>примерное положение</b>' : ' · положение подтверждено') + '</p>' : '') +
-      (p.nomod ? '<p class="nomod-note">Этой системы нет в моде Republic at War — она осталась на карте, чтобы к ней привязывались новости' + (nomodNear ? ' (стоит рядом с: ' + esc(nomodNear) + ')' : '') + '.</p>' : '') +
-      (p.bonus ? '<div class="p-bonus"><span>Особенность</span>' + esc(p.bonus) + '</div>' : '') +
-      stats +
       (p.about ? '<p class="p-about">' + esc(p.about) + '</p>' : '') +
+      (p.species ? '<p class="p-species"><span>Жители:</span> ' + esc(p.species) + '</p>' : '') +
       (near ? '<p class="muted">Рядом: ' + esc(near) + '</p>' : '') +
-      '<div class="p-btns"><button type="button" class="orbit-btn">🪐 На орбиту</button><button type="button" class="focus">◎ Показать на карте</button></div>' +
+      '<div class="p-builds" aria-label="Постройки">' + builds.map(function (b, i) {
+        return '<button type="button" class="p-build" data-build="' + i + '" title="' + esc(b.name) + '">' + icon(b.icon, 18) + '<span>' + esc(b.name) + '</span></button>';
+      }).join('') + '</div>' +
+      '<div class="p-btns"><button type="button" class="orbit-btn">' + icon('orbit', 16) + ' На орбиту</button><button type="button" class="focus">◎ Показать на карте</button></div>' +
       '<h3 class="cap">Новости' + (list.length ? ' <small>' + list.length + '</small>' : '') + '</h3>' +
       (list.length ? '<ul class="news-list">' + list.slice(0, 8).map(function (n) { return newsItem(n, false); }).join('') + '</ul>'
         : '<p class="muted">' + (Cloud ? 'Пока новостей об этой системе нет.' : 'Новости не подключены.') + '</p>') +
@@ -641,6 +698,9 @@
       }).join('') + '</div>' : '');
     body.querySelector('.focus').onclick = function () { centerOn(selected, 3.2); };
     body.querySelector('.orbit-btn').onclick = function () { openOrbit(selected); };
+    Array.prototype.forEach.call(body.querySelectorAll('[data-build]'), function (b) {
+      b.onclick = function () { openOrbit(selected, +b.getAttribute('data-build')); };
+    });
     Array.prototype.forEach.call(body.querySelectorAll('[data-go]'), function (b) {
       b.onclick = function () { select(b.getAttribute('data-go'), true); };
     });
@@ -700,23 +760,36 @@
     return all.filter(function (f, i) { return all.indexOf(f) === i && /^[А-Яа-яЁёA-Za-z0-9 -]{2,48}$/.test(f); });
   }
 
-  /* ---------- орбита: большой шар ---------- */
-  var orbitGlobe = null, orbitScale = 1, orbitPlanet = null;
-  function openOrbit(p) {
+  /* ---------- орбита: крутящаяся планета, справа — данные, внизу — постройки ---------- */
+  var orbitGlobe = null, orbitScale = 1, orbitPlanet = null, orbitBuilds = [];
+  function openOrbit(p, buildIndex) {
     if (!p) return;
     orbitPlanet = p;
     var o = $('orbit'), type = typeOf(p);
     o.hidden = false;
     doc.body.classList.add('in-orbit');
     o.style.setProperty('--atmo', Art ? Art.atmosphere(p.type) : '#9fc4ff');
-    $('orbitKicker').textContent = p.zone || (regions[p.region] ? regions[p.region].name : '');
+    var zone = p.zone || (regions[p.region] ? regions[p.region].name : '');
+    $('orbitKicker').textContent = zone;
     $('orbitName').textContent = p.name;
-    $('orbitSub').textContent = type.name + (p.ai ? ' · добавлена ИИ' : p.species ? ' · ' + p.species : '');
+    $('orbitSub').textContent = type.name + (p.ai ? ' · добавлена ИИ' : '');
     var list = newsBy[p.id] || [];
-    $('orbitInfo').innerHTML = (p.bonus ? '<p class="p-bonus"><span>Особенность</span>' + esc(p.bonus) + '</p>' : '') + (p.about ? '<p>' + esc(p.about) + '</p>' : '') +
-      (list.length ? '<h3 class="cap">Новости</h3><ul class="news-list">' + list.slice(0, 6).map(function (n) { return newsItem(n, false); }).join('') + '</ul>' : '');
+    var nears = p.lanes.map(function (id) { return byId[id]; }).filter(Boolean).sort(function (a, b) { return a.name.localeCompare(b.name, 'ru'); });
+    $('orbitInfo').innerHTML =
+      '<dl class="oi-facts"><dt>Область</dt><dd>' + esc(zone || '—') + '</dd>' +
+      (p.species ? '<dt>Жители</dt><dd>' + esc(p.species) + '</dd>' : '') +
+      (nears.length ? '<dt>Гиперпути</dt><dd>' + nears.map(function (q) { return esc(q.name); }).join(', ') + '</dd>' : '') + '</dl>' +
+      (p.about ? '<p class="oi-about">' + esc(p.about) + '</p>' : '') +
+      (list.length ? '<h3 class="cap">Новости <small>' + list.length + '</small></h3><ul class="news-list">' + list.slice(0, 5).map(function (n) { return newsItem(n, false); }).join('') + '</ul>' : '');
     Array.prototype.forEach.call($('orbitInfo').querySelectorAll('[data-unlink]'), function (b) { b.onclick = function () { unlink(b.getAttribute('data-unlink')); }; });
-    $('orbitInfo').hidden = !$('orbitInfo').innerHTML;
+    // Постройки внизу: нажмите — снизу появится описание.
+    orbitBuilds = buildingsOf(p);
+    $('orbitBuildCount').textContent = String(orbitBuilds.length);
+    $('orbitBuild').innerHTML = orbitBuilds.map(function (b, i) {
+      return '<button type="button" class="ob-item" role="listitem" data-b="' + i + '" aria-pressed="false">' +
+        '<span class="ob-icon">' + icon(b.icon, 30) + '</span><span class="ob-name">' + esc(b.name) + '</span></button>';
+    }).join('');
+    pickBuilding(typeof buildIndex === 'number' ? buildIndex : -1);
     orbitScale = 1; zoomOrbit(1);
     $('orbitSpin').setAttribute('aria-pressed', 'true');
     if (orbitGlobe) { orbitGlobe.destroy(); orbitGlobe = null; }
@@ -727,12 +800,22 @@
     setTimeout(function () {
       if (orbitPlanet !== p || o.hidden) return;
       var small = Math.min(window.innerWidth, window.innerHeight) < 700;
-      orbitGlobe = Art.globe(canvas, Art.texture(p, small ? 768 : 1024), {size: small ? 520 : 760, spin: 0.02,
+      orbitGlobe = Art.globe(canvas, Art.texture(p, small ? 512 : 768), {size: small ? 380 : 540, spin: 0.02,
         yaw: (hashOf(p.id) % 100) / 100, onZoom: zoomOrbit});
       orbitGlobe.start();
       $('orbitLoad').hidden = true;
     }, 40);
   }
+  function pickBuilding(i) {
+    var b = orbitBuilds[i];
+    Array.prototype.forEach.call($('orbitBuild').children, function (n) { n.setAttribute('aria-pressed', String(+n.getAttribute('data-b') === i)); });
+    $('orbitBuildDesc').innerHTML = b ? '<b>' + esc(b.name) + '.</b> ' + esc(b.text) : 'Нажмите на постройку, чтобы узнать о ней.';
+  }
+  $('orbitBuild').addEventListener('click', function (e) {
+    var n = e.target.closest('[data-b]'); if (!n) return;
+    var i = +n.getAttribute('data-b');
+    pickBuilding(n.getAttribute('aria-pressed') === 'true' ? -1 : i);
+  });
   function zoomOrbit(f) {
     orbitScale = Math.max(0.55, Math.min(2.4, orbitScale * f));
     $('orbitCanvas').style.transform = 'scale(' + orbitScale.toFixed(3) + ')';
@@ -751,6 +834,7 @@
     var on = this.getAttribute('aria-pressed') !== 'true';
     this.setAttribute('aria-pressed', String(on));
     orbitGlobe.state.spin = on ? 0.02 : 0;
+    if (on && orbitGlobe.wake) orbitGlobe.wake();
   };
 
   /* ---------- новости на карте ---------- */
@@ -791,7 +875,7 @@
     if (b) { closeSide(); select(b.getAttribute('data-go'), true); }
   });
 
-  /* ---------- сводка сверху (как строка «неделя / кредиты / техника» в моде) ---------- */
+  /* ---------- сводка сверху ---------- */
   function week() {
     var d = new Date(), day = (d.getDay() + 6) % 7;
     d.setDate(d.getDate() - day + 3);
@@ -804,7 +888,7 @@
     var lanes = laneNodes.length;
     $('stats').innerHTML =
       '<span class="st st-week">НЕДЕЛЯ: <b>' + w + '</b><span class="bars" aria-hidden="true">' + bars + '</span></span>' +
-      '<span class="st st-sys" title="Систем мода Republic at War на карте">🪐 <b>' + MOD_COUNT + '</b> систем</span>' +
+      '<span class="st st-sys" title="Систем на карте">🪐 <b>' + planets.length + '</b> систем</span>' +
       '<span class="st st-news" title="Новостей за 3 дня">📰 <b>' + freshCount() + '</b> новостей</span>' +
       '<span class="st st-lanes" title="Гиперпутей">⇄ <b>' + lanes + '</b> гиперпутей</span>';
   }
@@ -812,7 +896,7 @@
   /* ---------- фильтры ---------- */
   function renderView() {
     var withNews = planets.filter(function (p) { return (newsBy[p.id] || []).length; }).length;
-    var chips = [['all', 'Все системы', planets.length], ['news', '📰 С новостями', withNews], ['mod', 'Только из мода', MOD_COUNT]];
+    var chips = [['all', 'Все системы', planets.length], ['news', '📰 С новостями', withNews], ['major', 'Крупные системы', planets.filter(function (p) { return p.major || p.capital; }).length]];
     $('viewFilter').innerHTML = chips.map(function (s) {
       return '<button type="button" class="chip f-' + s[0] + '" data-show="' + s[0] + '" aria-pressed="' + (s[0] === filters.show) + '">' +
         esc(s[1]) + ' <small>' + s[2] + '</small></button>';
@@ -877,7 +961,7 @@
     var any = anyType || filters.show !== 'all' || !!filters.region;
     planets.forEach(function (p) {
       if (!p.node) return;
-      var show = filters.show === 'all' || (filters.show === 'news' ? (newsBy[p.id] || []).length > 0 : !p.nomod && !p.ai);
+      var show = filters.show === 'all' || (filters.show === 'news' ? (newsBy[p.id] || []).length > 0 : !!(p.major || p.capital));
       var ok = show && (!anyType || filters.types[p.type]) && (!filters.region || p.region === filters.region);
       p.node.classList.toggle('dim', !ok);
       p.node.classList.toggle('hl', ok && any);
@@ -888,7 +972,7 @@
 
   /* ---------- поиск ---------- */
   var search = $('search'), results = $('searchResults');
-  function keys(p) { return [p.name, p.en].concat(p.aliases || []).filter(Boolean).map(norm); }
+  function keys(p) { return [p.name].concat(p.aliases || []).filter(Boolean).map(norm); }
   function findPlanets(q) {
     q = norm(q); if (!q) return [];
     var hit = function (p) { var best = 99; keys(p).forEach(function (k) { var i = k.indexOf(q); if (i >= 0 && i < best) best = i; }); return best; };
@@ -1023,7 +1107,7 @@
       var oldFit = view.fit, ow = view.w, oc = view.cy; measure();
       var f = view.fit / oldFit;
       view.tx = view.w / 2 + (view.tx - ow / 2) * f; view.ty = view.cy + (view.ty - oc) * f;
-      render();
+      render(true);
     }, 80);
   });
   measure();
