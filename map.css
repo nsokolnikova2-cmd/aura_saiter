@@ -584,6 +584,17 @@ body.in-dossier .tools, body.in-dossier .side, body.in-dossier .panel, body.in-d
 .ship { width: 46px; height: 18px; display: block; }
 .ship.r-small { width: 30px; height: 12px; }
 .ship.r-big { width: 54px; height: 22px; }
+.ship-img { display: block; height: 32px; width: auto; max-width: 110px; object-fit: contain; filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.85)); user-select: none; }
+.ship-img.r-big { height: 42px; max-width: 140px; }
+.ship-img.r-small { height: 28px; max-width: 70px; }
+.fp-ships { gap: 4px 14px; }
+.orbit-fleets .fleet-panel { max-width: 420px; }
+.fd-ships .fd-ship { grid-template-columns: 100px minmax(0, 1fr) auto; padding: 4px 8px 4px 4px; }
+.fd-ship .ship-img { box-sizing: border-box; width: 100px; height: 46px; max-width: none; padding: 3px 6px; object-fit: contain;
+  background: radial-gradient(ellipse at 50% 60%, rgba(120, 150, 190, 0.18), rgba(0, 0, 0, 0.55) 75%); border: 1px solid var(--line); }
+.fd-ship.on .ship-img { border-color: var(--frame-hi, var(--line)); }
+.fd-credit { font-size: 10px; color: var(--muted); opacity: 0.7; text-decoration: none; }
+.fd-credit:hover { opacity: 1; text-decoration: underline; }
 .ship .hull { fill: color-mix(in srgb, var(--side, #9ab) 55%, #c9d2dc); stroke: rgba(0, 0, 0, 0.7); stroke-width: 1; fill-rule: evenodd; }
 .ship .dt { fill: none; stroke: rgba(0, 0, 0, 0.55); stroke-width: 1.2; }
 .ship.sd-rep { --side: var(--rep); }
@@ -654,6 +665,8 @@ body.in-fleet { overflow: hidden; }
 /* Станции, астероиды и прочие объекты — значок на карте ромбом. */
 .planet.k-obj .orb-base { opacity: 0.2; }
 @media (max-width: 640px) {
-  .orbit-fleets .fleet-panel { max-width: calc(50% - 4px); }
+  .orbit-fleets .fleet-panel { max-width: 100%; }
+  .ship-img { height: 24px; } .ship-img.r-big { height: 30px; } .ship-img.r-small { height: 20px; }
+  .fd-ships .fd-ship { grid-template-columns: 76px minmax(0, 1fr) auto; } .fd-ship .ship-img { width: 76px; height: 36px; }
   .orbit-fleets .fp-note { display: none; }
 }

@@ -698,7 +698,8 @@ test('map control & fleets (update 97): exact control set by editors, fleet pane
   assert.equal(panel.querySelectorAll('.ctl-set button').length, 3);
   const fp = panel.querySelector('.fleet-panel.fp-rep');
   assert.ok(fp, 'fleet panel');
-  assert.equal(fp.querySelectorAll('svg.ship').length, 2);
+  assert.deepEqual([...fp.querySelectorAll('img.ship-img')].map(i => i.getAttribute('src')), ['assets/ships/venator.webp', 'assets/ships/arc170.webp'], 'real ship pictures');
+  assert.ok([...fp.querySelectorAll('img.ship-img')].every(i => i.getAttribute('loading') === 'lazy'), 'pictures load only when shown');
   assert.match(fp.textContent, /x3/); assert.match(fp.textContent, /x12/);
   assert.match(fp.textContent, /Открытый круг/);
   assert.doesNotMatch(panel.textContent, /\d+\s*(%|кредит)/i, 'no game numbers');
@@ -712,7 +713,8 @@ test('map control & fleets (update 97): exact control set by editors, fleet pane
   assert.equal(d.getElementById('fleetDlg').hidden, false);
   assert.deepEqual([...d.querySelectorAll('#fleetSides button')].map(b => b.textContent), ['Флот Республики']);
   const rows = [...d.querySelectorAll('#fleetShips .fd-ship')];
-  assert.ok(rows.length >= 8 && rows.every(r => r.querySelector('svg.ship.sd-rep')), 'Republic ship classes with silhouettes');
+  assert.ok(rows.length >= 8 && rows.every(r => r.querySelector('img.ship-img')), 'Republic ship classes with pictures');
+  assert.match(d.getElementById('fleetCredit').textContent, /ArmadaNexus-TTS/, 'the model author is credited');
   assert.ok(rows.some(r => /Венатор/.test(r.textContent)));
   assert.ok(!rows.some(r => /Провиденс|Лукрехалк/.test(r.textContent)), 'no КНС ships for a Republic editor');
   const form = d.getElementById('fleetForm');
@@ -813,7 +815,11 @@ test('map objects (update 97): stations, asteroid fields, the Wheel, the Maw and
     assert.ok(['rep', 'cis'].includes(c.side));
     assert.match(c.name, /[А-Яа-яЁё]/);
     assert.ok(/^M/.test(c.d), c.id + ' has a silhouette');
+    assert.equal(c.img, 'assets/ships/' + c.id + '.webp');
+    const size = fs.statSync(c.img).size;
+    assert.ok(size > 2000 && size < 40000, c.id + ': a small real picture (' + size + ' bytes)');
   }
+  assert.match(fs.readFileSync('assets/ships/CREDITS.md', 'utf8'), /CC BY-NC-SA 4\.0[\s\S]*spacenavy90|spacenavy90[\s\S]*CC BY-NC-SA 4\.0/, 'licence and author recorded');
   assert.ok(S.classes.filter(c => c.side === 'rep').length >= 8 && S.classes.filter(c => c.side === 'cis').length >= 8);
   const src = fs.readFileSync('map-fleet.js', 'utf8');
   assert.doesNotMatch(src, /Republic at War|Empire at War|(^|[^а-яё])мод(а|е|у|ом|ы)?([^а-яё]|$)|урон|броня|щит \d|стоимост|кредит/i);
