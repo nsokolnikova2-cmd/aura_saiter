@@ -433,3 +433,58 @@ test('planet name forms: every case of the last word, numbers kept, indeclinable
   assert.deepEqual(planetForms('Камино'), ['Камино', 'КАМИНО']);
   assert.deepEqual(planetForms('<script>'), []);
 });
+
+test('galaxy v6: the owner adds several maps (photos) per planet with captions and a visible side; guests only see them; added planets keep a long dossier', async () => {
+  const db = await database();
+  await call(db, owner, 'map');
+  // Только владелец, только https, только существующая планета, до 12 на планету.
+  await assert.rejects(call(db, member, 'map_add', {planet: 'geonosis', url: 'https://img.test/a.jpg'}), /GALAXY_OWNER_REQUIRED/);
+  await assert.rejects(call(db, null, 'map_add', {planet: 'geonosis', url: 'https://img.test/a.jpg'}), /GALAXY_LOGIN/);
+  await assert.rejects(call(db, owner, 'map_add', {planet: 'geonosis', url: 'http://img.test/a.jpg'}), /GALAXY_BAD_IMAGE/);
+  await assert.rejects(call(db, owner, 'map_add', {planet: 'geonosis', url: 'javascript:alert(1)'}), /GALAXY_BAD_IMAGE/);
+  await assert.rejects(call(db, owner, 'map_add', {planet: 'no-such', url: 'https://img.test/a.jpg'}), /GALAXY_NOT_FOUND/);
+  const a = await call(db, owner, 'map_add', {planet: 'geonosis', url: 'https://img.test/a.jpg', title: '<b>Оборона</b> космопорта', note: 'Батареи', side: 'all'});
+  const b = await call(db, owner, 'map_add', {planet: 'geonosis', url: 'https://img.test/b.jpg', title: 'Ульи', side: 'cis'});
+  await call(db, owner, 'map_add', {planet: 'kamino', url: 'https://img.test/c.jpg', title: 'Типока', side: 'rep'});
+  await call(db, owner, 'map_add', {planet: 'naboo', url: 'https://img.test/d.jpg', side: 'whatever'});
+  const mine = await call(db, owner, 'map', {side: 'rep'});
+  assert.equal(mine.maps.length, 4, 'the owner sees every map on both versions');
+  const geo = mine.maps.filter(m => m.planet === 'geonosis');
+  assert.deepEqual(geo.map(m => [m.title, m.note, m.side]), [['Оборона космопорта', 'Батареи', 'all'], ['Ульи', '', 'cis']], 'tags stripped, several per planet');
+  assert.equal(mine.maps.find(m => m.planet === 'naboo').side, 'all', 'unknown side → both versions');
+  // Гости видят общие карты и карты своей версии.
+  const rep = await call(db, null, 'map', {side: 'rep'});
+  assert.deepEqual(rep.maps.map(m => m.title).sort(), ['', 'Оборона космопорта', 'Типока'].sort());
+  const cis = await call(db, member, 'map', {side: 'cis'});
+  assert.deepEqual(cis.maps.map(m => m.title).sort(), ['', 'Оборона космопорта', 'Ульи'].sort());
+  assert.deepEqual((await call(db, null, 'map')).maps.map(m => m.title).sort(), rep.maps.map(m => m.title).sort(), 'no side → the Republic version');
+  // Правка подписи и видимости, удаление.
+  await call(db, owner, 'map_update', {id: a.id, title: 'Щит', note: '', side: 'rep'});
+  await assert.rejects(call(db, member, 'map_update', {id: a.id, title: 'x'}), /GALAXY_OWNER_REQUIRED/);
+  let m = (await call(db, owner, 'map')).maps.find(x => x.id === a.id);
+  assert.deepEqual([m.title, m.note, m.side], ['Щит', '', 'rep']);
+  assert.equal((await call(db, null, 'map', {side: 'cis'})).maps.some(x => x.id === a.id), false);
+  await call(db, owner, 'map_delete', {id: b.id});
+  await assert.rejects(call(db, owner, 'map_delete', {id: b.id}), /GALAXY_NOT_FOUND/);
+  for (let i = 0; i < 11; i++) await call(db, owner, 'map_add', {planet: 'kamino', url: 'https://img.test/k' + i + '.jpg'});
+  await assert.rejects(call(db, owner, 'map_add', {planet: 'kamino', url: 'https://img.test/k99.jpg'}), /GALAXY_MAPS_LIMIT/);
+  // Добавленная планета: длинное досье владельца; карты уходят вместе с ней.
+  const added = await call(db, owner, 'planet_add', {name: 'Ворзин', type: 'forest', region: 'outer', near: 'ryloth', about: 'Лесной мир.',
+    lore: 'Ворзин — лесной мир.\n\nВторой абзац <script>x</script> истории.', forms: ['Ворзин', 'Ворзина', 'Ворзину', 'Ворзине', 'Ворзином']});
+  let vorz = (await call(db, owner, 'map')).planets.find(p => p.name === 'Ворзин');
+  assert.equal(vorz.lore, 'Ворзин — лесной мир.\n\nВторой абзац script>x/script> истории.', 'paragraphs kept, no HTML');
+  await call(db, owner, 'planet_update', {id: vorz.id, lore: 'Новый рассказ.'});
+  vorz = (await call(db, owner, 'map')).planets.find(p => p.name === 'Ворзин');
+  assert.equal(vorz.lore, 'Новый рассказ.');
+  await call(db, owner, 'map_add', {planet: vorz.id, url: 'https://img.test/v.jpg'});
+  await call(db, owner, 'planet_delete', {id: vorz.id});
+  assert.equal((await db.query("select count(*)::int n from voc_private.galaxy_maps where planet_id=$1", [vorz.id])).rows[0].n, 0);
+  assert.ok(added);
+  // Таблица закрыта от прямого доступа; повторная установка карты не теряет.
+  await db.exec('set role anon');
+  await assert.rejects(db.query('select * from voc_private.galaxy_maps'), /permission denied/);
+  await db.exec('reset role');
+  const before = (await call(db, owner, 'map')).maps.length;
+  await db.exec(galaxySql);
+  assert.equal((await call(db, owner, 'map')).maps.length, before);
+});

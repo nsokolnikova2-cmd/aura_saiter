@@ -10,6 +10,7 @@ function mapPage(hash = '') {
   const w = dom.window;
   w.HTMLCanvasElement.prototype.getContext = () => null;
   w.eval(fs.readFileSync('map-data.js', 'utf8'));
+  w.eval(fs.readFileSync('map-lore.js', 'utf8'));
   w.eval(fs.readFileSync('map.js', 'utf8'));
   const d = w.document;
   const planet = id => d.querySelector('.planet[data-id="' + id + '"]');
@@ -23,23 +24,24 @@ test('map page: a hidden separate site — noindex, no links to it, only its own
     assert.match(html, /<meta name="robots" content="noindex,nofollow,noarchive">/, page);
     assert.doesNotMatch(html, /ПРЕДПРОСМОТР/, page + ': no preview badge, the map is open by link');
     const scripts = [...html.matchAll(/<script[^>]*src="([^"?]+)/g)].map(m => m[1]);
-    assert.deepEqual(scripts, ['sync-config.js', 'vendor/cloud-sync.js', 'map-data.js', 'map-planet.js', 'map-cloud.js', 'map.js'], page);
+    assert.deepEqual(scripts, ['sync-config.js', 'vendor/cloud-sync.js', 'map-data.js', 'map-lore.js', 'map-planet.js',
+      'vendor/image-tools.js', 'vendor/media-storage.js', 'map-cloud.js', 'map.js'], page);
     const styles = [...html.matchAll(/<link rel="stylesheet" href="([^"?]+)/g)].map(m => m[1]);
     assert.deepEqual(styles, css, page + ': only its own styles');
   }
-  for (const file of ['map.html', 'map-cis.html', 'map.js', 'map-data.js', 'map-planet.js', 'map-cloud.js']) {
+  for (const file of ['map.html', 'map-cis.html', 'map.js', 'map-data.js', 'map-lore.js', 'map-planet.js', 'map-cloud.js']) {
     const src = fs.readFileSync(file, 'utf8');
     assert.doesNotMatch(src, /app\.js|signal-page|cantina\.js|localStorage|fetch\(|voc_room|voc_snapshot|\.send\(/i, file + ' must not touch the main site');
     assert.doesNotMatch(src, /http:\/\/(?!www\.w3\.org)/, file + ' loads nothing over plain http');
   }
   // Карта и 3D-шар ничего не знают об облаке — связь только через map-cloud.js и общий транспорт.
-  for (const file of ['map.js', 'map-data.js', 'map-planet.js']) {
+  for (const file of ['map.js', 'map-data.js', 'map-lore.js', 'map-planet.js']) {
     assert.doesNotMatch(fs.readFileSync(file, 'utf8'), /cloud-sync|sync-config|supabase|VocCloudSync/i, file);
   }
   assert.match(fs.readFileSync('map-cloud.js', 'utf8'), /client\.galaxy\(/, 'map talks to the database only through voc_galaxy');
   // Ни одна другая страница сайта не ссылается на карту.
-  for (const file of fs.readdirSync('.').filter(f => /\.(html|js)$/.test(f) && !/^map(-data|-planet|-cloud|-cis)?\.(html|js)$/.test(f))) {
-    assert.doesNotMatch(fs.readFileSync(file, 'utf8'), /map\.html|map-cis|map-data\.js|map\.js|map\.css|map-planet|map-cloud/, file + ' must not link to the hidden map');
+  for (const file of fs.readdirSync('.').filter(f => /\.(html|js)$/.test(f) && !/^map(-data|-lore|-planet|-cloud|-cis)?\.(html|js)$/.test(f))) {
+    assert.doesNotMatch(fs.readFileSync(file, 'utf8'), /map\.html|map-cis|map-data\.js|map-lore|map\.js|map\.css|map-planet|map-cloud/, file + ' must not link to the hidden map');
   }
   for (const dir of ['vendor']) for (const file of fs.readdirSync(dir)) {
     assert.doesNotMatch(fs.readFileSync(dir + '/' + file, 'utf8'), /map\.html|map-cis/, dir + '/' + file);
@@ -201,7 +203,7 @@ test('map page: opens straight on a planet from the link, ticker «ХолоНе�
 });
 
 // Облако карты подменяется (как __VOC_CANTINA_CLOUD__ в кантине): страница, вход и связь с новостями — без сети.
-function cloudPage({user = {key: 'u1', accessRole: 'owner'}, fail = null, data = null, hash = '', page = 'map.html'} = {}) {
+function cloudPage({user = {key: 'u1', accessRole: 'owner'}, fail = null, data = null, hash = '', page = 'map.html', upload = null} = {}) {
   const html = fs.readFileSync(page, 'utf8').replace(/<script[^>]*src=[^>]*><\/script>/g, '');
   const dom = new JSDOM(html, {runScripts: 'outside-only', url: 'https://x.test/' + page + hash, pretendToBeVisual: true});
   const w = dom.window;
@@ -226,13 +228,15 @@ function cloudPage({user = {key: 'u1', accessRole: 'owner'}, fail = null, data =
     identify: async () => me,
     auth: async ({login}) => { calls.push(['auth', login]); me = {key: 'u1', accessRole: 'owner'}; return {user: me}; },
     logout: async () => { calls.push(['logout']); me = null; },
+    accessToken: () => 'tok',
     galaxy: async (action, payload) => {
       calls.push([action, JSON.parse(JSON.stringify(payload || {}))]);
       if (fail && action === 'map') { const f = fail(me); if (f) throw f; }
       return JSON.parse(JSON.stringify(state));
     }
   });
-  for (const f of ['map-data.js', 'map-planet.js', 'map-cloud.js', 'map.js']) w.eval(fs.readFileSync(f, 'utf8'));
+  if (upload) { w.VocImageTools = {read: async (file, opts) => upload(file, opts)}; w.VocMediaStorage = (config, auth) => ({uploadPhoto: async () => 'https://db.test/storage/v1/object/public/voc-images/u1/x.webp', auth}); }
+  for (const f of ['map-data.js', 'map-lore.js', 'map-planet.js', 'map-cloud.js', 'map.js']) w.eval(fs.readFileSync(f, 'utf8'));
   const d = w.document;
   const click = node => node.dispatchEvent(new w.MouseEvent('click', {bubbles: true, cancelable: true}));
   const tick = (ms = 30) => new Promise(r => setTimeout(r, ms));
@@ -514,4 +518,147 @@ test('map owner tools (update 94): add a planet by hand with case forms; ask the
   await tick(60);
   assert.ok(calls.some(c => c[0] === 'discover'));
   w.close();
+});
+
+test('map lore (update 96): every planet has a detailed dossier — story, climate, terrain, population, capital; no game data', () => {
+  const win = {};
+  new Function('window', fs.readFileSync('map-data.js', 'utf8'))(win);
+  const src = fs.readFileSync('map-lore.js', 'utf8');
+  new Function('window', src)(win);
+  const L = win.VocGalaxyLore, ids = win.VocGalaxyData.planets.map(p => p.id);
+  assert.deepEqual(Object.keys(L).sort(), ids.slice().sort(), 'a dossier for each of the 130 planets, no extras');
+  for (const id of ids) {
+    const v = L[id];
+    assert.ok(Array.isArray(v) && v.length === 5 && v.every(t => typeof t === 'string' && t.trim()), id + ': 5 filled fields');
+    assert.ok(v[0].length >= 250, id + ': the story is a real paragraph, not a one-liner');
+    assert.doesNotMatch(v[0], /<|>/, id + ': plain text');
+  }
+  assert.doesNotMatch(src, /Republic at War|Empire at War|(^|[^а-яё])мод(а|е|у|ом|ы)?([^а-яё]|$)/i, 'no mention of any game or mod');
+  assert.doesNotMatch(src, /контрол|доход|кредитов в|(^|[^а-яё])слот|бонус|захват|уровень (станции|верфи)|population cap|income/i, 'no control, income, slots or bonuses');
+  assert.match(L.coruscant[0], /Сенат/);
+  assert.match(L.kamino[4], /Типока/);
+});
+
+test('map dossier (update 96): a loading-screen style page with the story, facts, buildings; opens from the card and the orbit', async () => {
+  const {d, w, planet, click, api} = mapPage();
+  click(planet('kamino'));
+  const body = d.getElementById('panelBody');
+  assert.match(body.querySelector('.p-facts').textContent, /Климат.*Население.*Столица.*Типока/s, 'short facts right in the card');
+  click(body.querySelector('.dossier-btn'));
+  const box = d.getElementById('dossier');
+  assert.equal(box.hidden, false);
+  assert.ok(d.body.classList.contains('in-dossier'));
+  assert.equal(d.getElementById('dosName').textContent, 'Камино');
+  assert.equal(d.getElementById('dosText').textContent, api.lore(api.planets.find(p => p.id === 'kamino')).text);
+  const facts = [...d.querySelectorAll('#dosFacts dt')].map(n => n.textContent);
+  for (const f of ['Область', 'Климат', 'Рельеф', 'Население', 'Столица', 'Гиперпути']) assert.ok(facts.includes(f), 'fact ' + f);
+  assert.ok(d.querySelectorAll('#dosMore .dos-builds li').length >= 3, 'buildings with descriptions');
+  assert.match(d.getElementById('dosMore').textContent, /Карт и схем этой системы пока нет/);
+  assert.equal(d.querySelector('#dosMore .map-add'), null, 'guests have no upload form');
+  assert.doesNotMatch(box.textContent, /контрол|доход|слот|бонус|Republic|Empire/i);
+  // «На орбиту» из досье.
+  click(d.getElementById('dosOrbit'));
+  assert.equal(box.hidden, true);
+  assert.equal(d.getElementById('orbit').hidden, false);
+  click(d.querySelector('#orbitInfo .oi-dossier'));
+  assert.equal(box.hidden, false, 'the dossier opens from the orbit too');
+  d.dispatchEvent(new w.KeyboardEvent('keydown', {key: 'Escape', bubbles: true}));
+  assert.equal(box.hidden, true, 'Escape closes the dossier first');
+  assert.equal(d.getElementById('orbit').hidden, false, '…and leaves the orbit open');
+  // Добавленная по новостям планета без готового досье — рассказ владельца или описание.
+  assert.deepEqual(JSON.parse(JSON.stringify(api.lore({id: 'x-new', about: 'Короткое описание.'}))), {text: 'Короткое описание.', climate: '', terrain: '', population: '', capital: ''});
+  assert.equal(api.lore({id: 'x-new', about: 'a', lore: 'Длинный рассказ.'}).text, 'Длинный рассказ.');
+  w.close();
+});
+
+test('map photos (update 96): owner adds several maps per planet (upload or link), guests view them full screen; side filter', async () => {
+  const now = Date.now();
+  const uploads = [];
+  const page = cloudPage({upload: async (file, opts) => {
+    uploads.push([file.name, opts.side]);
+    return opts.upload(new w0.Blob(['x'], {type: 'image/webp'}));
+  }});
+  const {d, w, calls, click, tick, state, api} = page;
+  var w0 = w;
+  await tick(60);
+  assert.deepEqual(calls[0], ['map', {side: 'rep'}], 'the map tells the database which version is open');
+  click(page.planet('geonosis'));
+  const body = d.getElementById('panelBody');
+  assert.ok(body.querySelector('.map-add-btn'), 'the owner sees «Добавить карту»');
+  click(body.querySelector('.map-add-btn'));
+  const form = d.querySelector('#dosMore .map-add');
+  assert.ok(form, 'the upload form is in the dossier');
+  // Два фото сразу.
+  const files = [new w.File(['a'], 'Космопорт.png', {type: 'image/png'}), new w.File(['b'], 'Арена.jpg', {type: 'image/jpeg'})];
+  Object.defineProperty(form.elements.files, 'files', {value: files, configurable: true});
+  form.elements.title.value = 'Оборона';
+  form.elements.note.value = 'Батареи и щит';
+  form.elements.side.value = 'rep';
+  form.dispatchEvent(new w.Event('submit', {bubbles: true, cancelable: true}));
+  await tick(120);
+  const adds = calls.filter(c => c[0] === 'map_add').map(c => c[1]);
+  assert.equal(adds.length, 2, 'one record per photo');
+  assert.deepEqual(adds.map(a => [a.planet, a.title, a.note, a.side]), [['geonosis', 'Оборона (1)', 'Батареи и щит', 'rep'], ['geonosis', 'Оборона (2)', 'Батареи и щит', 'rep']]);
+  assert.ok(adds.every(a => a.url === 'https://db.test/storage/v1/object/public/voc-images/u1/x.webp'), 'stored as a link to the site photo storage');
+  assert.deepEqual(uploads, [['Космопорт.png', 2400], ['Арена.jpg', 2400]], 'big side kept for readable map labels');
+  // Ссылка вместо файла; не-https отклоняется до базы.
+  const form2 = d.querySelector('#dosMore .map-add');
+  Object.defineProperty(form2.elements.files, 'files', {value: [], configurable: true});
+  form2.elements.url.value = 'http://evil.test/a.png';
+  form2.dispatchEvent(new w.Event('submit', {bubbles: true, cancelable: true}));
+  await tick(30);
+  assert.equal(calls.filter(c => c[0] === 'map_add').length, 2, 'plain http is refused');
+  form2.elements.url.value = 'https://img.test/plan.jpg';
+  form2.elements.title.value = '';
+  form2.dispatchEvent(new w.Event('submit', {bubbles: true, cancelable: true}));
+  await tick(60);
+  assert.equal(calls.filter(c => c[0] === 'map_add').pop()[1].url, 'https://img.test/plan.jpg');
+  // База вернула карты: миниатюры в карточке и в досье, просмотр на весь экран.
+  state.maps = [
+    {id: 1, planet: 'geonosis', title: 'Оборона космопорта', note: 'Батареи и щит', url: 'https://img.test/1.jpg', side: 'all'},
+    {id: 2, planet: 'geonosis', title: 'Арена', note: '', url: 'https://img.test/2.jpg', side: 'rep'},
+    {id: 3, planet: 'geonosis', title: 'Плохая', note: '', url: 'javascript:alert(1)', side: 'all'}
+  ];
+  await api.apply(JSON.parse(JSON.stringify(state)), null);
+  const thumbs = d.querySelectorAll('#dosMore .map-thumb');
+  assert.equal(thumbs.length, 2, 'unsafe links are dropped');
+  assert.equal(thumbs[0].querySelector('img').getAttribute('src'), 'https://img.test/1.jpg');
+  click(thumbs[1]);
+  const viewer = d.getElementById('viewer');
+  assert.equal(viewer.hidden, false);
+  assert.equal(d.getElementById('vwTitle').textContent, 'Арена');
+  assert.match(d.getElementById('vwCount').textContent, /Джеонозис · 2 из 2/);
+  click(d.getElementById('vwNext'));
+  assert.equal(d.getElementById('vwTitle').textContent, 'Оборона космопорта');
+  assert.equal(d.querySelector('.vw-note').textContent, 'Батареи и щит');
+  click(d.getElementById('vwIn'));
+  assert.match(d.getElementById('vwImg').style.transform, /scale\(1\.3/);
+  // Владелец правит подпись и удаляет.
+  const edit = d.querySelector('.vw-edit');
+  edit.elements.title.value = 'Оборона';
+  edit.elements.side.value = 'cis';
+  edit.dispatchEvent(new w.Event('submit', {bubbles: true, cancelable: true}));
+  await tick(60);
+  assert.deepEqual(calls.filter(c => c[0] === 'map_update').pop()[1], {id: 1, title: 'Оборона', note: 'Батареи и щит', side: 'cis'});
+  click(d.querySelector('.vw-edit .del'));
+  await tick(60);
+  assert.deepEqual(calls.filter(c => c[0] === 'map_delete').pop()[1], {id: 1});
+  d.dispatchEvent(new w.KeyboardEvent('keydown', {key: 'Escape', bubbles: true}));
+  assert.equal(viewer.hidden, true, 'Escape closes the viewer first');
+  assert.equal(d.getElementById('dossier').hidden, false);
+  w.close();
+  // Гость: видит карты, но без формы и без правки; КНС-версия просит свои карты.
+  const guest = cloudPage({user: null, page: 'map-cis.html', data: {version: 1, isOwner: false, open: true, news: [], planets: [],
+    maps: [{id: 5, planet: 'geonosis', title: 'Схема', note: 'Ульи', url: 'https://img.test/5.jpg', side: 'cis'}]}});
+  await guest.tick(60);
+  assert.deepEqual(guest.calls[0], ['map', {side: 'cis'}]);
+  guest.click(guest.planet('geonosis'));
+  const gb = guest.d.getElementById('panelBody');
+  assert.equal(gb.querySelectorAll('.map-thumb').length, 1);
+  assert.equal(gb.querySelector('.map-add-btn'), null);
+  assert.equal(gb.querySelector('.map-thumb em'), null, 'guests do not see the visibility badge');
+  guest.click(gb.querySelector('.map-thumb'));
+  assert.equal(guest.d.querySelector('.vw-edit'), null, 'no edit tools for guests');
+  assert.equal(guest.d.querySelector('.vw-note').textContent, 'Ульи');
+  guest.w.close();
 });

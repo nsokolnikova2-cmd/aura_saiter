@@ -36,14 +36,15 @@
   return picture;
  }
  // High-quality copy for the photo bucket: longest side ≤1600 px, ≤900 KB, WebP when the browser can encode it.
- async function compress(picture){
-  let width=sideFor(picture,STORED_SIDE),quality=.86;
+ async function compress(picture,limits){
+  const maxBytes=Math.min(4.5*1024*1024,Number(limits?.bytes)||STORED_BYTES);
+  let width=sideFor(picture,Math.min(4096,Number(limits?.side)||STORED_SIDE)),quality=.86;
   for(let n=0;n<7;n++){
    const canvas=draw(picture,width);
    let blob=await toBlob(canvas,'image/webp',quality);
    if(!blob||blob.type!=='image/webp')blob=await toBlob(canvas,'image/jpeg',quality);
    canvas.width=canvas.height=0;
-   if(blob&&blob.size<=STORED_BYTES)return blob;
+   if(blob&&blob.size<=maxBytes)return blob;
    width=Math.max(480,Math.round(width*.85));quality=Math.max(.6,quality-.05);
   }
   throw Error('Не удалось уменьшить фото. Выберите менее детальное изображение.');
@@ -58,9 +59,15 @@
   }
   throw Error('Не удалось уменьшить фото. Выберите менее детальное изображение.');
  }
- async function read(file){
+ // options (карта Галактики): {upload, side, bytes} — своя загрузка и размер, без встроенной копии при ошибке.
+ async function read(file,options){
   const picture=await openPicture(file);
   try{
+   if(options&&typeof options.upload==='function'){
+    const url=await options.upload(await compress(picture,options));
+    if(typeof url==='string'&&/^https:\/\//.test(url))return url;
+    throw Error('Хранилище не вернуло ссылку на фото.');
+   }
    if(uploader){
     try{
      const url=await uploader(await compress(picture));

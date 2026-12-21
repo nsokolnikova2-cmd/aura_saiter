@@ -75,3 +75,14 @@
 @media (max-width: 420px) {
   .brand h1 { font-size: 10.5px; letter-spacing: 0.02em; }
 }
+/* досье и просмотр карт — красно-чёрный вариант */
+.dossier { background: radial-gradient(1200px 900px at 78% 45%, #2a0a10 0%, #100306 55%, #050102 100%); }
+.dos-shade { background: linear-gradient(90deg, rgba(8, 1, 3, 0.96) 0%, rgba(8, 1, 3, 0.86) 38%, rgba(8, 1, 3, 0.2) 70%, transparent 100%),
+  repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.025) 0 1px, transparent 1px 3px); }
+.dos-main h2 { text-shadow: 0 0 24px rgba(255, 59, 74, 0.3); }
+.dos-facts > div, .dos-builds li { background: rgba(26, 5, 8, 0.72); }
+.dos-bar { background: rgba(255, 59, 74, 0.14); }
+.dos-bar i { background: linear-gradient(90deg, #ff3b4a, #ff8a93); box-shadow: 0 0 8px #ff3b4a; }
+.dos-go, .vw-nav { color: #ff6b77; border-color: #ff4d5b; }
+.viewer { background: rgba(8, 1, 2, 0.96); }
+@media (max-width: 760px) { .dos-shade { background: linear-gradient(180deg, transparent 0%, rgba(8, 1, 3, 0.7) 26%, rgba(8, 1, 3, 0.94) 48%); } }
