@@ -775,7 +775,8 @@ body.in-orbit .map-ships, body.in-dossier .map-ships { visibility: hidden; }
   background: linear-gradient(180deg, transparent, rgba(2, 4, 11, 0.55) 45%, rgba(2, 4, 11, 0.85)); }
 .orbit.o-obj #orbitCanvas { top: 22%; width: min(70%, 620px); margin-left: calc(min(70%, 620px) / -2); opacity: 0.85; }
 .orbit-load { left: 50%; top: 45%; transform: translateX(-50%); z-index: 3; }
-.orbit-ctl { right: 10px; bottom: auto; top: calc(var(--sky-h) + 6px); z-index: 3; }
+/* Обновление 106: плашка «Контроль» больше не висит посреди сцены — контроль и так написан справа, в сведениях. */
+.orbit-ctl { display: none !important; }
 /* Сверху (обновление 105) — флот без рамок: модели висят в пространстве над планетой, под ними — подписи флотов. */
 .orbit-stage { --sky-h: clamp(150px, 31vh, 280px); }
 .orbit-sky { position: relative; z-index: 2; flex: none; height: var(--sky-h); }
