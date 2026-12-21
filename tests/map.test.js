@@ -1090,3 +1090,25 @@ test('map update 101: real week of the year with the year («новый год»
   }
   if (prevImage === undefined) delete global.Image; else global.Image = prevImage;
 });
+
+test('map update 102: the orbital shipyard is a real 3D station sheet (24 views, credited), soft lights without hard blinking; the minimap moves away from the open menu; news without a picture get a side-coloured badge', () => {
+  const src = fs.readFileSync('map-planet.js', 'utf8');
+  assert.match(src, /src: 'assets\/stations\/station\.webp', w: 180, h: 216, n: 24, cols: 6/);
+  assert.ok(fs.existsSync('assets/stations/station.webp'), 'station sheet exists');
+  const buf = fs.readFileSync('assets/stations/station.webp');
+  assert.equal(buf.slice(0, 4).toString(), 'RIFF');
+  assert.equal(buf.slice(8, 12).toString(), 'WEBP');
+  assert.ok(buf.length < 120000, 'station sheet stays light: ' + buf.length);
+  const dock = src.slice(src.indexOf('function dock('), src.indexOf('function band('));
+  assert.match(dock, /shipImage\(STATION\.src\)/, 'station drawn from the sheet');
+  assert.match(dock, /flyShade\(/, 'station darkens in the planet shadow');
+  assert.doesNotMatch(dock, /blink|Math\.floor\(Date\.now\(\) \/ \d+\)/, 'no hard blinking');
+  assert.match(dock, /Math\.sin\(t \* TAU/, 'the beacon breathes smoothly');
+  const credits = fs.readFileSync('assets/ships/CREDITS.md', 'utf8');
+  assert.match(credits, /stations\/station\.webp/);
+  assert.match(credits, /obstacles_3d\/station/);
+  assert.match(credits, /CC BY-NC-SA 4\.0/);
+  const css = fs.readFileSync('map.css', 'utf8');
+  assert.match(css, /body\.side-open \.mini \{ left: 344px; \}/, 'minimap moves right of the open menu');
+  assert.match(css, /\.news-item\.s-cis \.ni-ph/, 'КНС news badge is red');
+});

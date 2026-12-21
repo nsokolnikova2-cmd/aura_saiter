@@ -712,6 +712,9 @@
   }
 
   // Сцена «планета + что вокруг»: шар рисуется отдельно и вклеивается между дальними и ближними объектами.
+  // 3D-станция (обновление 102): лист 6×4 кадров по 180×216. body — высота самой станции в кадре (без пустых полей),
+  // cx/cy — её центр, top — кончик шпиля, win — пояс с окнами; size — высота на экране в радиусах планеты.
+  var STATION = {src: 'assets/stations/station.webp', w: 180, h: 216, n: 24, cols: 6, body: 148, cx: 90, cy: 104, top: 32, win: 96, size: 0.8};
   function planetScene(canvas, p, tex, opts, ex) {
     var S = Math.max(64, Math.round(opts.size || canvas.width || 256));
     var ctx = ctx2d(canvas);
@@ -720,10 +723,10 @@
     var oc = makeCanvas(G);
     if (!ctx || !ctx2d(oc)) return globe(canvas, tex, opts);
     canvas.width = S; canvas.height = S;
-    var rnd = rng(ex.seed), moons = [], docks = [], rocks = [];
+    var rnd = rng(ex.seed), moons = [], docks = [], rocks = [], stCanvas = null, api = null;
     for (var m = 0; m < ex.moons; m++) moons.push({ro: Rg * (1.55 + m * 0.42 + rnd() * 0.12), a: rnd() * TAU, sp: 0.55 / (1 + m * 0.7), r: Rg * (0.09 + rnd() * 0.08),
       tone: mix([150, 145, 140], hex(ATMO[p.type] || '#9fc4ff'), 0.25 + rnd() * 0.2), incl: (rnd() - 0.5) * 0.25});
-    for (var d = 0; d < ex.docks; d++) docks.push({ro: Rg * (1.22 + d * 0.08), a: d / Math.max(1, ex.docks) * TAU + rnd(), sp: 0.9});
+    for (var d = 0; d < ex.docks; d++) docks.push({ro: Rg * (1.42 + d * 0.12), a: d / Math.max(1, ex.docks) * TAU + rnd(), sp: 0.9});
     if (ex.ring === 'rocks') for (var q = 0; q < 320; q++) rocks.push({r: Rg * (1.32 + Math.pow(rnd(), 0.8) * 0.75), a: rnd() * TAU, s: 0.6 + Math.pow(rnd(), 3) * 2.4, b: 0.45 + rnd() * 0.5});
     var parentImg = null;
     if (ex.parent) {
@@ -749,53 +752,46 @@
       g.addColorStop(0, rgba(mix(o.tone, [255, 255, 255], 0.5), 1)); g.addColorStop(0.55, rgba(o.tone, 1)); g.addColorStop(1, 'rgba(6,8,12,1)');
       ctx.fillStyle = g; ctx.beginPath(); ctx.arc(q.x, q.y, r, 0, TAU); ctx.fill();
     }
-    /* Орбитальная верфь (обновление 101): раньше — контур-прямоугольник. Теперь — настоящая станция: открытый сухой док из
-       двух ферм с раскосами, в нём корабль на стапеле, сзади — жилой модуль с огнями окон, по бокам — солнечные панели,
-       на концах ферм мигают огни. Металл освещён слева-сверху, как планета; за планетой станция темнее. */
+    /* Орбитальная верфь (обновление 102): вместо рисованного дока — настоящая 3D-станция (assets/stations/station.webp,
+       24 ракурса по кругу, как у кораблей; откуда модель — assets/ships/CREDITS.md). Станция крупнее, всегда стоит шпилем
+       вверх и по ходу орбиты поворачивается к нам разными сторонами. Свет — слева сверху, как у планеты; в тени планеты
+       станция темнеет, за планетой прячется. Огни мягкие: маяк на шпиле плавно «дышит», без резкого мигания. */
     function dock(o, st) {
-      var q = at(o, st), L = Rg * 0.44, w = Rg * 0.15, rail = w * 0.2, depth = 0.78 + 0.22 * Math.max(0, q.z);
-      var blink = (Math.floor(Date.now() / 700) + (o.ro | 0)) % 2;
-      ctx.save(); ctx.translate(q.x, q.y); ctx.rotate(Math.atan2(Math.cos(q.a) * flat(st), -Math.sin(q.a)));
-      ctx.scale(0.9 + 0.1 * q.z, 1);
-      ctx.globalAlpha = depth;
-      function metal(y0, h, a, b) {
-        var g = ctx.createLinearGradient(0, y0, 0, y0 + h);
-        g.addColorStop(0, a); g.addColorStop(1, b); return g;
-      }
-      // Солнечные панели — тёмно-синие крылья у жилого модуля.
-      ctx.fillStyle = metal(-w * 1.25, w * 2.5, 'rgba(70,104,150,0.95)', 'rgba(22,34,58,0.95)');
-      ctx.fillRect(-L * 0.5, -w * 1.15, L * 0.14, w * 0.55); ctx.fillRect(-L * 0.5, w * 0.6, L * 0.14, w * 0.55);
-      ctx.strokeStyle = 'rgba(150,180,220,0.35)'; ctx.lineWidth = 0.6;
-      for (var pnl = 1; pnl < 3; pnl++) {
-        ctx.beginPath(); ctx.moveTo(-L * 0.5 + pnl * L * 0.047, -w * 1.15); ctx.lineTo(-L * 0.5 + pnl * L * 0.047, -w * 0.6);
-        ctx.moveTo(-L * 0.5 + pnl * L * 0.047, w * 0.6); ctx.lineTo(-L * 0.5 + pnl * L * 0.047, w * 1.15); ctx.stroke();
-      }
-      // Две фермы дока с раскосами.
-      [-w / 2, w / 2 - rail].forEach(function (y) {
-        ctx.fillStyle = metal(y, rail, 'rgba(214,222,234,1)', 'rgba(92,102,118,1)');
-        ctx.fillRect(-L * 0.36, y, L * 0.86, rail);
-      });
-      ctx.strokeStyle = 'rgba(160,172,190,0.55)'; ctx.lineWidth = 0.7;
-      ctx.beginPath();
-      for (var i = 0; i < 6; i++) {
-        var x0 = -L * 0.36 + i * L * 0.86 / 6, x1 = x0 + L * 0.86 / 6;
-        ctx.moveTo(x0, -w / 2 + rail); ctx.lineTo(x1, w / 2 - rail); ctx.moveTo(x1, -w / 2 + rail); ctx.lineTo(x0, w / 2 - rail);
-      }
-      ctx.stroke();
-      // Корабль на стапеле — клин со светлым верхом и надстройкой.
-      ctx.fillStyle = metal(-w * 0.26, w * 0.52, 'rgba(236,240,246,1)', 'rgba(120,128,142,1)');
-      ctx.beginPath(); ctx.moveTo(L * 0.42, 0); ctx.lineTo(-L * 0.24, -w * 0.24); ctx.lineTo(-L * 0.3, 0); ctx.lineTo(-L * 0.24, w * 0.24); ctx.closePath(); ctx.fill();
-      ctx.fillStyle = 'rgba(70,78,92,1)'; ctx.fillRect(-L * 0.2, -w * 0.06, L * 0.12, w * 0.12);
-      ctx.fillStyle = 'rgba(150,200,255,0.9)'; ctx.fillRect(-L * 0.31, -w * 0.05, L * 0.02, w * 0.1);
-      // Жилой модуль сзади: цилиндр с окнами.
-      ctx.fillStyle = metal(-w * 0.62, w * 1.24, 'rgba(200,208,220,1)', 'rgba(70,78,92,1)');
-      ctx.fillRect(-L * 0.43, -w * 0.62, L * 0.09, w * 1.24);
-      ctx.fillStyle = 'rgba(255,214,140,0.95)';
-      for (var win = 0; win < 4; win++) ctx.fillRect(-L * 0.41, -w * 0.45 + win * w * 0.28, Math.max(1, L * 0.02), Math.max(1, w * 0.06));
-      // Огни на концах ферм.
-      ctx.globalAlpha = depth * (blink ? 1 : 0.35);
-      ctx.fillStyle = '#ff5a4a'; ctx.beginPath(); ctx.arc(L * 0.5, -w / 2 + rail / 2, Math.max(1, rail * 0.45), 0, TAU); ctx.fill();
-      ctx.fillStyle = '#7dff9a'; ctx.beginPath(); ctx.arc(L * 0.5, w / 2 - rail / 2, Math.max(1, rail * 0.45), 0, TAU); ctx.fill();
+      var rec = shipImage(STATION.src);
+      if (!rec.ok) { if (rec.img && !rec.waiting) { rec.waiting = 1; rec.img.addEventListener('load', function () { if (api && api.draw) api.draw(); }); } return; }
+      var q = at(o, st), n = STATION.n, depth = 0.86 + 0.14 * q.z;
+      var k = Rg * STATION.size * depth / STATION.body, fw = STATION.w * k, fh = STATION.h * k;
+      var f = Math.round(((q.a / TAU) % 1 + 1) % 1 * n) % n, sx = (f % STATION.cols) * STATION.w, sy = Math.floor(f / STATION.cols) * STATION.h;
+      var x0 = q.x - STATION.cx * k, y0 = q.y - STATION.cy * k;
+      var shade = flyShade(Math.cos(q.a) * o.ro / Rg, 0, q.z * o.ro / Rg) * (q.z < 0 ? 0.8 : 1);
+      var cw = Math.max(1, Math.ceil(fw)), ch = Math.max(1, Math.ceil(fh));
+      if (!stCanvas || stCanvas.width !== cw || stCanvas.height !== ch) { stCanvas = makeCanvas(cw, ch); }
+      var sc = ctx2d(stCanvas);
+      if (!sc) return;
+      sc.globalCompositeOperation = 'source-over'; sc.clearRect(0, 0, cw, ch);
+      sc.drawImage(rec.img, sx, sy, STATION.w, STATION.h, 0, 0, fw, fh);
+      if (shade < 0.999) { sc.globalCompositeOperation = 'source-atop'; sc.fillStyle = 'rgba(4,6,12,' + (1 - shade).toFixed(3) + ')'; sc.fillRect(0, 0, cw, ch); }
+      sc.globalCompositeOperation = 'source-over';
+      ctx.save();
+      // Едва заметное свечение вокруг станции — чтобы она не терялась на чёрном.
+      var halo = ctx.createRadialGradient(q.x, q.y, 0, q.x, q.y, fh * 0.42);
+      halo.addColorStop(0, 'rgba(150,190,255,' + (0.1 * shade).toFixed(3) + ')'); halo.addColorStop(1, 'rgba(150,190,255,0)');
+      ctx.fillStyle = halo; ctx.fillRect(q.x - fh * 0.5, q.y - fh * 0.5, fh, fh);
+      // Мягкая тень вокруг силуэта — станция читается и на фоне светлой планеты.
+      ctx.shadowColor = 'rgba(0,0,0,0.75)'; ctx.shadowBlur = Math.max(3, fw * 0.07);
+      ctx.drawImage(stCanvas, x0, y0);
+      ctx.shadowColor = 'rgba(0,0,0,0)'; ctx.shadowBlur = 0;
+      // Огни: тёплый свет окон у пояса станции и маяк на шпиле — плавно, без мигания.
+      var t = Date.now() / 1000, breath = 0.5 + 0.5 * Math.sin(t * TAU / 3.2 + o.ro);
+      ctx.globalCompositeOperation = 'lighter';
+      var wy = y0 + STATION.win * k, wr = fw * 0.26;
+      var wg = ctx.createRadialGradient(q.x, wy, 0, q.x, wy, wr);
+      wg.addColorStop(0, 'rgba(255,196,120,' + (0.22 * (0.6 + 0.4 * shade)).toFixed(3) + ')'); wg.addColorStop(1, 'rgba(255,196,120,0)');
+      ctx.fillStyle = wg; ctx.beginPath(); ctx.ellipse(q.x, wy, wr, wr * 0.45, 0, 0, TAU); ctx.fill();
+      var by = y0 + STATION.top * k, br = Math.max(2.5, fw * 0.09);
+      var bg = ctx.createRadialGradient(q.x, by, 0, q.x, by, br);
+      bg.addColorStop(0, 'rgba(190,225,255,' + (0.35 + 0.5 * breath).toFixed(3) + ')'); bg.addColorStop(0.35, 'rgba(120,180,255,' + (0.15 + 0.2 * breath).toFixed(3) + ')'); bg.addColorStop(1, 'rgba(120,180,255,0)');
+      ctx.fillStyle = bg; ctx.fillRect(q.x - br, by - br, br * 2, br * 2);
       ctx.restore();
     }
     function band(st, front) {
@@ -835,7 +831,8 @@
       docks.forEach(function (o) { if (at(o, st).z > 0) dock(o, st); });
       moons.forEach(function (o) { if (at(o, st).z > 0) moon(o, st); });
     }
-    return globe(oc, tex, Object.assign({}, opts, {size: G, events: canvas, eventSize: S, onDraw: compose}));
+    api = globe(oc, tex, Object.assign({}, opts, {size: G, events: canvas, eventSize: S, onDraw: compose}));
+    return api;
   }
 
   // Единая точка для окна планеты, орбиты и досье: шар со спутниками или нарисованный объект. Тот же интерфейс, что у globe().
