@@ -952,10 +952,16 @@ body.touring .map-wrap::after { content: ""; position: absolute; inset: 0; z-ind
 .eg-swirl i { position: absolute; left: -38vmin; top: -38vmin; width: 76vmin; height: 76vmin; border-radius: 50%; border: 2px solid transparent; border-top-color: rgba(160, 125, 255, 0.6); border-left-color: rgba(80, 220, 255, 0.35); animation: echoSpin 7s linear infinite; }
 .eg-swirl i:nth-child(2) { left: -28vmin; top: -28vmin; width: 56vmin; height: 56vmin; animation-duration: 4.5s; animation-direction: reverse; border-top-color: rgba(80, 220, 255, 0.6); }
 .eg-swirl i:nth-child(3) { left: -18vmin; top: -18vmin; width: 36vmin; height: 36vmin; animation-duration: 3s; border-top-color: rgba(255, 140, 220, 0.6); }
-.eg-box { position: relative; max-width: 440px; margin: 16px; padding: 22px 24px; text-align: center; background: rgba(6, 3, 18, 0.72); border: 1px solid rgba(160, 125, 255, 0.45); box-shadow: 0 0 60px rgba(120, 80, 255, 0.3); }
+.eg-box { position: relative; max-height: calc(100vh - 32px); overflow-y: auto; max-width: 520px; margin: 16px; padding: 22px 24px; text-align: center; background: rgba(6, 3, 18, 0.72); border: 1px solid rgba(160, 125, 255, 0.45); box-shadow: 0 0 60px rgba(120, 80, 255, 0.3); }
 .eg-kind { margin: 0; font: 700 11px var(--mono); letter-spacing: 0.2em; text-transform: uppercase; color: #8fe6ff; }
 .eg-box h2 { margin: 6px 0 10px; font-size: 28px; color: #efe6ff; letter-spacing: 0.04em; }
-.eg-text { margin: 0 0 16px; line-height: 1.55; color: #cfc4ea; }
+.eg-text { margin: 0 0 10px; line-height: 1.55; color: #cfc4ea; text-align: left; font-size: 14px; }
+.eg-text.eg-lead { text-align: center; color: #efe6ff; font-weight: 600; }
+.eg-book { margin: 12px 0 14px; font: 600 12px var(--mono); letter-spacing: 0.06em; color: #8fe6ff; }
+.eg-age { display: inline-block; margin-left: 6px; padding: 1px 5px; border: 1px solid rgba(143, 230, 255, 0.5); font-size: 10px; }
+.eg-btns { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
+.eg-read { padding: 9px 16px; background: linear-gradient(90deg, #7a52ff, #3fc8ff); color: #fff; font: 700 13px var(--sans); text-decoration: none; box-shadow: 0 0 22px rgba(120, 80, 255, 0.45); }
+.eg-read:hover, .eg-read:focus-visible { filter: brightness(1.15); }
 .eg-back { padding: 9px 16px; border: 1px solid rgba(160, 125, 255, 0.6); background: rgba(120, 80, 255, 0.15); color: #efe6ff; font: 600 13px var(--sans); cursor: pointer; }
 @media (prefers-reduced-motion: reduce) {
   .trade .tr-line, .planet.hot .halo, .echo .er1, .echo .er2, .echo .echo-core, .eg-swirl i { animation: none; }

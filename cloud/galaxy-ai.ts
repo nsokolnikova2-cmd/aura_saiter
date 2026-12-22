@@ -70,7 +70,7 @@ const PROMPT_NEW = `Ты — картограф ролевого мира «Зв
 и список планет карты ("known"). Определи, НА КАКОЙ ОДНОЙ ПЛАНЕТЕ происходят главные события новости.
 1. Если это планета из known (даже названная косвенно: «столица Республики», «здание Сената» = Корусант; «родина вуки» = Кашиик) — верни её в "known",
    ТОЧНО как в списке.
-2. Если события происходят на планете, луне или в звёздной системе, которой НЕТ в known, и она ПРЯМО НАЗВАНА в новости — верни её в "new" (одну):
+2. Найди все прямо названные в новости планеты, луны и звёздные системы, которых нет в known, даже если они упомянуты мимоходом. Верни каждую в "new" (до 12), главный мир первым. Для каждой:
    "name" — в именительном падеже, как в тексте; "type" — один из: urban, desert, ocean, volcano, ice, forest, gas, crystal, dark, swamp, rocky;
    "region" — один из: deep (Глубокое Ядро), core (Центральные Миры), colonies (Колонии), inner (Внутреннее Кольцо), expansion (Регион Экспансии),
    mid (Среднее Кольцо), outer (Внешнее Кольцо), unknown (Неизведанные Регионы);
@@ -161,7 +161,7 @@ function galaxyAnswer(value, job, known) {
   }
   if (job?.mode !== 'new') return out;
   const text = ' ' + norm([job.tag, job.title, job.lead, job.text].join(' ')) + ' ';
-  for (const p of Array.isArray(value.new) ? value.new.slice(0, 2) : []) {
+  for (const p of Array.isArray(value.new) ? value.new.slice(0, 12) : []) {
     if (!p || typeof p !== 'object') continue;
     const name = cut(plain(p.name).replace(/[«»"]/g, ''), 40);
     if (!/^[А-ЯЁA-Z][А-Яа-яЁёA-Za-z0-9 -]{1,39}$/.test(name) || NOT_PLANETS.has(norm(name))) continue;
@@ -169,13 +169,13 @@ function galaxyAnswer(value, job, known) {
     const forms = planetForms(name);
     // Защита от выдумок: название должно стоять в новости отдельным словом.
     if (!forms.some(f => text.includes(' ' + norm(f) + ' '))) continue;
+    if (out.planets.some(q => norm(q.name) === norm(name))) continue;
     const near = knownByNorm.get(norm(plain(p.near))) || '';
-    out.planets = [{
+    out.planets.push({
       name, type: TYPES.includes(p.type) ? p.type : 'rocky', region: REGIONS.includes(p.region) ? p.region : '',
       near, about: cut(plain(p.about), 300), species: cut(plain(p.species), 60), lore: cut(paragraphs(p.lore), 1200), forms,
       side: SIDES.includes(p.side) ? p.side : ''
-    }];
-    break;
+    });
   }
   return out;
 }
@@ -235,6 +235,11 @@ function createGalaxyHandler({supabaseUrl, serviceKey, workerUrl, workerSecret, 
     for (const job of jobs) {
       const done = data => rpc('done', {token, site: job.site, postId: job.postId, ...data}).then(() => results.push({id: job.postId, ...data}));
       try {
+        // Не теряем найденные миры при суточном лимите: база сохранила остаток, повторный вызов ИИ не нужен.
+        if (Array.isArray(job.pending) && job.pending.length) {
+          await done({result: 'ok', known: [], planets: job.pending});
+          continue;
+        }
         const fresh = job.mode === 'new';
         const input = {title: plain(job.title), lead: plain(job.lead), text: cut(plain(job.text), 5000), known: names};
         if (fresh) input.tag = plain(job.tag);
