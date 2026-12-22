@@ -155,6 +155,40 @@
       ctx.fillStyle = rnd() > 0.85 ? '#ffe3a8' : (rnd() > 0.5 ? '#9fc4ff' : '#d7d0ff');
       ctx.beginPath(); ctx.arc((x + E) * k, (y + E) * k, r * k, 0, Math.PI * 2); ctx.fill();
     }
+    // Обновление 112: разные уголки Галактики.
+    ctx.globalAlpha = 1;
+    // Неизведанные Регионы — цветные туманности: клубы бирюзы, сирени и розового с тонкими прожилками.
+    var neb = [[-640, -250, 300, '80,220,210', 0.2], [-540, -420, 230, '170,110,255', 0.22], [-760, -60, 240, '255,96,180', 0.14],
+      [-470, -150, 170, '90,170,255', 0.18], [-700, -380, 160, '255,170,110', 0.1], [-600, 80, 200, '120,90,255', 0.14]];
+    neb.forEach(function (n) {
+      for (var j = 0; j < 7; j++) {
+        var a = rnd() * Math.PI * 2, d = rnd() * n[2] * 0.55;
+        g(n[0] + Math.cos(a) * d, n[1] + Math.sin(a) * d, n[2] * (0.35 + rnd() * 0.45), [[0, 'rgba(' + n[3] + ',' + (n[4] * (0.5 + rnd() * 0.6)).toFixed(3) + ')'], [1, 'rgba(' + n[3] + ',0)']]);
+      }
+    });
+    ctx.lineCap = 'round';
+    for (var f = 0; f < 46; f++) {
+      var n0 = neb[f % neb.length], fa = rnd() * Math.PI * 2, fd = rnd() * n0[2] * 0.7;
+      var fx = n0[0] + Math.cos(fa) * fd, fy = n0[1] + Math.sin(fa) * fd, len = 60 + rnd() * 150, dir = rnd() * Math.PI * 2;
+      ctx.strokeStyle = 'rgba(' + n0[3] + ',' + (0.05 + rnd() * 0.09).toFixed(3) + ')'; ctx.lineWidth = (1.5 + rnd() * 5) * k;
+      ctx.beginPath(); ctx.moveTo((fx + E) * k, (fy + E) * k);
+      ctx.quadraticCurveTo((fx + Math.cos(dir + 0.7) * len * 0.6 + E) * k, (fy + Math.sin(dir + 0.7) * len * 0.6 + E) * k, (fx + Math.cos(dir) * len + E) * k, (fy + Math.sin(dir) * len + E) * k);
+      ctx.stroke();
+    }
+    for (var sN = 0; sN < 160; sN++) {   // молодые звёзды внутри туманностей
+      var nn = neb[sN % neb.length], sa = rnd() * Math.PI * 2, sd = Math.sqrt(rnd()) * nn[2] * 0.8;
+      ctx.globalAlpha = 0.25 + rnd() * 0.55; ctx.fillStyle = rnd() > 0.5 ? '#ffffff' : 'rgb(' + nn[3] + ')';
+      ctx.beginPath(); ctx.arc((nn[0] + Math.cos(sa) * sd + E) * k, (nn[1] + Math.sin(sa) * sd + E) * k, (0.5 + rnd() * 1.4) * k, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+    // Яркое ядро — Глубокое Ядро светится белым и золотым.
+    g(-130, 50, 300, [[0, 'rgba(255,250,232,0.62)'], [0.18, 'rgba(255,226,160,0.34)'], [0.5, 'rgba(255,190,120,0.1)'], [1, 'rgba(255,190,120,0)']]);
+    g(-130, 50, 70, [[0, 'rgba(255,255,255,0.7)'], [1, 'rgba(255,255,255,0)']]);
+    // Дикий Космос — тёмный: звёзды и свечение гаснут, остаётся почти пустая тьма.
+    ctx.globalCompositeOperation = 'destination-out';
+    g(-640, 420, 420, [[0, 'rgba(0,0,0,0.85)'], [0.6, 'rgba(0,0,0,0.5)'], [1, 'rgba(0,0,0,0)']]);
+    ctx.globalCompositeOperation = 'source-over';
+    g(-640, 420, 400, [[0, 'rgba(1,2,6,0.62)'], [0.55, 'rgba(1,2,6,0.38)'], [1, 'rgba(1,2,6,0)']]);
     var url = '';
     try { url = canvas.toDataURL('image/png'); } catch (_) { url = ''; }
     if (url) el('image', {href: url, x: -E, y: -E, width: 2 * E, height: 2 * E, preserveAspectRatio: 'none'}, dust);
@@ -252,6 +286,8 @@
     buildMini();
     markNews();
     markControl();
+    buildTrade();
+    computeFx();
     applyFilters();
     if (selected) { selected = byId[selected.id] || null; if (selected) { selected.node.classList.add('selected'); planetLayer.appendChild(selected.node); } }
     highlightLanes();
@@ -365,6 +401,7 @@
       l.node.setAttribute('x', (l.x * s).toFixed(1));
       l.node.setAttribute('y', (l.y * s).toFixed(1));
     });
+    placeTrade(s);
     svg.classList.toggle('zoomed', view.k >= LABEL_ZOOM);
     svg.classList.toggle('far', view.k < 1.3);
     svg.classList.toggle('tiny', s < 0.3);   // телефон, вся Галактика — мелкие подписи только по наведению/выбору
@@ -575,6 +612,8 @@
   });
   doc.addEventListener('keydown', function (e) {
     if (e.key !== 'Escape') return;
+    if ($('echoGate') && !$('echoGate').hidden) { $('echoGate').hidden = true; return; }
+    if (tour) { endTour(true); return; }
     if (!$('fleetDlg').hidden) { closeFleet(); return; }
     if (!$('viewer').hidden) { closeViewer(); return; }
     if (!$('dossier').hidden) { closeDossier(); return; }
@@ -705,7 +744,7 @@
       (p.about ? '<p class="p-about">' + esc(p.about) + '</p>' : '') +
       (p.species ? '<p class="p-species"><span>Жители:</span> ' + esc(p.species) + '</p>' : '') +
       (near ? '<p class="muted">Рядом: ' + esc(near) + '</p>' : '') +
-      ctlLine(p) + ctlButtons(p) +
+      ctlLine(p) + (timeWeek ? '<p class="muted p-past">Так было в конце выбранной недели. <button type="button" class="link-btn now-btn">Вернуться в сегодня</button></p>' : ctlButtons(p)) + fxLine(p) +
       (facts.length ? '<dl class="p-facts">' + facts.map(function (f) { return '<dt>' + esc(f[0]) + '</dt><dd>' + esc(f[1]) + '</dd>'; }).join('') + '</dl>' : '') +
       '<div class="p-builds" aria-label="Постройки">' + builds.map(function (b, i) {
         return '<button type="button" class="p-build" data-build="' + i + '" title="' + esc(b.name) + '">' + icon(b.icon, 18) + '<span>' + esc(b.name) + '</span></button>';
@@ -722,6 +761,7 @@
         return '<button type="button" class="lane-chip" data-go="' + esc(q.id) + '"><i style="background:' + esc(typeOf(q).color) + '"></i>' + esc(q.name) + '</button>';
       }).join('') + '</div>' : '');
     body.querySelector('.focus').onclick = function () { centerOn(selected, 3.2); };
+    if (body.querySelector('.now-btn')) body.querySelector('.now-btn').onclick = function () { setTime(0); };
     body.querySelector('.orbit-btn').onclick = function () { openOrbit(selected); };
     body.querySelector('.dossier-btn').onclick = function () { openDossier(selected); };
     var addMap = body.querySelector('.map-add-btn');
@@ -878,6 +918,7 @@
       orbitGlobe.start();
       if (Art.ground) Art.ground($('orbitGround'), $('orbitRidge'), p, small ? 360 : 520, small ? 220 : 300);
       $('orbitLoad').hidden = true;
+      startLife(p);
       drawFleetArt();
     }, 40);
   }
@@ -957,6 +998,7 @@
     doc.body.classList.remove('in-orbit');
     if (orbitGlobe) { orbitGlobe.destroy(); orbitGlobe = null; }
     if (orbitSkyArt) { orbitSkyArt.destroy(); orbitSkyArt = null; }
+    stopLife();
     orbitPlanet = null;
   }
   $('orbitClose').onclick = closeOrbit;
@@ -991,6 +1033,9 @@
     fleets = (Array.isArray(list) ? list : []).filter(function (f) { return f && (f.side === 'rep' || f.side === 'cis') && f.planet && Array.isArray(f.ships); });
     fleetsBy = {};
     fleets.forEach(function (f) { (fleetsBy[f.planet] = fleetsBy[f.planet] || []).push(f); });
+    // Машина времени: живые стороны хранятся отдельно, а на карте — та неделя, что выбрана ползунком.
+    liveControl = control; liveWhy = controlWhy;
+    if (timeWeek) { control = controlAt(timeNow()); controlWhy = {}; }
     markControl();
   }
   function fleetsOf(p) { return p && fleetsBy[p.id] || []; }
@@ -1053,7 +1098,7 @@
     mapShipsCanvas = doc.createElement('canvas');
     mapShipsCanvas.className = 'map-ships'; mapShipsCanvas.setAttribute('aria-hidden', 'true');
     svg.parentNode.insertBefore(mapShipsCanvas, svg.nextSibling);
-    mapShips = Art.galaxyShips(mapShipsCanvas, {items: mapShipItems});
+    mapShips = Art.galaxyShips(mapShipsCanvas, {items: mapShipItems, fx: drawSkyFx});
     if (mapShips.ok) svg.classList.add('ships-on');
   }
   function stopShips(which) {
@@ -1075,6 +1120,7 @@
       p.node.classList.toggle('fl-cis', !!sides.cis);
       if (p.miniDot) CTL_SIDES.forEach(function (k) { p.miniDot.classList.toggle('ctl-' + k, c === k); });
     });
+    paintTerritory();
   }
   function shipCount(f) { return f.ships.reduce(function (n, s) { return n + (+s[1] || 0); }, 0); }
   // Картинка настоящего корабля (assets/ships), силуэт — только если картинки нет.
@@ -1953,6 +1999,366 @@
     else if (Cloud) { select(null); closeOrbit(); Cloud.logout(); }
   });
 
+  /* ---------- обновление 112: территории, торговые пути, горячие точки, события, машина времени, обзор недели ---------- */
+  var DAY = 864e5, WEEK = 7 * DAY;
+  if (filters.terr == null) filters.terr = true;
+  if (filters.trade == null) filters.trade = true;
+
+  // Территории сторон: мягкая заливка вокруг планет (Республика — синяя, КНС — красная), на стыке сторон — яркая линия фронта.
+  // Считается один раз на холсте при смене сторон (ячейки «чья ближайшая планета», с затуханием от планеты) и ставится картинкой.
+  var TERR_COL = {rep: [56, 140, 255], cis: [255, 62, 52], neutral: [190, 198, 210], hutt: [236, 182, 70]};
+  var TERR_A = {rep: 0.42, cis: 0.42, neutral: 0.1, hutt: 0.16};
+  var TERR_R = 118;   // радиус «влияния» планеты в мировых единицах
+  var terrLayer = el('g', {'class': 'territory', 'aria-hidden': 'true'}, null);
+  world.insertBefore(terrLayer, laneLayer);
+  var terrKey = '';
+  function territoryCells() {
+    var own = planets.filter(function (p) { return control[p.id] && !p.ai; });
+    if (!own.length) return null;
+    var x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    own.forEach(function (p) { x0 = Math.min(x0, p.x); y0 = Math.min(y0, p.y); x1 = Math.max(x1, p.x); y1 = Math.max(y1, p.y); });
+    x0 -= TERR_R; y0 -= TERR_R; x1 += TERR_R; y1 += TERR_R;
+    var step = Math.max(2, Math.max(x1 - x0, y1 - y0) / 640), W = Math.ceil((x1 - x0) / step), H = Math.ceil((y1 - y0) / step);
+    var cell = TERR_R, grid = {};
+    planets.forEach(function (p) {
+      if (p.ai) return;
+      var k = Math.floor(p.x / cell) + ',' + Math.floor(p.y / cell);
+      (grid[k] = grid[k] || []).push({x: p.x, y: p.y, o: control[p.id] || ''});
+    });
+    return {x0: x0, y0: y0, step: step, W: W, H: H, cell: cell, grid: grid};
+  }
+  // Чья территория в точке: ближайшая планета (если у неё есть сторона и она не дальше радиуса) и расстояние до чужой.
+  function territoryAt(T, x, y) {
+    var cx = Math.floor(x / T.cell), cy = Math.floor(y / T.cell), d1 = Infinity, o1 = '', list = [];
+    for (var i = -1; i <= 1; i++) for (var j = -1; j <= 1; j++) { var c = T.grid[(cx + i) + ',' + (cy + j)]; if (c) list = list.concat(c); }
+    list.forEach(function (q) { var d = Math.hypot(q.x - x, q.y - y); if (d < d1) { d1 = d; o1 = q.o; } });
+    var d2 = Infinity, o2 = '';
+    list.forEach(function (q) { if (q.o !== o1) { var d = Math.hypot(q.x - x, q.y - y); if (d < d2) { d2 = d; o2 = q.o; } } });
+    return {o: d1 <= TERR_R ? o1 : '', d1: d1, d2: d2, o2: o2};
+  }
+  var terrT = 0;
+  function paintTerritory() { clearTimeout(terrT); terrT = setTimeout(paintTerritoryNow, terrKey ? 90 : 0); }
+  function paintTerritoryNow() {
+    var key = filters.terr ? JSON.stringify(control) + planets.length : 'off';
+    if (key === terrKey) return;
+    terrKey = key;
+    terrLayer.textContent = '';
+    if (!filters.terr) return;
+    var T = territoryCells();
+    if (!T) return;
+    var cv = doc.createElement('canvas'), c2 = null;
+    try { c2 = cv.getContext ? cv.getContext('2d') : null; } catch (_) { c2 = null; }
+    if (!c2 || typeof c2.createImageData !== 'function') return;
+    cv.width = T.W; cv.height = T.H;
+    var img = c2.createImageData(T.W, T.H), d = img.data;
+    for (var py = 0; py < T.H; py++) {
+      var y = T.y0 + (py + 0.5) * T.step;
+      for (var px = 0; px < T.W; px++) {
+        var x = T.x0 + (px + 0.5) * T.step, r = territoryAt(T, x, y);
+        if (!r.o) continue;
+        var col = TERR_COL[r.o], fade = 1 - Math.pow(r.d1 / TERR_R, 2.2), gap = r.d2 - r.d1;
+        var e = Math.min(1, gap / 26), a = TERR_A[r.o] * fade * (0.3 + 0.7 * e * e * (3 - 2 * e));
+        // Линия фронта — там, где встречаются две стороны.
+        if (r.o2 && TERR_COL[r.o2] && (r.o === 'rep' || r.o === 'cis') && (r.o2 === 'rep' || r.o2 === 'cis') && gap < 3 * T.step) a = Math.max(a, 0.7 * Math.max(0.4, fade));
+        var q = (py * T.W + px) * 4;
+        d[q] = col[0]; d[q + 1] = col[1]; d[q + 2] = col[2]; d[q + 3] = Math.round(Math.min(1, a) * 255);
+      }
+    }
+    c2.putImageData(img, 0, 0);
+    // Мягкие края: картинка один раз размывается (без лесенки на большом приближении).
+    var out = cv;
+    try {
+      var cb = doc.createElement('canvas'), c3 = cb.getContext('2d');
+      if (c3 && 'filter' in c3) { cb.width = T.W; cb.height = T.H; c3.filter = 'blur(1.6px)'; c3.drawImage(cv, 0, 0); out = cb; }
+    } catch (_) { out = cv; }
+    var url = '';
+    try { url = out.toDataURL('image/png'); } catch (_) { url = ''; }
+    if (url) el('image', {href: url, x: T.x0.toFixed(1), y: T.y0.toFixed(1), width: (T.W * T.step).toFixed(1), height: (T.H * T.step).toFixed(1), preserveAspectRatio: 'none'}, terrLayer);
+  }
+  function setTerr(on) {
+    filters.terr = on;
+    if ($('terrOn')) $('terrOn').checked = on;
+    paintTerritory();
+  }
+  if ($('terrOn')) $('terrOn').addEventListener('change', function () { setTerr(this.checked); });
+
+  // Известные торговые пути: подсвеченная линия через свои системы и название вдоль пути.
+  var tradeLayer = el('g', {'class': 'trade', 'aria-hidden': 'true'}, null);
+  world.insertBefore(tradeLayer, laneLayer.nextSibling);
+  var tradeLabelLayer = el('g', {'class': 'trade-labels', 'aria-hidden': 'true'}, null);
+  screen.insertBefore(tradeLabelLayer, planetLayer);
+  var tradeLabels = [];
+  function tradePath(pts) {
+    var d = 'M' + pts[0][0].toFixed(1) + ' ' + pts[0][1].toFixed(1), segs = [];
+    for (var i = 0; i < pts.length - 1; i++) {
+      var p0 = pts[i - 1] || pts[i], p1 = pts[i], p2 = pts[i + 1], p3 = pts[i + 2] || p2;
+      var c1 = [p1[0] + (p2[0] - p0[0]) / 6, p1[1] + (p2[1] - p0[1]) / 6], c2 = [p2[0] - (p3[0] - p1[0]) / 6, p2[1] - (p3[1] - p1[1]) / 6];
+      d += ' C' + c1[0].toFixed(1) + ' ' + c1[1].toFixed(1) + ' ' + c2[0].toFixed(1) + ' ' + c2[1].toFixed(1) + ' ' + p2[0].toFixed(1) + ' ' + p2[1].toFixed(1);
+      segs.push([p1, c1, c2, p2]);
+    }
+    return {d: d, segs: segs};
+  }
+  function buildTrade() {
+    tradeLayer.textContent = ''; tradeLabelLayer.textContent = ''; tradeLabels = [];
+    (D.trade || []).forEach(function (r) {
+      var pts = (r.via || []).map(function (id) { return byId[id]; }).filter(Boolean).map(function (p) { return [p.x, p.y]; });
+      if (pts.length < 2) return;
+      var tp = tradePath(pts);
+      el('path', {d: tp.d, 'class': 'tr-glow', stroke: r.color, 'vector-effect': 'non-scaling-stroke', 'data-route': r.id}, tradeLayer);
+      el('path', {d: tp.d, 'class': 'tr-line', stroke: r.color, 'vector-effect': 'non-scaling-stroke'}, tradeLayer);
+      var sg = tp.segs[Math.min(tp.segs.length - 1, r.label == null ? Math.floor(tp.segs.length / 2) : r.label)];
+      var mx = (sg[0][0] + 3 * sg[1][0] + 3 * sg[2][0] + sg[3][0]) / 8, my = (sg[0][1] + 3 * sg[1][1] + 3 * sg[2][1] + sg[3][1]) / 8;
+      var ang = Math.atan2(sg[2][1] - sg[1][1], sg[2][0] - sg[1][0]) * 180 / Math.PI;
+      if (ang > 90) ang -= 180; else if (ang < -90) ang += 180;
+      var node = el('text', {'class': 'trade-label', 'text-anchor': 'middle', fill: r.color, 'data-route': r.id}, tradeLabelLayer);
+      node.textContent = r.name;
+      tradeLabels.push({x: mx, y: my, ang: ang, node: node});
+    });
+    placeTrade(scale());
+  }
+  function placeTrade(s) {
+    tradeLabels.forEach(function (l) { l.node.setAttribute('transform', 'translate(' + (l.x * s).toFixed(1) + ' ' + (l.y * s).toFixed(1) + ') rotate(' + l.ang.toFixed(1) + ') translate(0 -7)'); });
+    placeEcho(s);
+  }
+  function setTrade(on) {
+    filters.trade = on;
+    svg.classList.toggle('no-trade', !on);
+    if ($('tradeOn')) $('tradeOn').checked = on;
+  }
+  if ($('tradeOn')) $('tradeOn').addEventListener('change', function () { setTrade(this.checked); });
+
+  // Горячие точки и события в космосе — по новостям своей стороны. Бои: 3 дня вспышки и выстрелы, потом неделю — обломки.
+  // Ионная буря, комета, пиратская засада видны неделю после новости.
+  var WAR_RE = /(^|[^а-яё])(бои|боя|боёв|боев|бой|битв|сражени|штурм|атак|обстрел|осад|высадк|наступлени|десант|бомбардир|налёт|налет|перестрелк|отбил|отбит)/i;
+  var ION_RE = /ионн\S* (бур|шторм)|магнитн\S* бур|шторм\S* в гиперпространств|гиперпространственн\S* (бур|шторм)/i;
+  var COMET_RE = /комет/i, PIRATE_RE = /пират|засад/i;
+  var HOT_MS = 3 * DAY, DEBRIS_MS = 10 * DAY, EVENT_MS = 7 * DAY;
+  var FX_TEXT = {battle: '⚔ Здесь идут бои', debris: '◌ Поле обломков после боя', ion: '⚡ Рядом ионная буря', comet: '☄ Мимо пролетает комета', pirate: '☠ Пиратская засада'};
+  var skyFx = [], fxBy = {};
+  function computeFx() {
+    var now = timeNow(), by = {};
+    news.forEach(function (n) {
+      var p = byId[n.planet], age = now - n.at;
+      if (!p || age < 0 || age > DEBRIS_MS) return;
+      var txt = (n.title || '') + ' ' + (n.lead || '');
+      var put = function (kind) { var k = p.id + ':' + kind; if (!by[k] || by[k].at < n.at) by[k] = {p: p, kind: kind, title: n.title || '', at: n.at}; };
+      if (WAR_RE.test(txt)) put(age <= HOT_MS ? 'battle' : 'debris');
+      if (age <= EVENT_MS) { if (ION_RE.test(txt)) put('ion'); if (COMET_RE.test(txt)) put('comet'); if (PIRATE_RE.test(txt)) put('pirate'); }
+    });
+    skyFx = Object.keys(by).map(function (k) { return by[k]; }).filter(function (f) { return !(f.kind === 'debris' && by[f.p.id + ':battle']); });
+    fxBy = {};
+    skyFx.forEach(function (f) { (fxBy[f.p.id] = fxBy[f.p.id] || []).push(f); });
+    planets.forEach(function (p) { if (p.node) p.node.classList.toggle('hot', !!(fxBy[p.id] || []).some(function (f) { return f.kind === 'battle'; })); });
+  }
+  function fxLine(p) {
+    var list = fxBy[p.id] || [];
+    return list.length ? '<ul class="p-fx">' + list.map(function (f) {
+      return '<li class="fx-' + f.kind + '">' + esc(FX_TEXT[f.kind]) + (f.title ? ' <small>по новости «' + esc(f.title) + '»</small>' : '') + '</li>';
+    }).join('') + '</ul>' : '';
+  }
+  function drawSkyFx(ctx, t, dpr) {
+    if (!skyFx.length || !Art || !Art.skyEvent) return;
+    if (doc.body.classList.contains('in-orbit') || doc.body.classList.contains('in-dossier') || doc.body.classList.contains('locked')) return;
+    var s = scale(), m = iconScale(s);
+    skyFx.forEach(function (f) {
+      var p = f.p;
+      if (!p.node || p.node.classList.contains('dim')) return;
+      var x = (view.tx + p.x * s) * dpr, y = (view.ty + p.y * s) * dpr;
+      if (x < -150 || y < -150 || x > view.w * dpr + 150 || y > view.h * dpr + 150) return;
+      Art.skyEvent(ctx, f.kind, x, y, radius(p) * m * dpr, t, (hashOf(p.id + f.kind) % 628) / 100, m * dpr);
+    });
+  }
+
+  // Машина времени: ползунок по неделям — как стороны делили Галактику в конце той недели (история смен сторон из базы).
+  var ctlHist = [], timeWeek = 0, liveControl = {}, liveWhy = {};
+  function weekStart(ms) { var d = new Date(ms); d = new Date(d.getFullYear(), d.getMonth(), d.getDate()); d.setDate(d.getDate() - (d.getDay() + 6) % 7); return d.getTime(); }
+  function timeNow() { return timeWeek ? weekStart(Date.now()) - (timeWeek - 1) * WEEK - 1 : Date.now(); }
+  function setHistory(list) {
+    ctlHist = (Array.isArray(list) ? list : []).filter(function (h) { return h && typeof h.planet === 'string' && typeof h.at === 'number' && isFinite(h.at); })
+      .map(function (h) { return {planet: h.planet, prev: CTL_SIDES.indexOf(h.prev) >= 0 ? h.prev : '', side: CTL_SIDES.indexOf(h.side) >= 0 ? h.side : '', at: h.at}; })
+      .sort(function (a, b) { return b.at - a.at; });
+  }
+  function controlAt(T) {
+    var c = Object.assign({}, liveControl);
+    ctlHist.forEach(function (h) { if (h.at > T) { if (h.prev) c[h.planet] = h.prev; else delete c[h.planet]; } });
+    return c;
+  }
+  function weeksBack() {
+    var oldest = ctlHist.length ? ctlHist[ctlHist.length - 1].at : Date.now();
+    return Math.max(4, Math.min(26, Math.ceil((weekStart(Date.now()) - weekStart(oldest)) / WEEK) + 1));
+  }
+  function setTime(n) {
+    timeWeek = Math.max(0, Math.min(weeksBack(), n | 0));
+    control = timeWeek ? controlAt(timeNow()) : liveControl;
+    controlWhy = timeWeek ? {} : liveWhy;
+    doc.body.classList.toggle('time-past', !!timeWeek);
+    markControl(); computeFx(); renderView(); applyFilters();
+    if (selected) cardBody();
+    renderTimeBar();
+  }
+  function renderTimeBar() {
+    var bar = $('timeBar'); if (!bar) return;
+    var max = weeksBack(), range = $('timeRange');
+    range.max = String(max); range.value = String(max - timeWeek);
+    var end = timeNow(), w = week(end), from = timeWeek ? end + 1 - WEEK : weekStart(Date.now());
+    var changes = ctlHist.filter(function (h) { return h.at >= from && h.at <= end; }).length;
+    $('timeLabel').textContent = timeWeek ? 'Неделя ' + w.n + ' · ' + w.year : 'Сейчас · неделя ' + w.n;
+    $('timeNote').textContent = changes ? 'смен сторон за неделю: ' + changes : 'за эту неделю стороны не менялись';
+    $('timeNow').disabled = !timeWeek;
+  }
+  function openTime() { var b = $('timeBar'); if (!b) return; b.hidden = false; $('timeBtn').setAttribute('aria-pressed', 'true'); renderTimeBar(); }
+  function closeTime() { var b = $('timeBar'); if (!b) return; b.hidden = true; $('timeBtn').setAttribute('aria-pressed', 'false'); if (timeWeek) setTime(0); }
+  if ($('timeBtn')) {
+    $('timeBtn').onclick = function () { if ($('timeBar').hidden) openTime(); else closeTime(); };
+    $('timeRange').addEventListener('input', function () { setTime(weeksBack() - (+this.value || 0)); });
+    $('timeNow').onclick = function () { setTime(0); };
+    $('timeClose').onclick = closeTime;
+  }
+
+  // Обзор недели: камера сама облетает главные места недели и показывает заголовки.
+  var tour = null;
+  function tourStops() {
+    var now = Date.now(), from = now - WEEK, score = {};
+    var at = function (p) { return score[p.id] = score[p.id] || {p: p, n: 0, news: [], last: 0, change: null}; };
+    news.forEach(function (n) { var p = byId[n.planet]; if (!p || n.at < from || n.at > now) return; var s = at(p); s.n++; s.news.push(n); s.last = Math.max(s.last, n.at); });
+    ctlHist.forEach(function (h) { var p = byId[h.planet]; if (!p || h.at < from) return; var s = at(p); s.n += 2; s.change = s.change || h; s.last = Math.max(s.last, h.at); });
+    skyFx.forEach(function (f) { if (score[f.p.id]) score[f.p.id].n += f.kind === 'battle' ? 1.5 : 0.5; });
+    return Object.keys(score).map(function (k) { return score[k]; }).sort(function (a, b) { return b.n - a.n || b.last - a.last; }).slice(0, 6);
+  }
+  function startTour() {
+    if (timeWeek) setTime(0);
+    var stops = tourStops();
+    if (!stops.length) { toast('За эту неделю новостей с планет пока нет'); return; }
+    closeSide(); select(null); hideTip();
+    tour = {i: -1, stops: stops, timer: 0};
+    doc.body.classList.add('touring'); $('tour').hidden = false; $('tourBtn').setAttribute('aria-pressed', 'true');
+    nextStop();
+  }
+  function nextStop() {
+    if (!tour) return;
+    clearTimeout(tour.timer);
+    tour.i++;
+    if (tour.i >= tour.stops.length) { endTour(true); return; }
+    var st = tour.stops[tour.i], p = st.p, w = week();
+    // Камера летит к месту; планета — чуть выше середины, чтобы её не закрывала карточка с заголовками.
+    measure();
+    var k = Math.max(3.4, view.k), s = view.fit * k;
+    setView(k, view.w / 2 - p.x * s, view.cy - Math.min(130, view.h * 0.16) - p.y * s, true);
+    $('tourKicker').textContent = 'Обзор недели ' + w.n + ' · ' + (tour.i + 1) + ' из ' + tour.stops.length;
+    $('tourName').textContent = p.name;
+    var lines = st.news.sort(function (a, b) { return b.at - a.at; }).slice(0, 2).map(function (n) { return '<li>' + esc(n.title || 'Публикация') + ' <small>' + esc(ago(n.at)) + '</small></li>'; });
+    if (st.change && st.change.side) lines.unshift('<li class="t-ctl c-' + st.change.side + '">Теперь здесь: <b>' + esc(CTL_NAME[st.change.side]) + '</b></li>');
+    (fxBy[p.id] || []).forEach(function (f) { lines.push('<li class="t-fx">' + esc(FX_TEXT[f.kind]) + '</li>'); });
+    $('tourNews').innerHTML = lines.join('');
+    $('tourDots').innerHTML = tour.stops.map(function (s, i) { return '<i' + (i === tour.i ? ' class="on"' : '') + '></i>'; }).join('');
+    tour.timer = setTimeout(nextStop, 5600);
+  }
+  function endTour(back) {
+    if (!tour) return;
+    clearTimeout(tour.timer); tour = null;
+    doc.body.classList.remove('touring'); $('tour').hidden = true; $('tourBtn').setAttribute('aria-pressed', 'false');
+    if (back) fit(true);
+  }
+  if ($('tourBtn')) {
+    $('tourBtn').onclick = function () { if (tour) endTour(true); else startTour(); };
+    $('tourStop').onclick = function () { endTour(true); };
+    $('tourNext').onclick = function () { nextStop(); };
+    svg.addEventListener('pointerdown', function () { if (tour) endTour(false); });
+  }
+
+  // Тайник. Почти никто не найдёт: пустое место в Неизведанных Регионах, где нет ни одной системы, только еле видная
+  // звёздочка. Четыре быстрых нажатия точно в неё — и открывается переход. Его нет ни в поиске, ни в списках, ни в счёте систем.
+  var ECHO = {x: wx(330), y: wx(1330), name: 'Вселенная Эхо', kind: 'Переход в другую вселенную',
+    text: 'Здесь кончается эта Галактика. За переходом начинается другая вселенная — со своими мирами, своими героями и своей историей.'};
+  el('circle', {cx: ECHO.x.toFixed(1), cy: ECHO.y.toFixed(1), r: 0.9, 'class': 'echo-star'}, world);
+  var echoTaps = [], echoNode = null;
+  function echoScreen() { var s = scale(); return [view.tx + ECHO.x * s, view.ty + ECHO.y * s]; }
+  function placeEcho(s) { if (echoNode) echoNode.setAttribute('transform', 'translate(' + (ECHO.x * s).toFixed(1) + ' ' + (ECHO.y * s).toFixed(1) + ')'); }
+  function echoTap(sx, sy) {
+    if (echoNode) return false;
+    var e = echoScreen();
+    if (Math.hypot(sx - e[0], sy - e[1]) > 14) { echoTaps = []; return false; }
+    var now = Date.now();
+    echoTaps = echoTaps.filter(function (t) { return now - t < 3000; }); echoTaps.push(now);
+    if (echoTaps.length >= 4) { openEcho(); return true; }
+    return false;
+  }
+  function openEcho() {
+    if (echoNode) return;
+    echoTaps = [];
+    if (!doc.getElementById('echoGlow')) {
+      var g = el('radialGradient', {id: 'echoGlow'}, defs);
+      [['0', '#000000', 1], ['0.42', '#05030f', 1], ['0.55', '#9f7bff', 0.9], ['0.7', '#4fd8ff', 0.45], ['1', '#4fd8ff', 0]].forEach(function (st) { el('stop', {offset: st[0], 'stop-color': st[1], 'stop-opacity': st[2]}, g); });
+    }
+    echoNode = el('g', {'class': 'echo opening', tabindex: 0, role: 'button', 'aria-label': ECHO.name + ', ' + ECHO.kind}, screen);
+    el('circle', {r: 30, 'class': 'echo-halo'}, echoNode);
+    el('circle', {r: 22, 'class': 'echo-ring er1'}, echoNode);
+    el('circle', {r: 16, 'class': 'echo-ring er2'}, echoNode);
+    el('circle', {r: 11, fill: 'url(#echoGlow)', 'class': 'echo-core'}, echoNode);
+    var t = el('text', {'class': 'echo-name', y: 44, 'text-anchor': 'middle'}, echoNode); t.textContent = ECHO.name;
+    placeEcho(scale());
+    echoNode.addEventListener('click', function (ev) { ev.stopPropagation(); showEchoGate(); });
+    echoNode.addEventListener('keydown', function (ev) { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); showEchoGate(); } });
+    setTimeout(function () { if (echoNode) echoNode.classList.remove('opening'); }, 2200);
+  }
+  function showEchoGate() {
+    var g = $('echoGate');
+    if (!g) {
+      g = doc.createElement('div'); g.id = 'echoGate'; g.className = 'echo-gate'; g.setAttribute('role', 'dialog'); g.setAttribute('aria-modal', 'true'); g.setAttribute('aria-label', ECHO.name);
+      g.innerHTML = '<div class="eg-swirl" aria-hidden="true"><i></i><i></i><i></i></div><div class="eg-box"><p class="eg-kind">' + esc(ECHO.kind) + '</p><h2>' + esc(ECHO.name) + '</h2>' +
+        '<p class="eg-text">' + esc(ECHO.text) + '</p><button type="button" class="eg-back">Вернуться в эту Галактику</button></div>';
+      doc.body.appendChild(g);
+      g.querySelector('.eg-back').onclick = function () { g.hidden = true; };
+    }
+    g.hidden = false;
+    try { g.querySelector('.eg-back').focus(); } catch (_) { /* нет фокуса */ }
+  }
+  svg.addEventListener('click', function (e) {
+    if (moved) return;
+    var b = svg.getBoundingClientRect();
+    echoTap(e.clientX - b.left, e.clientY - b.top);
+  });
+
+  // Погода и жизнь на участке поверхности (экран орбиты).
+  var orbitLife = null;
+  function orbitGeo() {
+    var cv = $('orbitFx'), land = cv && cv.parentNode, slab = $('orbitGround') && $('orbitGround').parentNode;
+    if (!land || !slab || !land.getBoundingClientRect) return null;
+    var probes = slab.querySelectorAll('.og-probe');
+    if (probes.length < 4) {
+      [[0, 0], [100, 0], [100, 100], [0, 100]].forEach(function (c) { var i = doc.createElement('i'); i.className = 'og-probe'; i.style.left = c[0] + '%'; i.style.top = c[1] + '%'; slab.appendChild(i); });
+      probes = slab.querySelectorAll('.og-probe');
+    }
+    var r = land.getBoundingClientRect(), lw = land.offsetWidth || 0, lh = land.offsetHeight || 0, sw = slab.offsetWidth || 0;
+    if (!lw || !r.width || !sw) return null;
+    var zoom = r.width / lw;
+    var P = Array.prototype.map.call(probes, function (n) { var b = n.getBoundingClientRect(); return [(b.left - r.left) / zoom, (b.top - r.top) / zoom]; });
+    // Квадрат участка → четырёхугольник на экране (с перспективой).
+    var x0 = P[0][0], y0 = P[0][1], x1 = P[1][0], y1 = P[1][1], x2 = P[2][0], y2 = P[2][1], x3 = P[3][0], y3 = P[3][1];
+    var dx1 = x1 - x2, dx2 = x3 - x2, dx3 = x0 - x1 + x2 - x3, dy1 = y1 - y2, dy2 = y3 - y2, dy3 = y0 - y1 + y2 - y3, A, B, C, Dd, E, F, G = 0, Hh = 0;
+    var det = dx1 * dy2 - dx2 * dy1;
+    if (Math.abs(det) > 1e-9 && (Math.abs(dx3) > 1e-6 || Math.abs(dy3) > 1e-6)) { G = (dx3 * dy2 - dx2 * dy3) / det; Hh = (dx1 * dy3 - dx3 * dy1) / det; }
+    A = x1 - x0 + G * x1; B = x3 - x0 + Hh * x3; C = x0; Dd = y1 - y0 + G * y1; E = y3 - y0 + Hh * y3; F = y0;
+    var map = function (u, v) { var w = G * u + Hh * v + 1; return [(A * u + B * v + C) / w, (Dd * u + E * v + F) / w]; };
+    var k = function (u, v) { var a = map(u, v), b = map(u + 0.01, v); return Math.hypot(b[0] - a[0], b[1] - a[1]) / 0.01 / sw; };
+    var base = Math.max(60, Math.min(140, lw * 0.21)), spots = [];
+    Array.prototype.forEach.call($('orbitPins').children, function (n) {
+      var i = +n.getAttribute('data-b'), sc = n.querySelector && n.querySelector('.og-scale'), b = orbitBuilds[i];
+      if (!sc || !b) return;
+      var sr = sc.getBoundingClientRect();
+      spots.push({x: (sr.left + sr.width / 2 - r.left) / zoom, y: (sr.top + sr.height / 2 - r.top) / zoom, S: base * sr.width / zoom / 40, icon: b.icon});
+    });
+    return {w: lw, h: lh, dpr: Math.min(2, window.devicePixelRatio || 1), map: map, k: k, spots: spots};
+  }
+  function startLife(p) {
+    stopLife();
+    if (!Art || !Art.tileLife || !$('orbitFx')) return;
+    orbitLife = Art.tileLife($('orbitFx'), {planet: p, meta: $('orbitGround').landMeta || null, icons: orbitBuilds.map(function (b) { return b.icon; }), geo: orbitGeo});
+  }
+  function stopLife() { if (orbitLife) { orbitLife.stop(); orbitLife = null; } }
+
+  // Разные уголки Галактики рисуются в фоне (paintDust): туманности Неизведанных Регионов, яркое ядро, тёмный Дикий Космос.
+
   /* ---------- данные из облака ---------- */
   function sameExtra(a, b) { return JSON.stringify(a || []) === JSON.stringify(b || []); }
   function apply(data, notice) {
@@ -1970,7 +2376,10 @@
     edit = data.edit && typeof data.edit === 'object' ? {rep: data.edit.rep === true, cis: data.edit.cis === true} : null;
     setNews(data.news);
     setMaps(data.maps);
+    setHistory(data.controlLog);
     setControl(data.control, data.fleets, data.controlWhy);
+    computeFx();
+    renderTimeBar();
     refreshShips();
     renderView();
     applyFilters();
@@ -2037,6 +2446,8 @@
     openViewer: openViewer, closeViewer: closeViewer, lore: loreOf, get maps() { return maps; },
     openFleet: openFleet, get control() { return control; }, get fleets() { return fleets; }, get news() { return news; }, side: SIDE,
     showTip: showTip, hideTip: hideTip, flyersOf: flyersOf, week: week, openSide: openSide, closeSide: closeSide,
-    get ships() { return {orbit: orbitSkyArt, dossier: dosShips}; }
+    get ships() { return {orbit: orbitSkyArt, dossier: dosShips}; },
+    setTime: setTime, get timeWeek() { return timeWeek; }, startTour: startTour, endTour: endTour, get skyFx() { return skyFx; },
+    get life() { return orbitLife; }, setTerritory: setTerr, setTrade: setTrade
   };
 })();

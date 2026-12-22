@@ -1435,7 +1435,7 @@ test('map update 108: every building is a small lit 3D model (on the surface and
 test('map update 109: building models stand straight on the surface (own canvas above the tile, no skew), nearer ones bigger, soft shadow instead of a grey disc; the picked one gets a gold ring; fields, pits and water have ragged edges; the ground shipyard is a slipway with cranes', async () => {
   const Art = require('../map-planet.js');
   const js = fs.readFileSync('map.js', 'utf8'), css = fs.readFileSync('map.css', 'utf8');
-  for (const page of ['map.html', 'map-cis.html']) assert.match(fs.readFileSync(page, 'utf8'), /<\/div><canvas id="orbitModels"><\/canvas><\/div>/, page);
+  for (const page of ['map.html', 'map-cis.html']) assert.match(fs.readFileSync(page, 'utf8'), /<\/div>(<canvas id="orbitFx"><\/canvas>)?<canvas id="orbitModels"><\/canvas><\/div>/, page);
   assert.match(css, /#orbitModels \{[^}]*pointer-events: none/);
   assert.match(css, /\.og-scale \{[^}]*width: 40px/);
   assert.doesNotMatch(js, /class="og-model"/, 'no more tilted pictures inside the tile');
@@ -1522,4 +1522,105 @@ test('map update 111: no word about AI for planets added from the news — card,
   const dock = src.slice(src.indexOf('    docks: function (ctx, W, H, rnd) {'), src.indexOf('    // Учебные плацы'));
   assert.match(dock, /Котлован/); assert.match(dock, /Кран-мост/); assert.match(dock, /createRadialGradient/);
   assert.doesNotMatch(dock, /for \(var i = 0; i < 2; i\+\+\)/);
+});
+
+test('map update 112: territories, named trade routes, hot spots and space events from the news, the time machine, the week review, galaxy corners, weather and life on the tile, and a very hidden passage «Вселенная Эхо»', async () => {
+  const now = Date.now(), D = 864e5;
+  const g = cloudPage({user: null, data: {isOwner: false, open: true, edit: null, fleets: [],
+    control: {christophsis: 'rep', geonosis: 'cis', coruscant: 'rep', tatooine: 'hutt'},
+    controlLog: [{planet: 'christophsis', prev: 'cis', side: 'rep', at: now - 20 * D}],
+    news: [
+      {site: 'voc', postId: 'n1', planet: 'christophsis', title: 'Бои за Кристофсис', at: now - 3600e3, method: 'name', url: 'index.html?post=n1'},
+      {site: 'voc', postId: 'n2', planet: 'ryloth', title: 'Сражение над Рилотом завершено', at: now - 6 * D, method: 'name', url: 'index.html?post=n2'},
+      {site: 'voc', postId: 'n3', planet: 'kamino', title: 'Ионная буря у Камино', at: now - D, method: 'name', url: 'index.html?post=n3'},
+      {site: 'voc', postId: 'n4', planet: 'tatooine', title: 'Пиратская засада у Татуина', at: now - 2 * D, method: 'name', url: 'index.html?post=n4'},
+      {site: 'voc', postId: 'n5', planet: 'naboo', title: 'Комета над Набу', at: now - 2 * D, method: 'name', url: 'index.html?post=n5'},
+      {site: 'voc', postId: 'n6', planet: 'kuat', title: 'Бой у Куата месяц назад', at: now - 25 * D, method: 'name', url: 'index.html?post=n6'}
+    ]}});
+  await g.tick(80);
+  const {d, api, click} = g;
+  // Торговые пути: три подписанных пути, их можно скрыть.
+  assert.equal(d.querySelectorAll('.trade .tr-line').length, 3);
+  const names = [...d.querySelectorAll('.trade-label')].map(n => n.textContent);
+  assert.deepEqual(names, ['Перлемианский торговый путь', 'Хайдианский путь', 'Кореллианский путь']);
+  click(d.getElementById('tradeOn'));
+  assert.ok(d.getElementById('galaxy').classList.contains('no-trade'));
+  assert.ok(d.querySelector('.territory'), 'territory layer');
+  assert.ok(d.getElementById('terrOn').checked);
+  // Горячие точки и события: бой (3 дня) — вспышки, потом обломки; ионная буря, комета, пираты; старое — нет.
+  const fx = JSON.parse(JSON.stringify(api.skyFx.map(f => f.p.id + ':' + f.kind))).sort();
+  assert.deepEqual(fx, ['christophsis:battle', 'kamino:ion', 'naboo:comet', 'ryloth:debris', 'tatooine:pirate']);
+  assert.ok(g.planet('christophsis').classList.contains('hot'));
+  api.select('christophsis');
+  assert.match(d.getElementById('panel').textContent, /Здесь идут бои/);
+  api.select('ryloth');
+  assert.match(d.getElementById('panel').textContent, /Поле обломков/);
+  api.select(null);
+  // Машина времени: 4 недели назад Кристофсис был у КНС; «Сегодня» возвращает.
+  click(d.getElementById('timeBtn'));
+  assert.equal(d.getElementById('timeBar').hidden, false);
+  api.setTime(4);
+  assert.equal(api.control.christophsis, 'cis');
+  assert.ok(g.planet('christophsis').classList.contains('ctl-cis'));
+  assert.match(d.getElementById('timeLabel').textContent, /Неделя \d+/);
+  api.select('christophsis');
+  assert.match(d.getElementById('panel').textContent, /Так было в конце выбранной недели/);
+  click(d.getElementById('timeNow'));
+  assert.equal(api.control.christophsis, 'rep');
+  click(d.getElementById('timeClose'));
+  assert.equal(d.getElementById('timeBar').hidden, true);
+  api.select(null);
+  // Обзор недели: камера летит к главным местам, показывает заголовки; «Стоп» — конец.
+  click(d.getElementById('tourBtn'));
+  assert.equal(d.getElementById('tour').hidden, false);
+  assert.equal(d.getElementById('tourName').textContent, 'Кристофсис');
+  assert.match(d.getElementById('tourNews').textContent, /Бои за Кристофсис/);
+  click(d.getElementById('tourNext'));
+  assert.notEqual(d.getElementById('tourName').textContent, 'Кристофсис');
+  click(d.getElementById('tourStop'));
+  assert.equal(d.getElementById('tour').hidden, true);
+  // Тайник: нигде не виден — ни в поиске, ни в списках; 3 нажатия мало, 4 быстрых в одну точку — переход.
+  assert.equal(d.querySelector('.echo'), null);
+  assert.doesNotMatch(d.body.textContent, /Эхо/);
+  const v = api.view, s = v.fit * v.k, K = 1000 / (3127 / 2);
+  const at = {clientX: v.tx + (330 - 3127 / 2) * K * s, clientY: v.ty + (1330 - 3127 / 2) * K * s};
+  const tap = (x, y) => d.getElementById('galaxy').dispatchEvent(new g.w.MouseEvent('click', {bubbles: true, clientX: x, clientY: y}));
+  for (let i = 0; i < 3; i++) tap(at.clientX, at.clientY);
+  assert.equal(d.querySelector('.echo'), null);
+  tap(at.clientX + 200, at.clientY);
+  tap(at.clientX, at.clientY);
+  assert.equal(d.querySelector('.echo'), null, 'a tap elsewhere starts over');
+  for (let i = 0; i < 3; i++) tap(at.clientX, at.clientY);
+  const echo = d.querySelector('.echo');
+  assert.ok(echo, 'the passage appears');
+  assert.match(echo.getAttribute('aria-label'), /Вселенная Эхо, Переход в другую вселенную/);
+  click(echo);
+  const gate = d.getElementById('echoGate');
+  assert.equal(gate.hidden, false);
+  assert.match(gate.textContent, /Вселенная Эхо/); assert.match(gate.textContent, /другую вселенную/);
+  click(gate.querySelector('.eg-back'));
+  assert.equal(gate.hidden, true);
+  // Погода и жизнь на участке.
+  const Art = g.w.VocPlanetArt, P = id => api.planets.find(p => p.id === id);
+  const k = (id, meta, icons) => Object.keys(Art.lifeKinds(P(id), meta || null, icons || [])).sort().join(' ');
+  assert.match(k('kamino'), /rain/);
+  assert.match(k('tatooine', {track: [[0, 0], [1, 1]], lava: []}), /racers.*sand|sand.*racers/);
+  assert.match(k('hoth'), /snow/);
+  assert.match(k('mustafar', {track: null, lava: [[[0, 0], [1, 1]]]}), /lava/);
+  assert.match(k('coruscant', null, ['factory', 'port']), /smoke/);
+  assert.match(k('coruscant', null, ['factory', 'port']), /speeders/);
+  assert.match(k('coruscant', null, ['factory', 'port']), /transport/);
+  api.openOrbit(P('kamino'));
+  assert.ok(d.getElementById('orbitFx'));
+  api.closeOrbit();
+  g.w.close();
+  // Код: разные уголки Галактики нарисованы в фоне; ни стрелок флотов, ни портретов героев.
+  const js = fs.readFileSync('map.js', 'utf8');
+  assert.match(js, /Неизведанные Регионы — цветные туманности/); assert.match(js, /Яркое ядро/); assert.match(js, /Дикий Космос — тёмный/);
+  assert.doesNotMatch(js, /портрет|arrow-fleet|fleetArrow/i);
+  for (const f of ['map.html', 'map-cis.html']) {
+    const h = fs.readFileSync(f, 'utf8');
+    assert.match(h, /id="tourBtn"/); assert.match(h, /id="timeBtn"/); assert.match(h, /id="orbitFx"/); assert.match(h, /id="tradeOn"/); assert.match(h, /id="terrOn"/);
+    assert.doesNotMatch(h, /Эхо/, 'the secret is not in the page');
+  }
 });

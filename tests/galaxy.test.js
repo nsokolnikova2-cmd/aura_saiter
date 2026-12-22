@@ -779,3 +779,24 @@ test('galaxy update 110: a world the AI added earlier (Тинель) and that is
   // Новость о Тинеле теперь сразу находит планету карты по имени.
   assert.deepEqual(await q("select planet from voc_private.galaxy_rank('Бои в лесах Тинеля продолжаются')"), [{planet: 'tinnel'}]);
 });
+
+test('galaxy update 112: every change of side goes into a history (by the editors, cleared, new) and both map versions get it as controlLog for the time machine; the lore start is not a change; re-running keeps it', async () => {
+  const db = await database();
+  const q = async sql => JSON.parse(JSON.stringify((await db.query(sql)).rows));
+  assert.deepEqual(await q('select count(*)::int n from voc_private.galaxy_control_log'), [{n: 0}], 'the canon start is not a change of side');
+  await call(db, owner, 'control_set', {planet: 'christophsis', side: 'cis'});
+  await call(db, owner, 'control_set', {planet: 'christophsis', side: 'cis'});
+  await call(db, owner, 'control_set', {planet: 'christophsis', side: 'rep'});
+  await call(db, owner, 'control_set', {planet: 'naboo', side: ''});
+  await call(db, owner, 'control_set', {planet: 'hoth', side: 'rep'});
+  const rep = (await call(db, null, 'map', {side: 'rep'})).controlLog, cis = (await call(db, null, 'map', {side: 'cis'})).controlLog;
+  assert.deepEqual(rep.map(h => [h.planet, h.prev, h.side]),
+    [['hoth', '', 'rep'], ['naboo', 'rep', ''], ['christophsis', 'cis', 'rep'], ['christophsis', 'rep', 'cis']], 'the same side twice is one change');
+  assert.ok(rep.every(h => typeof h.at === 'number' && Math.abs(Date.now() - h.at) < 600e3));
+  assert.deepEqual(cis, rep, 'the history is the same on both map versions');
+  await db.exec(galaxySql);
+  assert.deepEqual(await q('select count(*)::int n from voc_private.galaxy_control_log'), [{n: 4}]);
+  const sql = fs.readFileSync('cloud/galaxy.sql', 'utf8');
+  assert.match(sql, /create trigger galaxy_control_track after insert or update or delete on voc_private\.galaxy_control/);
+  assert.match(sql, /'версия',10\)/);
+});
