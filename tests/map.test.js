@@ -1721,3 +1721,28 @@ test('map 116: schematic world sizes on both maps, including moons and newly add
   }
   assert.deepEqual(radii[0], radii[1], 'Republic and CIS maps agree');
 });
+
+test('map 118: invented worlds show their dossier, original buildings, and owner-editable facts on both maps', async () => {
+  const p={id:'x-mor',name:'Моролондия',type:'forest',region:'outer',near:'ryloth',approx:true,ai:true,
+    about:'Речные долины и леса.',species:'моролондцы',climate:'Влажный',terrain:'Горы и реки',population:'Моролондцы',capital:'Морол',
+    lore:'Моролондия — зелёный мир.\n\nМорол стоит над рекой.',build:[['Террасы Морола','city','Город у реки.'],['Речной порт','port','Порт у воды.']]};
+  for (const page of ['map.html','map-cis.html']) {
+    const data={isOwner:true,open:true,edit:{rep:true,cis:true},planets:[p],news:[],fleets:[],control:{'x-mor':'neutral'}};
+    const g=cloudPage({page,data}); await g.tick(100);
+    g.click(g.planet('x-mor'));
+    const panel=g.d.getElementById('panel');
+    assert.match(panel.textContent,/Морол/); assert.match(panel.textContent,/Влажный/);
+    assert.match(panel.textContent,/Террасы Морола/); assert.match(panel.textContent,/Речной порт/);
+    const form=panel.querySelector('.ai-tools');
+    assert.equal(form.elements.climate.value,'Влажный'); assert.equal(form.elements.capital.value,'Морол');
+    form.elements.climate.value='Дождливый'; form.elements.capital.value='Новый Морол';
+    form.dispatchEvent(new g.w.Event('submit',{bubbles:true,cancelable:true})); await g.tick(30);
+    const payload=g.calls.find(c=>c[0]==='planet_update')[1];
+    assert.equal(payload.climate,'Дождливый'); assert.equal(payload.capital,'Новый Морол');
+    g.click(panel.querySelector('.dossier-btn')); await g.tick(60);
+    assert.match(g.d.getElementById('dossier').textContent,/Горы и реки/);
+    assert.match(g.d.getElementById('dossier').textContent,/Морол стоит над рекой/);
+    assert.equal(g.d.querySelectorAll('#dosText p').length,2,'two readable paragraphs');
+    g.w.close();
+  }
+});

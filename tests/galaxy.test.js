@@ -196,7 +196,7 @@ test('galaxy: named worlds get descriptions, invented names are refused, bots ge
   const db = await database();
   await call(db, owner, 'map');
   const installed = (await db.query('select rules,new_from from voc_private.galaxy_config')).rows[0];
-  assert.equal(installed.rules, 11);
+  assert.equal(installed.rules, 12);
   assert.ok(installed.new_from, 'new planets only from the moment of install');
   // Как будто версию 4 поставили три часа назад: все тестовые публикации — «новые».
   await db.exec("update voc_private.galaxy_config set new_from=now()-interval '3 hours'");
@@ -799,7 +799,7 @@ test('galaxy update 112: every change of side goes into a history (by the editor
   assert.deepEqual(await q('select count(*)::int n from voc_private.galaxy_control_log'), [{n: 4}]);
   const sql = fs.readFileSync('cloud/galaxy.sql', 'utf8');
   assert.match(sql, /create trigger galaxy_control_track after insert or update or delete on voc_private\.galaxy_control/);
-  assert.match(sql, /'версия',13\)/);
+  assert.match(sql, /'версия',14\)/);
 });
 
 test('galaxy update 113: «Бои на Миро» under the default «… | КОРУСАНТ» rubric, «атаковал Миро», «Миро атакован» — the AI is asked about a new world; new planets (from the news or added by the owner) get a side and so a zone on the map; older ones get the side of their neighbour once', async () => {
@@ -855,7 +855,7 @@ test('galaxy update 113: «Бои на Миро» under the default «… | КО
   assert.equal(map.control[b], 'rep');
   assert.equal(map.control[d], undefined, 'no neighbour — stays without a zone');
   assert.equal(map.control[miro.id], 'cis', 're-running keeps the news side');
-  assert.equal((await q('select rules from voc_private.galaxy_config'))[0].rules, 11);
+  assert.equal((await q('select rules from voc_private.galaxy_config'))[0].rules, 12);
 });
 
 test('galaxy-ai update 113: the AI is asked whose a new world is; only rep / cis / neutral / hutt pass', async () => {
@@ -979,5 +979,58 @@ test('galaxy 117: city names are never proposed as new planets and an unrelated 
   assert.equal((await db.query("select voc_private.galaxy_city($1::jsonb) city",[JSON.stringify({title:'Рита рассказывает о работе'})])).rows[0].city,'');
   assert.equal((await db.query("select voc_private.galaxy_city($1::jsonb) city",[JSON.stringify({title:'Город Рит освобождён'})])).rows[0].city,'ryloth');
   assert.deepEqual((await db.query("select voc_private.galaxy_pick($1::jsonb) p",[JSON.stringify({title:'Бои на Набу',body:'Город Риит прислал помощь.'})])).rows[0].p.ids,['naboo'], 'passing mention of a city cannot override a different planet in the headline');
+  await db.close();
+});
+
+test('galaxy 118: new-world profiles fill placeholders, preserve existing work, and keep editable facts and zones', async () => {
+  const db=await database({withShadow:false});
+  // Reproduce worlds created before this upgrade, including owner edits and an AI-written dossier.
+  await db.exec(`alter table voc_private.galaxy_planets disable trigger galaxy_profile_insert;
+    alter table voc_private.galaxy_planets disable trigger galaxy_profile_control;
+    insert into voc_private.galaxy_planets(id,name,about,forms,approx,site,lore) values
+      ('x-mor','Моролондия','Мир из новостей. Местоположение на карте пока приблизительное.',array['Моролондия','Моролондии'],true,'',''),
+      ('x-rot','Ротур','Мир из новостей. Местоположение на карте пока приблизительное.',array['Ротур','Ротура'],true,'',''),
+      ('x-por','Поровон','Владелец написал описание',array['Поровон'],false,'','Моя собственная история.'),
+      ('x-lan','Ланет','Другое описание',array['Ланет'],true,'voc','Существующее досье не заменять.');
+    insert into voc_private.galaxy_control(planet_id,side,source) values ('x-mor','cis','manual'),('x-rot','cis','news');
+    alter table voc_private.galaxy_planets enable trigger galaxy_profile_insert;
+    alter table voc_private.galaxy_planets enable trigger galaxy_profile_control;
+    update voc_private.galaxy_config set rules=11;`);
+  await db.exec(galaxySql);
+  const p=Object.fromEntries((await db.query("select * from voc_private.galaxy_planets where id like 'x-%'")).rows.map(x=>[x.name,x]));
+  assert.equal(p['Моролондия'].type,'forest'); assert.equal(p['Моролондия'].near,'ryloth'); assert.equal(p['Моролондия'].approx,true);
+  assert.match(p['Моролондия'].lore,/Моролондцы/); assert.match(p['Моролондия'].lore,/\n\n/); assert.equal(p['Моролондия'].capital,'Морол');
+  assert.equal(p['Ротур'].type,'dark'); assert.equal(p['Ротур'].region,'expansion'); assert.equal(p['Ротур'].near,'umbara');
+  assert.equal(p['Ротур'].capital,'Тален-Рот'); assert.ok(p['Ротур'].build.length>=3);
+  assert.equal(p['Поровон'].about,'Владелец написал описание'); assert.equal(p['Поровон'].lore,'Моя собственная история.'); assert.equal(p['Поровон'].capital,'');
+  assert.equal(p['Ланет'].lore,'Существующее досье не заменять.'); assert.equal(p['Ланет'].capital,'', 'do not attach conflicting fictional facts to an existing dossier');
+  const ctl=(await call(db,owner,'map')).control; assert.equal(ctl['x-mor'],'cis'); assert.equal(ctl['x-rot'],'cis'); assert.equal(ctl['x-lan'],'rep'); assert.equal(ctl['x-por'],undefined);
+  // Worlds created later get the same defaults; an AI war result may replace the tentative zone.
+  await db.exec("insert into voc_private.galaxy_planets(id,name,forms,approx) values ('x-miro-later','Миро',array['Миро'],true)");
+  const miro=(await db.query("select * from voc_private.galaxy_planets where id='x-miro-later'")).rows[0];
+  assert.match(miro.lore,/Мирен/); assert.equal(miro.type,'crystal'); assert.equal(miro.capital,'Мирен');
+  assert.equal((await call(db,owner,'map')).control['x-miro-later'],'neutral');
+  // Owner can edit the new structured facts; an SQL reinstall must not overwrite them.
+  await call(db,owner,'planet_update',{id:'x-mor',climate:'Новый климат',capital:'Новая столица',population:'Население по редакции',terrain:'Новый рельеф',approx:false});
+  await db.exec(galaxySql);
+  const fixed=(await db.query("select * from voc_private.galaxy_planets where id='x-mor'")).rows[0];
+  assert.equal(fixed.climate,'Новый климат'); assert.equal(fixed.capital,'Новая столица'); assert.equal(fixed.terrain,'Новый рельеф'); assert.equal(fixed.approx,false);
+  assert.equal((await call(db,owner,'map')).control['x-mor'],'cis');
+  await db.close();
+});
+
+test('galaxy 118: a news control for a new profiled planet supersedes its provisional lore zone', async () => {
+  const db=await database({withShadow:false});
+  await db.exec("insert into voc_private.galaxy_planets(id,name,forms,approx,site,type,about) values ('x-por-custom','Поровон',array['Поровон'],true,'voc','gas','Газовый гигант по новости')");
+  const preserved=(await db.query("select * from voc_private.galaxy_planets where id='x-por-custom'")).rows[0];
+  assert.equal(preserved.about,'Газовый гигант по новости'); assert.equal(preserved.type,'gas');
+  assert.equal(preserved.lore,''); assert.equal(preserved.climate,'', 'do not invent contradictory details on a customised world');
+  const article={id:'new-miro',createdAt:now-60000,title:'Бои на Миро',categoryLine:'ВОЙНА',paragraphs:['Миро обороняется.']};
+  await db.query("update public.voc_room set state=jsonb_set(state,'{articles,new-miro}',$1::jsonb),state_revision=state_revision+1 where id=1",[JSON.stringify(article)]);
+  await call(db,owner,'map'); const key=await token(db);
+  await db.query("select public.voc_galaxy('done',$1::jsonb)",[JSON.stringify({token:key,site:'voc',postId:'new-miro',result:'ok',planets:[{name:'Миро',side:'cis',forms:['Миро']}]})]);
+  const map=await call(db,owner,'map'); const miro=map.planets.find(p=>p.name==='Миро');
+  assert.ok(miro); assert.equal(map.control[miro.id],'cis');
+  assert.equal((await db.query('select source from voc_private.galaxy_control where planet_id=$1',[miro.id])).rows[0].source,'news');
   await db.close();
 });
