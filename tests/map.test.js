@@ -1685,3 +1685,39 @@ test('map 115: Echo passage links to the book with attribution and age rating', 
   assert.match(gate.textContent,/Михаил Саратников/); assert.match(gate.textContent,/18\+/);
   g.w.close();
 });
+
+test('map 116: schematic world sizes on both maps, including moons and newly added gas giants', async () => {
+  const data = {isOwner:false, open:true, planets:[
+    {id:'x-gas', name:'Облачный мир', type:'gas', region:'outer', near:'hoth'},
+    {id:'x-rock', name:'Каменный мир', type:'rocky', region:'outer', near:'hoth'}
+  ], news:[], fleets:[], control:{}};
+  const radii = [];
+  for (const page of ['map.html', 'map-cis.html']) {
+    const g = cloudPage({page, user:null, data});
+    await g.tick(80);
+    const r = id => Number(g.planet(id).querySelector('.orb-base').getAttribute('r'));
+    const hit = id => Number(g.planet(id).querySelector('.hit').getAttribute('r'));
+    assert.ok(r('bespin') > r('naboo') && r('bespin') > r('coruscant'), 'gas giant is larger than ordinary worlds, even the capital');
+    assert.ok(r('naboo') > r('endor') && r('naboo') > r('rishi'), 'small worlds and moons are smaller');
+    for (const id of ['endor','yavin-4','nar-shaddaa','pantora','carlac']) assert.ok(r(id) < r('naboo'), id + ' is a small moon');
+    assert.equal(r('x-gas'), r('bespin'), 'new gas giant uses the same scale');
+    assert.ok(r('x-rock') < r('x-gas'));
+    assert.ok(hit('endor') >= 17 && hit('endor') > r('endor'), 'small moons keep a generous target');
+    assert.ok(hit('bespin') < r('bespin') + 11, 'large targets do not unnecessarily cover neighbours');
+    for (const id of ['endor','bespin','x-gas']) {
+      const node=g.planet(id), rad=r(id);
+      assert.equal(Number(node.querySelector('.halo').getAttribute('r')), rad+3.5, 'halo follows globe');
+      assert.ok(Number(node.querySelector('.orb').getAttribute('width')) > rad*2, 'texture covers globe');
+      g.click(node.querySelector('.hit'));
+      assert.match(g.d.getElementById('panel').textContent, new RegExp(g.api.planets.find(p=>p.id===id).name));
+    }
+    const before=r('x-gas');
+    g.api.apply({...data, planets:data.planets.map(p=>({...p, about:'updated'}))});
+    assert.equal(r('x-gas'),before, 'rebuilding planets keeps the same size');
+    g.api.setView(4,100,100,false);
+    assert.equal(r('bespin'),14.5, 'zoom keeps relative size');
+    radii.push([r('bespin'),r('endor'),r('rishi'),r('x-gas'),r('x-rock')]);
+    g.w.close();
+  }
+  assert.deepEqual(radii[0], radii[1], 'Republic and CIS maps agree');
+});

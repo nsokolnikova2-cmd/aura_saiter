@@ -229,13 +229,22 @@
   var planetLayer = el('g', {'class': 'planets'}, screen);
   var nameLayer = el('g', {'class': 'pnames', 'aria-hidden': 'true'}, screen);   // подписи — поверх всех шаров
   function typeOf(p) { return D.types[p.type] || {name: p.type, color: '#ccc'}; }
-  function radius(p) { return p.capital ? 12 : p.major ? 10 : p.ai ? 6.5 : 7.5; }
+  // Условные размеры значков (не географический масштаб). Важность системы не определяет физический размер.
+  // Явный размер известного мира имеет приоритет; новые газовые гиганты получают крупный значок автоматически.
+  var SIZE_RADII = {moon: 5.3, small: 6.2, medium: 7.8, large: 9.6, giant: 14.5};
+  function radius(p) {
+    if (Object.prototype.hasOwnProperty.call(SIZE_RADII, p.size)) return SIZE_RADII[p.size];
+    if (p.type === 'gas') return SIZE_RADII.giant;
+    // Размер прочих миров приблизительный, но постоянный при обновлении и одинаковый на обеих картах.
+    return 7.2 + (hashOf(p.id || p.name) % 5) * 0.4;
+  }
   function makeNode(p) {
     var type = typeOf(p), rr = radius(p);
     var kind = Art && Art.kind ? Art.kind(p) : 'planet';
     var gp = el('g', {'class': 'planet' + (p.major ? ' major' : '') + (p.capital ? ' capital' : '') + (p.ai ? ' ai' : '') + (kind !== 'planet' ? ' k-obj k-' + kind : ''), tabindex: 0, role: 'button',
       'aria-label': p.name + ', ' + type.name + (p.zone ? ', ' + p.zone : ''), 'data-id': p.id}, planetLayer);
-    el('circle', {r: rr + 11, 'class': 'hit'}, gp);
+    // Минимальная зона нажатия у маленьких лун; у гигантов не раздуваем её, чтобы не закрывать соседей.
+    el('circle', {r: Math.max(17, rr + 4), 'class': 'hit'}, gp);
     el('circle', {r: rr + 13, 'class': 'sel'}, gp);
     el('circle', {r: rr + 7, 'class': 'news-ring'}, gp);
     el('circle', {r: rr + 3.5, 'class': 'halo'}, gp);
