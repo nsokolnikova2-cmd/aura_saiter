@@ -2272,8 +2272,16 @@
 
   // Тайник. Почти никто не найдёт: пустое место в Неизведанных Регионах, где нет ни одной системы, только еле видная
   // звёздочка. Четыре быстрых нажатия точно в неё — и открывается переход. Его нет ни в поиске, ни в списках, ни в счёте систем.
+  // Обновление 115: за переходом — вселенная книги Михаила Саратникова «Эхо. Клятва клона» (текст — автора книги).
   var ECHO = {x: wx(330), y: wx(1330), name: 'Вселенная Эхо', kind: 'Переход в другую вселенную',
-    text: 'Здесь кончается эта Галактика. За переходом начинается другая вселенная — со своими мирами, своими героями и своей историей.'};
+    text: ['Здесь кончается эта Галактика. За переходом — другая вселенная.',
+      'В далёком будущем среди звёзд существуют могущественные государства, древние народы и миры, о которых давно забыли. ' +
+      'Республика Согласия полагается на легионы клонов, Доминион хранит свои границы и тайны, а недоверие между ними не исчезает даже перед лицом общей угрозы.',
+      'Из глубин космоса надвигается Рой. Никто не знает, что его породило и как остановить. Возможно, ответы скрыты на Эхо-7 — ' +
+      'планете, которой нет на картах, среди руин цивилизации, исчезнувшей задолго до появления Республики.',
+      'В мире, где приказ может стоить жизни, а прошлое не желает оставаться забытым, каждому предстоит решить, за что он готов сражаться.'],
+    book: 'Эхо. Клятва клона', author: 'Михаил Саратников', age: '18+',
+    url: 'https://www.litres.ru/book/mikhail-saratnikov-34301884/ekho-kliatva-klona-75130464/'};
   el('circle', {cx: ECHO.x.toFixed(1), cy: ECHO.y.toFixed(1), r: 0.9, 'class': 'echo-star'}, world);
   var echoTaps = [], echoNode = null;
   function echoScreen() { var s = scale(); return [view.tx + ECHO.x * s, view.ty + ECHO.y * s]; }
@@ -2316,7 +2324,10 @@
     if (!g) {
       g = doc.createElement('div'); g.id = 'echoGate'; g.className = 'echo-gate'; g.setAttribute('role', 'dialog'); g.setAttribute('aria-modal', 'true'); g.setAttribute('aria-label', ECHO.name);
       g.innerHTML = '<div class="eg-swirl" aria-hidden="true"><i></i><i></i><i></i></div><div class="eg-box"><p class="eg-kind">' + esc(ECHO.kind) + '</p><h2>' + esc(ECHO.name) + '</h2>' +
-        '<p class="eg-text">' + esc(ECHO.text) + '</p><button type="button" class="eg-back">Вернуться в эту Галактику</button></div>';
+        ECHO.text.map(function (t, i) { return '<p class="eg-text' + (i ? '' : ' eg-lead') + '">' + esc(t) + '</p>'; }).join('') +
+        '<p class="eg-book">Книга «' + esc(ECHO.book) + '» — ' + esc(ECHO.author) + ' <span class="eg-age">' + esc(ECHO.age) + '</span></p>' +
+        '<div class="eg-btns"><a class="eg-read" href="' + esc(ECHO.url) + '" target="_blank" rel="noopener">Войти во Вселенную Эхо — читать книгу</a>' +
+        '<button type="button" class="eg-back">Вернуться в эту Галактику</button></div></div>';
       doc.body.appendChild(g);
       g.querySelector('.eg-back').onclick = function () { g.hidden = true; };
     }

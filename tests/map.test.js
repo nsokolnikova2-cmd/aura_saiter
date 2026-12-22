@@ -1675,3 +1675,13 @@ test('map update 114: the secret link map.html#echo flies to the hidden star and
   assert.match(g.d.getElementById('echoGate').textContent, /Вселенная Эхо/);
   g.w.close();
 });
+
+test('map 115: Echo passage links to the book with attribution and age rating', async () => {
+  const g = cloudPage({user: null, data: {isOwner: false, open: true, edit: null, fleets: [], control: {}, controlLog: [], planets: [], news: []}, hash:'#echo'});
+  await g.tick(600); g.click(g.d.querySelector('.echo'));
+  const gate=g.d.getElementById('echoGate'), link=gate.querySelector('.eg-read');
+  assert.equal(link.href,'https://www.litres.ru/book/mikhail-saratnikov-34301884/ekho-kliatva-klona-75130464/');
+  assert.equal(link.target,'_blank'); assert.match(link.rel,/noopener/);
+  assert.match(gate.textContent,/Михаил Саратников/); assert.match(gate.textContent,/18\+/);
+  g.w.close();
+});
