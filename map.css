@@ -828,12 +828,12 @@ body.in-orbit .map-ships, body.in-dossier .map-ships { visibility: hidden; }
 .og-mark::after { content: ""; position: absolute; left: 50%; top: 100%; width: 2px; height: 14px; margin-left: -1px; background: linear-gradient(rgba(13, 221, 253, 0.8), transparent); }
 .og-pin::before { content: ""; position: absolute; left: -16px; top: -7px; width: 32px; height: 14px; border-radius: 50%; background: radial-gradient(rgba(0, 0, 0, 0.55), transparent 70%); }
 .og-pin.on .og-mark, .og-pin:hover .og-mark { background: radial-gradient(circle at 50% 40%, rgba(255, 214, 120, 0.55), rgba(60, 40, 10, 0.9) 70%); border-color: var(--gold, #ffcf6a); color: #fff3d6; box-shadow: 0 0 16px rgba(255, 200, 90, 0.6); }
-/* Обновление 108: на участке стоят объёмные модели построек (площадка модели лежит на плите). */
-.og-model { display: none; position: absolute; left: -54px; top: -79px; width: 108px; height: 108px; transform: rotateX(-56deg); transform-origin: 50% 73%;
-  filter: drop-shadow(0 3px 3px rgba(0, 0, 0, 0.55)); transition: filter 0.2s; }
-.og-pin.m-ready .og-model { display: block; }
-.og-pin.m-ready .og-mark, .og-pin.m-ready::before { display: none; }
-.og-pin.m-ready.on .og-model, .og-pin.m-ready:hover .og-model { filter: drop-shadow(0 0 5px rgba(255, 200, 90, 0.95)) drop-shadow(0 0 12px rgba(255, 200, 90, 0.5)); }
+/* Обновление 109: модели построек рисуются на отдельном холсте поверх участка — ровно, без перекоса.
+   Метка остаётся (невидимой) кнопкой побольше; полоска .og-scale нужна, чтобы узнать масштаб перспективы в этом месте. */
+#orbitModels { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 1; }
+.og-scale { position: absolute; left: -20px; top: -1px; width: 40px; height: 2px; visibility: hidden; pointer-events: none; }
+.og-pin.m-ready .og-mark { opacity: 0; left: -34px; width: 68px; height: 80px; border-radius: 30%; }
+.og-pin.m-ready .og-mark::after, .og-pin.m-ready::before { display: none; }
 .ob-model { display: none; width: 100%; height: 100%; border-radius: 50%; }
 .ob-item.m-ready .ob-model { display: block; }
 .ob-item.m-ready .ob-icon svg { display: none; }
@@ -854,7 +854,6 @@ body.in-orbit .map-ships, body.in-dossier .map-ships { visibility: hidden; }
   .orbit-stage { padding: 2px 0 6px; }
   .orbit-stage { --sky-h: 150px; }
   .orbit-dock { display: none !important; }
-  .og-model { left: -38px; top: -55px; width: 76px; height: 76px; }
   .fl-side { max-width: 49%; }
   .orbit-fleets .fp-ships { display: none; }
   .orbit-fleets .fleet-panel { padding: 2px 7px 3px 9px; }
