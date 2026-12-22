@@ -253,7 +253,7 @@
     coruscant: {lights: 1.2}, tatooine: {hue: 6}, geonosis: {hue: -14}, jakku: {hue: 0}, kashyyyk: {sea: 0.42},
     naboo: {sea: 0.56}, kamino: {sea: 0.86}, alderaan: {sea: 0.5}, dathomir: {hue: 75}, exegol: {hue: 0},
     mustafar: {}, bespin: {hue: -8}, felucia: {hue: 60}, ryloth: {hue: -6}, mandalore: {}, hoth: {}, umbara: {hue: 50},
-    korriban: {hue: -30}, scarif: {sea: 0.82}, 'mon-cala': {sea: 0.88}, endor: {sea: 0.4}, 'yavin-4': {sea: 0.38}
+    korriban: {hue: -30}, scarif: {sea: 0.82}, 'mon-cala': {sea: 0.88}, endor: {sea: 0.4}, 'yavin-4': {sea: 0.38}, tinnel: {sea: 0.3}
   };
 
   var cache = {};
@@ -1881,7 +1881,7 @@
     saleucami: 'mesa river rocks village', scarif: 'sea islands bunkers', serenno: 'mtn trees fields district', shola: 'volcano lava craters',
     'sluis-van': 'towers city docks canals', sullust: 'volcano lava domes', taris: 'towers city ruins', tatooine: 'mesa dunes village track',
     'telos-iv': 'hills trees walls bunkers', teth: 'spires bigtrees mist ruins', 'the-maw': 'none glow craters', 'the-wheel': 'none deck neon pads',
-    thyferra: 'hills trees lakes domes', tibrin: 'sea reef stilts', trandosha: 'mtn trees rocks', ubrikkia: 'mtn district rocks lakes',
+    thyferra: 'hills trees lakes domes', tibrin: 'sea reef stilts', tinnel: 'bigtrees trees river village trees', trandosha: 'mtn trees rocks', ubrikkia: 'mtn district rocks lakes',
     umbara: 'spires glow trees mist', utapau: 'mesa sinkholes rocks craters', 'vergesso-asteroids': 'flat debris pads', vulpter: 'industry city smog mines',
     wayland: 'mtn bigtrees mist ruins', 'yag-dhul': 'hills rocks craters district', 'yavin-4': 'bigtrees trees pyramids mist',
     ylesia: 'hills pools industry mist', tython: 'mtn rocks ruins lakes', prakith: 'spires mist ruins', 'empress-teta': 'industry city mines',

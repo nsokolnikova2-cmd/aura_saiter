@@ -304,6 +304,7 @@ insert into voc_private.galaxy_catalog(id,name,region,forms) values
 ('the-maw','Скопление Утроба','outer','{"Скопление Утроба","Скопление Утробы","Скопление Утробе","Скопление Утробу","Скопление Утробой","СКОПЛЕНИЕ УТРОБА","СКОПЛЕНИЕ УТРОБЫ","СКОПЛЕНИЕ УТРОБЕ","СКОПЛЕНИЕ УТРОБУ","СКОПЛЕНИЕ УТРОБОЙ","Утроба","Утробы","Утробе","Утробу","Утробой","УТРОБА","УТРОБЫ","УТРОБЕ","УТРОБУ","УТРОБОЙ"}'),
 ('the-wheel','Станция Колесо','mid','{"Станция Колесо","СТАНЦИЯ КОЛЕСО"}'),
 ('thyferra','Тайферра','inner','{"Тайферра","Тайферры","Тайферре","Тайферру","Тайферрой","ТАЙФЕРРА","ТАЙФЕРРЫ","ТАЙФЕРРЕ","ТАЙФЕРРУ","ТАЙФЕРРОЙ"}'),
+('tinnel','Тинель','colonies','{"Тинель","Тинеля","Тинелю","Тинеле","Тинелем","ТИНЕЛЬ","ТИНЕЛЯ","ТИНЕЛЮ","ТИНЕЛЕ","ТИНЕЛЕМ","Тинель IV","ТИНЕЛЬ IV","Тиннел","Тиннела","Тиннелу","Тиннеле","Тиннелом","ТИННЕЛ","ТИННЕЛА","ТИННЕЛУ","ТИННЕЛЕ","ТИННЕЛОМ","Тиннел IV","ТИННЕЛ IV"}'),
 ('tibrin','Тибрин','mid','{"Тибрин","Тибрина","Тибрину","Тибрине","Тибрином","ТИБРИН","ТИБРИНА","ТИБРИНУ","ТИБРИНЕ","ТИБРИНОМ"}'),
 ('trandosha','Трандоша','mid','{"Трандоша","Трандоши","Трандоше","Трандошу","Трандошей","ТРАНДОША","ТРАНДОШИ","ТРАНДОШЕ","ТРАНДОШУ","ТРАНДОШЕЙ"}'),
 ('ubrikkia','Убриккия','outer','{"Убриккия","Убриккии","Убриккию","Убриккией","УБРИККИЯ","УБРИККИИ","УБРИККИЮ","УБРИККИЕЙ"}'),
@@ -339,6 +340,28 @@ insert into voc_private.galaxy_catalog(id,name,region,forms) values
 ('mortis','Мортис','unknown','{"Мортис","Мортиса","Мортису","Мортисе","Мортисом","МОРТИС","МОРТИСА","МОРТИСУ","МОРТИСЕ","МОРТИСОМ"}'),
 ('exegol','Экзегол','unknown','{"Экзегол","Экзегола","Экзеголу","Экзеголе","Экзеголом","ЭКЗЕГОЛ","ЭКЗЕГОЛА","ЭКЗЕГОЛУ","ЭКЗЕГОЛЕ","ЭКЗЕГОЛОМ"}');
 -- CATALOG-END
+-- Планета, которую раньше добавил ИИ по новостям, а теперь она есть на карте (то же название, например «Тинель»):
+-- её новости, карты, флоты и сторона переходят к планете карты, лишняя запись удаляется. Повторный запуск ничего не меняет.
+do $$
+declare r record;
+begin
+  for r in select p.id as old_id, c.id as new_id from voc_private.galaxy_planets p
+      join voc_private.galaxy_catalog c on p.id<>c.id
+        and (lower(c.name)=lower(p.name) or exists(select 1 from unnest(c.forms) f where lower(f)=lower(p.name))) loop
+    update voc_private.galaxy_news n set planet_id=r.new_id where n.planet_id=r.old_id
+      and not exists(select 1 from voc_private.galaxy_news m where m.site=n.site and m.post_id=n.post_id and m.planet_id=r.new_id);
+    delete from voc_private.galaxy_news where planet_id=r.old_id;
+    update voc_private.galaxy_hidden h set planet_id=r.new_id where h.planet_id=r.old_id
+      and not exists(select 1 from voc_private.galaxy_hidden m where m.site=h.site and m.post_id=h.post_id and m.planet_id=r.new_id);
+    delete from voc_private.galaxy_hidden where planet_id=r.old_id;
+    update voc_private.galaxy_maps set planet_id=r.new_id where planet_id=r.old_id;
+    update voc_private.galaxy_fleets set planet_id=r.new_id where planet_id=r.old_id;
+    update voc_private.galaxy_control set planet_id=r.new_id where planet_id=r.old_id
+      and not exists(select 1 from voc_private.galaxy_control where planet_id=r.new_id);
+    delete from voc_private.galaxy_control where planet_id=r.old_id;
+    delete from voc_private.galaxy_planets where id=r.old_id;
+  end loop;
+end $$;
 
 create or replace function voc_private.galaxy_plain(v text) returns text
 language sql immutable set search_path='' as $$
