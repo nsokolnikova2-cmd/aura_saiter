@@ -519,6 +519,15 @@ begin
       '(^|[^А-Яа-яЁё])([Нн]а|[Сс]о?|[Уу]|[Кк]о?|[Нн]ад|[Пп]од|[Ии]з|[Оо]коло|[Вв]озле|[Бб]лиз|[Оо]рбит[аеуы]|[Вв] систем[еу]|[Сс]истем[аеуы]|[Пп]ланет[аеуы]|[Лл]ун[аеуы])\s+([А-ЯЁ][а-яё]{2,}(-[А-ЯЁ0-9][а-яё0-9]*)?)','g') loop
     v:=v||m[3];
   end loop;
+  -- Версия 11 (обновление 113): «Флот атаковал Миро», «Жители Миро», «Миро атакован» — мир назван и без предлога.
+  for m in select regexp_matches(t,
+      '(^|[^А-Яа-яЁё])([Жж]ител[иьейям]*|[Нн]аселени[еяю]|[Пп]равительств[оау]|[Гг]убернатор[ау]?|[Сс]толиц[аеуы]|[Нн]еб[оау]|[Бб]о[иёяю]|[Бб]ой|[Оо]борон[аеуы]|[Оо]сад[аеуы]|[Бб]локад[аеуы]|[Шш]турм[ау]?|[Зз]ахват[ау]?|[Оо]свобождени[еяю]|[Пп]адени[еяю]|[Вв]торжени[еяю]|[Аа]так[аеуи]|[Аа]таковал[аио]?|[Зз]ахватил[аио]?|[Оо]садил[аио]?|[Оо]свободил[аио]?|[Бб]локировал[аио]?|[Пп]окинул[аио]?|[Пп]осетил[аио]?)\s+([А-ЯЁ][а-яё]{2,}(-[А-ЯЁ0-9][а-яё0-9]*)?)','g') loop
+    v:=v||m[3];
+  end loop;
+  for m in select regexp_matches(coalesce(p_src->>'title',''),
+      '^\s*([А-ЯЁ][а-яё]{2,}(-[А-ЯЁ0-9][а-яё0-9]*)?)\s+(атакован|захвачен|осажд[её]н|освобожд[её]н|блокирован|окруж[её]н|пал|пала|пало|в огне|под ударом|в осаде|в блокаде)','g') loop
+    v:=v||m[1];
+  end loop;
   return coalesce((select array_agg(distinct c) from unnest(v) c
     where char_length(c)>=3
       and not exists(select 1 from unnest(stems) st, regexp_split_to_table(lower(c),'[ -]') wd where wd like st||'%')
@@ -631,6 +640,10 @@ begin
     when not v_enabled or p_at<now()-interval '3 days' then 'skip'
     when n=0 and not exists(select 1 from voc_private.galaxy_news where site=p_site and post_id=p_id) then 'queued'
     when v_new is not null and p_at>=v_new and coalesce(v_pick->>'method','')<>'tag'
+      and cardinality(voc_private.galaxy_candidates(p_src))>0 then 'queued'
+    -- Версия 11 (обновление 113): рубрика «… | КОРУСАНТ» часто остаётся из формы. Если, кроме неё, планеты нет,
+    -- а в тексте назван незнакомый мир («Бои на Миро»), — ИИ всё равно посмотрит, не новая ли это планета.
+    when v_new is not null and p_at>=v_new and v_pick->'ids'='["coruscant"]'::jsonb
       and cardinality(voc_private.galaxy_candidates(p_src))>0 then 'queued'
     else 'skip' end;
   -- Версия 8: военные новости за 30 дней — в очередь проверки «кто захватил / освободил».
@@ -896,6 +909,20 @@ begin
               v_new_id:=v_id;
               insert into voc_private.galaxy_log(site,post_id,title,result,detail)
               values(v_site,v_post,left(coalesce(v_src->>'title',''),300),'new','Новая планета: '||v_name);
+              -- Версия 11 (обновление 113): у новой планеты сразу своя сторона (по новости или канону) — и своя зона на карте.
+              if coalesce(x->>'side','') in ('rep','cis','neutral','hutt') then
+                insert into voc_private.galaxy_control(planet_id,side,source,news_at,why,updated_at)
+                values(v_id,x->>'side','news',r.posted_at,left(coalesce(v_src->>'title',''),300),now())
+                on conflict (planet_id) do nothing;
+              elsif v_near<>'' then
+                -- ИИ не знает, чей мир, — пока как у соседа (по канону, любая новость и редакция это перебивают).
+                insert into voc_private.galaxy_control(planet_id,side,source)
+                select v_id,k.side,'lore' from voc_private.galaxy_control k where k.planet_id=v_near
+                on conflict (planet_id) do nothing;
+              end if;
+              -- Военная сводка о новом мире проверяется ещё раз: теперь ИИ знает эту планету.
+              update voc_private.galaxy_seen set war='queued',war_after=now(),war_tries=0,war_lock=null
+                where site=v_site and post_id=v_post and war in ('done','failed') and voc_private.galaxy_warlike(v_src);
             else v_id:=voc_private.galaxy_find(v_name); end if;
           end if;
           if v_id is not null then
@@ -1170,6 +1197,15 @@ begin
       v_near,left(voc_private.galaxy_plain(p_data->>'about'),300),left(voc_private.galaxy_plain(p_data->>'species'),60),
       left(btrim(replace(coalesce(p_data->>'lore',''),'<','')),1500),v_forms,false);
     insert into voc_private.galaxy_log(result,detail) values('new','Владелец добавил планету: '||v_name);
+    -- Версия 11 (обновление 113): сторона новой планеты — выбранная владельцем или, по умолчанию, как у соседа.
+    if p_data->>'side' in ('rep','cis','neutral','hutt') then
+      insert into voc_private.galaxy_control(planet_id,side,source) values(v_id,p_data->>'side','manual')
+      on conflict (planet_id) do update set side=excluded.side,source='manual',news_at=null,why='',updated_at=now();
+    elsif coalesce(p_data->>'side','')='' and v_near<>'' then
+      insert into voc_private.galaxy_control(planet_id,side,source)
+      select v_id,k.side,'lore' from voc_private.galaxy_control k where k.planet_id=v_near
+      on conflict (planet_id) do nothing;
+    end if;
     update voc_private.galaxy_seen set sig='' where posted_at>=now()-interval '30 days';
     update voc_private.galaxy_config set voc_revision=-1 where id=1;
     perform voc_private.galaxy_scan();
@@ -1243,6 +1279,8 @@ begin
   elsif p_action='planet_delete' then
     delete from voc_private.galaxy_planets where id=p_data->>'id';
     if not found then raise exception 'GALAXY_NOT_FOUND'; end if;
+    -- Версия 11: вместе с планетой исчезает и её зона на карте.
+    delete from voc_private.galaxy_control where planet_id=p_data->>'id';
     for x in select jsonb_build_object('s',site,'p',post_id) from voc_private.galaxy_news where planet_id=p_data->>'id' loop
       delete from voc_private.galaxy_news where site=x->>'s' and post_id=x->>'p' and planet_id=p_data->>'id';
       perform voc_private.galaxy_poke(x->>'s',x->>'p');
@@ -1335,6 +1373,25 @@ do $$ begin
     values('rules','Стороны по канону: Республика, КНС, нейтралы, хатты и пираты. ИИ проверит новости на захваты — в очереди '||
       (select count(*) from voc_private.galaxy_seen where war='queued'));
   end if;
+  -- Версия 11 (обновление 113): у планет, добавленных раньше по новостям, без стороны — сторона соседа (по канону;
+  -- новость и редакция её перебивают), чтобы у них была зона на карте. Их военные новости ИИ перечитает ещё раз.
+  if (select rules from voc_private.galaxy_config where id=1)<9 then
+    insert into voc_private.galaxy_control(planet_id,side,source)
+    select p.id,k.side,'lore' from voc_private.galaxy_planets p join voc_private.galaxy_control k on k.planet_id=p.near
+    where not exists(select 1 from voc_private.galaxy_control m where m.planet_id=p.id)
+    on conflict (planet_id) do nothing;
+    update voc_private.galaxy_seen s set war='queued',war_after=now(),war_tries=0,war_lock=null
+    from voc_private.galaxy_planets p
+    where p.site=s.site and p.post_id=s.post_id and s.war in ('done','failed','skip')
+      and voc_private.galaxy_warlike(voc_private.galaxy_source(s.site,s.post_id));
+    update voc_private.galaxy_config set rules=9 where id=1;
+    insert into voc_private.galaxy_log(result,detail)
+    values('rules','Новые планеты получили сторону и зону на карте: '||(select count(*) from voc_private.galaxy_control k
+      join voc_private.galaxy_planets p on p.id=k.planet_id));
+    -- Публикации, где новый мир пропустили (рубрика «КОРУСАНТ», «атаковал Миро»…), — ИИ перечитает один раз.
+    insert into voc_private.galaxy_log(result,detail)
+    values('rules','Поиск пропущенных новых планет: в очереди '||voc_private.galaxy_discover()||' публикаций');
+  end if;
 end $$;
 
 -- Будильник: раз в минуту смотрит новые публикации и будит galaxy-ai, только когда для ИИ есть работа.
@@ -1378,4 +1435,5 @@ select jsonb_build_object('планет_на_карте',(select count(*) from v
   'военных_новостей_в_очереди_ИИ',(select count(*) from voc_private.galaxy_seen where war='queued'),
   'заявок разработчику',(select count(*) from voc_private.galaxy_requests where status<>'done'),
   'смен_сторон_в_истории',(select count(*) from voc_private.galaxy_control_log),
-  'версия',10) as "карта галактики";
+  'новых_планет_со_стороной',(select count(*) from voc_private.galaxy_control k join voc_private.galaxy_planets p on p.id=k.planet_id),
+  'версия',11) as "карта галактики";

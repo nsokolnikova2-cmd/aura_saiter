@@ -1931,6 +1931,9 @@
       '<label>Вид<select name="type">' + options(types, 'rocky') + '</select></label>' +
       '<label>Область<select name="region">' + options(regs, 'outer') + '</select></label>' +
       '<label>Рядом с<select name="near">' + options(nears, '') + '</select></label>' +
+      // Обновление 113: чей это мир — у новой планеты сразу своя зона на карте («как у соседа» — сторона планеты рядом).
+      '<label>Чей мир<select name="side">' + options([['', 'как у соседа'], ['rep', CTL_NAME.rep], ['cis', CTL_NAME.cis],
+        ['neutral', CTL_NAME.neutral], ['hutt', CTL_NAME.hutt], ['none', 'ничей (без зоны)']], '') + '</select></label>' +
       '<label>Описание<input name="about" maxlength="300" placeholder="Пара слов о мире"></label>' +
       '<label>Жители<input name="species" maxlength="60"></label>' +
       '<label>Подробное досье<textarea name="lore" maxlength="1500" rows="4" placeholder="История, города, чем знаменит мир"></textarea></label>' +
@@ -1969,7 +1972,7 @@
     var f = e.target.elements, name = f.name.value.trim().replace(/\s+/g, ' ');
     if (name) name = name.charAt(0).toUpperCase() + name.slice(1);
     var data = {name: name, type: f.type.value, region: f.region.value, near: f.near.value, about: f.about.value.trim(),
-      species: f.species.value.trim(), lore: f.lore.value.trim(), forms: formsOf(name)};
+      species: f.species.value.trim(), lore: f.lore.value.trim(), forms: formsOf(name), side: f.side ? f.side.value : ''};
     act('planet_add', data, 'Планета «' + name + '» добавлена').then(function (ok) { if (ok) { addOpen = false; renderOwner(); } });
   });
   $('ownerSection').addEventListener('change', function (e) {
@@ -2013,7 +2016,8 @@
   world.insertBefore(terrLayer, laneLayer);
   var terrKey = '';
   function territoryCells() {
-    var own = planets.filter(function (p) { return control[p.id] && !p.ai; });
+    // Обновление 113: новые планеты (из новостей и добавленные владельцем) тоже дают свою зону.
+    var own = planets.filter(function (p) { return control[p.id]; });
     if (!own.length) return null;
     var x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     own.forEach(function (p) { x0 = Math.min(x0, p.x); y0 = Math.min(y0, p.y); x1 = Math.max(x1, p.x); y1 = Math.max(y1, p.y); });
@@ -2021,7 +2025,6 @@
     var step = Math.max(2, Math.max(x1 - x0, y1 - y0) / 640), W = Math.ceil((x1 - x0) / step), H = Math.ceil((y1 - y0) / step);
     var cell = TERR_R, grid = {};
     planets.forEach(function (p) {
-      if (p.ai) return;
       var k = Math.floor(p.x / cell) + ',' + Math.floor(p.y / cell);
       (grid[k] = grid[k] || []).push({x: p.x, y: p.y, o: control[p.id] || ''});
     });
@@ -2039,7 +2042,8 @@
   var terrT = 0;
   function paintTerritory() { clearTimeout(terrT); terrT = setTimeout(paintTerritoryNow, terrKey ? 90 : 0); }
   function paintTerritoryNow() {
-    var key = filters.terr ? JSON.stringify(control) + planets.length : 'off';
+    var key = filters.terr ? JSON.stringify(control) + planets.filter(function (p) { return control[p.id]; })
+      .map(function (p) { return p.id + '@' + Math.round(p.x) + ',' + Math.round(p.y); }).join(';') + planets.length : 'off';
     if (key === terrKey) return;
     terrKey = key;
     terrLayer.textContent = '';
@@ -2448,6 +2452,8 @@
     showTip: showTip, hideTip: hideTip, flyersOf: flyersOf, week: week, openSide: openSide, closeSide: closeSide,
     get ships() { return {orbit: orbitSkyArt, dossier: dosShips}; },
     setTime: setTime, get timeWeek() { return timeWeek; }, startTour: startTour, endTour: endTour, get skyFx() { return skyFx; },
-    get life() { return orbitLife; }, setTerritory: setTerr, setTrade: setTrade
+    get life() { return orbitLife; }, setTerritory: setTerr, setTrade: setTrade,
+    // Обновление 113: чья зона в точке карты (для проверки: у новых планет тоже есть зона).
+    territoryAt: function (x, y) { var T = territoryCells(); return T ? territoryAt(T, x, y).o : ''; }
   };
 })();
