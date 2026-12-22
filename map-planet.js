@@ -94,7 +94,7 @@
   // Возвращает функцию (x,y,z — точка на сфере, lat — широта) → пишет цвет, свечение ночью и облака.
   function surface(type, N, rnd, look) {
     var sea = look.sea, hue = look.hue || 0, o = [rnd() * 50, rnd() * 50, rnd() * 50];
-    var out = {c: [0, 0, 0], e: 0, ec: [255, 200, 120], cl: 0};
+    var out = {c: [0, 0, 0], e: 0, ec: [255, 200, 120], cl: 0, h: 0.5, s: 0};
     var land, cloudCover = 0.5, cloudScale = 2.2;
     switch (type) {
       case 'forest':
@@ -106,6 +106,7 @@
           else out.c = ramp(land, (h - sea) / (1 - sea) * 1.4);
           var pole = Math.abs(lat) + (N.noise(x * 6, y * 6, z * 6) - 0.5) * 0.18;
           if (pole > 1.25) out.c = mix(out.c, [236, 244, 250], smooth(1.25, 1.35, pole));
+          out.h = h < sea ? sea : h; out.s = h < sea ? 1 : 0;
           out.e = 0; out.cl = cloud(x, y, z); return out;
         };
       case 'ocean':
@@ -116,6 +117,7 @@
           var deep = N.fbm(x * 4 + 9, y * 4, z * 4, 3);
           out.c = h < sea ? mix(ramp(OCEAN, h / sea * 0.9), [20, 90, 160], deep * 0.35) : ramp(land, (h - sea) / (1 - sea) * 3);
           if (Math.abs(lat) > 1.3) out.c = mix(out.c, [230, 242, 250], smooth(1.3, 1.42, Math.abs(lat)));
+          out.h = h < sea ? sea : h; out.s = h < sea && Math.abs(lat) <= 1.3 ? 1 : 0;
           out.e = 0; out.cl = cloud(x, y, z); return out;
         };
       case 'desert':
@@ -126,20 +128,30 @@
           var dune = Math.sin((x * 3 + z * 2 + N.fbm(x * 3, y * 3, z * 3, 3) * 6) * 9) * 0.04;
           var rock = N.ridged(x * 3 + o[1], y * 3, z * 3 + o[0], 4);
           var t = h * 1.2 - 0.1 + dune - (rock > 0.62 ? (rock - 0.62) * 1.4 : 0);
-          out.c = shiftHue(ramp(land, t), hue); out.e = 0; out.cl = cloud(x, y, z) * 0.6; return out;
+          out.c = shiftHue(ramp(land, t), hue); out.h = t + rock * 0.25; out.s = 0; out.e = 0; out.cl = cloud(x, y, z) * 0.6; return out;
         };
       case 'urban':
+        // Обновление 107: город на всю планету — районы разного цвета, светлые магистрали по границам районов,
+        // улицы-каньоны, тёмные заводские зоны; ночью — огни вдоль магистралей и в центрах районов.
         cloudCover = 0.22;
         return function (x, y, z, lat) {
           var big = N.fbm(x * 2 + o[0], y * 2 + o[1], z * 2 + o[2], 4);
-          var blocks = N.noise(x * 55, y * 55, z * 55), fine = N.noise(x * 140, y * 140, z * 140);
-          var g = 70 + big * 70 + blocks * 40 + fine * 20;
-          out.c = shiftHue([g * 1.02, g * 0.98, g * 0.9 + 10], hue);
-          var grid = Math.max(0, 1 - Math.abs(Math.sin(Math.atan2(z, x) * 90)) * 14) + Math.max(0, 1 - Math.abs(Math.sin(lat * 90)) * 14);
-          if (grid > 0.2) out.c = mix(out.c, [180, 170, 150], 0.35);
-          var lights = Math.pow(N.noise(x * 70 + 3, y * 70, z * 70), 2.2) * 1.4 + grid * 0.5;
-          if (Math.abs(lat) > 1.36) { out.c = mix(out.c, [225, 232, 240], smooth(1.36, 1.45, Math.abs(lat))); lights *= 0.2; }
-          out.e = Math.min(1, lights * (0.55 + big * 0.6)); out.ec = [255, 196, 110];
+          var cc = N.cells(x * 26 + o[1], y * 26 + o[2], z * 26 + o[0]), dist = cc[2], edge = cc[1] - cc[0];
+          var blocks = N.noise(x * 60, y * 60, z * 60), fine = N.noise(x * 150, y * 150, z * 150);
+          var tone = mix([92, 98, 112], [150, 146, 138], dist * 0.3 + big * 0.7);
+          if (dist < 0.12) tone = mix(tone, [74, 68, 62], 0.45);                 // заводские районы
+          else if (dist > 0.93) tone = mix(tone, [196, 188, 170], 0.35);          // светлые центры
+          var v = 0.82 + blocks * 0.26 + fine * 0.12;
+          var c = [tone[0] * v, tone[1] * v, tone[2] * v * 1.02];
+          var grid = Math.max(0, 1 - Math.abs(Math.sin(Math.atan2(z, x) * 140)) * 10) + Math.max(0, 1 - Math.abs(Math.sin(lat * 140)) * 10);
+          if (grid > 0.3) c = mix(c, [40, 44, 54], 0.25);
+          var road = edge < 0.06 ? 1 - edge / 0.06 : 0;
+          if (road > 0) c = mix(c, [196, 188, 170], road * 0.3);
+          var lights = Math.pow(N.noise(x * 70 + 3, y * 70, z * 70), 2.2) * 1.1 + road * 0.9 + (dist > 0.9 ? 0.5 : 0) + grid * 0.15;
+          if (Math.abs(lat) > 1.36) { c = mix(c, [225, 232, 240], smooth(1.36, 1.45, Math.abs(lat))); lights *= 0.2; }
+          out.c = shiftHue(c, hue);
+          out.e = Math.min(1, lights * (0.5 + big * 0.6)); out.ec = road > 0.3 ? [255, 214, 150] : [255, 190, 110];
+          out.h = 0.5 + (blocks - 0.5) * 0.35 + fine * 0.1 - road * 0.12 - grid * 0.05 + (dist > 0.9 ? 0.08 : 0); out.s = 0.12;
           out.cl = cloud(x, y, z) * 0.7; return out;
         };
       case 'volcano':
@@ -151,7 +163,7 @@
           out.c = [base * 1.1, base * 0.72, base * 0.6];
           var lava = smooth(0.7, 0.9, r) + smooth(0.66, 0.78, h) * 0.8;
           if (lava > 0) out.c = mix(out.c, [255, 110, 30], Math.min(1, lava) * 0.9);
-          out.e = Math.min(1, lava * 1.2); out.ec = [255, 120, 30];
+          out.e = Math.min(1, lava * 1.2); out.ec = [255, 120, 30]; out.h = h * 0.6 + r * 0.5 - Math.min(1, lava) * 0.2; out.s = 0;
           out.cl = cloud(x, y, z) * 0.55; return out;
         };
       case 'ice':
@@ -163,6 +175,7 @@
           out.c = ramp(land, h * 1.3 - 0.1);
           if (crack > 0.8) out.c = mix(out.c, [80, 140, 190], (crack - 0.8) * 3);
           if (h < 0.34) out.c = mix(out.c, [110, 120, 130], smooth(0.34, 0.28, h));
+          out.h = h - (crack > 0.8 ? (crack - 0.8) * 0.6 : 0); out.s = 0.4;
           out.e = 0; out.cl = cloud(x, y, z); return out;
         };
       case 'gas':
@@ -177,7 +190,7 @@
           if (dl > Math.PI) dl -= 2 * Math.PI; if (dl < -Math.PI) dl += 2 * Math.PI;
           var sd = dl * dl / 0.09 + dlat * dlat / 0.02;
           if (sd < 1) c = mix(c, [200, 90, 70], (1 - sd) * 0.8);
-          out.c = shiftHue(c, hue); out.e = 0; out.cl = 0; return out;
+          out.c = shiftHue(c, hue); out.h = 0.5 + w * 0.06; out.s = 0; out.e = 0; out.cl = 0; return out;
         };
       case 'crystal':
         cloudCover = 0.18;
@@ -188,7 +201,7 @@
           var facet = 0.35 + cc[2] * 0.65;
           out.c = mix([18, 60, 70], [120, 240, 230], facet * (0.4 + h * 0.6));
           if (edge < 0.06) out.c = mix(out.c, [230, 255, 255], (0.06 - edge) * 12);
-          out.e = facet > 0.85 ? (facet - 0.85) * 4 : 0; out.ec = [120, 255, 240];
+          out.e = facet > 0.85 ? (facet - 0.85) * 4 : 0; out.ec = [120, 255, 240]; out.h = facet * 0.7 + h * 0.3 - (edge < 0.06 ? (0.06 - edge) * 4 : 0); out.s = 0.7;
           out.cl = cloud(x, y, z) * 0.5; return out;
         };
       case 'dark':
@@ -199,7 +212,7 @@
           out.c = shiftHue([40 + h * 70, 22 + h * 34, 52 + h * 76], hue);
           var glow = smooth(0.76, 0.95, veins);
           if (glow > 0) out.c = mix(out.c, [190, 50, 80], glow * 0.7);
-          out.e = glow; out.ec = shiftHue([220, 60, 110], hue);
+          out.e = glow; out.ec = shiftHue([220, 60, 110], hue); out.h = h * 0.7 + veins * 0.3; out.s = 0;
           out.cl = cloud(x, y, z) * 0.5; return out;
         };
       case 'swamp':
@@ -210,6 +223,7 @@
           var wet = N.fbm(x * 8, y * 8, z * 8, 3);
           out.c = h < 0.48 || wet > 0.66 ? mix([28, 52, 40], [60, 82, 52], h) : ramp(land, (h - 0.48) * 2);
           out.c = shiftHue(out.c, hue);
+          var wetland = h < 0.48 || wet > 0.66; out.h = wetland ? 0.48 : h; out.s = wetland ? 0.55 : 0;
           out.e = 0; out.cl = cloud(x, y, z) * 0.8; return out;
         };
       default: // rocky
@@ -222,6 +236,7 @@
           var rr = 0.25 + cc[2] * 0.25, d = cc[0];
           if (d < rr) c = mix(c, [60, 56, 52], (1 - d / rr) * 0.35);
           if (Math.abs(d - rr) < 0.035) c = mix(c, [205, 198, 190], 0.45);
+          out.h = h - (d < rr ? (1 - d / rr) * 0.25 : 0) + (Math.abs(d - rr) < 0.05 ? (0.05 - Math.abs(d - rr)) * 3 : 0); out.s = 0;
           out.c = shiftHue(c, hue); out.e = 0; out.cl = cloud(x, y, z); return out;
         };
     }
@@ -242,6 +257,8 @@
   };
 
   var cache = {};
+  // Сила рельефа по типу: у газовых гигантов почти нет, у камня и вулканов — заметная.
+  var BUMP = {gas: 0.25, ocean: 0.8, urban: 0.28, ice: 0.9, rocky: 1.5, volcano: 1.5, desert: 0.65, forest: 1.1, crystal: 1.2, dark: 1.2, swamp: 0.8};
   // Текстура (равнопромежуточная проекция): цвет, свечение ночью и облака.
   function texture(planet, w) {
     w = w || 512;
@@ -252,6 +269,8 @@
     var look = Object.assign({}, LOOKS[planet.id] || {}, planet.look || {});
     var f = surface(planet.type, N, rnd, look);
     var col = new Uint8ClampedArray(w * h * 3), emi = new Uint8ClampedArray(w * h * 3), cl = new Uint8ClampedArray(w * h);
+    // Обновление 107: ещё высота (рельеф с тенями) и блеск (вода и лёд отражают солнце).
+    var hgt = new Float32Array(w * h), spec = new Uint8ClampedArray(w * h), hasS = false;
     var hasE = false, hasC = false;
     for (var j = 0; j < h; j++) {
       var lat = Math.PI / 2 - (j + 0.5) / h * Math.PI, cy = Math.sin(lat), cr = Math.cos(lat);
@@ -262,9 +281,12 @@
         col[k] = s.c[0]; col[k + 1] = s.c[1]; col[k + 2] = s.c[2];
         if (s.e > 0.01) { var e = Math.min(1, s.e * (look.lights || 1)); emi[k] = s.ec[0] * e; emi[k + 1] = s.ec[1] * e; emi[k + 2] = s.ec[2] * e; hasE = true; }
         if (s.cl > 0.01) { cl[j * w + i] = s.cl * 255; hasC = true; }
+        hgt[j * w + i] = s.h == null ? 0.5 : s.h;
+        if (s.s > 0.01) { spec[j * w + i] = s.s * 255; hasS = true; }
       }
     }
-    var tex = {w: w, h: h, col: col, emi: hasE ? emi : null, cl: hasC ? cl : null, atmo: hex(ATMO[planet.type] || '#9fc4ff')};
+    var tex = {w: w, h: h, col: col, emi: hasE ? emi : null, cl: hasC ? cl : null, hgt: hgt, spec: hasS ? spec : null,
+      bump: BUMP[planet.type] || 1, atmo: hex(ATMO[planet.type] || '#9fc4ff')};
     var keys = Object.keys(cache); if (keys.length > 24) delete cache[keys[0]];
     cache[key] = tex;
     return tex;
@@ -283,27 +305,37 @@
     }
     var size = Math.max(32, Math.round(opts.size || canvas.width || 256));
     canvas.width = size; canvas.height = size;
-    var R = size / 2 * 0.86, cx = size / 2, cy = size / 2;
+    var R = size / 2 * 0.86, cx = size / 2, cy = size / 2, HALO = 1.13;
     var img = ctx.createImageData(size, size), buf32 = new Uint32Array(img.data.buffer);
-    var count = 0, idx = [], nx = [], ny = [], nz = [];
+    var count = 0, idx = [], nx = [], ny = [], nz = [], hIdx = [], hA = [];
+    var L2 = Math.hypot(LIGHT[0], LIGHT[1]) || 1;
     for (var py = 0; py < size; py++) for (var px = 0; px < size; px++) {
       var dx = (px + 0.5 - cx) / R, dy = (py + 0.5 - cy) / R, d2 = dx * dx + dy * dy;
       if (d2 <= 1) { idx.push(py * size + px); nx.push(dx); ny.push(-dy); nz.push(Math.sqrt(1 - d2)); count++; }
+      else if (d2 < HALO * HALO) {
+        // Обновление 107: ореол атмосферы считается по точкам — ярче со стороны солнца, мягко гаснет наружу.
+        var dd = Math.sqrt(d2), fall = Math.pow(1 - (dd - 1) / (HALO - 1), 2.4), side = (dx * LIGHT[0] - dy * LIGHT[1]) / dd / L2;
+        var a = fall * (0.16 + 0.84 * Math.max(0, side * 0.5 + 0.5)) * (opts.halo == null ? 1 : opts.halo);
+        if (a > 0.01) { hIdx.push(py * size + px); hA.push(a); }
+      }
     }
     var I = new Int32Array(idx), NX = new Float32Array(nx), NY = new Float32Array(ny), NZ = new Float32Array(nz);
-    var light = new Float32Array(count), rim = new Float32Array(count), row = new Int32Array(count), lon = new Float32Array(count);
-    for (var q = 0; q < count; q++) {
-      var dl = NX[q] * LIGHT[0] + NY[q] * LIGHT[1] + NZ[q] * LIGHT[2];
-      light[q] = dl;
-      rim[q] = Math.pow(1 - NZ[q], 2.2);
-    }
-    var lastPitch = null, W = tex.w, H = tex.h, col = tex.col, emi = tex.emi, cl = tex.cl, at = tex.atmo;
+    var HI = new Int32Array(hIdx), HA = new Float32Array(hA);
+    var light = new Float32Array(count), rowF = new Float32Array(count), lon = new Float32Array(count);
+    for (var q = 0; q < count; q++) light[q] = NX[q] * LIGHT[0] + NY[q] * LIGHT[1] + NZ[q] * LIGHT[2];
+    var DITHER = new Float32Array(4096), dr = rng(size * 7919 + 13);
+    for (var di = 0; di < 4096; di++) DITHER[di] = (dr() - 0.5) * 3;
+    var lastPitch = null, W = tex.w, H = tex.h, col = tex.col, emi = tex.emi, cl = tex.cl, at = tex.atmo, hgt = tex.hgt || new Float32Array(W * H), spc = tex.spec;
+    // Сила рельефа: в пикселях текстуры → наклон нормали; чем крупнее шар относительно текстуры, тем мягче.
+    var bumpK = (tex.bump || 1) * 7 * W / 512, HV = (function () { var h = [LIGHT[0], LIGHT[1], LIGHT[2] + 1], n = Math.hypot(h[0], h[1], h[2]); return [h[0] / n, h[1] / n, h[2] / n]; })();
+    var sunset = [255, 150, 90], cp0 = 1, sp0 = 0, air = opts.air == null ? 1 : opts.air;
     function project() {
       var cp = Math.cos(state.pitch), sp = Math.sin(state.pitch);
+      cp0 = cp; sp0 = sp;
       for (var q = 0; q < count; q++) {
         var y = NY[q] * cp - NZ[q] * sp, z = NY[q] * sp + NZ[q] * cp;
         var la = Math.asin(y < -1 ? -1 : y > 1 ? 1 : y);
-        var r = Math.floor((0.5 - la / Math.PI) * H); row[q] = (r < 0 ? 0 : r >= H ? H - 1 : r) * W;
+        var r = (0.5 - la / Math.PI) * H - 0.5; rowF[q] = r < 0 ? 0 : r > H - 1.001 ? H - 1.001 : r;
         lon[q] = Math.atan2(z, NX[q]) / (2 * Math.PI) + 0.5;
       }
       lastPitch = state.pitch;
@@ -311,34 +343,75 @@
     function draw() {
       if (state.pitch !== lastPitch) project();
       buf32.fill(0);
-      var yaw = state.yaw, cs = state.cloudShift;
+      var yaw = state.yaw, cs = state.cloudShift, cp = cp0, sp = sp0;
       for (var q = 0; q < count; q++) {
         var u = lon[q] + yaw; u -= Math.floor(u);
-        var t = row[q] + ((u * W) | 0), k = t * 3;
-        var l = light[q], day = l > 0 ? l : 0;
-        var amb = 0.05 + day * 1.05, tw = l > -0.12 ? (l + 0.12) / 0.24 : 0; if (tw > 1) tw = 1;
-        var r = col[k] * amb, g = col[k + 1] * amb, b = col[k + 2] * amb;
-        if (emi) { var night = 1 - tw; if (night > 0) { r += emi[k] * night; g += emi[k + 1] * night; b += emi[k + 2] * night; } }
+        // Плавная выборка (билинейная): берега и полосы без «лесенки».
+        var fxp = u * W - 0.5; if (fxp < 0) fxp += W;
+        var c0 = fxp | 0, fx = fxp - c0, c1 = c0 + 1 >= W ? 0 : c0 + 1;
+        var rf = rowF[q], r0 = rf | 0, fy = rf - r0, b0 = r0 * W, b1 = (r0 + 1 < H ? r0 + 1 : r0) * W;
+        var t00 = b0 + c0, t01 = b0 + c1, t10 = b1 + c0, t11 = b1 + c1;
+        var w00 = (1 - fx) * (1 - fy), w01 = fx * (1 - fy), w10 = (1 - fx) * fy, w11 = fx * fy;
+        var k00 = t00 * 3, k01 = t01 * 3, k10 = t10 * 3, k11 = t11 * 3;
+        var r = col[k00] * w00 + col[k01] * w01 + col[k10] * w10 + col[k11] * w11;
+        var g = col[k00 + 1] * w00 + col[k01 + 1] * w01 + col[k10 + 1] * w10 + col[k11 + 1] * w11;
+        var b = col[k00 + 2] * w00 + col[k01 + 2] * w01 + col[k10 + 2] * w10 + col[k11 + 2] * w11;
+        var x = NX[q], y = NY[q], z = NZ[q], lg = light[q];
+        // Нормаль с рельефом: восток E = полюс × n, север T = n × E (полюс с учётом наклона шара).
+        var hx = (hgt[t01] - hgt[t00]) * (1 - fy) + (hgt[t11] - hgt[t10]) * fy;
+        var hy = (hgt[t10] - hgt[t00]) * (1 - fx) + (hgt[t11] - hgt[t01]) * fx;
+        var ex = cp * z + sp * y, ey = -sp * x, ez = -cp * x, el = Math.sqrt(ex * ex + ey * ey + ez * ez) || 1;
+        ex /= el; ey /= el; ez /= el;
+        var tx = y * ez - z * ey, ty = z * ex - x * ez, tz = x * ey - y * ex;
+        var mx = x - bumpK * (hx * ex - hy * tx), my = y - bumpK * (hx * ey - hy * ty), mz = z - bumpK * (hx * ez - hy * tz);
+        var ml = Math.sqrt(mx * mx + my * my + mz * mz) || 1; mx /= ml; my /= ml; mz /= ml;
+        var lb = mx * LIGHT[0] + my * LIGHT[1] + mz * LIGHT[2];
+        // Мягкий терминатор: день → закатная полоса → ночь.
+        var soft = (lg + 0.06) / 0.3; soft = soft < 0 ? 0 : soft > 1 ? 1 : soft;
+        var dif = (lb > 0 ? lb : 0) * soft, amb = 0.035 + 0.03 * soft;
+        var lit = amb + dif * 1.12;
+        var dusk = lg > -0.08 && lg < 0.32 ? 1 - Math.abs(lg - 0.1) / 0.22 : 0; if (dusk < 0) dusk = 0;
+        r *= lit * (1 + dusk * 0.1); g *= lit * (1 - dusk * 0.12); b *= lit * (1 - dusk * 0.28);
         if (cl) {
-          var uc = lon[q] + yaw + cs; uc -= Math.floor(uc);
-          var c = cl[row[q] + ((uc * W) | 0)] / 255;
-          if (c > 0) { var cb = 18 + 235 * day; r += (cb - r) * c * 0.92; g += (cb - g) * c * 0.92; b += (cb * 1.02 - b) * c * 0.92; }
+          // Тень от облаков чуть в стороне от солнца, потом сами облака.
+          var uc = u + cs; uc -= Math.floor(uc);
+          var cc0 = (uc * W) | 0, cb0 = r0 * W, c = cl[cb0 + cc0] / 255;
+          var us = uc + 0.006; us -= Math.floor(us);
+          var cshadow = cl[cb0 + ((us * W) | 0)] / 255;
+          if (cshadow > 0) { var sk = 1 - cshadow * 0.42 * soft; r *= sk; g *= sk; b *= sk; }
+          if (c > 0) {
+            c = (c + cl[(r0 + 1 < H ? b1 : b0) + cc0] / 255 + cl[cb0 + (cc0 + 1 >= W ? 0 : cc0 + 1)] / 255) / 3;
+            var cb = 10 + 245 * (lg > 0 ? lg : 0) * soft;
+            r += (cb * (1 + dusk * 0.06) - r) * c * 0.9; g += (cb * (1 - dusk * 0.1) - g) * c * 0.9; b += (cb * (1.02 - dusk * 0.25) - b) * c * 0.9;
+          }
         }
-        var rm = rim[q] * (0.25 + day * 0.9);
-        r += (at[0] - r) * rm * 0.6; g += (at[1] - g) * rm * 0.6; b += (at[2] - b) * rm * 0.6;
-        buf32[I[q]] = (255 << 24) | ((b > 255 ? 255 : b) << 16) | ((g > 255 ? 255 : g) << 8) | (r > 255 ? 255 : r);
+        if (spc) {
+          var sv = (spc[t00] * w00 + spc[t01] * w01 + spc[t10] * w10 + spc[t11] * w11) / 255;
+          if (sv > 0.02 && soft > 0) {
+            var nh = mx * HV[0] + my * HV[1] + mz * HV[2];
+            if (nh > 0.8) { var spw = Math.pow(nh, 160) * 0.9 + Math.pow(nh, 24) * 0.1; spw *= sv * soft * 255; r += spw; g += spw * 0.95; b += spw * 0.85; }
+          }
+        }
+        if (emi) {
+          var night = 1 - soft;
+          if (night > 0) {
+            r += (emi[k00] * w00 + emi[k01] * w01 + emi[k10] * w10 + emi[k11] * w11) * night;
+            g += (emi[k00 + 1] * w00 + emi[k01 + 1] * w01 + emi[k10 + 1] * w10 + emi[k11 + 1] * w11) * night;
+            b += (emi[k00 + 2] * w00 + emi[k01 + 2] * w01 + emi[k10 + 2] * w10 + emi[k11 + 2] * w11) * night;
+          }
+        }
+        // Атмосфера: голубоватая дымка по краю днём (тоньше ночью), лёгкий «воздух» над всем диском.
+        var edge = 1 - z, rim = edge * edge * edge, haze = (rim * (0.12 + 0.95 * soft) + 0.05 * soft) * air;
+        r += (at[0] * (0.55 + 0.45 * soft) - r) * haze * 0.75; g += (at[1] * (0.55 + 0.45 * soft) - g) * haze * 0.75; b += (at[2] * (0.6 + 0.4 * soft) - b) * haze * 0.75;
+        if (dusk > 0 && rim > 0.1) { var sd = dusk * rim * 0.5; r += (sunset[0] - r) * sd; g += (sunset[1] - g) * sd; b += (sunset[2] - b) * sd; }
+        var dv = DITHER[q & 4095]; r += dv; g += dv; b += dv;
+        buf32[I[q]] = (255 << 24) | ((b > 255 ? 255 : b < 0 ? 0 : b) << 16) | ((g > 255 ? 255 : g < 0 ? 0 : g) << 8) | (r > 255 ? 255 : r < 0 ? 0 : r);
       }
+      var ac = (at[2] << 16) | (at[1] << 8) | at[0];
+      for (var hq = 0; hq < HI.length; hq++) buf32[HI[hq]] = (((HA[hq] * 200) | 0) << 24) | ac;
       ctx.putImageData(img, 0, 0);
-      // Свечение атмосферы вокруг шара (градиент создаётся один раз).
-      if (!glow) {
-        glow = ctx.createRadialGradient(cx, cy, R * 0.97, cx, cy, R * 1.16);
-        var a = 'rgba(' + at[0] + ',' + at[1] + ',' + at[2] + ',';
-        glow.addColorStop(0, a + '0.55)'); glow.addColorStop(0.3, a + '0.22)'); glow.addColorStop(1, a + '0)');
-      }
-      ctx.save(); ctx.globalCompositeOperation = 'destination-over'; ctx.fillStyle = glow; ctx.beginPath(); ctx.arc(cx, cy, R * 1.16, 0, Math.PI * 2); ctx.fill(); ctx.restore();
       if (opts.onDraw) opts.onDraw(state);
     }
-    var glow = null;
     var raf = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : function (f) { return setTimeout(function () { f(Date.now()); }, 16); };
     var caf = typeof cancelAnimationFrame === 'function' ? cancelAnimationFrame : clearTimeout;
     var reduced = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -455,265 +528,8 @@
   function ctx2d(c) { try { return c && c.getContext ? c.getContext('2d') : null; } catch (_) { return null; } }
   function rgba(c, a) { return 'rgba(' + Math.round(c[0]) + ',' + Math.round(c[1]) + ',' + Math.round(c[2]) + ',' + a + ')'; }
 
-  // Общий «мотор» для нарисованных объектов: медленное вращение (yaw), наклон (pitch), перетаскивание, ≤30 кадров/с, сон.
-  function animator(canvas, size, opts, paint) {
-    var ctx = ctx2d(canvas);
-    var state = {yaw: opts.yaw == null ? 0.15 : opts.yaw, pitch: opts.pitch == null ? 0.18 : opts.pitch, spin: opts.spin == null ? 0.018 : opts.spin,
-      vyaw: 0, vpitch: 0, dragging: false, running: false, destroyed: false};
-    var dead = function () {};
-    if (!ctx || typeof ctx.arc !== 'function') return {state: state, start: dead, stop: dead, destroy: dead, draw: dead, wake: dead, rotate: function (a, b) { state.yaw += a; state.pitch += b; }};
-    canvas.width = size; canvas.height = size;
-    function draw() { ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, size, size); paint(ctx, state, size); }
-    var raf = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : function (f) { return setTimeout(function () { f(Date.now()); }, 16); };
-    var caf = typeof cancelAnimationFrame === 'function' ? cancelAnimationFrame : clearTimeout;
-    var reduced = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
-    var last = 0, frame = 0, lastDraw = 0, minGap = 1000 / (opts.fps || 30);
-    function clampP(v) { return v > 1.0 ? 1.0 : v < -0.6 ? -0.6 : v; }
-    function tick(now) {
-      frame = 0;
-      if (!state.running || state.destroyed) return;
-      var dt = last ? Math.min(0.1, (now - last) / 1000) : 0; last = now;
-      var moving = state.dragging;
-      if (!state.dragging) {
-        if (Math.abs(state.vyaw) > 1e-5 || Math.abs(state.vpitch) > 1e-5) {
-          state.yaw += state.vyaw; state.pitch = clampP(state.pitch + state.vpitch); state.vyaw *= 0.93; state.vpitch *= 0.9; moving = true;
-        } else if (!reduced && state.spin) { state.yaw += state.spin * dt; moving = true; }
-      }
-      if ((moving || state.dirty) && now - lastDraw >= minGap - 1) { state.dirty = false; lastDraw = now; draw(); }
-      if (moving || state.dirty) frame = raf(tick); else last = 0;
-    }
-    function wake() { if (state.running && !state.destroyed && !frame) frame = raf(tick); }
-    var prev = null, pts = {};
-    function down(e) { pts[e.pointerId] = 1; prev = {x: e.clientX, y: e.clientY}; state.dragging = true; state.vyaw = state.vpitch = 0; try { canvas.setPointerCapture(e.pointerId); } catch (_) { /* не важно */ } e.preventDefault(); }
-    function move(e) {
-      if (!pts[e.pointerId] || !prev) return;
-      var rect = canvas.getBoundingClientRect(), rad = (rect.width || size) * 0.4;
-      var dyaw = -(e.clientX - prev.x) / rad / TAU * 1.6, dp = (e.clientY - prev.y) / rad * 0.6;
-      prev = {x: e.clientX, y: e.clientY};
-      state.yaw += dyaw; state.pitch = clampP(state.pitch + dp); state.vyaw = dyaw; state.vpitch = dp; state.dirty = true;
-      if (!state.running) draw(); else wake();
-    }
-    function up(e) { delete pts[e.pointerId]; if (!Object.keys(pts).length) { state.dragging = false; prev = null; wake(); } }
-    function wheel(e) { if (!opts.onZoom) return; e.preventDefault(); opts.onZoom(Math.exp(-e.deltaY * 0.0015)); }
-    if (opts.interactive !== false && canvas.addEventListener) {
-      canvas.style.touchAction = 'none';
-      canvas.addEventListener('pointerdown', down); canvas.addEventListener('pointermove', move);
-      canvas.addEventListener('pointerup', up); canvas.addEventListener('pointercancel', up);
-      canvas.addEventListener('wheel', wheel, {passive: false});
-    }
-    draw();
-    return {
-      state: state, draw: draw, wake: wake,
-      start: function () { if (state.running || state.destroyed) return; state.running = true; last = 0; wake(); },
-      stop: function () { state.running = false; caf(frame); frame = 0; },
-      rotate: function (a, b) { state.yaw += a; state.pitch = clampP(state.pitch + b); draw(); },
-      destroy: function () {
-        state.destroyed = true; state.running = false; caf(frame);
-        if (canvas.removeEventListener) {
-          canvas.removeEventListener('pointerdown', down); canvas.removeEventListener('pointermove', move);
-          canvas.removeEventListener('pointerup', up); canvas.removeEventListener('pointercancel', up); canvas.removeEventListener('wheel', wheel);
-        }
-      }
-    };
-  }
-
-  // Камень неправильной формы с освещением слева сверху и кратерами.
-  function rockShape(r, seed) {
-    var rnd = rng(seed), n = 9 + Math.floor(rnd() * 4), pts = [];
-    for (var i = 0; i < n; i++) pts.push([i / n * TAU, 0.72 + rnd() * 0.42]);
-    var craters = [];
-    for (var j = 0; j < 3; j++) craters.push([(rnd() - 0.5) * 1.0, (rnd() - 0.5) * 1.0, 0.08 + rnd() * 0.14]);
-    return {pts: pts, craters: craters, spin: (rnd() - 0.5) * 3, tilt: rnd() * TAU};
-  }
-  function drawRock(ctx, x, y, r, shape, turn, base, light) {
-    var a0 = shape.tilt + turn * shape.spin;
-    ctx.beginPath();
-    for (var i = 0; i <= shape.pts.length; i++) {
-      var q = shape.pts[i % shape.pts.length], a = q[0] + a0;
-      var px = x + Math.cos(a) * r * q[1], py = y + Math.sin(a) * r * q[1] * 0.86;
-      if (i) ctx.lineTo(px, py); else ctx.moveTo(px, py);
-    }
-    ctx.closePath();
-    var g = ctx.createRadialGradient(x - r * 0.45, y - r * 0.5, r * 0.1, x, y, r * 1.15);
-    g.addColorStop(0, rgba(mix(base, [255, 245, 230], 0.35), 1));
-    g.addColorStop(0.45, rgba(base, 1));
-    g.addColorStop(1, rgba(mix(base, [8, 8, 12], 0.85), 1));
-    ctx.fillStyle = g; ctx.fill();
-    if (r > 5) {
-      ctx.fillStyle = 'rgba(0,0,0,0.22)';
-      shape.craters.forEach(function (c) {
-        var ca = Math.atan2(c[1], c[0]) + a0, cd = Math.hypot(c[0], c[1]);
-        ctx.beginPath(); ctx.arc(x + Math.cos(ca) * cd * r * 0.6, y + Math.sin(ca) * cd * r * 0.55, c[2] * r, 0, TAU); ctx.fill();
-      });
-    }
-    if (light) { ctx.strokeStyle = 'rgba(255,255,255,0.08)'; ctx.lineWidth = 1; ctx.stroke(); }
-  }
   var ROCK = {rocky: [126, 112, 98], desert: [150, 112, 76], ice: [170, 186, 200], dark: [92, 80, 104], volcano: [110, 70, 58]};
 
-  // Поле астероидов: облако камней разного размера медленно вращается; на самом большом может стоять база.
-  function paintAsteroids(p) {
-    var rnd = rng(hashStr(p.id + '#rocks')), rocks = [], base = ROCK[p.type] || ROCK.rocky, camp = BASES[p.id] || (/(база|пират)/i.test(p.about || '') ? 'pirate' : null);
-    var N = 54;
-    for (var i = 0; i < N; i++) {
-      var big = i < 5;
-      rocks.push({r: Math.pow(rnd(), 0.6) * (big ? 0.55 : 1), a: rnd() * TAU, h: (rnd() - 0.5) * (big ? 0.12 : 0.3),
-        size: big ? 0.07 + rnd() * 0.06 : 0.012 + Math.pow(rnd(), 2.2) * 0.05, shape: rockShape(0, hashStr(p.id) + i * 7919),
-        tint: 0.75 + rnd() * 0.4});
-    }
-    var dust = [];
-    for (var d = 0; d < 160; d++) dust.push([rnd(), rnd() * TAU, (rnd() - 0.5) * 0.35, rnd()]);
-    return function (ctx, st, S) {
-      var cx = S / 2, cy = S / 2, F = S * 0.44, flat = 0.32 + Math.max(-0.2, Math.min(0.5, st.pitch)) * 0.5, turn = st.yaw * TAU * 0.35;
-      // Пыль и мелкая крошка.
-      dust.forEach(function (q) {
-        var a = q[1] + turn, x = cx + Math.cos(a) * q[0] * F, y = cy + Math.sin(a) * q[0] * F * flat + q[2] * F * 0.4;
-        ctx.fillStyle = 'rgba(210,200,190,' + (0.08 + q[3] * 0.25).toFixed(2) + ')';
-        ctx.fillRect(x, y, 1.2, 1.2);
-      });
-      var list = rocks.map(function (k, i) {
-        var a = k.a + turn, x = cx + Math.cos(a) * k.r * F, y = cy + Math.sin(a) * k.r * F * flat + k.h * F;
-        return {k: k, x: x, y: y, z: Math.sin(a) * k.r, i: i};
-      }).sort(function (u, v) { return u.z - v.z; });
-      list.forEach(function (o) {
-        var k = o.k, r = k.size * S * (1 + o.z * 0.18);
-        drawRock(ctx, o.x, o.y, r, k.shape, st.yaw, mix([0, 0, 0], base, k.tint), true);
-        if (camp && o.i === 0) {
-          // База на главном астероиде: купола (Полис Масса) или огни и посадочные площадки (пираты).
-          ctx.save();
-          if (camp === 'domes') {
-            for (var j = 0; j < 3; j++) {
-              var dx = o.x - r * 0.35 + j * r * 0.32, dy = o.y - r * 0.38 + (j % 2) * r * 0.1;
-              var g = ctx.createRadialGradient(dx - r * 0.05, dy - r * 0.06, 1, dx, dy, r * 0.17);
-              g.addColorStop(0, '#f4f8ff'); g.addColorStop(1, '#6f86a8');
-              ctx.fillStyle = g; ctx.beginPath(); ctx.arc(dx, dy, r * 0.16, Math.PI, 0); ctx.fill();
-            }
-          }
-          ctx.fillStyle = camp === 'domes' ? '#bfe6ff' : '#ffcf6a';
-          for (var m = 0; m < 7; m++) {
-            var la = st.yaw * 3 + m * 0.9, lx = o.x + Math.cos(m * 2.4) * r * 0.5, ly = o.y + Math.sin(m * 2.4) * r * 0.4;
-            ctx.globalAlpha = 0.55 + 0.45 * Math.abs(Math.sin(la));
-            ctx.fillRect(lx - 1, ly - 1, 2.2, 2.2);
-          }
-          ctx.restore();
-        }
-      });
-    };
-  }
-
-  // Металл: шар станции (Сентерпойнт), кольцо (Ринго Винда), колесо (Колесо).
-  function metal(ctx, x, y, r, tone) {
-    var g = ctx.createRadialGradient(x - r * 0.4, y - r * 0.45, r * 0.08, x, y, r * 1.05);
-    g.addColorStop(0, tone[0]); g.addColorStop(0.5, tone[1]); g.addColorStop(1, tone[2]);
-    return g;
-  }
-  function lights(ctx, list, color) {
-    ctx.fillStyle = color;
-    list.forEach(function (q) { ctx.globalAlpha = q[2]; ctx.fillRect(q[0] - 0.9, q[1] - 0.9, 1.8, 1.8); });
-    ctx.globalAlpha = 1;
-  }
-  function paintStation(p) {
-    return function (ctx, st, S) {
-      var cx = S / 2, cy = S / 2, R = S * 0.24, turn = st.yaw * TAU, tilt = Math.max(-0.5, Math.min(0.8, st.pitch));
-      // Ось-веретено через центр (жилые «сады» и причалы).
-      var L = S * 0.46, w = S * 0.07;
-      ctx.save(); ctx.translate(cx, cy); ctx.rotate(-0.42 + tilt * 0.2);
-      var g = ctx.createLinearGradient(0, -w, 0, w);
-      g.addColorStop(0, '#d9dee6'); g.addColorStop(0.45, '#8a93a3'); g.addColorStop(1, '#2b303a');
-      ctx.fillStyle = g;
-      ctx.beginPath(); ctx.moveTo(-L, -w * 0.6); ctx.lineTo(L, -w * 0.6); ctx.lineTo(L + w * 0.5, 0); ctx.lineTo(L, w * 0.6); ctx.lineTo(-L, w * 0.6); ctx.lineTo(-L - w * 0.5, 0); ctx.closePath(); ctx.fill();
-      ctx.strokeStyle = 'rgba(0,0,0,0.35)'; ctx.lineWidth = 1;
-      for (var k = -L + 10; k < L; k += S * 0.035) { ctx.beginPath(); ctx.moveTo(k, -w * 0.6); ctx.lineTo(k, w * 0.6); ctx.stroke(); }
-      var lt = [];
-      for (var q = 0; q < 26; q++) lt.push([-L + (q / 26) * 2 * L + ((turn * 20) % (2 * L / 26)), (q % 2 ? -1 : 1) * w * 0.3, 0.5 + 0.5 * Math.sin(q + turn * 4)]);
-      lights(ctx, lt, '#ffe7a8');
-      ctx.restore();
-      // Шар с поясами и огнями; пояса сдвигаются при вращении.
-      ctx.fillStyle = metal(ctx, cx, cy, R, ['#eef2f7', '#8f99a8', '#1b1f27']);
-      ctx.beginPath(); ctx.arc(cx, cy, R, 0, TAU); ctx.fill();
-      ctx.save(); ctx.beginPath(); ctx.arc(cx, cy, R, 0, TAU); ctx.clip();
-      ctx.strokeStyle = 'rgba(20,24,32,0.45)'; ctx.lineWidth = 1.2;
-      for (var b = -3; b <= 3; b++) { var yy = cy + b * R * 0.26 + tilt * R * 0.1; ctx.beginPath(); ctx.ellipse(cx, yy, R * Math.sqrt(Math.max(0.05, 1 - Math.pow(b * 0.26, 2))), R * 0.08 * (1 + tilt), 0, 0, TAU); ctx.stroke(); }
-      for (var m = 0; m < 8; m++) { var a = m / 8 * TAU + turn; var x = cx + Math.sin(a) * R; if (Math.cos(a) < 0) continue; ctx.beginPath(); ctx.moveTo(x, cy - R); ctx.quadraticCurveTo(cx + Math.sin(a) * R * 1.05, cy, x, cy + R); ctx.stroke(); }
-      var dots = [];
-      for (var d = 0; d < 60; d++) { var da = d * 2.39996 + turn, dz = Math.cos(da); if (dz < 0.1) continue; dots.push([cx + Math.sin(da) * R * 0.92 * Math.sqrt(1 - Math.pow((d % 11) / 11 - 0.45, 2)), cy + ((d % 11) / 11 - 0.45) * R * 1.8, 0.3 + dz * 0.7]); }
-      lights(ctx, dots, '#ffd98a');
-      ctx.restore();
-    };
-  }
-  function ringPath(ctx, cx, cy, R1, R2, k, from, to) {
-    ctx.beginPath();
-    ctx.ellipse(cx, cy, R2, R2 * k, 0, from, to, false);
-    ctx.ellipse(cx, cy, R1, R1 * k, 0, to, from, true);
-    ctx.closePath();
-  }
-  function paintRing(p, wheel) {
-    return function (ctx, st, S) {
-      var cx = S / 2, cy = S / 2, R2 = S * (wheel ? 0.42 : 0.45), R1 = R2 * (wheel ? 0.8 : 0.74);
-      var k = wheel ? 0.5 + Math.max(-0.3, Math.min(0.45, st.pitch)) * 0.6 : 0.3 + Math.max(-0.2, Math.min(0.6, st.pitch)) * 0.55;
-      var turn = st.yaw * TAU * (wheel ? 1 : 0.5);
-      var band = ctx.createLinearGradient(0, cy - R2 * k, 0, cy + R2 * k);
-      band.addColorStop(0, '#5d6676'); band.addColorStop(0.5, '#c9d0db'); band.addColorStop(1, '#3a404c');
-      // Дальняя половина.
-      ctx.fillStyle = band; ringPath(ctx, cx, cy, R1, R2, k, Math.PI, TAU); ctx.fill();
-      ctx.fillStyle = 'rgba(0,0,0,0.35)'; ringPath(ctx, cx, cy, R1, R2, k, Math.PI, TAU); ctx.fill();
-      if (wheel) {
-        // Спицы и ступица.
-        ctx.strokeStyle = '#a7afbd'; ctx.lineWidth = S * 0.018;
-        for (var s2 = 0; s2 < 6; s2++) { var a = s2 / 6 * TAU + turn; ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + Math.cos(a) * R1, cy + Math.sin(a) * R1 * k); ctx.stroke(); }
-        ctx.fillStyle = metal(ctx, cx, cy, S * 0.09, ['#f4f6fa', '#9aa3b2', '#262b35']);
-        ctx.beginPath(); ctx.ellipse(cx, cy, S * 0.09, S * 0.09 * Math.max(0.55, k + 0.2), 0, 0, TAU); ctx.fill();
-        ctx.fillStyle = '#ffcf7a'; ctx.beginPath(); ctx.arc(cx, cy - S * 0.02, S * 0.012, 0, TAU); ctx.fill();
-      } else {
-        // Причальные мачты внутрь кольца.
-        ctx.strokeStyle = 'rgba(190,198,210,0.75)'; ctx.lineWidth = 2;
-        for (var m = 0; m < 10; m++) { var am = m / 10 * TAU + turn; if (Math.sin(am) > 0) continue; ctx.beginPath(); ctx.moveTo(cx + Math.cos(am) * R1, cy + Math.sin(am) * R1 * k); ctx.lineTo(cx + Math.cos(am) * R1 * 0.82, cy + Math.sin(am) * R1 * 0.82 * k); ctx.stroke(); }
-      }
-      // Ближняя половина.
-      ctx.fillStyle = band; ringPath(ctx, cx, cy, R1, R2, k, 0, Math.PI); ctx.fill();
-      if (!wheel) {
-        ctx.strokeStyle = 'rgba(190,198,210,0.85)'; ctx.lineWidth = 2;
-        for (var n2 = 0; n2 < 10; n2++) { var an = n2 / 10 * TAU + turn; if (Math.sin(an) <= 0) continue; ctx.beginPath(); ctx.moveTo(cx + Math.cos(an) * R1, cy + Math.sin(an) * R1 * k); ctx.lineTo(cx + Math.cos(an) * R1 * 0.82, cy + Math.sin(an) * R1 * 0.82 * k); ctx.stroke(); }
-      }
-      // Секции и огни бегут по кольцу.
-      ctx.strokeStyle = 'rgba(10,12,18,0.4)'; ctx.lineWidth = 1;
-      var lt = [];
-      for (var q = 0; q < 48; q++) {
-        var aq = q / 48 * TAU + turn, ca = Math.cos(aq), sa = Math.sin(aq), front = sa > 0;
-        ctx.beginPath(); ctx.moveTo(cx + ca * R1, cy + sa * R1 * k); ctx.lineTo(cx + ca * R2, cy + sa * R2 * k); ctx.stroke();
-        if (q % 2) lt.push([cx + ca * (R1 + R2) / 2, cy + sa * (R1 + R2) / 2 * k, front ? 0.95 : 0.35]);
-      }
-      lights(ctx, lt, wheel ? '#ff9ad5' : '#9fe6ff');
-    };
-  }
-  // Скопление чёрных дыр: тёмные диски с горячими аккреционными кольцами в облаке газа.
-  function paintMaw(p) {
-    var rnd = rng(hashStr(p.id + '#maw')), holes = [];
-    for (var i = 0; i < 4; i++) holes.push({x: (rnd() - 0.5) * 0.55, y: (rnd() - 0.5) * 0.45, r: 0.05 + rnd() * 0.05, tilt: (rnd() - 0.5) * 0.9, sp: 0.6 + rnd()});
-    return function (ctx, st, S) {
-      var cx = S / 2, cy = S / 2, turn = st.yaw * TAU;
-      var g = ctx.createRadialGradient(cx, cy, 0, cx, cy, S * 0.48);
-      g.addColorStop(0, 'rgba(170,90,255,0.35)'); g.addColorStop(0.55, 'rgba(90,40,160,0.18)'); g.addColorStop(1, 'rgba(20,0,40,0)');
-      ctx.fillStyle = g; ctx.fillRect(0, 0, S, S);
-      holes.forEach(function (h) {
-        var x = cx + h.x * S, y = cy + h.y * S, r = h.r * S;
-        ctx.save(); ctx.translate(x, y); ctx.rotate(h.tilt);
-        for (var k = 0; k < 3; k++) {
-          var rr = r * (1.6 + k * 0.55);
-          var ag = ctx.createRadialGradient(0, 0, r, 0, 0, rr * 1.2);
-          ag.addColorStop(0, 'rgba(255,214,140,0.9)'); ag.addColorStop(0.5, 'rgba(255,120,60,0.45)'); ag.addColorStop(1, 'rgba(150,40,200,0)');
-          ctx.strokeStyle = ag; ctx.lineWidth = r * 0.35;
-          ctx.beginPath(); ctx.ellipse(0, 0, rr, rr * 0.32, 0, turn * h.sp + k, turn * h.sp + k + Math.PI * 1.5); ctx.stroke();
-        }
-        ctx.fillStyle = '#000'; ctx.beginPath(); ctx.arc(0, 0, r, 0, TAU); ctx.fill();
-        ctx.strokeStyle = 'rgba(255,220,170,0.8)'; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.arc(0, 0, r * 1.05, 0, TAU); ctx.stroke();
-        ctx.restore();
-      });
-    };
-  }
-
-  // Сцена «планета + что вокруг»: шар рисуется отдельно и вклеивается между дальними и ближними объектами.
-  // 3D-станция (обновление 102): лист 6×4 кадров по 180×216. body — высота самой станции в кадре (без пустых полей),
-  // cx/cy — её центр, top — кончик шпиля, win — пояс с окнами; size — высота на экране в радиусах планеты.
   var STATION = {src: 'assets/stations/station.webp', w: 180, h: 216, n: 24, cols: 6, body: 148, cx: 90, cy: 104, top: 32, win: 96, size: 0.8};
   function planetScene(canvas, p, tex, opts, ex) {
     var S = Math.max(64, Math.round(opts.size || canvas.width || 256));
@@ -725,7 +541,8 @@
     canvas.width = S; canvas.height = S;
     var rnd = rng(ex.seed), moons = [], docks = [], rocks = [], stCanvas = null, api = null;
     for (var m = 0; m < ex.moons; m++) moons.push({ro: Rg * (1.55 + m * 0.42 + rnd() * 0.12), a: rnd() * TAU, sp: 0.55 / (1 + m * 0.7), r: Rg * (0.09 + rnd() * 0.08),
-      tone: mix([150, 145, 140], hex(ATMO[p.type] || '#9fc4ff'), 0.25 + rnd() * 0.2), incl: (rnd() - 0.5) * 0.25});
+      tone: mix([150, 145, 140], hex(ATMO[p.type] || '#9fc4ff'), 0.25 + rnd() * 0.2), incl: (rnd() - 0.5) * 0.25,
+      kind: ['rocky', 'rocky', 'ice', 'desert', 'volcano', 'rocky'][Math.floor(rnd() * 6)], id: p.id + '~moon' + m});
     for (var d = 0; d < ex.docks; d++) docks.push({ro: Rg * (1.42 + d * 0.12), a: d / Math.max(1, ex.docks) * TAU + rnd(), sp: 0.9,
       // Обновление 103: планета не крутится — станция стоит на месте справа сверху (вторая — слева сверху, третья — справа ниже).
       fixed: opts.parked ? [[1.3, -0.62, 0.3], [-1.3, -0.66, 0.3], [1.36, 0.5, 0.6]][d] : null});
@@ -749,8 +566,15 @@
       var a = o.a + st.yaw * TAU * o.sp, k = flat(st);
       return {x: cx + Math.cos(a) * o.ro, y: cy + Math.sin(a) * o.ro * k + (o.incl || 0) * o.ro * Math.cos(a), z: Math.sin(a), a: a};
     }
+    // Луна (обновление 107): настоящий маленький шар с кратерами и рельефом при том же свете, что у планеты.
     function moon(o, st) {
       var q = at(o, st), r = o.r * (1 + q.z * 0.1);
+      if (o.img === undefined) {
+        var ms = Math.max(16, Math.ceil(o.r * 2 / 0.86 * 1.12)), mc = makeCanvas(ms);
+        o.img = null;
+        if (mc && ctx2d(mc)) { var mg = globe(mc, texture({id: o.id, type: o.kind}, ms > 90 ? 256 : 128), {size: ms, interactive: false, spin: 0, halo: 0, air: 0.2, yaw: o.a, pitch: 0.15}); if (mg.destroy) mg.destroy(); o.img = mc; }
+      }
+      if (o.img && o.img.width) { var d = r * 2 / 0.86; ctx.drawImage(o.img, q.x - d / 2, q.y - d / 2, d, d); return; }
       var g = ctx.createRadialGradient(q.x - r * 0.4, q.y - r * 0.45, r * 0.1, q.x, q.y, r * 1.1);
       g.addColorStop(0, rgba(mix(o.tone, [255, 255, 255], 0.5), 1)); g.addColorStop(0.55, rgba(o.tone, 1)); g.addColorStop(1, 'rgba(6,8,12,1)');
       ctx.fillStyle = g; ctx.beginPath(); ctx.arc(q.x, q.y, r, 0, TAU); ctx.fill();
@@ -838,16 +662,423 @@
     return api;
   }
 
+  /* ---------- обновление 107: станции, кольца, астероиды и чёрные дыры — объёмные ----------
+     Раньше эти объекты были нарисованы плоскими фигурами. Теперь каждый считается по точкам, как настоящая 3D-сцена:
+     луч из каждой точки экрана ищет поверхность объекта (форма задана формулой расстояния), дальше — свет того же солнца,
+     что у планет (слева сверху), мягкие тени, затенение в щелях, блики на металле, светящиеся окна.
+     Объекты на карте неподвижны, поэтому картинка считается один раз и запоминается. Большая картинка считается
+     частями между кадрами: сразу видна грубая версия, через долю секунды — чёткая (страница не подвисает). */
+  var SOLID_CACHE = {};
+  function lin(c) { return [c[0] * c[0] / 65025, c[1] * c[1] / 65025, c[2] * c[2] / 65025]; }
+  function hash3(a, b, c) { var h = Math.imul(a | 0, 374761393) ^ Math.imul(b | 0, 668265263) ^ Math.imul(c | 0, 2147483647); h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; }
+  function sstep(a, b, t) { t = (t - a) / (b - a); t = t < 0 ? 0 : t > 1 ? 1 : t; return t * t * (3 - 2 * t); }
+  function fract(v) { return v - Math.floor(v); }
+
+  // Матрица «экран → объект» для поворотов камеры: наклон (pitch), поворот (yaw), крен (roll).
+  function viewMatrix(yaw, pitch, roll) {
+    function rot(v) {
+      var x = v[0], y = v[1], z = v[2], c, s, t;
+      c = Math.cos(-pitch); s = Math.sin(-pitch); t = y * c - z * s; z = y * s + z * c; y = t;
+      c = Math.cos(-yaw); s = Math.sin(-yaw); t = x * c + z * s; z = -x * s + z * c; x = t;
+      c = Math.cos(-roll); s = Math.sin(-roll); t = x * c - y * s; y = x * s + y * c; x = t;
+      return [x, y, z];
+    }
+    var a = rot([1, 0, 0]), b = rot([0, 1, 0]), c = rot([0, 0, 1]);
+    return [a[0], b[0], c[0], a[1], b[1], c[1], a[2], b[2], c[2]];
+  }
+
+  // Трассировщик: model = {sdf(x,y,z), shade(x,y,z,nx,ny,nz,M) → M.c (цвет, линейный), M.spec, M.e (свечение), bound, zoom, yaw, pitch, roll}.
+  function marcher(model) {
+    var Mx = viewMatrix(model.yaw || 0, model.pitch || 0, model.roll || 0), B = model.bound, Z = model.zoom || B, f = model.sdf;
+    var dx = -Mx[2], dy = -Mx[5], dz = -Mx[8];
+    var lx = Mx[0] * LIGHT[0] + Mx[1] * LIGHT[1] + Mx[2] * LIGHT[2], ly = Mx[3] * LIGHT[0] + Mx[4] * LIGHT[1] + Mx[5] * LIGHT[2], lz = Mx[6] * LIGHT[0] + Mx[7] * LIGHT[1] + Mx[8] * LIGHT[2];
+    var hx = lx - dx, hy = ly - dy, hz = lz - dz, hl = Math.sqrt(hx * hx + hy * hy + hz * hz); hx /= hl; hy /= hl; hz /= hl;
+    var M = {c: [0.5, 0.5, 0.5], spec: 0.3, e: [0, 0, 0], gloss: 40}, K = model.step || 0.85;
+    return function (X, Y, out, eps) {
+      X *= Z; Y *= Z;
+      var r2 = X * X + Y * Y;
+      if (r2 >= B * B) { out[3] = 0; return; }
+      var half = Math.sqrt(B * B - r2);
+      var ox = Mx[0] * X + Mx[1] * Y + Mx[2] * B, oy = Mx[3] * X + Mx[4] * Y + Mx[5] * B, oz = Mx[6] * X + Mx[7] * Y + Mx[8] * B;
+      var t = B - half, t1 = B + half, hit = false, px = 0, py = 0, pz = 0, e = eps * Z;
+      for (var i = 0; i < 96; i++) {
+        px = ox + dx * t; py = oy + dy * t; pz = oz + dz * t;
+        var d = f(px, py, pz);
+        if (d < e) { hit = true; break; }
+        t += d * K;
+        if (t > t1) break;
+      }
+      if (!hit) { out[3] = 0; return; }
+      // Нормаль: четыре пробы по вершинам тетраэдра.
+      var h = Math.max(e * 1.5, 0.0015 * Z), a1 = f(px + h, py - h, pz - h), a2 = f(px - h, py - h, pz + h), a3 = f(px - h, py + h, pz - h), a4 = f(px + h, py + h, pz + h);
+      var nx = a1 - a2 - a3 + a4, ny = -a1 - a2 + a3 + a4, nz = -a1 + a2 - a3 + a4, nl = Math.sqrt(nx * nx + ny * ny + nz * nz) || 1;
+      nx /= nl; ny /= nl; nz /= nl;
+      M.spec = 0.3; M.gloss = 40; M.e[0] = M.e[1] = M.e[2] = 0;
+      model.shade(px, py, pz, nx, ny, nz, M);
+      var dif = nx * lx + ny * ly + nz * lz, sh = 0;
+      if (dif > 0) {
+        // Мягкая тень: идём от точки к солнцу.
+        sh = 1;
+        var st = 0.02, sx = px + nx * e * 3, sy = py + ny * e * 3, sz = pz + nz * e * 3;
+        for (var j = 0; j < 32 && st < B * 2; j++) {
+          var sd = f(sx + lx * st, sy + ly * st, sz + lz * st);
+          if (sd < e * 0.5) { sh = 0; break; }
+          var k = 9 * sd / st; if (k < sh) sh = k;
+          st += sd < 0.012 ? 0.012 : sd > 0.2 ? 0.2 : sd;
+        }
+        sh = sh < 0 ? 0 : sh;
+      }
+      // Затенение в щелях (три пробы вдоль нормали).
+      var ao = 1, s1 = 0.03 * Z;
+      for (var q = 1; q <= 3; q++) { var dd = f(px + nx * s1 * q, py + ny * s1 * q, pz + nz * s1 * q); ao -= (s1 * q - dd) / (s1 * q) * 0.22; }
+      ao = ao < 0.25 ? 0.25 : ao > 1 ? 1 : ao;
+      var vdot = -(nx * dx + ny * dy + nz * dz); vdot = vdot < 0 ? 0 : vdot;
+      var rim = Math.pow(1 - vdot, 3), light = (0.045 + 0.035 * (ny * 0.5 + 0.5)) * ao + (dif > 0 ? dif : 0) * sh * 1.2 * (0.6 + 0.4 * ao);
+      var nh = nx * hx + ny * hy + nz * hz, spc = nh > 0 && sh > 0 ? Math.pow(nh, M.gloss) * M.spec * sh * 1.4 : 0;
+      var c = M.c;
+      var r = c[0] * light + spc + rim * 0.05 * ao + M.e[0];
+      var g = c[1] * light + spc * 0.97 + rim * 0.07 * ao + M.e[1];
+      var b = c[2] * light + spc * 0.92 + rim * 0.11 * ao + M.e[2];
+      out[0] = Math.sqrt(r > 1 ? 1 : r) * 255; out[1] = Math.sqrt(g > 1 ? 1 : g) * 255; out[2] = Math.sqrt(b > 1 ? 1 : b) * 255; out[3] = 255;
+    };
+  }
+
+  // Общая «рамка» для посчитанных объектов: кэш, грубая версия сразу, чёткая — частями; тот же интерфейс, что у animator().
+  function solid(canvas, size, opts, make) {
+    var ctx = ctx2d(canvas);
+    var state = {yaw: opts.yaw || 0, pitch: opts.pitch || 0, spin: 0, running: false, destroyed: false};
+    var dead = function () {};
+    var api = {state: state, start: dead, stop: dead, destroy: dead, draw: dead, wake: dead, rotate: function (a, b) { state.yaw += a; state.pitch += b; }};
+    if (!ctx || typeof ctx.createImageData !== 'function' || typeof ctx.drawImage !== 'function') return api;
+    canvas.width = size; canvas.height = size;
+    var RS = Math.min(size, opts.maxRes || 480), key = make.key + ':' + RS, job = null, timer = 0;
+    var full = SOLID_CACHE[key] || null, preview = null, doneRow = full ? RS : 0, lastShow = 0;
+    function paintTo(target, res, rows, from, to) {
+      var c2 = ctx2d(target), img = c2.createImageData(res, to - from), d = img.data, out = [0, 0, 0, 0], eps = 1.2 / res, pix = job.pixel;
+      for (var y = from; y < to; y++) for (var x = 0; x < res; x++) {
+        pix((x + 0.5) / res * 2 - 1, 1 - (y + 0.5) / res * 2, out, eps);
+        var k = ((y - from) * res + x) * 4;
+        d[k] = out[0]; d[k + 1] = out[1]; d[k + 2] = out[2]; d[k + 3] = out[3];
+      }
+      c2.putImageData(img, 0, from);
+    }
+    function draw() {
+      if (state.destroyed) return;
+      ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, size, size);
+      if (make.pre) make.pre(ctx, size);
+      ctx.imageSmoothingEnabled = true; try { ctx.imageSmoothingQuality = 'high'; } catch (_) { /* старые браузеры */ }
+      var k = size / RS;
+      if (preview && doneRow < RS) {
+        ctx.save(); ctx.beginPath(); ctx.rect(0, doneRow * k, size, size); ctx.clip();
+        ctx.drawImage(preview, 0, 0, size, size); ctx.restore();
+      }
+      if (full && doneRow > 0) ctx.drawImage(full, 0, 0, RS, doneRow, 0, 0, size, doneRow * k);
+      if (make.post) make.post(ctx, size);
+    }
+    if (make.noPixels) { full = null; doneRow = 0; }
+    else if (!full) {
+      job = {pixel: make.pixel()};
+      full = makeCanvas(RS);
+      if (!full || !ctx2d(full)) return api;
+      if (RS <= 170) { paintTo(full, RS, RS, 0, RS); doneRow = RS; SOLID_CACHE[key] = full; }
+      else {
+        var PR = Math.max(48, Math.round(RS / 4));
+        preview = makeCanvas(PR); paintTo(preview, PR, PR, 0, PR);
+        var step = function () {
+          timer = 0;
+          if (state.destroyed) return;
+          var t0 = Date.now(), to = doneRow;
+          while (to < RS && Date.now() - t0 < 12) { paintTo(full, RS, RS, to, Math.min(RS, to + 4)); to = Math.min(RS, to + 4); }
+          doneRow = to;
+          // Перерисовываем экран не на каждом кусочке, а раз в ~150 мс и в конце — так быстрее.
+          if (doneRow >= RS || t0 - lastShow > 150) { lastShow = t0; draw(); }
+          if (doneRow < RS) timer = setTimeout(step, 0);
+          else { SOLID_CACHE[key] = full; preview = null; var keys = Object.keys(SOLID_CACHE); if (keys.length > 12) delete SOLID_CACHE[keys[0]]; }
+        };
+        timer = setTimeout(step, 0);
+      }
+    }
+    draw();
+    api.draw = draw;
+    api.destroy = function () { state.destroyed = true; if (timer) clearTimeout(timer); timer = 0; };
+    api.start = function () { state.running = true; };
+    api.stop = function () { state.running = false; };
+    return api;
+  }
+
+  // Мягкое свечение вокруг объекта (чтобы он не терялся на чёрном) — под картинкой.
+  function haloUnder(color, r, a) {
+    return function (ctx, S) {
+      var g = ctx.createRadialGradient(S / 2, S / 2, 0, S / 2, S / 2, S * r);
+      g.addColorStop(0, rgba(color, a)); g.addColorStop(1, rgba(color, 0));
+      ctx.fillStyle = g; ctx.fillRect(0, 0, S, S);
+    };
+  }
+
+  // Формы.
+  function sdTorus(x, y, z, R, r) { var q = Math.sqrt(x * x + z * z) - R; return Math.sqrt(q * q + y * y) - r; }
+  function sdCapsuleY(x, y, z, h, r) { var yy = y < -h ? y + h : y > h ? y - h : 0; return Math.sqrt(x * x + yy * yy + z * z) - r; }
+  function sdBox2(qx, qy, bx, by, rr) { var ax = Math.abs(qx) - bx + rr, ay = Math.abs(qy) - by + rr, mx = ax > 0 ? ax : 0, my = ay > 0 ? ay : 0; return Math.sqrt(mx * mx + my * my) + Math.min(Math.max(ax, ay), 0) - rr; }
+  function sdBox3(x, y, z, bx, by, bz) { var ax = Math.abs(x) - bx, ay = Math.abs(y) - by, az = Math.abs(z) - bz, mx = ax > 0 ? ax : 0, my = ay > 0 ? ay : 0, mz = az > 0 ? az : 0; return Math.sqrt(mx * mx + my * my + mz * mz) + Math.min(Math.max(ax, ay, az), 0); }
+
+  var METAL = lin([170, 176, 188]), METAL_D = lin([92, 98, 110]), GOLD = lin([200, 170, 120]);
+  function panelTone(M, base, a, b, lines) {
+    var v = 0.82 + hash3(a, b, 7) * 0.32, c = M.c;
+    c[0] = base[0] * v * lines; c[1] = base[1] * v * lines; c[2] = base[2] * v * lines;
+  }
+
+  // Станция Сентерпойнт: шар «Пустотелого города» с поясом-каналом и два длинных рёбристых плеча, по краям — причалы.
+  function stationModel(p) {
+    var ARM = 1.0, SR = 0.4;
+    function sdf(x, y, z) {
+      var r = Math.sqrt(x * x + y * y + z * z), ds = r - SR;
+      var tr = sdTorus(x, y, z, SR, 0.032); if (-tr > ds) ds = -tr;
+      var ay = Math.abs(y), rad = Math.sqrt(x * x + z * z);
+      var rib = 0.094 + 0.022 * (0.5 + 0.5 * Math.cos(ay * TAU * 8));
+      var ya = ay - (SR * 0.5 + ARM) / 2, hl = (ARM - SR * 0.5) / 2;
+      var da = Math.max(rad - rib, Math.abs(ya) - hl);
+      var cap = Math.sqrt(x * x + (ay - ARM - 0.06) * (ay - ARM - 0.06) + z * z) - 0.085;
+      var ring = sdTorus(x, ay - ARM + 0.02, z, 0.13, 0.02);
+      return Math.min(ds, da, cap, ring);
+    }
+    function shade(x, y, z, nx, ny, nz, M) {
+      var r = Math.sqrt(x * x + y * y + z * z), ay = Math.abs(y);
+      M.spec = 0.55; M.gloss = 60;
+      if (r < SR + 0.012 && ay < SR * 0.95) {
+        if (ay < 0.04 && r < SR - 0.004) {
+          // Пояс-канал: тёмный, с цепочкой голубых огней.
+          M.c[0] = METAL_D[0] * 0.4; M.c[1] = METAL_D[1] * 0.4; M.c[2] = METAL_D[2] * 0.45;
+          var lonA = Math.atan2(z, x); if (fract(lonA * 40 / TAU) < 0.3 && ay < 0.012) { M.e[0] = 0.25; M.e[1] = 0.55; M.e[2] = 0.9; }
+          return;
+        }
+        var lat = Math.asin(y / r), lon = Math.atan2(z, x), u = lon / TAU * 36, v = lat / Math.PI * 18 + 9;
+        var fu = fract(u), fv = fract(v), lines = fu < 0.06 || fv < 0.08 ? 0.55 : 1;
+        panelTone(M, METAL, Math.floor(u), Math.floor(v), lines);
+        var hv = hash3(Math.floor(u * 3), Math.floor(v * 3), 3);
+        if (hv > 0.83 && lines > 0.9) { var w = 0.35 + (hv - 0.83) * 3; M.e[0] = 0.55 * w; M.e[1] = 0.38 * w; M.e[2] = 0.16 * w; }
+        if (hv < 0.05) { M.c[0] *= 0.45; M.c[1] *= 0.45; M.c[2] *= 0.5; }
+        return;
+      }
+      if (ay > 1.0) { M.c[0] = GOLD[0]; M.c[1] = GOLD[1]; M.c[2] = GOLD[2]; M.spec = 0.8; if (ay > 1.13) { M.e[0] = 0.3; M.e[1] = 0.6; M.e[2] = 1; } return; }
+      var ang = Math.atan2(z, x), au = ang / TAU * 20, seg = Math.floor(ay * 16), fr = fract(ay * 16);
+      var ln = fr < 0.12 ? 0.6 : 1;
+      panelTone(M, METAL, Math.floor(au), seg, ln);
+      if (fract(au) < 0.35 && fr > 0.4 && fr < 0.7 && hash3(Math.floor(au), seg, 11) > 0.45) { M.e[0] = 0.5; M.e[1] = 0.36; M.e[2] = 0.15; }
+    }
+    return {key: 'station:' + p.id, pre: haloUnder([150, 180, 230], 0.48, 0.12), pixel: function () { return marcher({sdf: sdf, shade: shade, bound: 1.2, zoom: 1.42, yaw: 0.65, pitch: 0.32, roll: 0.62, step: 0.7}); }};
+  }
+
+  // Колесо: кольцо-обитаемый тор с огнями казино, шесть спиц, ступица со шпилем и причальными кольцами.
+  function wheelModel(p) {
+    var RR = 0.8, rr = 0.1, SEC = TAU / 6;
+    function spokes(x, y, z) {
+      var a = Math.atan2(z, x), k = Math.round(a / SEC), b = -k * SEC, c = Math.cos(b), s = Math.sin(b);
+      var px = x * c - z * s, pz = x * s + z * c;
+      var xx = px < 0.18 ? px - 0.18 : px > RR - 0.06 ? px - (RR - 0.06) : 0;
+      return Math.sqrt(xx * xx + y * y + pz * pz) - 0.028;
+    }
+    function sdf(x, y, z) {
+      var q = Math.sqrt(x * x + z * z) - RR, tor = Math.sqrt(q * q + y * y * 1.25) - rr;
+      var hub = Math.sqrt(x * x + y * y + z * z) - 0.17;
+      var spire = sdCapsuleY(x, y, z, 0.4, 0.035);
+      var hr = Math.min(sdTorus(x, y - 0.13, z, 0.16, 0.025), sdTorus(x, y + 0.13, z, 0.16, 0.025));
+      var tip = Math.sqrt(x * x + (Math.abs(y) - 0.44) * (Math.abs(y) - 0.44) + z * z) - 0.045;
+      return Math.min(tor, hub, spire, hr, tip, spokes(x, y, z));
+    }
+    function shade(x, y, z, nx, ny, nz, M) {
+      var rad = Math.sqrt(x * x + z * z), a = Math.atan2(z, x);
+      M.spec = 0.6; M.gloss = 70;
+      if (rad > RR - rr - 0.01) {
+        var u = a / TAU * 72, fu = fract(u), ln = fu < 0.07 ? 0.5 : 1;
+        panelTone(M, METAL, Math.floor(u), 1, ln);
+        var side = (rad - RR) / rr, top = y / rr;
+        // Огни казино: розовые и голубые окна вдоль внешнего борта и сверху.
+        if (Math.abs(top) < 0.35 && side > 0.55 && fu > 0.15 && fu < 0.85) { var pk = Math.floor(u) % 3 === 0; M.e[0] = pk ? 0.9 : 0.2; M.e[1] = pk ? 0.25 : 0.7; M.e[2] = pk ? 0.7 : 0.95; }
+        else if (top > 0.6 && fract(u * 2) < 0.25 && hash3(Math.floor(u * 2), 3, 5) > 0.7) { M.e[0] = 0.32; M.e[1] = 0.24; M.e[2] = 0.11; }
+        return;
+      }
+      if (rad > 0.2 && Math.abs(y) < 0.04) { M.c[0] = METAL[0] * 0.9; M.c[1] = METAL[1] * 0.9; M.c[2] = METAL[2] * 0.95; if (fract(rad * 14) < 0.15) { M.e[0] = 0.15; M.e[1] = 0.4; M.e[2] = 0.7; } return; }
+      var r3 = Math.sqrt(rad * rad + y * y);
+      if (r3 < 0.19) { var la = Math.floor((Math.asin(y / r3) + 1.6) * 6), lo = Math.floor(a / TAU * 16); panelTone(M, METAL, lo, la, 1); if (hash3(lo, la, 9) > 0.8) { M.e[0] = 0.6; M.e[1] = 0.45; M.e[2] = 0.18; } return; }
+      M.c[0] = GOLD[0]; M.c[1] = GOLD[1]; M.c[2] = GOLD[2]; M.spec = 0.85;
+      if (Math.abs(y) > 0.45) { M.e[0] = 1; M.e[1] = 0.45; M.e[2] = 0.75; }
+    }
+    return {key: 'wheel:' + p.id, pre: haloUnder([255, 140, 210], 0.48, 0.1), pixel: function () { return marcher({sdf: sdf, shade: shade, bound: 0.95, zoom: 1.2, yaw: 0.3, pitch: 0.92, roll: 0.22, step: 0.8}); }};
+  }
+
+  // Ринго Винда: огромное плоское кольцо-верфь, внутрь смотрят причальные мачты, снаружи — модули.
+  function ringModel(p) {
+    var RR = 0.86, N16 = TAU / 16, N48 = TAU / 48;
+    function sdf(x, y, z) {
+      var rad = Math.sqrt(x * x + z * z), q = rad - RR;
+      var ring = sdBox2(q, y, 0.065, 0.034, 0.01);
+      var a = Math.atan2(z, x), k = Math.round(a / N16), b = -k * N16, c = Math.cos(b), s = Math.sin(b);
+      var px = x * c - z * s, pz = x * s + z * c;
+      var pyl = sdBox3(px - (RR - 0.16), y, pz, 0.1, 0.009, 0.011);
+      var pad = sdBox3(px - (RR - 0.27), y, pz, 0.022, 0.014, 0.03);
+      var k2 = Math.round(a / N48), b2 = -k2 * N48, c2 = Math.cos(b2), s2 = Math.sin(b2);
+      var mod = sdBox3(x * c2 - z * s2 - (RR + 0.075), y, x * s2 + z * c2, 0.018, 0.024, 0.03);
+      return Math.min(ring, pyl, pad, mod);
+    }
+    function shade(x, y, z, nx, ny, nz, M) {
+      var rad = Math.sqrt(x * x + z * z), a = Math.atan2(z, x);
+      M.spec = 0.5; M.gloss = 50;
+      var u = a / TAU * 96, fu = fract(u);
+      if (rad < RR - 0.07) { M.c[0] = METAL[0] * 0.8; M.c[1] = METAL[1] * 0.8; M.c[2] = METAL[2] * 0.85; if (rad < RR - 0.25) { M.e[0] = 0.15; M.e[1] = 0.55; M.e[2] = 0.75; } return; }
+      panelTone(M, METAL, Math.floor(u), Math.floor((rad - RR) * 40), fu < 0.08 ? 0.55 : 1);
+      // Окна: голубые цепочки на внутреннем борту и сверху.
+      if (nx * x + nz * z < -0.5 * rad && Math.abs(y) < 0.018 && fu > 0.2 && fu < 0.8) { M.e[0] = 0.2; M.e[1] = 0.65; M.e[2] = 0.95; }
+      else if (Math.abs(ny) > 0.7 && Math.abs(rad - RR) < 0.02 && fract(u * 3) < 0.3 && hash3(Math.floor(u * 3), 1, 2) > 0.55) { M.e[0] = 0.55; M.e[1] = 0.42; M.e[2] = 0.2; }
+    }
+    return {key: 'ring:' + p.id, pre: haloUnder([140, 220, 255], 0.5, 0.08), pixel: function () { return marcher({sdf: sdf, shade: shade, bound: 0.99, zoom: 1.22, yaw: 0.2, pitch: 1.02, roll: -0.12, step: 0.8}); }};
+  }
+
+  // Поле астероидов: каждый камень — свой объёмный «картофель» с выбоинами и кратерами; дальние тонут в пыли.
+  function asteroidModel(p) {
+    var rnd = rng(hashStr(p.id + '#rocks')), base = ROCK[p.type] || ROCK.rocky, camp = BASES[p.id] || (/(база|пират)/i.test(p.about || '') ? 'pirate' : null);
+    var rocks = [];
+    for (var i = 0; i < 46; i++) {
+      var big = i < 5, rr = big ? 0.15 + i * 0.16 : Math.pow(rnd(), 0.6), a = big ? i * 2.4 + rnd() * 0.6 : rnd() * TAU;
+      rocks.push({x: Math.cos(a) * rr * 0.86, y: Math.sin(a) * rr * 0.3 + (rnd() - 0.5) * (big ? 0.1 : 0.3), z: Math.sin(a) * rr,
+        size: big ? 0.075 + rnd() * 0.06 : 0.012 + Math.pow(rnd(), 2.2) * 0.05, seed: hashStr(p.id) + i * 7919, tint: 0.75 + rnd() * 0.45,
+        yaw: rnd() * TAU, pitch: rnd() * TAU, roll: rnd() * TAU, i: i});
+    }
+    rocks.sort(function (u, v) { return u.z - v.z; });
+    var dust = [];
+    for (var d = 0; d < 260; d++) dust.push([(rnd() - 0.5) * 1.8, (rnd() - 0.5) * 0.7, rnd(), rnd()]);
+    function rockSprite(k, px, fog) {
+      var N = makeNoise(k.seed), col = lin(mix([0, 0, 0], base, k.tint * fog)), stretch = 0.75 + (k.seed % 50) / 100;
+      var sdf = function (x, y, z) {
+        var r = Math.sqrt(x * x * stretch + y * y + z * z / stretch) || 1e-6, ux = x / r, uy = y / r, uz = z / r;
+        var disp = (N.noise(ux * 1.7 + 3, uy * 1.7, uz * 1.7) - 0.5) * 0.5 + (N.noise(ux * 4.1, uy * 4.1 + 7, uz * 4.1) - 0.5) * 0.16;
+        return (r - 0.68 * (1 + disp)) * 0.7;
+      };
+      var shade = function (x, y, z, nx, ny, nz, M) {
+        var cc = N.cells(x * 4.5 + 9, y * 4.5, z * 4.5), rr = 0.22 + cc[2] * 0.2, dd = cc[0], v = 0.8 + N.noise(x * 9, y * 9, z * 9) * 0.4;
+        if (dd < rr) v *= 0.62 + 0.38 * dd / rr;
+        if (Math.abs(dd - rr) < 0.05) v *= 1.22;
+        M.c[0] = col[0] * v; M.c[1] = col[1] * v; M.c[2] = col[2] * v; M.spec = p.type === 'ice' ? 0.4 : 0.06; M.gloss = 18;
+      };
+      var pix = marcher({sdf: sdf, shade: shade, bound: 1.0, zoom: 1.0, yaw: k.yaw, pitch: k.pitch, roll: k.roll, step: 0.75});
+      var c = makeCanvas(px), c2 = ctx2d(c);
+      if (!c2 || !c2.createImageData) return null;
+      var img = c2.createImageData(px, px), dt = img.data, out = [0, 0, 0, 0];
+      for (var y = 0; y < px; y++) for (var x = 0; x < px; x++) {
+        pix((x + 0.5) / px * 2 - 1, 1 - (y + 0.5) / px * 2, out, 1.5 / px);
+        var q = (y * px + x) * 4; dt[q] = out[0]; dt[q + 1] = out[1]; dt[q + 2] = out[2]; dt[q + 3] = out[3];
+      }
+      c2.putImageData(img, 0, 0);
+      return c;
+    }
+    var sprites = {};
+    function post(ctx, S) {
+      var cx = S / 2, cy = S / 2, F = S * 0.46;
+      // Пыль: мягкое бурое облако и крошка.
+      var g = ctx.createRadialGradient(cx, cy, 0, cx, cy, S * 0.46);
+      g.addColorStop(0, rgba(mix(base, [255, 230, 200], 0.2), 0.12)); g.addColorStop(1, rgba(base, 0));
+      ctx.fillStyle = g; ctx.beginPath(); ctx.ellipse(cx, cy, S * 0.46, S * 0.24, 0, 0, TAU); ctx.fill();
+      dust.forEach(function (q) { ctx.fillStyle = 'rgba(220,206,190,' + (0.06 + q[3] * 0.22).toFixed(2) + ')'; var s = q[2] < 0.9 ? 1.1 : 1.8; ctx.fillRect(cx + q[0] * F, cy + q[1] * F, s * S / 480, s * S / 480); });
+      rocks.forEach(function (k) {
+        var depth = (k.z + 1) / 2, sc = 0.85 + depth * 0.3, r = k.size * S * sc * 1.25, px = Math.max(6, Math.min(140, Math.round(r * 2)));
+        var key = k.i + ':' + px, sp = sprites[key];
+        // Дальние камни темнее (тонут в пыли), но не прозрачные.
+        if (sp === undefined) sp = sprites[key] = rockSprite(k, px, 0.55 + depth * 0.45);
+        if (!sp) return;
+        var x = cx + k.x * F, y = cy + k.y * F;
+        ctx.drawImage(sp, x - r, y - r, r * 2, r * 2);
+        if (camp && k.i === 0) {
+          ctx.save();
+          if (camp === 'domes') {
+            for (var j = 0; j < 3; j++) {
+              var dx = x - r * 0.3 + j * r * 0.26, dy = y - r * 0.2 + (j % 2) * r * 0.1;
+              var dg = ctx.createRadialGradient(dx - r * 0.04, dy - r * 0.05, 1, dx, dy, r * 0.14);
+              dg.addColorStop(0, '#f4f8ff'); dg.addColorStop(1, '#6f86a8');
+              ctx.fillStyle = dg; ctx.beginPath(); ctx.arc(dx, dy, r * 0.13, Math.PI, 0); ctx.fill();
+            }
+          }
+          ctx.globalCompositeOperation = 'lighter';
+          for (var m = 0; m < 7; m++) {
+            var lx = x + Math.cos(m * 2.4) * r * 0.42, ly = y + Math.sin(m * 2.4) * r * 0.3, lr = Math.max(2, r * 0.06);
+            var lg = ctx.createRadialGradient(lx, ly, 0, lx, ly, lr * 2);
+            lg.addColorStop(0, camp === 'domes' ? 'rgba(190,230,255,0.95)' : 'rgba(255,210,110,0.95)'); lg.addColorStop(1, 'rgba(255,200,120,0)');
+            ctx.fillStyle = lg; ctx.fillRect(lx - lr * 2, ly - lr * 2, lr * 4, lr * 4);
+          }
+          ctx.restore();
+        }
+      });
+    }
+    return {key: 'rocks:' + p.id, noPixels: true, post: post};
+  }
+
+  // Скопление чёрных дыр: светящиеся газовые диски, искривлённый вокруг дыр свет (диск виден и над дырой), тонкое
+  // огненное кольцо по краю тени, вокруг — туманность, затянутая в воронки.
+  function mawModel(p) {
+    var rnd = rng(hashStr(p.id + '#maw')), N = makeNoise(hashStr(p.id + '#gas')), holes = [];
+    var spots = [[-0.24, -0.06, 0.11], [0.3, -0.2, 0.085], [0.1, 0.26, 0.07]];
+    for (var i = 0; i < spots.length; i++) holes.push({x: spots[i][0] + (rnd() - 0.5) * 0.05, y: spots[i][1] + (rnd() - 0.5) * 0.05, r: spots[i][2], tilt: (rnd() - 0.5) * 0.5, k: 0.2 + rnd() * 0.1, seed: rnd() * 50});
+    function diskEm(h, rho, phi, out) {
+      // Яркость диска: горячий у края тени, остывает наружу; закрученные волокна; приближающаяся сторона ярче.
+      var a = rho / h.r;
+      if (a < 1.55 || a > 4.6) return 0;
+      var prof = Math.pow(1.55 / a, 2.2) * sstep(1.55, 1.75, a) * (1 - sstep(3.6, 4.6, a));
+      var swirl = N.noise(Math.cos(phi - a * 0.9) * 2.2 + h.seed, Math.sin(phi - a * 0.9) * 2.2, a * 2.5) * 0.7 + 0.5;
+      var dop = 1 + 0.55 * Math.cos(phi);
+      var I = prof * swirl * dop * 2.3, temp = sstep(1.5, 3.6, a);
+      out[0] = I * (1.0); out[1] = I * (0.82 - temp * 0.35); out[2] = I * (0.55 - temp * 0.42);
+      return I;
+    }
+    var em = [0, 0, 0];
+    function pixel() {
+      return function (X, Y, out) {
+        var rr = Math.sqrt(X * X + Y * Y);
+        if (rr > 1) { out[3] = 0; return; }
+        // Туманность, искривлённая дырами.
+        var sx = X, sy = Y;
+        for (var i = 0; i < holes.length; i++) { var h = holes[i], dx = X - h.x, dy = Y - h.y, d2 = dx * dx + dy * dy + 1e-6, bend = h.r * h.r * 2.2 / d2; sx += dx * bend; sy += dy * bend; }
+        var n1 = N.fbm(sx * 2.4 + 5, sy * 2.4, 1.7, 5), n2 = N.fbm(sx * 5 + 1, sy * 5 + 3, 4.2, 4);
+        var fade = 1 - sstep(0.45, 1, rr), gas = Math.pow(n1, 2.2) * 1.9 * fade;
+        var r = gas * (0.42 + n2 * 0.4), g = gas * (0.16 + n2 * 0.18), b = gas * (0.75 + n2 * 0.2), occ = 0;
+        // Звёзды фона, тоже искривлённые.
+        if (hash3(Math.floor(sx * 260), Math.floor(sy * 260), 1) > 0.9965) { r += 0.7; g += 0.7; b += 0.8; }
+        for (var j = 0; j < holes.length; j++) {
+          var H = holes[j], hx = X - H.x, hy = Y - H.y, d = Math.sqrt(hx * hx + hy * hy), ct = Math.cos(H.tilt), st = Math.sin(H.tilt);
+          if (d > H.r * 6) continue;
+          var u = hx * ct + hy * st, v = -hx * st + hy * ct, rho = Math.sqrt(u * u + (v / H.k) * (v / H.k)), phi = Math.atan2(v / H.k, u);
+          // Задняя половина диска (за дырой).
+          if (v < 0 && d > H.r) { var Ib = diskEm(H, rho, phi, em); if (Ib > 0) { r += em[0]; g += em[1]; b += em[2]; } }
+          // Изображение задней части диска, загнутое светом над и под дырой.
+          if (d > H.r && d < H.r * 2.9) {
+            var lr = H.r * 1.55 + (d - H.r * 1.04) * 1.9, ang = Math.atan2(v, u), w = v < 0 ? 1 : 0.38;
+            var Il = diskEm(H, lr, ang + Math.PI, em) * w * sstep(H.r * 1.02, H.r * 1.12, d);
+            if (Il > 0) { r += em[0] * w; g += em[1] * w; b += em[2] * w; }
+          }
+          if (d < H.r) { r = 0; g = 0; b = 0; occ = 1; }
+          // Огненное кольцо по краю тени.
+          var pr = (d - H.r * 1.03) / (H.r * 0.035), ring = Math.exp(-pr * pr);
+          if (ring > 0.01) { r += ring * 1.1; g += ring * 0.85; b += ring * 0.6; }
+          // Передняя половина диска закрывает дыру.
+          if (v >= 0) { var If = diskEm(H, rho, phi, em); if (If > 0) { var a = Math.min(1, If * 1.4); r = r * (1 - a) + em[0]; g = g * (1 - a) + em[1]; b = b * (1 - a) + em[2]; occ *= 1 - a * 0.6; } }
+        }
+        // Свет «сам по себе» (газ, диски) + непрозрачная тень дыры: прозрачность = max(тень, яркость).
+        var Dr = Math.sqrt(r > 1 ? 1 : r), Dg = Math.sqrt(g > 1 ? 1 : g), Db = Math.sqrt(b > 1 ? 1 : b), A = Math.max(occ, Dr, Dg, Db);
+        if (A < 0.004) { out[3] = 0; return; }
+        out[0] = Math.min(1, Dr / A) * 255; out[1] = Math.min(1, Dg / A) * 255; out[2] = Math.min(1, Db / A) * 255; out[3] = A * 255;
+      };
+    }
+    return {key: 'maw:' + p.id, pixel: pixel};
+  }
+
   // Единая точка для окна планеты, орбиты и досье: шар со спутниками или нарисованный объект. Тот же интерфейс, что у globe().
   function scene(canvas, p, opts) {
     opts = opts || {};
     var kind = kindOf(p), size = Math.max(64, Math.round(opts.size || canvas.width || 256)), res;
     // res.body — радиус «тела» в долях ширины холста: по нему летающие корабли прячутся за планету.
-    if (kind === 'asteroids') { res = animator(canvas, size, opts, paintAsteroids(p)); res.body = 0.3; return res; }
-    if (kind === 'station') { res = animator(canvas, size, opts, paintStation(p)); res.body = 0.24; return res; }
-    if (kind === 'ring') { res = animator(canvas, size, opts, paintRing(p, false)); res.body = 0.2; return res; }
-    if (kind === 'wheel') { res = animator(canvas, size, opts, paintRing(p, true)); res.body = 0.2; return res; }
-    if (kind === 'maw') { res = animator(canvas, size, opts, paintMaw(p)); res.body = 0.22; return res; }
+    // Обновление 107: объёмные станции, кольца, астероиды и чёрные дыры (см. solid()).
+    if (kind === 'asteroids') { res = solid(canvas, size, opts, asteroidModel(p)); res.body = 0.3; return res; }
+    if (kind === 'station') { res = solid(canvas, size, opts, stationModel(p)); res.body = 0.24; return res; }
+    if (kind === 'ring') { res = solid(canvas, size, opts, ringModel(p)); res.body = 0.2; return res; }
+    if (kind === 'wheel') { res = solid(canvas, size, opts, wheelModel(p)); res.body = 0.2; return res; }
+    if (kind === 'maw') { res = solid(canvas, size, opts, mawModel(p)); res.body = 0.22; return res; }
     var tex = texture(p, opts.tex || 512), ex = extrasOf(p, opts.features);
     // opts.bare — только сам шар, без колец, лун и верфей (огромная планета позади экрана орбиты, обновление 104).
     if (opts.bare || (!ex.ring && !ex.parent && !ex.moons && !ex.docks)) { res = globe(canvas, tex, opts); res.body = 0.43; return res; }
@@ -2096,11 +2327,11 @@
     try { ctx = canvas && canvas.getContext ? canvas.getContext('2d') : null; } catch (_) { ctx = null; }
     if (!ctx) return (orbs[key] = '');
     if (kindOf(planet) !== 'planet') scene(canvas, planet, {size: size, interactive: false, spin: 0, yaw: 0.1, pitch: 0.25});
-    else globe(canvas, texture(planet, size >= 64 ? 128 : 96), {size: size, interactive: false, yaw: (hashStr(String(planet.id)) % 100) / 100, pitch: 0.12});
+    else globe(canvas, texture(planet, size >= 64 ? 128 : 64), {size: size, interactive: false, yaw: (hashStr(String(planet.id)) % 100) / 100, pitch: 0.12});
     var url = '';
     try { url = canvas.toDataURL('image/png'); } catch (_) { url = ''; }
     return (orbs[key] = url);
   }
 
-  return {texture: texture, globe: globe, orb: orb, scene: scene, flyby: flyby, galaxyShips: galaxyShips, ground: ground, terrainOf: terrainOf, terrains: TERRAIN, skyFleet: skyFleet, kindOf: kindOf, flyHeading: flyHeading, flyFrame: flyFrame, flyShade: flyShade, kind: kindOf, extras: extrasOf, hash: hashStr, atmosphere: function (type) { return ATMO[type] || '#9fc4ff'; }};
+  return {texture: texture, globe: globe, orb: orb, scene: scene, models: {station: stationModel, wheel: wheelModel, ring: ringModel, rocks: asteroidModel, maw: mawModel}, flyby: flyby, galaxyShips: galaxyShips, ground: ground, terrainOf: terrainOf, terrains: TERRAIN, skyFleet: skyFleet, kindOf: kindOf, flyHeading: flyHeading, flyFrame: flyFrame, flyShade: flyShade, kind: kindOf, extras: extrasOf, hash: hashStr, atmosphere: function (type) { return ATMO[type] || '#9fc4ff'; }};
 });

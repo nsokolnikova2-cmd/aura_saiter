@@ -220,12 +220,13 @@
   function paintOrbs() {
     if (!Art || !Art.orb) return;
     var run = ++orbRun, list = planets.slice().sort(function (a, b) { return (b.major ? 1 : 0) - (a.major ? 1 : 0); }), at = 0;
-    var idle = window.requestIdleCallback ? function (f) { window.requestIdleCallback(f, {timeout: 600}); } : function (f) { setTimeout(function () { f(null); }, 40); };
+    var idle = window.requestIdleCallback ? function (f) { window.requestIdleCallback(f, {timeout: 80}); } : function (f) { setTimeout(function () { f(null); }, 30); };
     function step(deadline) {
       if (run !== orbRun) return;
-      var n = 0;
-      // Рисуем, только пока браузер свободен — карта не подтормаживает, пока её двигают.
-      while (at < list.length && (deadline ? (deadline.timeRemaining() > 3 || (deadline.didTimeout && n < 2)) : n < 2)) {
+      var n = 0, t0 = Date.now();
+      // Рисуем, только пока браузер свободен — карта не подтормаживает, пока её двигают. Если свободного времени нет
+      // (на карте летают корабли), всё равно рисуем понемногу — до 10 мс за раз, чтобы все шары появились за пару секунд.
+      while (at < list.length && (deadline ? (deadline.timeRemaining() > 3 || (deadline.didTimeout && Date.now() - t0 < 10)) : Date.now() - t0 < 10 || !n)) {
         var p = list[at++];
         if (!p.orbImg) continue;
         var url = Art.orb(p, p.orbPx);
