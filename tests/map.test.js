@@ -1624,3 +1624,37 @@ test('map update 112: territories, named trade routes, hot spots and space event
     assert.doesNotMatch(h, /Эхо/, 'the secret is not in the page');
   }
 });
+
+test('map update 113: new planets (from the news and added by the owner) have their own zone on the map; the owner chooses the side of a planet he adds', async () => {
+  const now = Date.now();
+  const g = cloudPage({user: {key: 'u1', accessRole: 'owner'}, data: {isOwner: true, open: true, edit: {rep: true, cis: true}, fleets: [],
+    settings: {open: true, ai: true, voc: true, cis: true, dailyLimit: 40}, status: {queue: 0, today: 0, lastError: null, lastRun: now, log: []},
+    control: {'x-miro': 'cis', 'x-own': 'hutt', coruscant: 'rep'}, controlLog: [],
+    planets: [
+      {id: 'x-miro', name: 'Миро', type: 'rocky', region: 'outer', near: 'ryloth', approx: true, ai: true, site: 'voc', postId: 'p1', at: now},
+      {id: 'x-own', name: 'Своя', type: 'ice', region: 'outer', near: 'hoth', approx: false, ai: true, site: '', postId: '', at: now},
+      {id: 'x-none', name: 'Ничья', type: 'ice', region: 'outer', near: 'kamino', approx: false, ai: true, site: '', postId: '', at: now}
+    ],
+    news: [{site: 'voc', postId: 'p1', planet: 'x-miro', title: 'Бои на Миро', at: now - 3600e3, method: 'ai', url: 'index.html?post=p1'}]}});
+  await g.tick(80);
+  const {api, d} = g;
+  const at = id => { const p = api.planets.find(q => q.id === id); return api.territoryAt(p.x, p.y); };
+  assert.ok(api.planets.find(p => p.id === 'x-miro').ai);
+  assert.equal(at('x-miro'), 'cis', 'a planet from the news has its zone');
+  assert.equal(at('x-own'), 'hutt', 'a planet the owner added has its zone');
+  assert.notEqual(at('x-none'), 'cis');
+  assert.equal(at('coruscant'), 'rep');
+  // Форма «Новая планета»: выбор стороны уходит в planet_add.
+  const add = [...d.querySelectorAll('#ownerSection button')].find(b => /Добавить планету/.test(b.textContent));
+  if (add) { g.click(add); await g.tick(20); }
+  const form = d.querySelector('form.add-planet');
+  assert.ok(form, 'the add form');
+  assert.deepEqual([...form.elements.side.options].map(o => o.value), ['', 'rep', 'cis', 'neutral', 'hutt', 'none']);
+  form.elements.name.value = 'Велмор'; form.elements.side.value = 'neutral';
+  form.dispatchEvent(new g.w.Event('submit', {bubbles: true, cancelable: true}));
+  await g.tick(40);
+  const call = g.calls.find(c => c[0] === 'planet_add');
+  assert.equal(call[1].name, 'Велмор');
+  assert.equal(call[1].side, 'neutral');
+  g.w.close();
+});

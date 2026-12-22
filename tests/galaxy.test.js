@@ -196,7 +196,7 @@ test('galaxy v4: new publications may add ONE new planet named in the news, with
   const db = await database();
   await call(db, owner, 'map');
   const installed = (await db.query('select rules,new_from from voc_private.galaxy_config')).rows[0];
-  assert.equal(installed.rules, 8);
+  assert.equal(installed.rules, 9);
   assert.ok(installed.new_from, 'new planets only from the moment of install');
   // Как будто версию 4 поставили три часа назад: все тестовые публикации — «новые».
   await db.exec("update voc_private.galaxy_config set new_from=now()-interval '3 hours'");
@@ -798,5 +798,73 @@ test('galaxy update 112: every change of side goes into a history (by the editor
   assert.deepEqual(await q('select count(*)::int n from voc_private.galaxy_control_log'), [{n: 4}]);
   const sql = fs.readFileSync('cloud/galaxy.sql', 'utf8');
   assert.match(sql, /create trigger galaxy_control_track after insert or update or delete on voc_private\.galaxy_control/);
-  assert.match(sql, /'версия',10\)/);
+  assert.match(sql, /'версия',11\)/);
+});
+
+test('galaxy update 113: «Бои на Миро» under the default «… | КОРУСАНТ» rubric, «атаковал Миро», «Миро атакован» — the AI is asked about a new world; new planets (from the news or added by the owner) get a side and so a zone on the map; older ones get the side of their neighbour once', async () => {
+  const db = await database();
+  const q = async (sql, args) => JSON.parse(JSON.stringify((await db.query(sql, args)).rows));
+  const cand = async src => (await q('select voc_private.galaxy_candidates($1::jsonb) c', [JSON.stringify(src)]))[0].c;
+  assert.deepEqual(await cand({title: 'Флот КНС атаковал Миро', lead: '', body: ''}), ['Миро'], 'no preposition — still a candidate');
+  assert.deepEqual(await cand({title: 'Миро атакован', lead: '', body: ''}), ['Миро']);
+  assert.deepEqual(await cand({title: 'Новости', lead: 'Жители Миро просят помощи.', body: ''}), ['Миро']);
+  assert.deepEqual(await cand({title: 'Сенат принял бюджет', lead: 'Сенаторы спорили у трибуны.', body: ''}), [], 'ordinary news stays out');
+  await db.exec("update voc_private.galaxy_config set new_from=now()-interval '1 day'");
+  const put = async (id, post) => db.exec(`update public.voc_room set state=jsonb_set(state,'{articles,${id}}','${JSON.stringify({id, ...post})}'::jsonb),state_revision=state_revision+1 where id=1`);
+  await put('p-miro', {createdAt: Date.now() - 60e3, title: 'Бои на Миро', lead: 'Клоны высадились у столицы.', categoryLine: 'НОВОСТИ | КОРУСАНТ', paragraphs: ['Миро держится третий день.']});
+  await put('p-kor', {createdAt: Date.now() - 50e3, title: 'Сенат принял бюджет', lead: 'Сенаторы спорили у трибуны.', categoryLine: 'ПОЛИТИКА | КОРУСАНТ', paragraphs: []});
+  await call(db, owner, 'map');
+  assert.deepEqual(await q("select post_id,ai from voc_private.galaxy_seen where post_id in ('p-miro','p-kor') order by 1"),
+    [{post_id: 'p-kor', ai: 'skip'}, {post_id: 'p-miro', ai: 'queued'}], 'the default rubric no longer hides a new world from the AI');
+  const secret = await token(db);
+  await db.exec('set role service_role');
+  await db.query("select public.voc_galaxy('done',$1::jsonb)", [JSON.stringify({token: secret, site: 'voc', postId: 'p-miro', result: 'ok', known: [],
+    planets: [{name: 'Миро', type: 'rocky', region: 'outer', near: 'Рилот', side: 'cis', forms: ['Миро']}]})]);
+  await db.exec('reset role');
+  let map = await call(db, null, 'map', {side: 'rep'});
+  const miro = map.planets.find(p => p.name === 'Миро');
+  assert.ok(miro, 'Миро is on the map');
+  assert.equal(map.control[miro.id], 'cis', 'the side from the news — a zone on the map');
+  assert.deepEqual(links(map, miro.id), ['voc:p-miro']);
+  assert.ok(map.controlLog.some(h => h.planet === miro.id && h.side === 'cis'), 'the time machine knows it');
+  // ИИ не знает стороны — как у соседа.
+  await put('p-vel', {createdAt: Date.now() - 40e3, title: 'Беженцы с Велмора', lead: '', categoryLine: 'ОБЩЕСТВО', paragraphs: []});
+  await call(db, owner, 'map');
+  await db.exec('set role service_role');
+  await db.query("select public.voc_galaxy('done',$1::jsonb)", [JSON.stringify({token: secret, site: 'voc', postId: 'p-vel', result: 'ok', known: [],
+    planets: [{name: 'Велмор', type: 'ice', near: 'Татуин', side: 'empire', forms: ['Велмор', 'Велмора']}]})]);
+  await db.exec('reset role');
+  map = await call(db, owner, 'map');
+  const vel = map.planets.find(p => p.name === 'Велмор');
+  assert.equal(map.control[vel.id], 'hutt', 'unknown side — the side of the neighbour (Татуин)');
+  // Владелец добавляет планету: выбранная сторона, «как у соседа» или «ничей».
+  const a = (await call(db, owner, 'planet_add', {name: 'Альфа', near: 'kamino', side: 'neutral'})).id;
+  const b = (await call(db, owner, 'planet_add', {name: 'Бета', near: 'kamino'})).id;
+  const c = (await call(db, owner, 'planet_add', {name: 'Гамма', near: 'kamino', side: 'none'})).id;
+  const d = (await call(db, owner, 'planet_add', {name: 'Дельта'})).id;
+  map = await call(db, owner, 'map');
+  assert.deepEqual([map.control[a], map.control[b], map.control[c], map.control[d]], ['neutral', 'rep', undefined, undefined]);
+  await call(db, owner, 'planet_delete', {id: a});
+  assert.deepEqual(await q('select count(*)::int n from voc_private.galaxy_control where planet_id=$1', [a]), [{n: 0}], 'the zone goes with the planet');
+  // Планеты, добавленные до версии 11, получают сторону соседа один раз.
+  await db.exec("update voc_private.galaxy_config set rules=8");
+  await db.query('delete from voc_private.galaxy_control where planet_id=$1', [b]);
+  await db.exec(galaxySql);
+  map = await call(db, owner, 'map');
+  assert.equal(map.control[b], 'rep');
+  assert.equal(map.control[d], undefined, 'no neighbour — stays without a zone');
+  assert.equal(map.control[miro.id], 'cis', 're-running keeps the news side');
+  assert.equal((await q('select rules from voc_private.galaxy_config'))[0].rules, 9);
+});
+
+test('galaxy-ai update 113: the AI is asked whose a new world is; only rep / cis / neutral / hutt pass', async () => {
+  const {galaxyAnswer} = await load();
+  const known = [{name: 'Рилот', forms: ['Рилот', 'Рилоте']}];
+  const job = {mode: 'new', tag: 'НОВОСТИ | КОРУСАНТ', title: 'Бои на Миро', lead: '', text: 'Миро держится.'};
+  const miro = {name: 'Миро', type: 'rocky', region: 'outer', near: 'Рилот'};
+  assert.equal(galaxyAnswer({known: [], new: [{...miro, side: 'cis'}]}, job, known).planets[0].side, 'cis');
+  assert.equal(galaxyAnswer({known: [], new: [{...miro, side: 'empire'}]}, job, known).planets[0].side, '');
+  assert.equal(galaxyAnswer({known: [], new: [miro]}, job, known).planets[0].side, '');
+  const src = fs.readFileSync('supabase/functions/galaxy-ai/handler.mjs', 'utf8');
+  assert.match(src, /"lore":"…","side":"…"\}\]\}`/);
 });
