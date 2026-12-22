@@ -1789,6 +1789,8 @@
     function draw(now) {
       var t = reduced ? 0 : (now - t0) / 1000;
       ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, W, H);
+      // Обновление 112: бои, обломки и события в космосе рисуются на этом же холсте (один цикл анимации на всю карту).
+      if (opts.fx) { try { opts.fx(ctx, t, dpr, W, H); } catch (_) { /* эффект не важнее карты */ } ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over'; }
       var items = (opts.items && opts.items()) || [];
       items.forEach(function (it) {
         var cx = it.x * dpr, cy = it.y * dpr, r = it.r * dpr, m = (it.m || 1) * dpr, n = it.ships.length;
@@ -1840,6 +1842,312 @@
     resize();
     if (reduced) { var tries = 0; (function again() { draw(1); if (++tries < 20) setTimeout(again, 300); })(); }
     else frame = raf(tick);
+    return api;
+  }
+
+  /* ---------- события на общей карте (обновление 112) ----------
+     Горячая точка — вспышки и выстрелы у планеты, где по новостям идут бои; после боя на время остаётся поле обломков.
+     События в космосе — ионная буря, комета, пиратская засада. Рисуются на холсте кораблей (тот же цикл, 20 кадров в секунду).
+     x, y — центр планеты на холсте, r — радиус её шарика, m — масштаб значков, t — секунды, seed — своё у каждой планеты. */
+  function frac(v) { return v - Math.floor(v); }
+  function hash01(a, b) { var h = Math.sin(a * 127.1 + b * 311.7) * 43758.5453; return h - Math.floor(h); }
+  function skyEvent(ctx, kind, x, y, r, t, seed, m) {
+    m = m || 1; seed = seed || 0;
+    var i, a, g;
+    ctx.save();
+    if (kind === 'battle') {
+      // Красноватое дрожащее свечение вокруг планеты.
+      var pulse = 0.55 + 0.45 * Math.sin(t * 3.1 + seed);
+      g = ctx.createRadialGradient(x, y, r * 0.8, x, y, r + 34 * m);
+      g.addColorStop(0, 'rgba(255,80,45,' + (0.42 * pulse).toFixed(3) + ')'); g.addColorStop(0.5, 'rgba(255,70,40,' + (0.16 * pulse).toFixed(3) + ')'); g.addColorStop(1, 'rgba(255,90,50,0)');
+      ctx.fillStyle = g; ctx.fillRect(x - r - 36 * m, y - r - 36 * m, (r + 36 * m) * 2, (r + 36 * m) * 2);
+      ctx.globalCompositeOperation = 'lighter';
+      // Выстрелы: короткие красные и зелёные полосы между кораблями сторон.
+      for (i = 0; i < 8; i++) {
+        var ph = frac(t * 1.5 + i * 0.23 + seed), cyc = Math.floor(t * 1.5 + i * 0.23 + seed);
+        if (ph > 0.45) continue;
+        var a1 = hash01(cyc, i + seed) * TAU, a2 = a1 + 1.2 + hash01(i, cyc) * 2, R0 = r + 10 * m, R1 = r + 24 * m;
+        var x1 = x + Math.cos(a1) * R1, y1 = y + Math.sin(a1) * R1 * 0.55, x2 = x + Math.cos(a2) * R0, y2 = y + Math.sin(a2) * R0 * 0.55;
+        var k0 = ph / 0.45, k1 = Math.min(1, k0 + 0.3);
+        ctx.strokeStyle = i % 2 ? 'rgba(120,255,140,0.95)' : 'rgba(255,90,80,1)'; ctx.lineWidth = 1.8 * m;
+        ctx.beginPath(); ctx.moveTo(x1 + (x2 - x1) * k0, y1 + (y2 - y1) * k0); ctx.lineTo(x1 + (x2 - x1) * k1, y1 + (y2 - y1) * k1); ctx.stroke();
+      }
+      // Вспышки взрывов.
+      for (i = 0; i < 7; i++) {
+        var fp = frac(t * 0.8 + i * 0.29 + seed * 0.7), fc = Math.floor(t * 0.8 + i * 0.29 + seed * 0.7);
+        a = hash01(fc + 7, i) * TAU;
+        var rr = r + (6 + hash01(i, fc) * 20) * m, fx = x + Math.cos(a) * rr, fy = y + Math.sin(a) * rr * 0.55, fr = (3 + fp * 11) * m;
+        g = ctx.createRadialGradient(fx, fy, 0, fx, fy, fr);
+        g.addColorStop(0, 'rgba(255,250,220,' + (0.95 * (1 - fp)).toFixed(3) + ')'); g.addColorStop(0.4, 'rgba(255,160,60,' + (0.7 * (1 - fp)).toFixed(3) + ')'); g.addColorStop(1, 'rgba(255,80,20,0)');
+        ctx.fillStyle = g; ctx.fillRect(fx - fr, fy - fr, fr * 2, fr * 2);
+      }
+    } else if (kind === 'debris') {
+      // Поле обломков: кольцо пыли и медленно плывущие куски.
+      ctx.strokeStyle = 'rgba(170,160,150,0.16)'; ctx.lineWidth = 4 * m;
+      ctx.beginPath(); ctx.ellipse(x, y, r + 11 * m, (r + 11 * m) * 0.45, 0, 0, TAU); ctx.stroke();
+      for (i = 0; i < 16; i++) {
+        a = seed + i * 2.4 + t * 0.06 * (1 + (i % 3) * 0.4);
+        var dr = r + (6 + (i * 7) % 11) * m, dx = x + Math.cos(a) * dr, dy = y + Math.sin(a) * dr * 0.45, s = (1 + (i % 3) * 0.6) * m;
+        ctx.save(); ctx.translate(dx, dy); ctx.rotate(t * 0.4 + i);
+        ctx.fillStyle = i % 4 ? 'rgba(150,150,155,0.85)' : 'rgba(110,100,95,0.9)'; ctx.fillRect(-s, -s * 0.5, s * 2, s);
+        if (i % 5 === 0) { ctx.fillStyle = 'rgba(255,150,70,0.8)'; ctx.fillRect(-0.5, -0.5, 1, 1); }
+        ctx.restore();
+      }
+    } else if (kind === 'ion') {
+      // Ионная буря: сине-фиолетовые вихри рядом с планетой и редкие молнии.
+      var ox = x + Math.cos(seed * 3) * (r + 20 * m), oy = y + Math.sin(seed * 3) * (r + 12 * m);
+      ctx.globalCompositeOperation = 'lighter';
+      for (i = 0; i < 3; i++) {
+        var ca = t * 0.35 + i * 2.1, cx = ox + Math.cos(ca) * 10 * m, cy = oy + Math.sin(ca) * 6 * m, cr = (18 + i * 5) * m;
+        g = ctx.createRadialGradient(cx, cy, 0, cx, cy, cr);
+        g.addColorStop(0, i % 2 ? 'rgba(180,110,255,0.26)' : 'rgba(110,150,255,0.28)'); g.addColorStop(1, 'rgba(110,130,255,0)');
+        ctx.fillStyle = g; ctx.fillRect(cx - cr, cy - cr, cr * 2, cr * 2);
+      }
+      var lc = Math.floor(t * 1.7 + seed), lp = frac(t * 1.7 + seed);
+      if (lp < 0.16 && hash01(lc, seed) < 0.6) {
+        var lx = ox + (hash01(lc, 1) - 0.5) * 24 * m, ly = oy - 12 * m;
+        ctx.strokeStyle = 'rgba(220,235,255,0.95)'; ctx.lineWidth = 1.1 * m; ctx.beginPath(); ctx.moveTo(lx, ly);
+        for (var z = 1; z <= 5; z++) ctx.lineTo(lx + (hash01(lc, z + 3) - 0.5) * 10 * m, ly + z * 5 * m);
+        ctx.stroke();
+      }
+    } else if (kind === 'comet') {
+      // Комета пролетает мимо планеты раз в 14 секунд; хвост — по ходу назад.
+      var cp = frac((t + seed * 5) / 14);
+      if (cp < 0.75) {
+        var q = cp / 0.75, sx = x - 110 * m, sy = y - 60 * m, ex = x + 110 * m, ey = y + 34 * m;
+        var hx = sx + (ex - sx) * q, hy = sy + (ey - sy) * q, al = Math.min(1, q * 5, (1 - q) * 5);
+        var ux = (ex - sx), uy = (ey - sy), ul = Math.hypot(ux, uy); ux /= ul; uy /= ul;
+        g = ctx.createLinearGradient(hx, hy, hx - ux * 46 * m, hy - uy * 46 * m);
+        g.addColorStop(0, 'rgba(190,240,255,' + (0.7 * al).toFixed(3) + ')'); g.addColorStop(1, 'rgba(120,190,255,0)');
+        ctx.strokeStyle = g; ctx.lineCap = 'round'; ctx.lineWidth = 3.2 * m;
+        ctx.beginPath(); ctx.moveTo(hx, hy); ctx.lineTo(hx - ux * 46 * m, hy - uy * 46 * m); ctx.stroke();
+        ctx.globalCompositeOperation = 'lighter';
+        g = ctx.createRadialGradient(hx, hy, 0, hx, hy, 5 * m);
+        g.addColorStop(0, 'rgba(255,255,255,' + al.toFixed(3) + ')'); g.addColorStop(1, 'rgba(150,220,255,0)');
+        ctx.fillStyle = g; ctx.fillRect(hx - 5 * m, hy - 5 * m, 10 * m, 10 * m);
+      }
+    } else if (kind === 'pirate') {
+      // Пиратская засада: мигающее красное кольцо и три быстрых красных корабля.
+      var bl = 0.4 + 0.6 * Math.abs(Math.sin(t * 2.4 + seed));
+      ctx.strokeStyle = 'rgba(255,70,60,' + (0.55 * bl).toFixed(3) + ')'; ctx.lineWidth = 1.2 * m;
+      if (ctx.setLineDash) ctx.setLineDash([3 * m, 3 * m]);
+      ctx.beginPath(); ctx.arc(x, y, r + 16 * m, 0, TAU); ctx.stroke();
+      if (ctx.setLineDash) ctx.setLineDash([]);
+      for (i = 0; i < 3; i++) {
+        a = -t * 0.9 + i * TAU / 3 + seed;
+        var px = x + Math.cos(a) * (r + 16 * m), py = y + Math.sin(a) * (r + 16 * m);
+        ctx.save(); ctx.translate(px, py); ctx.rotate(a - Math.PI / 2);
+        ctx.fillStyle = 'rgba(255,90,70,0.95)'; ctx.beginPath(); ctx.moveTo(0, -4 * m); ctx.lineTo(2.6 * m, 3 * m); ctx.lineTo(-2.6 * m, 3 * m); ctx.closePath(); ctx.fill();
+        ctx.restore();
+      }
+    }
+    ctx.restore();
+  }
+
+  /* ---------- погода и жизнь на участке поверхности (обновление 112) ----------
+     Поверх участка (плоский холст, как модели построек): дождь, песчаная буря, снег, дым из труб, текущая лава;
+     над городами пролетают спидеры, в космопорт садится транспорт, по трассе мчатся гонщики.
+     opts.geo() даёт: map(u, v) → точка на холсте (u, v — доли участка 0…1, с перспективой), k(u, v) — масштаб,
+     spots — постройки [{x, y, S, icon}], w, h — размер холста в CSS-пикселях. Всё по планете: одни и те же у неё всегда. */
+  var SMOKY = {factory: 1, refinery: 1, mine: 1, crystalmine: 1, gas: 1, shipyard: 1};
+  function lifeKinds(planet, meta, icons) {
+    var r = terrainOf(planet), has = {}, type = planet.type, k = {};
+    r.features.forEach(function (f) { has[f[0]] = 1; });
+    if (has.rain || (has.storms && type !== 'gas' && type !== 'desert')) k.rain = 1;
+    if (has.storms && type !== 'gas') k.lightning = 1;
+    if (type === 'desert' || has.dunes) k.sand = 1;
+    if (type === 'ice' || has.snow) k.snow = 1;
+    if (has.smog || has.industry || icons.some(function (i) { return SMOKY[i]; })) k.smoke = 1;
+    if ((has.lava || type === 'volcano') && meta && meta.lava && meta.lava.length) k.lava = 1;
+    if (type === 'urban' || has.city || has.towers || has.neon || has.floatcity || has.district) k.speeders = 1;
+    if (icons.indexOf('port') >= 0) k.transport = 1;
+    if (meta && meta.track) k.racers = 1;
+    if (k.rain) delete k.sand;
+    return k;
+  }
+  function tileLife(canvas, opts) {
+    var ctx = ctx2d(canvas), dead = {stop: function () {}, kinds: {}, ok: false};
+    if (!opts || !opts.planet) return dead;
+    var planet = opts.planet, meta = opts.meta || null, kinds = lifeKinds(planet, meta, opts.icons || []);
+    dead.kinds = kinds;
+    if (!ctx || typeof ctx.clearRect !== 'function' || typeof ctx.createRadialGradient !== 'function') return dead;
+    var seed = hashStr(String(planet.id || planet.name) + '|life'), R = rng(seed), stopped = false, frame = 0, last = 0, t0 = 0, geo = null, gAge = 99;
+    var raf = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : function (f) { return setTimeout(function () { f(Date.now()); }, 40); };
+    var caf = typeof cancelAnimationFrame === 'function' ? cancelAnimationFrame : clearTimeout;
+    var reduced = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+    var drops = [], flakes = [], grains = [], speeders = [], racers = [], smokes = [];
+    for (var i = 0; i < 120; i++) drops.push([R(), R(), 0.8 + R() * 0.5]);
+    for (i = 0; i < 220; i++) flakes.push([R(), R(), 0.5 + R() * 0.8, R() * TAU]);
+    for (i = 0; i < 150; i++) grains.push([R(), R(), 0.7 + R() * 0.8]);
+    var cols = ['#ff6b5a', '#ffd25a', '#e8eef5', '#7fd8ff', '#c8ff7a'];
+    for (i = 0; i < 8; i++) speeders.push({v: 0.15 + (i % 4) * 0.22 + R() * 0.06, u: R(), sp: (0.05 + R() * 0.05) * (i % 2 ? 1 : -1), h: 9 + R() * 10, c: cols[i % cols.length]});
+    for (i = 0; i < 3; i++) racers.push({o: i / 3 + R() * 0.05, sp: 0.07 + R() * 0.02});
+    for (i = 0; i < 2; i++) smokes.push([0.15 + R() * 0.7, 0.2 + R() * 0.6]);
+    var lava = [];
+    if (meta && meta.lava) meta.lava.forEach(function (line) { lava.push(line.filter(function (q) { return q[0] > -0.02 && q[0] < 1.02 && q[1] > -0.02 && q[1] < 1.02; })); });
+    var dust = null;
+    if (kinds.sand && typeof document !== 'undefined' && document.createElement) {
+      dust = document.createElement('canvas'); dust.width = 256; dust.height = 96;
+      var dc = ctx2d(dust);
+      if (dc && dc.createRadialGradient) for (i = 0; i < 46; i++) {
+        var bx = R() * 256, by = R() * 96, br = 10 + R() * 26, dg = dc.createRadialGradient(bx, by, 0, bx, by, br);
+        dg.addColorStop(0, 'rgba(232,196,136,0.75)'); dg.addColorStop(1, 'rgba(232,196,136,0)');
+        dc.fillStyle = dg; dc.fillRect(bx - br, by - br, br * 2, br * 2);
+        if (bx < br) { dc.fillRect(bx - br + 256, by - br, br * 2, br * 2); }
+      } else dust = null;
+    }
+    function quad(up) {
+      var a = geo.map(0, 0), b = geo.map(1, 0), c = geo.map(1, 1), d = geo.map(0, 1);
+      ctx.beginPath(); ctx.moveTo(a[0], a[1] - (up || 0)); ctx.lineTo(b[0], b[1] - (up || 0)); ctx.lineTo(c[0], c[1]); ctx.lineTo(d[0], d[1]); ctx.closePath();
+      return [Math.min(a[0], d[0]), Math.min(a[1], b[1]) - (up || 0), Math.max(b[0], c[0]), Math.max(c[1], d[1])];
+    }
+    function along(line, s) {
+      var n = line.length - 1, f = frac(s) * n, j = Math.floor(f), q = f - j, p0 = line[j], p1 = line[Math.min(n, j + 1)];
+      return [p0[0] + (p1[0] - p0[0]) * q, p0[1] + (p1[1] - p0[1]) * q];
+    }
+    function glow(x, y, r, col, a) {
+      var g = ctx.createRadialGradient(x, y, 0, x, y, r);
+      g.addColorStop(0, 'rgba(' + col + ',' + a + ')'); g.addColorStop(1, 'rgba(' + col + ',0)');
+      ctx.fillStyle = g; ctx.fillRect(x - r, y - r, r * 2, r * 2);
+    }
+    function draw(now) {
+      var t = reduced ? 3 : (now - t0) / 1000;
+      if (gAge++ > 20 || !geo) { geo = opts.geo && opts.geo(); gAge = 0; }
+      if (!geo || !geo.w) return;
+      var dpr = geo.dpr || 1, W = Math.round(geo.w * dpr), H = Math.round(geo.h * dpr);
+      if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; }
+      ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, W, H);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      var k0 = geo.k(0.5, 0.5), i, p, q, x, y, a;
+      // Лава: свечение пульсирует, по руслу бегут яркие капли.
+      if (kinds.lava) {
+        ctx.save(); ctx.globalCompositeOperation = 'lighter';
+        lava.forEach(function (line, li) {
+          if (line.length < 3) return;
+          for (var j = 0; j < line.length; j += 4) {
+            var pt = geo.map(line[j][0], line[j][1]), kk = geo.k(line[j][0], line[j][1]);
+            glow(pt[0], pt[1], (7 + 3 * Math.sin(t * 1.8 + j * 0.7 + li)) * kk * 1.6, '255,110,30', 0.32);
+          }
+          for (var f = 0; f < 10; f++) {
+            var s = along(line, t * 0.035 + f / 10), pt2 = geo.map(s[0], s[1]), k2 = geo.k(s[0], s[1]);
+            glow(pt2[0], pt2[1], 3.2 * k2 * 1.6, '255,230,140', 0.9);
+          }
+        });
+        ctx.restore();
+      }
+      // Гонки: трое гонщиков по трассе, за каждым — пыльный след.
+      if (kinds.racers && meta.track) racers.forEach(function (rc, j) {
+        var Z = 4;
+        for (var tr = 9; tr >= 0; tr--) {
+          var s = along(meta.track, rc.o + t * rc.sp - tr * 0.005), pt = geo.map(s[0], s[1]), kk = geo.k(s[0], s[1]);
+          if (tr) { ctx.fillStyle = 'rgba(226,196,146,' + (0.2 * (10 - tr) / 10).toFixed(3) + ')'; ctx.beginPath(); ctx.arc(pt[0], pt[1] - 1.5 * kk * Z, (1.6 + tr * 0.7) * kk * Z, 0, TAU); ctx.fill(); }
+          else {
+            var s2 = along(meta.track, rc.o + t * rc.sp + 0.004), nx = geo.map(s2[0], s2[1]), ang = Math.atan2(nx[1] - pt[1], nx[0] - pt[0]);
+            var u = kk * Z, hy = pt[1] - 3 * u;
+            ctx.fillStyle = 'rgba(0,0,0,0.38)'; ctx.beginPath(); ctx.ellipse(pt[0], pt[1], 4.4 * u, 1.5 * u, ang, 0, TAU); ctx.fill();
+            ctx.save(); ctx.translate(pt[0], hy); ctx.rotate(ang);
+            // Под: два двигателя впереди на тросах и кабина позади.
+            var col = j === 0 ? '#ff9a3c' : j === 1 ? '#4fc3ff' : '#e9e2d0';
+            ctx.strokeStyle = 'rgba(255,255,255,0.5)'; ctx.lineWidth = Math.max(0.6, 0.35 * u);
+            ctx.beginPath(); ctx.moveTo(-1.6 * u, 0); ctx.lineTo(1.2 * u, -1.1 * u); ctx.moveTo(-1.6 * u, 0); ctx.lineTo(1.2 * u, 1.1 * u); ctx.stroke();
+            ctx.fillStyle = col; ctx.fillRect(1 * u, -1.6 * u, 3 * u, 0.9 * u); ctx.fillRect(1 * u, 0.7 * u, 3 * u, 0.9 * u);
+            ctx.fillStyle = '#d8dde2'; ctx.beginPath(); ctx.ellipse(-2.2 * u, 0, 1.3 * u, 0.8 * u, 0, 0, TAU); ctx.fill();
+            ctx.restore();
+            glow(pt[0] - Math.cos(ang) * 0.2 * u, hy - Math.sin(ang) * 0.2 * u, 2.4 * u, '150,225,255', 0.8);
+          }
+        }
+      });
+      // Дым из труб заводов и шахт (и из промзон).
+      if (kinds.smoke) {
+        var src = [];
+        (geo.spots || []).forEach(function (sp) { if (SMOKY[sp.icon]) src.push([sp.x + sp.S * 0.12, sp.y - sp.S * 0.52, sp.S / 100]); });
+        if (!src.length) smokes.forEach(function (sm) { var pt = geo.map(sm[0], sm[1]); src.push([pt[0], pt[1] - 6, geo.k(sm[0], sm[1]) * 0.8]); });
+        src.forEach(function (sc, si) {
+          for (var j = 0; j < 7; j++) {
+            var ph = frac(t * 0.16 + j / 7 + si * 0.13), rr = (4 + ph * 22) * sc[2] * 1.3;
+            var sx = sc[0] + ph * 34 * sc[2] + Math.sin(t + j) * 2, sy = sc[1] - ph * 86 * sc[2];
+            var g = ctx.createRadialGradient(sx, sy, 0, sx, sy, rr);
+            g.addColorStop(0, 'rgba(176,172,166,' + (0.6 * (1 - ph)).toFixed(3) + ')'); g.addColorStop(0.6, 'rgba(150,146,140,' + (0.25 * (1 - ph)).toFixed(3) + ')'); g.addColorStop(1, 'rgba(150,146,140,0)');
+            ctx.fillStyle = g; ctx.fillRect(sx - rr, sy - rr, rr * 2, rr * 2);
+          }
+        });
+      }
+      // Спидеры над городом: летят рядами, у каждого огонёк и светящийся след.
+      if (kinds.speeders) speeders.forEach(function (sd) {
+        var u = frac(sd.u + t * sd.sp) * 1.2 - 0.1, pt = geo.map(u, sd.v), nx = geo.map(u + 0.01 * (sd.sp > 0 ? 1 : -1), sd.v), kk = geo.k(u, sd.v);
+        var dx = nx[0] - pt[0], dy = nx[1] - pt[1], dl = Math.hypot(dx, dy) || 1; dx /= dl; dy /= dl;
+        var hy = pt[1] - sd.h * kk * 2.4;
+        ctx.fillStyle = 'rgba(0,0,0,0.28)'; ctx.beginPath(); ctx.ellipse(pt[0], pt[1], 3 * kk * 2.4, 1 * kk * 2.4, 0, 0, TAU); ctx.fill();
+        var g = ctx.createLinearGradient(pt[0], hy, pt[0] - dx * 18 * kk * 2.4, hy - dy * 18 * kk * 2.4);
+        g.addColorStop(0, 'rgba(255,220,160,0.75)'); g.addColorStop(1, 'rgba(255,160,80,0)');
+        ctx.strokeStyle = g; ctx.lineWidth = 1.4 * kk * 2.4; ctx.beginPath(); ctx.moveTo(pt[0], hy); ctx.lineTo(pt[0] - dx * 18 * kk * 2.4, hy - dy * 18 * kk * 2.4); ctx.stroke();
+        ctx.fillStyle = sd.c; ctx.beginPath(); ctx.ellipse(pt[0], hy, 3.2 * kk * 2.4, 1.3 * kk * 2.4, Math.atan2(dy, dx), 0, TAU); ctx.fill();
+        glow(pt[0] + dx * 4.5 * kk, hy + dy * 4.5 * kk, 3 * kk * 2.4, '255,250,220', 0.9);
+      });
+      // Транспорт садится в космопорт: спускается, стоит, взлетает (цикл 16 секунд).
+      if (kinds.transport) (geo.spots || []).forEach(function (sp) {
+        if (sp.icon !== 'port') return;
+        var c = frac(t / 16), hgt, eng;
+        if (c < 0.32) { var e = c / 0.32; hgt = 1 - (1 - Math.pow(1 - e, 3)); eng = 1; }
+        else if (c < 0.56) { hgt = 0; eng = 0; }
+        else if (c < 0.88) { var e2 = (c - 0.56) / 0.32; hgt = e2 * e2; eng = 1; }
+        else return;
+        var sc = sp.S / 100, gx = sp.x + sp.S * 0.02, gy = sp.y - sp.S * 0.12, sy = gy - 6 * sc - hgt * 150 * sc, L = 13 * sc;
+        ctx.fillStyle = 'rgba(0,0,0,' + (0.4 * (1 - hgt)).toFixed(3) + ')'; ctx.beginPath(); ctx.ellipse(gx, gy, L * (1 + hgt), L * 0.32 * (1 + hgt), 0, 0, TAU); ctx.fill();
+        if (eng) glow(gx, sy + L * 0.5, L * 0.7, '140,200,255', 0.7);
+        ctx.fillStyle = '#d9dee4'; ctx.beginPath(); ctx.moveTo(gx, sy - L * 0.55); ctx.lineTo(gx + L * 0.28, sy + L * 0.3); ctx.lineTo(gx - L * 0.28, sy + L * 0.3); ctx.closePath(); ctx.fill();
+        ctx.fillStyle = '#aeb5be'; ctx.beginPath(); ctx.moveTo(gx - L * 0.22, sy); ctx.lineTo(gx - L * 0.9, sy + L * 0.42); ctx.lineTo(gx - L * 0.2, sy + L * 0.3); ctx.closePath(); ctx.fill();
+        ctx.beginPath(); ctx.moveTo(gx + L * 0.22, sy); ctx.lineTo(gx + L * 0.9, sy + L * 0.42); ctx.lineTo(gx + L * 0.2, sy + L * 0.3); ctx.closePath(); ctx.fill();
+        ctx.fillStyle = '#eef2f6'; ctx.fillRect(gx - L * 0.05, sy - L * 0.95, L * 0.1, L * 0.55);
+        ctx.fillStyle = 'rgba(255,80,60,0.9)'; if (frac(t * 1.5) < 0.5) ctx.fillRect(gx - 0.6, sy - L * 0.98, 1.2, 1.2);
+      });
+      // Погода — поверх всего участка (и чуть выше него).
+      if (kinds.sand || kinds.rain || kinds.snow) {
+        ctx.save(); var bb = quad(60); ctx.clip();
+        var bw = bb[2] - bb[0], bh = bb[3] - bb[1];
+        if (kinds.sand) {
+          // Буря: общая песочная мгла (порывами) и полосы пыли, летящие через участок.
+          var gust = 0.5 + 0.5 * Math.sin(t * 0.45) * Math.sin(t * 0.17 + 1);
+          ctx.fillStyle = 'rgba(214,172,110,' + (0.1 + 0.14 * gust).toFixed(3) + ')'; ctx.fillRect(bb[0], bb[1], bw, bh);
+          if (dust) {
+            ctx.globalAlpha = 0.6 + 0.35 * gust;
+            var off = frac(t * 0.05) * bw;
+            for (var row = 0; row < 3; row++) {
+              var ry = bb[1] + bh * (0.25 + row * 0.27), o2 = (off * (1 + row * 0.4)) % bw;
+              ctx.drawImage(dust, bb[0] - o2, ry - bh * 0.18, bw, bh * 0.36); ctx.drawImage(dust, bb[0] - o2 + bw, ry - bh * 0.18, bw, bh * 0.36);
+            }
+            ctx.globalAlpha = 1;
+          }
+          ctx.fillStyle = 'rgba(244,218,166,0.75)';
+          grains.forEach(function (gr) { var gx = bb[0] + frac(gr[0] + t * (0.22 + 0.18 * gust) * gr[2]) * bw, gy = bb[1] + gr[1] * bh + Math.sin(t * 2 + gr[0] * 9) * 3; ctx.fillRect(gx, gy, (6 + 8 * gust) * gr[2] * k0, 1.1); });
+        }
+        if (kinds.rain) {
+          ctx.fillStyle = 'rgba(150,170,195,0.1)'; ctx.fillRect(bb[0], bb[1], bw, bh);
+          ctx.strokeStyle = 'rgba(205,224,248,0.5)'; ctx.lineWidth = 1.1; ctx.beginPath();
+          drops.forEach(function (d) { var dx = bb[0] + frac(d[0] + t * 0.02) * bw, dy = bb[1] + frac(d[1] + t * 0.9 * d[2]) * bh, l = 11 * d[2]; ctx.moveTo(dx, dy); ctx.lineTo(dx - l * 0.28, dy + l); });
+          ctx.stroke();
+          ctx.strokeStyle = 'rgba(210,230,250,0.35)';
+          for (i = 0; i < 10; i++) { var sp2 = frac(t * 1.4 + i * 0.37), su = hash01(i, Math.floor(t * 1.4 + i * 0.37)), sv = hash01(i + 5, Math.floor(t * 1.4 + i * 0.37)); p = geo.map(su, sv); var kk2 = geo.k(su, sv); ctx.beginPath(); ctx.ellipse(p[0], p[1], (1 + sp2 * 4) * kk2 * 1.6, (0.4 + sp2 * 1.4) * kk2 * 1.6, 0, 0, TAU); ctx.stroke(); }
+          if (kinds.lightning) { var lf = frac(t / 7 + 0.3); if (lf < 0.018 || (lf > 0.03 && lf < 0.04)) { ctx.fillStyle = 'rgba(220,232,255,0.28)'; ctx.fillRect(bb[0], bb[1], bw, bh); } }
+        }
+        if (kinds.snow) {
+          ctx.fillStyle = 'rgba(245,250,255,0.85)';
+          flakes.forEach(function (f) { var fx = bb[0] + frac(f[0] + Math.sin(t * 0.6 + f[3]) * 0.02) * bw, fy = bb[1] + frac(f[1] + t * 0.11 * f[2]) * bh, fr = 0.8 + f[2] * 1.5; ctx.beginPath(); ctx.arc(fx, fy, fr, 0, TAU); ctx.fill(); });
+        }
+        ctx.restore();
+      }
+    }
+    function tick(now) {
+      frame = 0;
+      if (stopped) return;
+      if (!t0) t0 = now;
+      var hidden = typeof document !== 'undefined' && document.hidden;
+      if (!hidden && now - last >= 33) { last = now; try { draw(now); } catch (_) { /* участок важнее эффектов */ } }
+      if (!reduced) frame = raf(tick);
+    }
+    var api = {ok: true, kinds: kinds, stop: function () { stopped = true; caf(frame); frame = 0; try { ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, canvas.width, canvas.height); } catch (_) { /* пусто */ } },
+      refresh: function () { gAge = 99; if (reduced) draw(Date.now()); }};
+    if (reduced) setTimeout(function () { if (!stopped) draw(Date.now()); }, 60); else frame = raf(tick);
     return api;
   }
 
@@ -1996,7 +2304,8 @@
       if (!flat && land[3] > W * H * 0.15) avg = [land[0] / land[3], land[1] / land[3], land[2] / land[3]];
     }
     // Подробности по рецепту планеты.
-    var P = {avg: avg, type: type, seed: seed, look: look, px: d, planet: planet, has: has};
+    var P = {avg: avg, type: type, seed: seed, look: look, px: d, planet: planet, has: has, meta: {W: W, H: H, track: null, lava: []}};
+    canvas.landMeta = P.meta;
     recipe.features.forEach(function (ft) {
       var fn = FEATURES[ft[0]];
       if (fn && !(ft[0] === 'city' && type === 'urban')) for (var n = 0; n < ft[1]; n++) fn(ctx, W, H, R2, D, P);
@@ -2325,12 +2634,13 @@
       ctx.strokeStyle = 'rgba(0,0,0,0.3)'; ctx.lineWidth = 0.8; for (var k = 1; k < 4; k++) { ctx.beginPath(); ctx.ellipse(c[0], c[1], r - k * 2.5, (r - k * 2.5) * 0.72, 0, 0, TAU); ctx.stroke(); }
       ctx.fillStyle = '#d8b884'; ctx.beginPath(); ctx.ellipse(c[0], c[1], r * 0.5, r * 0.34, 0, 0, TAU); ctx.fill();
     },
-    track: function (ctx, W, H, rnd, D) {
+    track: function (ctx, W, H, rnd, D, P) {
       var c = [W * (0.3 + rnd() * 0.4), H * (0.35 + rnd() * 0.3)], pts = [];
       for (var a = 0; a <= TAU + 0.01; a += 0.1) { var r = 1 + (D.noise(Math.cos(a) * 2, Math.sin(a) * 2, 8) - 0.5) * 0.6; pts.push([c[0] + Math.cos(a) * W * 0.3 * r, c[1] + Math.sin(a) * H * 0.28 * r]); }
       ctx.lineJoin = 'round'; ctx.strokeStyle = 'rgba(60,40,24,0.6)'; ctx.lineWidth = 5; strokePts(ctx, pts);
       ctx.strokeStyle = 'rgba(232,206,150,0.9)'; ctx.lineWidth = 3; strokePts(ctx, pts);
       ctx.fillStyle = '#fff'; ctx.fillRect(pts[0][0] - 1, pts[0][1] - 3, 2, 6);
+      if (P && P.meta) P.meta.track = pts.map(function (q) { return [q[0] / W, q[1] / H]; });
     },
     // Сухой док (обновление 111): бетонный котлован с тенью внутри, в нём корабль на опорах (свет сверху слева),
     // над котлованом — жёлтый кран-мост, по краю огни. Раньше здесь были две длинные плоские полосы — непонятно, что это.
@@ -2481,8 +2791,9 @@
       for (var q = 1; q < 4; q++) { ctx.beginPath(); ctx.arc(c[0], c[1], r * q / 4, 0, TAU); ctx.stroke(); }
       for (var l = 0; l < 40; l++) { var b = rnd() * TAU, rr = rnd() * r; ctx.fillStyle = 'rgba(255,210,140,0.8)'; ctx.fillRect(c[0] + Math.cos(b) * rr, c[1] + Math.sin(b) * rr, 1, 1); }
     },
-    lava: function (ctx, W, H, rnd, D) {
+    lava: function (ctx, W, H, rnd, D, P) {
       var pts = wiggle(W, H, rnd, D, 5.5);
+      if (P && P.meta) P.meta.lava.push(pts.map(function (q) { return [q[0] / W, q[1] / H]; }));
       ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.globalCompositeOperation = 'lighter';
       [[12, 'rgba(255,80,20,0.18)'], [6, 'rgba(255,110,30,0.55)'], [2.5, 'rgba(255,220,120,0.95)']].forEach(function (s) { ctx.strokeStyle = s[1]; ctx.lineWidth = s[0]; strokePts(ctx, pts); });
       for (var i = 0; i < 10; i++) {
@@ -2861,5 +3172,5 @@
   }
 
   return {texture: texture, globe: globe, orb: orb, scene: scene, models: {station: stationModel, wheel: wheelModel, ring: ringModel, rocks: asteroidModel, maw: mawModel, building: buildingModel, yard: yardModel},
-    building: building, buildingFoot: BUILD_FOOT, yard: yard, buildingKinds: ARCH_OF, spriteReady: spriteReady, march: marcher, flyby: flyby, galaxyShips: galaxyShips, ground: ground, terrainOf: terrainOf, terrains: TERRAIN, skyFleet: skyFleet, kindOf: kindOf, flyHeading: flyHeading, flyFrame: flyFrame, flyShade: flyShade, kind: kindOf, extras: extrasOf, hash: hashStr, atmosphere: function (type) { return ATMO[type] || '#9fc4ff'; }};
+    building: building, buildingFoot: BUILD_FOOT, yard: yard, buildingKinds: ARCH_OF, spriteReady: spriteReady, march: marcher, flyby: flyby, galaxyShips: galaxyShips, skyEvent: skyEvent, tileLife: tileLife, lifeKinds: lifeKinds, ground: ground, terrainOf: terrainOf, terrains: TERRAIN, skyFleet: skyFleet, kindOf: kindOf, flyHeading: flyHeading, flyFrame: flyFrame, flyShade: flyShade, kind: kindOf, extras: extrasOf, hash: hashStr, atmosphere: function (type) { return ATMO[type] || '#9fc4ff'; }};
 });

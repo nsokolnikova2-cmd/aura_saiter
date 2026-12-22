@@ -204,6 +204,42 @@ create table if not exists voc_private.galaxy_requests(
   updated_at timestamptz not null default now()
 );
 revoke all on voc_private.galaxy_requests from public,anon,authenticated;
+-- Версия 10 (обновление 112): история смен сторон — для «машины времени» на карте (ползунок по неделям).
+-- Пишется сама при любой смене стороны: редакцией, по новости, при снятии. Стартовая раскладка по канону — не смена.
+create table if not exists voc_private.galaxy_control_log(
+  id bigserial primary key,
+  at timestamptz not null default now(),
+  planet_id text not null,
+  prev text not null default '',
+  side text not null default ''
+);
+create index if not exists galaxy_control_log_at on voc_private.galaxy_control_log(at);
+revoke all on voc_private.galaxy_control_log from public,anon,authenticated;
+create or replace function voc_private.galaxy_control_track() returns trigger
+language plpgsql security definer set search_path='' as $$
+begin
+  if tg_op='INSERT' then
+    if new.source<>'lore' then
+      insert into voc_private.galaxy_control_log(planet_id,prev,side) values(new.planet_id,'',new.side);
+    end if;
+  elsif tg_op='UPDATE' then
+    -- Планету переименовали (запись ИИ слилась с планетой карты) — история переходит к ней, это не смена стороны.
+    if new.planet_id<>old.planet_id then
+      update voc_private.galaxy_control_log set planet_id=new.planet_id where planet_id=old.planet_id;
+    end if;
+    if new.side<>old.side then
+      insert into voc_private.galaxy_control_log(planet_id,prev,side) values(new.planet_id,old.side,new.side);
+    end if;
+  else
+    insert into voc_private.galaxy_control_log(planet_id,prev,side) values(old.planet_id,old.side,'');
+  end if;
+  delete from voc_private.galaxy_control_log where at<now()-interval '200 days';
+  return null;
+end $$;
+revoke all on function voc_private.galaxy_control_track() from public,anon,authenticated;
+drop trigger if exists galaxy_control_track on voc_private.galaxy_control;
+create trigger galaxy_control_track after insert or update or delete on voc_private.galaxy_control
+  for each row execute function voc_private.galaxy_control_track();
 
 -- CATALOG-BEGIN
 delete from voc_private.galaxy_catalog;
@@ -950,6 +986,10 @@ begin
         or (f.side='rep' and f.visible='rep' and v_ed_rep) or (f.side='cis' and f.visible='cis' and v_ed_cis);
     return jsonb_build_object('version',1,'isOwner',v_is_owner,'open',c.open,'news',v_list,'planets',v_known,'maps',v_maps,
       'control',v_ctl,'controlWhy',v_why,'fleets',v_fleets,
+      -- Версия 10: смены сторон за полгода (машина времени). Стороны на карте видят все — история тоже общая.
+      'controlLog',(select coalesce(jsonb_agg(jsonb_build_object('planet',h.planet_id,'prev',h.prev,'side',h.side,
+          'at',(extract(epoch from h.at)*1000)::bigint) order by h.id desc),'[]')
+        from (select * from voc_private.galaxy_control_log where at>=now()-interval '183 days' order by id desc limit 800) h),
       'edit',case when v_ed_rep or v_ed_cis then jsonb_build_object('rep',v_ed_rep,'cis',v_ed_cis) end,
       'settings',case when v_is_owner then jsonb_build_object('open',c.open,'ai',c.ai_enabled,'voc',c.site_voc,'cis',c.site_cis,'dailyLimit',c.daily_limit,'chatUrl',c.chat_url) end,
       -- Версия 9: заявки разработчику — только владельцу (новые и переданные сверху, готовые — последние 20).
@@ -1337,4 +1377,5 @@ select jsonb_build_object('планет_на_карте',(select count(*) from v
     when 'neutral' then 'нейтралы' else 'хатты и пираты' end side,count(*) n from voc_private.galaxy_control group by 1) x),
   'военных_новостей_в_очереди_ИИ',(select count(*) from voc_private.galaxy_seen where war='queued'),
   'заявок разработчику',(select count(*) from voc_private.galaxy_requests where status<>'done'),
-  'версия',9) as "карта галактики";
+  'смен_сторон_в_истории',(select count(*) from voc_private.galaxy_control_log),
+  'версия',10) as "карта галактики";

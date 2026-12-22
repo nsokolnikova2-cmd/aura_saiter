@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ru" data-build="20261231-maps-111">
+<html lang="ru" data-build="20261231-maps-112">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
@@ -8,7 +8,7 @@
 <meta name="theme-color" content="#050913">
 <title>Карта Галактики · Война клонов</title>
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ccircle cx='50' cy='50' r='46' fill='%23050913' stroke='%235ff0e0' stroke-width='4'/%3E%3Ccircle cx='50' cy='50' r='9' fill='%23f4c95d'/%3E%3Cpath d='M50 22a28 28 0 0 1 28 28M50 78a28 28 0 0 1-28-28' fill='none' stroke='%235ff0e0' stroke-width='5' stroke-linecap='round'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="map.css?v=20261231-maps-111">
+<link rel="stylesheet" href="map.css?v=20261231-maps-112">
 </head>
 <body class="locked">
 <!-- Отдельная страница (версия Республики): не связана с «Голосом Корусанта» и «Вестником КНС», ссылок на неё нет — только прямая ссылка. Версия КНС — map-cis.html. -->
@@ -39,6 +39,8 @@
     <input id="search" type="search" autocomplete="off" placeholder="Найти систему…" aria-controls="searchResults">
     <div id="searchResults" class="results" role="listbox" hidden></div>
   </div>
+  <button type="button" class="tool-btn" id="tourBtn" aria-pressed="false" title="Обзор недели: камера облетит главные места"><span aria-hidden="true">🎥</span><span class="tb-t">Обзор недели</span></button>
+  <button type="button" class="tool-btn" id="timeBtn" aria-pressed="false" title="Машина времени: как менялась карта по неделям"><span aria-hidden="true">⏳</span><span class="tb-t">Машина времени</span></button>
   <button type="button" class="side-toggle" id="sideToggle" aria-controls="side" aria-expanded="false" title="Новости и фильтры"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><span>Меню</span></button>
 </div>
 
@@ -64,6 +66,8 @@
   </section>
   <section>
     <label class="sw"><input type="checkbox" id="lanesOn" checked><span>Гиперпути</span></label>
+    <label class="sw"><input type="checkbox" id="tradeOn" checked><span>Торговые пути<small>Перлемианский, Хайдианский и Кореллианский</small></span></label>
+    <label class="sw"><input type="checkbox" id="terrOn" checked><span>Территории сторон<small>мягкая заливка и линия фронта</small></span></label>
     <label class="sw"><input type="checkbox" id="namesOn"><span>Все названия<small>иначе — только крупные, остальные при приближении</small></span></label>
   </section>
   <p class="src">Планеты, гиперпути и постройки — справочник ХолоНета.</p>
@@ -96,6 +100,18 @@
   <div class="mini-name" id="miniName">Галактика</div>
 </div>
 
+<div class="time-bar hud" id="timeBar" hidden role="group" aria-label="Машина времени">
+  <div class="tm-head"><b>⏳ <span id="timeLabel">Сейчас</span></b><span class="tm-note" id="timeNote"></span><button type="button" class="close" id="timeClose" aria-label="Закрыть машину времени">×</button></div>
+  <div class="tm-row"><span class="tm-end">раньше</span><input type="range" id="timeRange" min="0" max="8" step="1" value="8" aria-label="Неделя"><span class="tm-end">сейчас</span><button type="button" class="tm-now" id="timeNow" disabled>Сегодня</button></div>
+</div>
+
+<div class="tour hud" id="tour" hidden aria-live="polite">
+  <p class="tour-kicker" id="tourKicker"></p>
+  <h2 class="tour-name" id="tourName"></h2>
+  <ul class="tour-news" id="tourNews"></ul>
+  <div class="tour-foot"><span class="tour-dots" id="tourDots" aria-hidden="true"></span><button type="button" id="tourNext">Дальше ›</button><button type="button" id="tourStop">Стоп</button></div>
+</div>
+
 <footer class="ticker hud" aria-label="ХолоНет">
   <span class="ticker-label">ХолоНет <b>● ЭФИР</b></span>
   <div class="ticker-track"><div class="ticker-run" id="ticker"></div></div>
@@ -117,7 +133,7 @@
       </div>
       <section class="orbit-ground" aria-labelledby="orbitBuildTitle">
         <p class="og-title"><span id="orbitBuildTitle">Поверхность и постройки</span> <small id="orbitBuildCount"></small></p>
-        <div class="og-land" aria-hidden="true"><canvas id="orbitRidge"></canvas><div class="og-slab"><canvas id="orbitGround"></canvas><div class="og-pins" id="orbitPins"></div></div><canvas id="orbitModels"></canvas></div>
+        <div class="og-land" aria-hidden="true"><canvas id="orbitRidge"></canvas><div class="og-slab"><canvas id="orbitGround"></canvas><div class="og-pins" id="orbitPins"></div></div><canvas id="orbitFx"></canvas><canvas id="orbitModels"></canvas></div>
         <div class="ob-list" id="orbitBuild" role="list" aria-label="Постройки"></div>
         <p class="ob-desc" id="orbitBuildDesc" aria-live="polite"></p>
       </section>
@@ -202,15 +218,15 @@
 </div>
 <div class="toast" id="toast" role="status" hidden></div>
 
-<script src="sync-config.js?v=20261231-maps-111"></script>
-<script src="vendor/cloud-sync.js?v=20261231-maps-111"></script>
-<script src="map-data.js?v=20261231-maps-111"></script>
-<script src="map-lore.js?v=20261231-maps-111"></script>
-<script src="map-fleet.js?v=20261231-maps-111"></script>
-<script src="map-planet.js?v=20261231-maps-111"></script>
-<script src="vendor/image-tools.js?v=20261231-maps-111"></script>
-<script src="vendor/media-storage.js?v=20261231-maps-111"></script>
-<script src="map-cloud.js?v=20261231-maps-111"></script>
-<script src="map.js?v=20261231-maps-111"></script>
+<script src="sync-config.js?v=20261231-maps-112"></script>
+<script src="vendor/cloud-sync.js?v=20261231-maps-112"></script>
+<script src="map-data.js?v=20261231-maps-112"></script>
+<script src="map-lore.js?v=20261231-maps-112"></script>
+<script src="map-fleet.js?v=20261231-maps-112"></script>
+<script src="map-planet.js?v=20261231-maps-112"></script>
+<script src="vendor/image-tools.js?v=20261231-maps-112"></script>
+<script src="vendor/media-storage.js?v=20261231-maps-112"></script>
+<script src="map-cloud.js?v=20261231-maps-112"></script>
+<script src="map.js?v=20261231-maps-112"></script>
 </body>
 </html>

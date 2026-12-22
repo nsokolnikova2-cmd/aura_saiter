@@ -248,6 +248,12 @@ window.VocGalaxyData = {
     ['rhen-var', 'ringo-vinda'], ['rodia', 'tatooine'], ['scarif', 'kamino'], ['the-maw', 'kessel'], ['the-wheel', 'ringo-vinda'], ['tibrin', 'sullust'],
     ['trandosha', 'kashyyyk'], ['vulpter', 'fresia']
   ],
+  // Известные торговые пути (обновление 112): подсвечиваются на карте и подписаны. via — системы по порядку, label — у какого отрезка подпись.
+  trade: [
+    {id: 'perlemian', name: 'Перлемианский торговый путь', color: '#f4c95d', via: ['coruscant', 'brentaal', 'chandrila', 'wayland', 'taris'], label: 2},
+    {id: 'hydian', name: 'Хайдианский путь', color: '#6fe8c0', via: ['bonadan', 'telos-iv', 'carlac', 'numidian-prime', 'brentaal', 'foerost', 'fondor', 'yag-dhul', 'tibrin', 'eriadu', 'sluis-van'], label: 2},
+    {id: 'corellian', name: 'Кореллианский путь', color: '#c9a2ff', via: ['coruscant', 'corellia', 'tinnel', 'atzerri', 'druckenwell', 'rodia', 'ryloth'], label: 3}
+  ],
   // Версия КНС (map-cis.html): те же планеты, свой заголовок и оформление. В бегущей строке — только новости.
   sides: {
     cis: {
