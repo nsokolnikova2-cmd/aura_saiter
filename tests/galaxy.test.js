@@ -757,3 +757,25 @@ test('galaxy v9: developer requests live in the map database — only the owner 
   await assert.rejects(call(db, owner, 'request_delete', {id: a.id}), /GALAXY_NOT_FOUND/);
   assert.deepEqual((await call(db, owner, 'map')).requests.map(q => q.id), [b.id, c.id]);
 });
+
+test('galaxy update 110: a world the AI added earlier (Тинель) and that is now on the map is merged into the map planet — its news, fleets, maps and side move over, the extra record is removed; re-running changes nothing', async () => {
+  const db = await database({withShadow: false});
+  const cat = (await db.query("select id,name,region from voc_private.galaxy_catalog where id='tinnel'")).rows;
+  assert.deepEqual(JSON.parse(JSON.stringify(cat)), [{id: 'tinnel', name: 'Тинель', region: 'colonies'}]);
+  await db.exec(`insert into voc_private.galaxy_planets(id,name,type,forms) values('x-tinel','Тинель','forest','{"Тинель","Тинеля"}'),('x-tinnel4','Тиннел IV','forest','{}');
+    insert into voc_private.galaxy_news(site,post_id,planet_id,title) values('voc','t1','x-tinel','Флот у Тинеля'),('voc','t2','x-tinel','Дубль'),('voc','t2','tinnel','Дубль'),('cis','t3','x-tinnel4','Вестник о Тиннеле');
+    insert into voc_private.galaxy_fleets(planet_id,side,name) values('x-tinel','rep','Охрана Тинеля');
+    insert into voc_private.galaxy_maps(planet_id,title,url) values('x-tinel','Схема','https://example.com/a.png');
+    insert into voc_private.galaxy_control(planet_id,side) values('x-tinel','rep');`);
+  await db.exec(galaxySql);
+  await db.exec(galaxySql);
+  const q = async sql => JSON.parse(JSON.stringify((await db.query(sql)).rows));
+  assert.deepEqual(await q("select id from voc_private.galaxy_planets where id like 'x-tin%'"), [], 'no second Тинель');
+  assert.deepEqual(await q("select site,post_id,planet_id from voc_private.galaxy_news where post_id like 't_' order by post_id"),
+    [{site: 'voc', post_id: 't1', planet_id: 'tinnel'}, {site: 'voc', post_id: 't2', planet_id: 'tinnel'}, {site: 'cis', post_id: 't3', planet_id: 'tinnel'}]);
+  assert.deepEqual(await q("select planet_id from voc_private.galaxy_fleets where name='Охрана Тинеля'"), [{planet_id: 'tinnel'}]);
+  assert.deepEqual(await q("select planet_id from voc_private.galaxy_maps where title='Схема'"), [{planet_id: 'tinnel'}]);
+  assert.deepEqual(await q("select side from voc_private.galaxy_control where planet_id='tinnel'"), [{side: 'rep'}]);
+  // Новость о Тинеле теперь сразу находит планету карты по имени.
+  assert.deepEqual(await q("select planet from voc_private.galaxy_rank('Бои в лесах Тинеля продолжаются')"), [{planet: 'tinnel'}]);
+});

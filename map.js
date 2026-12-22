@@ -21,7 +21,7 @@
   var SIDE = doc.documentElement.getAttribute('data-side') === 'cis' ? 'cis' : 'rep';
   var OWN_SITE = SIDE === 'cis' ? 'cis' : 'voc';
   var SV = SIDE === 'cis' && D.sides && D.sides.cis;
-  if (SV) D = Object.assign({}, D, {title: SV.title || D.title, subtitle: SV.subtitle || D.subtitle, ticker: SV.ticker || D.ticker});
+  if (SV) D = Object.assign({}, D, {title: SV.title || D.title, subtitle: SV.subtitle || D.subtitle});
 
   function el(name, attrs, parent) {
     var n = doc.createElementNS(NS, name);
@@ -80,11 +80,19 @@
     return q;
   }
   var extraRaw = [];
+  var nameKey = function (s) { return String(s || '').toLowerCase().replace(/ё/g, 'е').replace(/[^a-zа-я0-9]+/g, ''); };
   function rebuildList() {
     planets = base.slice(); byId = {};
-    base.forEach(function (p) { byId[p.id] = p; p.lanes = []; });
+    var byName = {};
+    base.forEach(function (p) {
+      byId[p.id] = p; p.lanes = [];
+      [p.name].concat(p.aliases || []).forEach(function (n) { byName[nameKey(n)] = p; });
+    });
     extraRaw.forEach(function (p) {
       if (!p || !p.id || byId[p.id] || !D.types[p.type]) return;
+      // Такая планета уже есть на карте (например, её добавили вручную позже) — второй точки не будет.
+      var same = byName[nameKey(p.name)];
+      if (same) { byId[p.id] = same; return; }
       var q = placeExtra(p, byId);
       planets.push(q); byId[q.id] = q;
     });
@@ -1515,6 +1523,7 @@
   function setNews(list) {
     // У каждой версии карты свои новости: Республика — «Голос Корусанта», КНС — «Вестник» (обновление 97). Свежие выше.
     news = (Array.isArray(list) ? list : []).filter(function (n) { return n && byId[n.planet] && n.title && n.site === OWN_SITE; })
+      .map(function (n) { return byId[n.planet].id === n.planet ? n : Object.assign({}, n, {planet: byId[n.planet].id}); })
       .sort(function (a, b) { return b.at - a.at; });
     newsBy = {};
     news.forEach(function (n) { (newsBy[n.planet] = newsBy[n.planet] || []).push(n); });
@@ -1728,9 +1737,12 @@
     }, {passive: true});
   }
 
-  /* ---------- бегущая строка: сначала свежие новости с планет ---------- */
+  /* ---------- бегущая строка: только новости своей стороны (обновление 110) ----------
+     Республика — новости «Голоса Корусанта», КНС — «Вестника». Никаких заготовленных фраз; пока новостей нет —
+     одна строка «ждём сводки». */
   function renderTicker() {
-    var items = news.slice(0, 14).map(function (n) { return [byId[n.planet].name.toUpperCase(), n.title]; }).concat(D.ticker || []);
+    var items = news.slice(0, 20).map(function (n) { return [byId[n.planet].name.toUpperCase(), n.title]; });
+    if (!items.length) items = [[SIDE === 'cis' ? 'СВОБОДНЫЙ ГОЛОНЕТ' : 'ХОЛОНЕТ', 'Свежих новостей с планет пока нет — ждём сводки.']];
     var html = items.map(function (t) {
       return '<span class="tk"><b class="tag">[' + esc(t[0]) + ']</b> ' + esc(t[1]) + '</span><span class="sep" aria-hidden="true">◆</span>';
     }).join('');

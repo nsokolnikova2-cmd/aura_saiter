@@ -85,7 +85,7 @@ test('map data: every planet with its own buildings, hyperlanes join real system
     for (const f of ['control', 'faction', 'station', 'slots', 'income', 'capture', 'bonus', 'space', 'nomod', 'en']) assert.equal(p[f], undefined, p.id + ': no ' + f);
     if (p.build) assert.ok(p.build.length && p.build.every(okBuilding), p.id + ' buildings');
   }
-  assert.equal(D.planets.length, 130, 'all planets stay on the map');
+  assert.equal(D.planets.length, 131, 'all planets stay on the map (+ Тинель, update 110)');
   assert.ok(D.planets.filter(p => p.build).length >= 80, 'most planets have their own buildings');
   assert.equal(D.routes, undefined); assert.equal(D.factions, undefined);
   for (const name of ['Корусант', 'Джеонозис', 'Камино', 'Мандалор', 'Татуин', 'Набу', 'Кашиик', 'Экзегол', 'Эриаду', 'Ринго Винда']) {
@@ -98,14 +98,15 @@ test('map data: every planet with its own buildings, hyperlanes join real system
   assert.match(names('geonosis'), /арена|Арена/);
   // Гиперпути: только между настоящими системами, без повторов.
   const seen = new Set(), linked = new Set();
-  assert.equal(D.lanes.length, 128);
+  assert.equal(D.lanes.length, 129);
   for (const [a, b] of D.lanes) {
     assert.ok(ids.has(a) && ids.has(b) && a !== b, a + '–' + b);
     const k = [a, b].sort().join('|'); assert.ok(!seen.has(k), 'duplicate lane ' + k); seen.add(k);
     linked.add(a); linked.add(b);
   }
-  assert.equal(D.planets.filter(p => linked.has(p.id)).length, 107, 'every system of the hyperlane network keeps its lanes');
-  assert.ok(D.ticker.length >= 8 && D.ticker.every(t => t.length === 2 && t[0] && t[1]));
+  assert.equal(D.planets.filter(p => linked.has(p.id)).length, 108, 'every system of the hyperlane network keeps its lanes');
+  assert.equal(D.ticker, undefined, 'no ready-made ticker lines — the ticker shows only news (update 110)');
+  assert.equal(D.sides.cis.ticker, undefined);
 });
 
 test('map page: HUD look — glowing planets, hyperlanes, minimap, top bar; hover tip, click opens «Данные о системе», filters, search', () => {
@@ -121,7 +122,7 @@ test('map page: HUD look — glowing planets, hyperlanes, minimap, top bar; hove
   assert.ok(!/side-|aura|ctl-rep|ctl-cis|fl-rep|fl-cis/.test(d.querySelector('#galaxy').innerHTML), 'no control marks until an editor sets them');
   // Сводка сверху: неделя, системы, новости, гиперпути — без процентов контроля.
   const stats = d.getElementById('stats').textContent;
-  assert.match(stats, /НЕДЕЛЯ/); assert.match(stats, /130/); assert.match(stats, /гиперпутей/);
+  assert.match(stats, /НЕДЕЛЯ/); assert.match(stats, /131/); assert.match(stats, /гиперпутей/);
   assert.doesNotMatch(stats, /РЕП|КНС|%/);
   // Подсказка при наведении.
   api.showTip(api.planets.find(p => p.id === 'eriadu'));
@@ -208,7 +209,8 @@ test('map page: opens straight on a planet from the link, ticker «ХолоНе�
   const parts = d.querySelectorAll('#ticker .ticker-part');
   assert.equal(parts.length, 2, 'two copies for a seamless loop');
   assert.equal(parts[1].getAttribute('aria-hidden'), 'true');
-  assert.match(parts[0].textContent, /\[ВОЙНА\]/);
+  assert.match(parts[0].textContent, /\[ХОЛОНЕТ\] Свежих новостей с планет пока нет/, 'no news yet — one waiting line, no ready-made phrases');
+  assert.equal(parts[0].querySelectorAll('.tk').length, 1);
   w.close();
 });
 
@@ -329,12 +331,13 @@ test('map КНС version: same planets and hyperlanes, red-black page, its own t
   assert.equal(cis.api.side, 'cis');
   assert.equal(rep.api.side, 'rep');
   const base = api => JSON.parse(JSON.stringify(api.planets.filter(p => !p.ai).map(p => p.id + ':' + p.lanes.length)));
-  assert.equal(base(cis.api).length, 130);
+  assert.equal(base(cis.api).length, 131);
   assert.deepEqual(base(cis.api), base(rep.api), 'identical planets and hyperlanes');
   assert.equal(cis.d.getElementById('mapTitle').textContent, 'Звёздная карта Конфедерации');
   assert.match(cis.d.querySelector('.ticker-label').textContent, /Свободный ГолоНет/);
-  assert.match(cis.d.getElementById('ticker').textContent, /\[ПАРЛАМЕНТ\]/, 'its own ticker');
-  assert.doesNotMatch(cis.d.getElementById('ticker').textContent, /\[ХОЛОНЕТ\]/);
+  assert.doesNotMatch(cis.d.getElementById('ticker').textContent, /\[ПАРЛАМЕНТ\]|\[ХОЛОНЕТ\]|\[ФРОНТ\]/, 'only news in the ticker (update 110)');
+  assert.equal(cis.d.querySelectorAll('#ticker .ticker-part:first-child .tk').length, 1, 'КНС: exactly its one news item');
+  assert.equal(rep.d.querySelectorAll('#ticker .ticker-part:first-child .tk').length, 1, 'Республика: exactly its one news item');
   assert.doesNotMatch(cis.d.getElementById('stats').textContent, /%/, 'no control in the top bar');
   assert.equal(cis.d.getElementById('miniName').textContent, 'Утапау', 'the selected system is named under the minimap');
   // У каждой версии — только новости своего сайта: КНС — «Вестник», Республика — «Голос». И в бегущей строке тоже.
@@ -554,7 +557,7 @@ test('map lore (update 96): every planet has a detailed dossier — story, clima
   const src = fs.readFileSync('map-lore.js', 'utf8');
   new Function('window', src)(win);
   const L = win.VocGalaxyLore, ids = win.VocGalaxyData.planets.map(p => p.id);
-  assert.deepEqual(Object.keys(L).sort(), ids.slice().sort(), 'a dossier for each of the 130 planets, no extras');
+  assert.deepEqual(Object.keys(L).sort(), ids.slice().sort(), 'a dossier for each of the 131 planets, no extras');
   for (const id of ids) {
     const v = L[id];
     assert.ok(Array.isArray(v) && v.length === 5 && v.every(t => typeof t === 'string' && t.trim()), id + ': 5 filled fields');
@@ -1462,5 +1465,34 @@ test('map update 109: building models stand straight on the surface (own canvas 
   for (const pin of pins) assert.ok(pin.querySelector('.og-scale'), 'scale marker');
   pins[1].querySelector('.og-mark').dispatchEvent(new g.w.MouseEvent('click', {bubbles: true}));
   assert.ok(pins[1].classList.contains('on'));
+  g.w.close();
+});
+
+test('map update 110: the ticker shows only news of its own side; big forest world Тинель on the Corellian Run (between Кореллия and Бестин) with its dossier, look and terrain; an AI-added «Тинель» is not drawn twice — its news go to the map planet', async () => {
+  const win = {};
+  new Function('window', fs.readFileSync('map-data.js', 'utf8'))(win);
+  const D = win.VocGalaxyData, t = D.planets.find(p => p.id === 'tinnel');
+  assert.equal(t.name, 'Тинель');
+  assert.equal(t.type, 'forest'); assert.equal(t.region, 'colonies'); assert.equal(t.major, true);
+  assert.ok(t.aliases.includes('Тиннел'));
+  const lanes = D.lanes.map(l => l.slice().sort().join('|'));
+  assert.ok(lanes.includes('corellia|tinnel') && lanes.includes('bestine|tinnel'));
+  assert.ok(!lanes.includes('bestine|corellia'), 'the Run now goes through Тинель');
+  const near = D.planets.filter(p => p.id !== 'tinnel').map(p => Math.hypot(p.x - t.x, p.y - t.y));
+  assert.ok(Math.min(...near) > 90, 'room around it on the map');
+  assert.match(fs.readFileSync('map-planet.js', 'utf8'), /tinnel: 'bigtrees trees river village trees'/);
+  assert.match(fs.readFileSync('map-lore.js', 'utf8'), /'tinnel': \['Тинель — огромный лесной мир/);
+  // На странице: одна точка «Тинель», новости ИИ-дубля — у неё; в бегущей строке — только свои новости.
+  const g = cloudPage({hash: '#tinnel', data: {isOwner: false, open: true, planets: [{id: 'x-tinel', name: 'Тинель', type: 'forest', region: 'core', about: 'Старый дубль'}],
+    news: [{site: 'voc', postId: 'v9', planet: 'x-tinel', title: 'Республика укрепляет Тинель', at: Date.now() - 60e3, url: 'index.html?post=v9'},
+      {site: 'cis', postId: 'c9', planet: 'tinnel', title: 'КНС смотрит на Тинель', at: Date.now() - 90e3, url: 'signal.html#post=c9'}]}});
+  await g.tick(60);
+  assert.equal(g.api.planets.filter(p => p.name === 'Тинель').length, 1, 'one Тинель on the map');
+  assert.equal(g.d.querySelectorAll('.planet[data-id="x-tinel"]').length, 0);
+  assert.ok(g.d.querySelector('.planet[data-id="tinnel"]'));
+  assert.match(g.d.getElementById('panel').textContent, /Республика укрепляет Тинель/);
+  const tk = g.d.getElementById('ticker').textContent;
+  assert.match(tk, /\[ТИНЕЛЬ\] Республика укрепляет Тинель/);
+  assert.doesNotMatch(tk, /КНС смотрит|Свежих новостей/);
   g.w.close();
 });
