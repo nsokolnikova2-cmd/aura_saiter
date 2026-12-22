@@ -196,7 +196,7 @@ test('galaxy: named worlds get descriptions, invented names are refused, bots ge
   const db = await database();
   await call(db, owner, 'map');
   const installed = (await db.query('select rules,new_from from voc_private.galaxy_config')).rows[0];
-  assert.equal(installed.rules, 10);
+  assert.equal(installed.rules, 11);
   assert.ok(installed.new_from, 'new planets only from the moment of install');
   // Как будто версию 4 поставили три часа назад: все тестовые публикации — «новые».
   await db.exec("update voc_private.galaxy_config set new_from=now()-interval '3 hours'");
@@ -799,7 +799,7 @@ test('galaxy update 112: every change of side goes into a history (by the editor
   assert.deepEqual(await q('select count(*)::int n from voc_private.galaxy_control_log'), [{n: 4}]);
   const sql = fs.readFileSync('cloud/galaxy.sql', 'utf8');
   assert.match(sql, /create trigger galaxy_control_track after insert or update or delete on voc_private\.galaxy_control/);
-  assert.match(sql, /'версия',12\)/);
+  assert.match(sql, /'версия',13\)/);
 });
 
 test('galaxy update 113: «Бои на Миро» under the default «… | КОРУСАНТ» rubric, «атаковал Миро», «Миро атакован» — the AI is asked about a new world; new planets (from the news or added by the owner) get a side and so a zone on the map; older ones get the side of their neighbour once', async () => {
@@ -855,7 +855,7 @@ test('galaxy update 113: «Бои на Миро» under the default «… | КО
   assert.equal(map.control[b], 'rep');
   assert.equal(map.control[d], undefined, 'no neighbour — stays without a zone');
   assert.equal(map.control[miro.id], 'cis', 're-running keeps the news side');
-  assert.equal((await q('select rules from voc_private.galaxy_config'))[0].rules, 10);
+  assert.equal((await q('select rules from voc_private.galaxy_config'))[0].rules, 11);
 });
 
 test('galaxy-ai update 113: the AI is asked whose a new world is; only rep / cis / neutral / hutt pass', async () => {
@@ -921,4 +921,63 @@ test('galaxy-ai 115: extracts multiple named worlds and rejects duplicates and i
     {mode:'new',title:'Миро и Зерон',text:''},[]);
   assert.deepEqual(result.planets.map(p=>p.name),['Миро','Зерон']);
   assert.match(PROMPT_NEW,/все прямо названные/);
+});
+
+test('galaxy 117: screenshot news is relocated to the confirmed worlds; Riit is a city on Ryloth, not Abafar or a planet', async () => {
+  const db = await database({withShadow:false});
+  const articles = {
+    mor:{id:'mor',createdAt:now-60e3,title:'Свобода над Моролондией: партизаны вытеснили силы КНС из ключевых секторов',categoryLine:'НОВОСТИ | АБАФАР',paragraphs:[]},
+    rot:{id:'rot',createdAt:now-120e3,title:'Удар во тьме: 2-я секториальная армия очистила Ротур от сил КНС',categoryLine:'НОВОСТИ | АБАФАР',paragraphs:[]},
+    por:{id:'por',createdAt:now-180e3,title:'Тень раздора: Поровон на пороге гражданского конфликта',categoryLine:'НОВОСТИ | АБАФАР',paragraphs:[]},
+    lan:{id:'lan',createdAt:now-240e3,title:'Новый рассвет: Ланет официально присоединяется к Галактической Республике',categoryLine:'НОВОСТИ | АБАФАР',paragraphs:[]},
+    rit:{id:'rit',createdAt:now-300e3,title:'Битва за Риит: Столкновение в добывающем секторе',categoryLine:'НОВОСТИ | АБАФАР',paragraphs:[]},
+    unrelated:{id:'unrelated',createdAt:now-360e3,title:'Конфликт в неизвестном секторе',categoryLine:'ОБЩЕСТВО',paragraphs:[]},
+    genuine:{id:'genuine',createdAt:now-420e3,title:'Шахты Абафара работают',categoryLine:'НОВОСТИ',paragraphs:[]}
+  };
+  for (const [id,article] of Object.entries(articles))
+    await db.query('update public.voc_room set state=jsonb_set(state,$1::text[],$2::jsonb),state_revision=state_revision+1 where id=1', [['articles',id],JSON.stringify(article)]);
+  // An existing owner-created world must not be duplicated or overwritten.
+  await db.exec("insert into voc_private.galaxy_planets(id,name,forms,about,approx) values ('x-owner','Поровон',array['Поровон','Поровона'],'Оставить описание',false)");
+  await db.exec("select voc_private.galaxy_scan()");
+  // Simulate the earlier incorrect automatic associations and an invented city-world.
+  await db.exec("insert into voc_private.galaxy_planets(id,name,forms,site,post_id,approx) values ('x-riit','Риит',array['Риит','Риита'],'voc','rit',true)");
+  await db.exec("insert into voc_private.galaxy_control(planet_id,side,source) values('x-riit','cis','news')");
+  await db.exec("insert into voc_private.galaxy_planets(id,name,forms,site,post_id,approx) values ('x-rit-manual','Рит',array['Рит'],'voc','rit',true); insert into voc_private.galaxy_control(planet_id,side,source) values('x-rit-manual','rep','manual')");
+  await db.exec("insert into voc_private.galaxy_news(site,post_id,planet_id,method,title) values ('voc','unrelated','abafar','ai','Конфликт в неизвестном секторе'),('voc','rit','x-riit','ai','Битва за Риит') on conflict do nothing; update voc_private.galaxy_config set rules=10");
+  await db.exec(galaxySql);
+  const names=Object.fromEntries((await db.query("select id,name,about from voc_private.galaxy_planets")).rows.map(p=>[p.name,p]));
+  for (const name of ['Моролондия','Ротур','Поровон','Ланет']) assert.ok(names[name],name);
+  assert.equal(names['Поровон'].id,'x-owner'); assert.equal(names['Поровон'].about,'Оставить описание');
+  assert.equal(names['Риит'],undefined,'unconfirmed city-world removed');
+  assert.ok(names['Рит'], 'city-world with manual owner data is preserved for review');
+  const map=await call(db, owner, 'map');
+  assert.deepEqual(links(map,names['Моролондия'].id), ['voc:mor']);
+  assert.deepEqual(links(map,names['Ротур'].id), ['voc:rot']);
+  assert.deepEqual(links(map,names['Поровон'].id), ['voc:por']);
+  assert.deepEqual(links(map,names['Ланет'].id), ['voc:lan']);
+  assert.ok(links(map,'ryloth').includes('voc:rit'));
+  assert.deepEqual(links(map,'abafar'), ['voc:genuine']);
+  const secret=await token(db);
+  await db.query("select public.voc_galaxy('done',$1::jsonb)",[JSON.stringify({token:secret,site:'voc',postId:'unrelated',result:'ok',known:['Абафар'],planets:[]})]);
+  assert.deepEqual(links(await call(db,owner,'map'),'abafar'), ['voc:genuine'], 'future AI guesses cannot recreate wrong links');
+  await call(db,owner,'unlink',{site:'voc',postId:'rot',planet:names['Ротур'].id});
+  await db.exec("update voc_private.galaxy_config set rules=10");
+  await db.exec(galaxySql);
+  assert.deepEqual(links(await call(db,owner,'map'),names['Ротур'].id), [], 'owner-hidden links stay hidden after repair');
+  assert.equal((await db.query("select count(*)::int n from voc_private.galaxy_planets where name='Поровон'")).rows[0].n,1);
+  assert.ok(links(await call(db,owner,'map'),'ryloth').includes('voc:rit'));
+  await db.close();
+});
+
+test('galaxy 117: city names are never proposed as new planets and an unrelated person is not a city match', async () => {
+  const {galaxyAnswer}=await load();
+  for (const city of ['Рит','Риит']) {
+    const out=galaxyAnswer({known:[],new:[{name:city}]},{mode:'new',title:'Битва за '+city},[]);
+    assert.deepEqual(out.planets,[]);
+  }
+  const db=await database({withShadow:false});
+  assert.equal((await db.query("select voc_private.galaxy_city($1::jsonb) city",[JSON.stringify({title:'Рита рассказывает о работе'})])).rows[0].city,'');
+  assert.equal((await db.query("select voc_private.galaxy_city($1::jsonb) city",[JSON.stringify({title:'Город Рит освобождён'})])).rows[0].city,'ryloth');
+  assert.deepEqual((await db.query("select voc_private.galaxy_pick($1::jsonb) p",[JSON.stringify({title:'Бои на Набу',body:'Город Риит прислал помощь.'})])).rows[0].p.ids,['naboo'], 'passing mention of a city cannot override a different planet in the headline');
+  await db.close();
 });
