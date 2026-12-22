@@ -786,6 +786,10 @@ body.in-orbit .map-ships, body.in-dossier .map-ships { visibility: hidden; }
 .orbit-dock[hidden] { display: none; }
 /* Станция — один кадр из листа 3D-ракурсов (6×4 кадра по 180×216). */
 .od-st { width: 76px; height: 91px; background: url(assets/stations/station.webp) 40% 33.333% / 600% 400% no-repeat; filter: drop-shadow(0 0 8px rgba(13, 221, 253, 0.25)); }
+/* Обновление 108: объёмный док-верфь (пока считается — прежняя картинка станции). */
+.od-cv { display: none; width: 210px; height: 210px; margin: -50px 0 -44px; filter: drop-shadow(0 0 10px rgba(13, 221, 253, 0.18)); }
+.orbit-dock.ready .od-cv { display: block; }
+.orbit-dock.ready .od-st { display: none; }
 .orbit-dock span { font: 700 9.5px var(--mono); letter-spacing: 0.1em; text-transform: uppercase; color: var(--holo); text-shadow: 0 1px 2px #000; }
 .orbit-fleets { position: absolute; left: 0; right: 0; bottom: 0; top: auto; display: flex; flex-wrap: nowrap; align-items: flex-end; justify-content: space-between; gap: 10px; pointer-events: none; }
 .orbit-fleets > * { pointer-events: auto; }
@@ -824,6 +828,16 @@ body.in-orbit .map-ships, body.in-dossier .map-ships { visibility: hidden; }
 .og-mark::after { content: ""; position: absolute; left: 50%; top: 100%; width: 2px; height: 14px; margin-left: -1px; background: linear-gradient(rgba(13, 221, 253, 0.8), transparent); }
 .og-pin::before { content: ""; position: absolute; left: -16px; top: -7px; width: 32px; height: 14px; border-radius: 50%; background: radial-gradient(rgba(0, 0, 0, 0.55), transparent 70%); }
 .og-pin.on .og-mark, .og-pin:hover .og-mark { background: radial-gradient(circle at 50% 40%, rgba(255, 214, 120, 0.55), rgba(60, 40, 10, 0.9) 70%); border-color: var(--gold, #ffcf6a); color: #fff3d6; box-shadow: 0 0 16px rgba(255, 200, 90, 0.6); }
+/* Обновление 108: на участке стоят объёмные модели построек (площадка модели лежит на плите). */
+.og-model { display: none; position: absolute; left: -54px; top: -79px; width: 108px; height: 108px; transform: rotateX(-56deg); transform-origin: 50% 73%;
+  filter: drop-shadow(0 3px 3px rgba(0, 0, 0, 0.55)); transition: filter 0.2s; }
+.og-pin.m-ready .og-model { display: block; }
+.og-pin.m-ready .og-mark, .og-pin.m-ready::before { display: none; }
+.og-pin.m-ready.on .og-model, .og-pin.m-ready:hover .og-model { filter: drop-shadow(0 0 5px rgba(255, 200, 90, 0.95)) drop-shadow(0 0 12px rgba(255, 200, 90, 0.5)); }
+.ob-model { display: none; width: 100%; height: 100%; border-radius: 50%; }
+.ob-item.m-ready .ob-model { display: block; }
+.ob-item.m-ready .ob-icon svg { display: none; }
+.orbit-ground .ob-item.m-ready .ob-icon { overflow: hidden; }
 /* Под плитой — постройки кружками, как в строке построек. */
 .orbit-ground .ob-list { justify-content: center; max-width: 100%; padding: 4px 6px 2px; gap: 10px;
   background: linear-gradient(180deg, rgba(40, 36, 30, 0.55), rgba(10, 10, 12, 0.7)); border-top: 1px solid rgba(255, 255, 255, 0.08); border-radius: 30px; }
@@ -840,6 +854,7 @@ body.in-orbit .map-ships, body.in-dossier .map-ships { visibility: hidden; }
   .orbit-stage { padding: 2px 0 6px; }
   .orbit-stage { --sky-h: 150px; }
   .orbit-dock { display: none !important; }
+  .og-model { left: -38px; top: -55px; width: 76px; height: 76px; }
   .fl-side { max-width: 49%; }
   .orbit-fleets .fp-ships { display: none; }
   .orbit-fleets .fleet-panel { padding: 2px 7px 3px 9px; }
