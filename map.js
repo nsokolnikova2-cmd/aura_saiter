@@ -807,6 +807,10 @@
       '<label>Рядом с<select name="near">' + options(nears, p.near || '') + '</select></label>' +
       '<label>Описание<input name="about" maxlength="300" value="' + esc(p.about || '') + '"></label>' +
       '<label>Жители<input name="species" maxlength="60" value="' + esc(p.species || '') + '"></label>' +
+      '<label>Климат<input name="climate" maxlength="120" value="' + esc(p.climate || '') + '"></label>' +
+      '<label>Рельеф<input name="terrain" maxlength="120" value="' + esc(p.terrain || '') + '"></label>' +
+      '<label>Население<input name="population" maxlength="120" value="' + esc(p.population || '') + '"></label>' +
+      '<label>Столица<input name="capital" maxlength="120" value="' + esc(p.capital || '') + '"></label>' +
       '<label>Подробное досье<textarea name="lore" maxlength="1500" rows="4">' + esc(p.lore || '') + '</textarea></label>' +
       '<div class="ai-btns"><button type="submit" class="ok">✓ Сохранить и подтвердить</button>' +
       '<button type="button" class="del">Удалить планету</button></div></form>';
@@ -815,7 +819,8 @@
     form.addEventListener('submit', function (e) {
       e.preventDefault();
       var f = form.elements, name = f.name.value.trim();
-      var data = {id: p.id, name: name, type: f.type.value, region: f.region.value, near: f.near.value, about: f.about.value.trim(), species: f.species.value.trim(), lore: f.lore.value.trim(), approx: false};
+      var data = {id: p.id, name: name, type: f.type.value, region: f.region.value, near: f.near.value, about: f.about.value.trim(), species: f.species.value.trim(),
+        climate: f.climate.value.trim(), terrain: f.terrain.value.trim(), population: f.population.value.trim(), capital: f.capital.value.trim(), lore: f.lore.value.trim(), approx: false};
       if (name !== p.name) data.forms = formsOf(name);
       act('planet_update', data, 'Сохранено');
     });
@@ -1322,7 +1327,7 @@
   function loreOf(p) {
     var l = LORE[p.id];
     if (Array.isArray(l)) return {text: l[0] || '', climate: l[1] || '', terrain: l[2] || '', population: l[3] || '', capital: l[4] || ''};
-    return {text: p.lore || p.about || '', climate: '', terrain: '', population: '', capital: ''};
+    return {text: p.lore || p.about || '', climate: p.climate || '', terrain: p.terrain || '', population: p.population || '', capital: p.capital || ''};
   }
   function paragraphs(text) {
     return String(text || '').split(/\n\s*\n/).map(function (t) { return t.trim(); }).filter(Boolean)

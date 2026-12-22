@@ -89,6 +89,92 @@ create unique index if not exists galaxy_planets_name on voc_private.galaxy_plan
 alter table voc_private.galaxy_planets add column if not exists species text not null default '';
 -- Версия 6: подробный рассказ о добавленной планете (для экрана «Досье»).
 alter table voc_private.galaxy_planets add column if not exists lore text not null default '';
+-- Дополнительные сведения для карточек и досье добавленных миров.
+alter table voc_private.galaxy_planets add column if not exists climate text not null default '';
+alter table voc_private.galaxy_planets add column if not exists terrain text not null default '';
+alter table voc_private.galaxy_planets add column if not exists population text not null default '';
+alter table voc_private.galaxy_planets add column if not exists capital text not null default '';
+alter table voc_private.galaxy_planets add column if not exists build jsonb not null default '[]'::jsonb;
+
+-- Придуманные по просьбе владельца миры. Эти записи не являются настоящим каноном; владелец может их менять.
+create table if not exists voc_private.galaxy_profiles(
+  name text primary key, type text not null, region text not null, near text not null, about text not null,
+  species text not null, lore text not null, climate text not null, terrain text not null,
+  population text not null, capital text not null, build jsonb not null, side text not null
+);
+revoke all on voc_private.galaxy_profiles from public,anon,authenticated;
+insert into voc_private.galaxy_profiles(name,type,region,near,about,species,lore,climate,terrain,population,capital,build,side) values
+('Моролондия','forest','outer','ryloth',
+ 'Зелёный мир речных долин и горных городов, известный своими лесными общинами.',
+ 'моролондцы, люди, тви''леки',
+ E'Моролондия — влажный зелёный мир, где широкие реки рассекают хвойные леса, а облака подолгу скрывают горные перевалы. Её столица Морол построена террасами над рекой: старые каменные кварталы соседствуют с посадочными площадками и мастерскими речных судов.\n\nМоролондцы привыкли решать местные дела советами общин. Лесные дороги связывают удалённые поселения, помогают торговцам и позволяют жителям укрыться, когда война приходит в долины. Ремесленники славятся прочными сплавами и резьбой по тёмному дереву; реки кормят планету и несут грузы к космопорту.',
+ 'Влажный, умеренный','Речные долины, леса, горные перевалы','Моролондцы и переселенцы из соседних систем','Морол',
+ '[["Террасы Морола","city","Каменные кварталы над большой рекой."],["Лесные поселения","tree","Дома и наблюдательные площадки среди высоких деревьев."],["Речной порт","port","Причалы, склады и посадочные площадки у воды."],["Горный аванпост","outpost","Пост связи и наблюдения на перевале."]]'::jsonb,'neutral'),
+('Ротур','dark','expansion','umbara',
+ 'Сумеречный мир базальтовых равнин и городов, освещённых холодными огнями.',
+ 'ротурианцы, люди, забраки',
+ E'Ротур вращается под тусклым светом своего солнца. Его равнины сложены тёмным базальтом, а в глубоких расщелинах светятся заросли местных грибов. В столице Тален-Рот башни и мосты соединяют жилые ярусы с подземными хранилищами воды и энергии.\n\nРотурианцы приспособились к слабому освещению и ценят искусство работы со светом: путеводные огни, витражи и сигнальные башни здесь встречаются даже в небольших посёлках. Местные мастерские ремонтируют двигатели и приборы связи, а старые тоннели служат убежищами и скрытыми путями между районами.',
+ 'Прохладный, сумеречный','Базальтовые плато, ущелья, пещеры','Ротурианцы и переселенцы','Тален-Рот',
+ '[["Башни Тален-Рота","city","Жилые ярусы, соединённые мостами и световыми маяками."],["Подземные резервуары","refinery","Системы очистки и хранения воды под городом."],["Мастерские связи","factory","Ремонт двигателей, датчиков и передатчиков."],["Наблюдательный пост","outpost","Сигнальная башня на краю базальтового плато."]]'::jsonb,'neutral'),
+('Поровон','rocky','inner','onderon',
+ 'Мир каменных плато и городов у водохранилищ, где общины спорят о будущем планеты.',
+ 'поровонцы, люди, дюросы',
+ E'Поровон — сухой мир высоких плато и узких плодородных долин. Вода собирается в цепи древних водохранилищ, а города выросли вокруг плотин и каналов. Столица Веллис известна многоярусным рынком и залом собраний, где представители округов договариваются о распределении воды и торговых пошлинах.\n\nПоровонцы гордятся независимостью своих общин. Горняки добывают металлы в скальных хребтах, а инженеры следят за каналами, от которых зависят фермы и города. Разные взгляды на власть и отношения с соседями делают местную политику напряжённой, но городские архивы хранят немало примеров мирных соглашений.',
+ 'Сухой, с прохладными ночами','Каменные плато, каньоны, водохранилища','Поровонцы и жители торговых городов','Веллис',
+ '[["Совет Веллиса","dome","Зал собраний представителей городских округов."],["Водохранилища","refinery","Плотины и каналы снабжают долины водой."],["Горные шахты","mine","Добыча металлов в скальных хребтах."],["Рынок караванов","market","Торговые ряды у старого космопорта."]]'::jsonb,'neutral'),
+('Ланет','ocean','mid','naboo',
+ 'Океанский мир островных городов и плавучих садов на оживлённых торговых путях.',
+ 'ланетцы, люди, мон-каламари',
+ E'Ланет почти целиком покрыт тёплым океаном. Вдоль островных дуг стоят города на сваях, а плавучие сады и фермы водорослей защищают бухты от сильных волн. Столица Лантир выросла вокруг глубоководной гавани, где рядом с морскими судами швартуются корабли с соседних миров.\n\nЛанетцы славятся корабельными мастерскими и картами океанских течений. Местные общины выбирают представителей в островной совет, а путешественников встречают на открытых рынках у воды. Во время штормового сезона гавань закрывают защитными воротами, и жители перебираются на верхние ярусы города.',
+ 'Тёплый, океанический; сезон штормов','Океан, островные дуги, коралловые отмели','Ланетцы и жители портовых общин','Лантир',
+ '[["Гавань Лантира","seacity","Столица на сваях вокруг глубоководной бухты."],["Плавучие сады","farm","Островные фермы и гряды водорослей."],["Океанские верфи","shipyard","Мастерские морских и космических кораблей."],["Защитные ворота","shield","Сооружения, укрывающие гавань от штормов."]]'::jsonb,'rep'),
+('Миро','crystal','outer','christophsis',
+ 'Мир сверкающих минеральных хребтов и городов, построенных вокруг глубоких долин.',
+ 'мирианцы, люди, переселенцы',
+ E'Миро — скалистый мир, чьи горные хребты пронизаны полупрозрачными минералами. На рассвете их жилы отражают свет над долинами, а к вечеру загораются огни городов. Столица Мирен расположена у перевала, где старые торговые дороги сходятся к космопорту.\n\nМирианцы объединяются в ремесленные общины и берегут традицию открытых городских собраний. Местные мастера обрабатывают кристаллы для оптических приборов, а фермеры выращивают пищу на защищённых террасах. Из-за важных путей через систему жители привыкли держать убежища и службы связи готовыми к чрезвычайным ситуациям.',
+ 'Умеренный, ветреный в горах','Кристаллические хребты, долины, террасы','Мирианцы и переселенцы','Мирен',
+ '[["Город Мирен","city","Столица у горного перевала и старых торговых дорог."],["Кристальные копи","crystal","Минералы для оптических приборов и ремёсел."],["Террасные фермы","farm","Защищённые поля в долинах."],["Космопорт","port","Посадочные площадки на границе города."]]'::jsonb,'neutral')
+on conflict (name) do update set type=excluded.type,region=excluded.region,near=excluded.near,about=excluded.about,
+ species=excluded.species,lore=excluded.lore,climate=excluded.climate,terrain=excluded.terrain,population=excluded.population,
+ capital=excluded.capital,build=excluded.build,side=excluded.side;
+
+-- Заполняем пустые поля, не перезаписывая подтверждённые и уже заполненные сведения владельца/ИИ.
+create or replace function voc_private.galaxy_profile_defaults(p voc_private.galaxy_planets) returns voc_private.galaxy_planets
+language plpgsql stable security definer set search_path='' as $$
+declare t voc_private.galaxy_profiles; stub boolean; can_fill boolean;
+begin
+  select * into t from voc_private.galaxy_profiles where lower(name)=lower(p.name);
+  if t.name is null or not p.approx then return p; end if;
+  stub:=p.type='rocky' and (p.about='' or p.about='Мир из новостей. Местоположение на карте пока приблизительное.') and p.lore='';
+  can_fill:=(p.lore='' or p.lore=t.lore) and (p.about='' or p.about=t.about
+      or p.about='Мир из новостей. Местоположение на карте пока приблизительное.')
+    and (p.species='' or p.species=t.species) and (p.type=t.type or stub);
+  if stub and can_fill then
+    p.type:=t.type;
+    if p.site='' and p.near='' and p.region='outer' and exists(select 1 from voc_private.galaxy_catalog c where c.id=t.near) then p.near:=t.near; p.region:=t.region; end if;
+  end if;
+  if can_fill and (p.about='' or p.about='Мир из новостей. Местоположение на карте пока приблизительное.') then p.about:=t.about; end if;
+  if p.species='' and can_fill then p.species:=t.species; end if;
+  if can_fill then
+    if p.lore='' then p.lore:=t.lore; end if;
+    if p.climate='' then p.climate:=t.climate; end if;
+    if p.terrain='' then p.terrain:=t.terrain; end if;
+    if p.population='' then p.population:=t.population; end if;
+    if p.capital='' then p.capital:=t.capital; end if;
+    if p.build='[]'::jsonb then p.build:=t.build; end if;
+  end if;
+  return p;
+end $$;
+create or replace function voc_private.galaxy_profile_insert() returns trigger
+language plpgsql security definer set search_path='' as $$
+begin
+  new:=voc_private.galaxy_profile_defaults(new);
+  return new;
+end $$;
+revoke all on function voc_private.galaxy_profile_defaults(voc_private.galaxy_planets),voc_private.galaxy_profile_insert() from public,anon,authenticated;
+drop trigger if exists galaxy_profile_insert on voc_private.galaxy_planets;
+create trigger galaxy_profile_insert before insert on voc_private.galaxy_planets for each row execute function voc_private.galaxy_profile_insert();
+
 -- Версия 6: карты и схемы планет (фото) — военные объекты, базы, города. Добавляет владелец.
 -- side: all — видно на обеих версиях карты, rep — только на карте Республики, cis — только на карте КНС.
 create table if not exists voc_private.galaxy_maps(
@@ -242,6 +328,22 @@ revoke all on function voc_private.galaxy_control_track() from public,anon,authe
 drop trigger if exists galaxy_control_track on voc_private.galaxy_control;
 create trigger galaxy_control_track after insert or update or delete on voc_private.galaxy_control
   for each row execute function voc_private.galaxy_control_track();
+-- Новому тематическому миру без известного контроля даём предварительную зону.
+-- События новости и ручное решение владельца всегда имеют приоритет над этим фоном.
+create or replace function voc_private.galaxy_profile_control() returns trigger
+language plpgsql security definer set search_path='' as $$
+begin
+  if new.approx then
+    insert into voc_private.galaxy_control(planet_id,side,source)
+    select new.id,t.side,'lore' from voc_private.galaxy_profiles t where lower(t.name)=lower(new.name)
+    on conflict (planet_id) do nothing;
+  end if;
+  return new;
+end $$;
+revoke all on function voc_private.galaxy_profile_control() from public,anon,authenticated;
+drop trigger if exists galaxy_profile_control on voc_private.galaxy_planets;
+create trigger galaxy_profile_control after insert on voc_private.galaxy_planets for each row execute function voc_private.galaxy_profile_control();
+
 
 -- CATALOG-BEGIN
 delete from voc_private.galaxy_catalog;
@@ -946,7 +1048,8 @@ begin
               if coalesce(x->>'side','') in ('rep','cis','neutral','hutt') then
                 insert into voc_private.galaxy_control(planet_id,side,source,news_at,why,updated_at)
                 values(v_id,x->>'side','news',r.posted_at,left(coalesce(v_src->>'title',''),300),now())
-                on conflict (planet_id) do nothing;
+                on conflict (planet_id) do update set side=excluded.side,source=excluded.source,news_at=excluded.news_at,
+                  why=excluded.why,updated_at=excluded.updated_at where voc_private.galaxy_control.source='lore';
               elsif v_near<>'' then
                 -- ИИ не знает, чей мир, — пока как у соседа (по канону, любая новость и редакция это перебивают).
                 insert into voc_private.galaxy_control(planet_id,side,source)
@@ -1034,7 +1137,8 @@ begin
           and (not (p_data ? 'side') or g.site=case when v_side='cis' then 'cis' else 'voc' end)
         order by g.posted_at desc limit 400) g;
     select coalesce(jsonb_agg(jsonb_build_object('id',p.id,'name',p.name,'type',p.type,'region',p.region,'near',p.near,'about',p.about,
-        'species',p.species,'lore',p.lore,'approx',p.approx,'ai',true,'site',p.site,'postId',p.post_id,'at',(extract(epoch from p.created_at)*1000)::bigint) order by p.created_at),'[]')
+        'species',p.species,'lore',p.lore,'climate',p.climate,'terrain',p.terrain,'population',p.population,'capital',p.capital,'build',p.build,
+        'approx',p.approx,'ai',true,'site',p.site,'postId',p.post_id,'at',(extract(epoch from p.created_at)*1000)::bigint) order by p.created_at),'[]')
       into v_known from voc_private.galaxy_planets p;
     -- Карты и схемы: своя версия карты (side: rep/cis) видит общие и свои; владелец — все.
     select coalesce(jsonb_agg(jsonb_build_object('id',m.id,'planet',m.planet_id,'title',m.title,'note',m.note,'url',m.url,'side',m.side) order by m.planet_id,m.id),'[]')
@@ -1198,6 +1302,10 @@ begin
       near=v_near,
       about=coalesce(left(p_data->>'about',300),about),
       species=coalesce(left(voc_private.galaxy_plain(p_data->>'species'),60),species),
+      climate=case when p_data ? 'climate' then left(voc_private.galaxy_plain(p_data->>'climate'),120) else climate end,
+      terrain=case when p_data ? 'terrain' then left(voc_private.galaxy_plain(p_data->>'terrain'),120) else terrain end,
+      population=case when p_data ? 'population' then left(voc_private.galaxy_plain(p_data->>'population'),120) else population end,
+      capital=case when p_data ? 'capital' then left(voc_private.galaxy_plain(p_data->>'capital'),120) else capital end,
       lore=coalesce(left(btrim(regexp_replace(replace(coalesce(p_data->>'lore',lore),'<',''),'[ \t]+',' ','g')),1500),lore),
       approx=coalesce((p_data->>'approx')::boolean,approx),
       updated_at=now()
@@ -1491,6 +1599,25 @@ begin
   end if;
 end $$;
 
+-- Обновление 118: заполнить только существующие и ещё не подтверждённые профили, без перезаписи редакции.
+do $$
+declare r voc_private.galaxy_planets; q voc_private.galaxy_planets;
+begin
+  if (select rules from voc_private.galaxy_config where id=1)<12 then
+    for r in select p.* from voc_private.galaxy_planets p join voc_private.galaxy_profiles t on lower(t.name)=lower(p.name) for update of p loop
+      q:=voc_private.galaxy_profile_defaults(r);
+      update voc_private.galaxy_planets set type=q.type,region=q.region,near=q.near,about=q.about,species=q.species,lore=q.lore,
+        climate=q.climate,terrain=q.terrain,population=q.population,capital=q.capital,build=q.build where id=r.id;
+      -- Предварительная сторона только при отсутствии записи; события и ручная правка имеют приоритет.
+      insert into voc_private.galaxy_control(planet_id,side,source)
+        select r.id,t.side,'lore' from voc_private.galaxy_profiles t where lower(t.name)=lower(r.name) and r.approx
+        on conflict (planet_id) do nothing;
+    end loop;
+    update voc_private.galaxy_config set rules=12 where id=1;
+    insert into voc_private.galaxy_log(result,detail) values('rules','Подготовлены досье, облик и постройки новых миров; сохранены правки редакции');
+  end if;
+end $$;
+
 -- Будильник: раз в минуту смотрит новые публикации и будит galaxy-ai, только когда для ИИ есть работа.
 create or replace function voc_private.galaxy_tick() returns void
 language plpgsql security definer set search_path='' as $$
@@ -1535,4 +1662,4 @@ select jsonb_build_object('планет_на_карте',(select count(*) from v
   'заявок разработчику',(select count(*) from voc_private.galaxy_requests where status<>'done'),
   'смен_сторон_в_истории',(select count(*) from voc_private.galaxy_control_log),
   'новых_планет_со_стороной',(select count(*) from voc_private.galaxy_control k join voc_private.galaxy_planets p on p.id=k.planet_id),
-  'версия',13) as "карта галактики";
+  'версия',14) as "карта галактики";
