@@ -1658,3 +1658,20 @@ test('map update 113: new planets (from the news and added by the owner) have th
   assert.equal(call[1].side, 'neutral');
   g.w.close();
 });
+
+test('map update 114: the secret link map.html#echo flies to the hidden star and opens the passage «Вселенная Эхо»; without it the passage stays hidden', async () => {
+  const data = {isOwner: false, open: true, edit: null, fleets: [], control: {}, controlLog: [], planets: [], news: []};
+  const plain = cloudPage({user: null, data});
+  await plain.tick(80);
+  assert.equal(plain.d.querySelector('.echo'), null, 'hidden by default');
+  plain.w.close();
+  const g = cloudPage({user: null, data, hash: '#echo'});
+  await g.tick(600);
+  const portal = g.d.querySelector('.echo');
+  assert.ok(portal, 'the portal is open');
+  assert.equal(g.w.location.hash, '', 'the secret link is removed from the address');
+  g.click(portal);
+  assert.equal(g.d.getElementById('echoGate').hidden, false);
+  assert.match(g.d.getElementById('echoGate').textContent, /Вселенная Эхо/);
+  g.w.close();
+});

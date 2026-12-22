@@ -2305,6 +2305,12 @@
     echoNode.addEventListener('keydown', function (ev) { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); showEchoGate(); } });
     setTimeout(function () { if (echoNode) echoNode.classList.remove('opening'); }, 2200);
   }
+  // Обновление 114: по тайной ссылке (#echo) — камера над звёздочкой, портал открыт; ссылка из адреса убирается.
+  function openEchoHere() {
+    try { history.replaceState(null, '', location.pathname + location.search); } catch (_) { /* старый браузер */ }
+    centerOn(ECHO, 3);
+    openEcho();
+  }
   function showEchoGate() {
     var g = $('echoGate');
     if (!g) {
@@ -2435,6 +2441,9 @@
       started = true;
       var start = decodeURIComponent((location.hash || '').slice(1));
       if (start && byId[start]) select(start, true);
+      else if (start === 'echo') openEchoHere();
+      // Обновление 114: тайная ссылка map.html#echo — камера летит к тайнику и открывает переход «Вселенная Эхо».
+      window.addEventListener('hashchange', function () { if (location.hash === '#echo') openEchoHere(); });
       // Новости обновляются сами раз в 2 минуты.
       setInterval(function () { if (!doc.hidden && !busy && $('orbit').hidden && $('viewer').hidden && $('fleetDlg').hidden && !dosForm() && !doc.body.classList.contains('locked')) refresh().catch(function () {}); }, 120000);
     }
