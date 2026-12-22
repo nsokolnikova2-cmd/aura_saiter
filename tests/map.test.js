@@ -1422,11 +1422,45 @@ test('map update 108: every building is a small lit 3D model (on the surface and
   assert.match(dock, /spriteReady\('yard:/);
   assert.match(dock, /if \(!spr\) yard\(/);
   // На экране орбиты: модели на участке и в кружках внизу, пока считаются — значки; верфь справа сверху.
-  assert.match(js, /class="og-model"/);
+  // (с обновления 109 модели на участке рисуются отдельным холстом — см. тест 109)
   assert.match(js, /class="ob-model"/);
-  assert.match(js, /Art\.building\(b\.icon, p, 128/);
+  assert.match(js, /Art\.building\(b\.icon, p, mpx/);
   assert.match(js, /Art\.yard\(/);
-  assert.match(css, /\.og-pin\.m-ready \.og-model \{ display: block; \}/);
-  assert.match(css, /\.og-pin\.m-ready \.og-mark, \.og-pin\.m-ready::before \{ display: none; \}/);
   assert.match(css, /\.orbit-dock\.ready \.od-cv \{ display: block; \}/);
+});
+
+test('map update 109: building models stand straight on the surface (own canvas above the tile, no skew), nearer ones bigger, soft shadow instead of a grey disc; the picked one gets a gold ring; fields, pits and water have ragged edges; the ground shipyard is a slipway with cranes', async () => {
+  const Art = require('../map-planet.js');
+  const js = fs.readFileSync('map.js', 'utf8'), css = fs.readFileSync('map.css', 'utf8');
+  for (const page of ['map.html', 'map-cis.html']) assert.match(fs.readFileSync(page, 'utf8'), /<\/div><canvas id="orbitModels"><\/canvas><\/div>/, page);
+  assert.match(css, /#orbitModels \{[^}]*pointer-events: none/);
+  assert.match(css, /\.og-scale \{[^}]*width: 40px/);
+  assert.doesNotMatch(js, /class="og-model"/, 'no more tilted pictures inside the tile');
+  // Размер берётся у метки в перспективе, дальние рисуются первыми, тень и кольцо выбора.
+  const fn = js.slice(js.indexOf('function drawOrbitModels('), js.indexOf('function pickBuilding('));
+  assert.match(fn, /sr\.width \/ zoom \/ 40/);
+  assert.match(fn, /list\.sort\(function \(a, b\) \{ return a\.y - b\.y; \}\)/);
+  assert.match(fn, /createRadialGradient/);
+  assert.match(fn, /if \(m\.on\)/);
+  assert.match(js, /function pickBuilding\(i\) \{[\s\S]{0,600}drawOrbitModels\(\);/);
+  // Без серого круга: у построек нет площадки, точка «земли» известна.
+  assert.ok(Art.buildingFoot > 0.7 && Art.buildingFoot < 0.8);
+  const px = Art.march(Art.models.building('palace', {id: 't', type: 'desert'})), out = [0, 0, 0, 0];
+  px(0.0, -0.92, out, 0.01);
+  assert.equal(out[3], 0, 'empty below the building where the disc used to be');
+  // Наземная верфь — стапель с кранами (высокая и широкая).
+  const yard = Art.march(Art.models.building('shipyard', {id: 'k', type: 'urban'}));
+  let top = -1; for (let y = 1; y > -1 && top < -0.5; y -= 0.02) for (let x = -1; x <= 1; x += 0.02) { yard(x, y, out, 0.01); if (out[3]) { top = y; break; } }
+  assert.ok(top > 0.4, 'cranes rise above the ship');
+  // На странице: модели появляются, метки остаются кнопками.
+  const g = cloudPage({user: null, data: {open: true, planets: [], news: [], isOwner: false, edit: null, fleets: [], settings: {open: true, ai: true, voc: true, cis: true, dailyLimit: 40}, status: {queue: 0, today: 0, log: []}, control: {}}});
+  await g.tick(60);
+  g.api.openOrbit(g.api.planets.find(p => p.id === 'tatooine'));
+  await g.tick(60);
+  const pins = g.d.querySelectorAll('#orbitPins .og-pin');
+  assert.ok(pins.length >= 3);
+  for (const pin of pins) assert.ok(pin.querySelector('.og-scale'), 'scale marker');
+  pins[1].querySelector('.og-mark').dispatchEvent(new g.w.MouseEvent('click', {bubbles: true}));
+  assert.ok(pins[1].classList.contains('on'));
+  g.w.close();
 });

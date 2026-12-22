@@ -832,20 +832,26 @@
     var spots = buildSpots(p, orbitBuilds.length);
     $('orbitPins').innerHTML = orbitBuilds.map(function (b, i) {
       return '<button type="button" class="og-pin" data-b="' + i + '" tabindex="-1" style="left:' + spots[i][0] + '%;top:' + spots[i][1] + '%" title="' + esc(b.name) + '">' +
-        '<span class="og-mark">' + icon(b.icon, 22) + '</span><canvas class="og-model" width="128" height="128" aria-hidden="true"></canvas></button>';
+        '<span class="og-mark">' + icon(b.icon, 22) + '</span><i class="og-scale"></i></button>';
     }).join('');
-    // Обновление 108: вместо значков — объёмные модели построек (считаются в фоне; пока не готовы — видны значки).
+    // Обновление 109: модели построек рисуются поверх участка ровно, без перекоса (холст orbitModels): ближние крупнее,
+    // дальние мельче, под каждой — мягкая тень. Пока модель считается — видна метка-значок. Метки остаются кнопками.
+    orbitModelImgs = [];
+    var mpx = (window.devicePixelRatio || 1) > 1.3 ? 256 : 192;
     if (Art && Art.building) orbitBuilds.forEach(function (b, i) {
-      Art.building(b.icon, p, 128, function (img) {
+      Art.building(b.icon, p, mpx, function (img) {
         if (orbitPlanet !== p) return;
-        [$('orbitPins'), $('orbitBuild')].forEach(function (box, j) {
-          var n = box.querySelector('[data-b="' + i + '"]'), cv = n && n.querySelector('canvas'), c2 = cv && cv.getContext ? cv.getContext('2d') : null;
-          if (!c2) return;
-          c2.clearRect(0, 0, cv.width, cv.height);
+        orbitModelImgs[i] = img;
+        var pin = $('orbitPins').querySelector('[data-b="' + i + '"]'), item = $('orbitBuild').querySelector('[data-b="' + i + '"]');
+        if (pin) pin.classList.add('m-ready');
+        var cv = item && item.querySelector('canvas'), c2 = cv && cv.getContext ? cv.getContext('2d') : null;
+        if (c2) {
           // В кружке внизу модель крупнее (обрезаем пустые края).
-          if (j) c2.drawImage(img, 20, 24, 88, 88, 0, 0, cv.width, cv.height); else c2.drawImage(img, 0, 0, cv.width, cv.height);
-          n.classList.add('m-ready');
-        });
+          var k = img.width / 128;
+          c2.clearRect(0, 0, cv.width, cv.height); c2.drawImage(img, 12 * k, 12 * k, 104 * k, 104 * k, 0, 0, cv.width, cv.height);
+          item.classList.add('m-ready');
+        }
+        drawOrbitModels();
       });
     });
     pickBuilding(typeof buildIndex === 'number' ? buildIndex : -1);
@@ -877,10 +883,59 @@
     }
     return out;
   }
+  // Модели построек поверх участка. Место и размер берём у самой метки на плите (она стоит в перспективе):
+  // невидимая полоска .og-scale шириной 40px показывает, во сколько раз в этом месте всё уменьшено.
+  var orbitModelImgs = [], orbitHover = -1;
+  function drawOrbitModels() {
+    var cv = $('orbitModels'), land = cv && cv.parentNode, c2 = cv && cv.getContext ? cv.getContext('2d') : null;
+    if (!c2 || !land || !land.getBoundingClientRect) return;
+    var lw = land.offsetWidth || 0, lh = land.offsetHeight || 0, dpr = Math.min(2, window.devicePixelRatio || 1);
+    var W = Math.round(lw * dpr), H = Math.round(lh * dpr);
+    if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
+    c2.setTransform(1, 0, 0, 1, 0, 0); c2.clearRect(0, 0, W, H);
+    var r = land.getBoundingClientRect();
+    if (!lw || !r.width) return;
+    var zoom = r.width / lw, list = [];
+    Array.prototype.forEach.call($('orbitPins').children, function (n) {
+      var i = +n.getAttribute('data-b'), img = orbitModelImgs[i], sc = n.querySelector('.og-scale');
+      if (!img || !sc) return;
+      var sr = sc.getBoundingClientRect();
+      list.push({x: (sr.left + sr.width / 2 - r.left) / zoom, y: (sr.top + sr.height / 2 - r.top) / zoom, k: sr.width / zoom / 40, img: img,
+        on: n.classList.contains('on') || i === orbitHover});
+    });
+    list.sort(function (a, b) { return a.y - b.y; });   // дальние — первыми, ближние их перекрывают
+    var base = Math.max(60, Math.min(140, lw * 0.21)), foot = Art && Art.buildingFoot || 0.758;
+    c2.setTransform(dpr, 0, 0, dpr, 0, 0);
+    c2.imageSmoothingEnabled = true; try { c2.imageSmoothingQuality = 'high'; } catch (_) { /* старые браузеры */ }
+    list.forEach(function (m) {
+      var S = base * m.k;
+      // Тень на земле: вытянутое пятно, чуть вправо (свет — слева сверху).
+      c2.save(); c2.translate(m.x + S * 0.05, m.y + S * 0.01); c2.scale(1, 0.38);
+      var g = c2.createRadialGradient(0, 0, 0, 0, 0, S * 0.36);
+      g.addColorStop(0, 'rgba(0,0,0,0.55)'); g.addColorStop(0.6, 'rgba(0,0,0,0.3)'); g.addColorStop(1, 'rgba(0,0,0,0)');
+      c2.fillStyle = g; c2.beginPath(); c2.arc(0, 0, S * 0.36, 0, Math.PI * 2); c2.fill(); c2.restore();
+      if (m.on) {
+        // Выбранная постройка: золотое кольцо на земле и свечение вокруг модели.
+        c2.save(); c2.translate(m.x, m.y); c2.scale(1, 0.38);
+        var rg = c2.createRadialGradient(0, 0, 0, 0, 0, S * 0.5);
+        rg.addColorStop(0, 'rgba(255,200,90,0.35)'); rg.addColorStop(0.8, 'rgba(255,200,90,0.18)'); rg.addColorStop(1, 'rgba(255,200,90,0)');
+        c2.fillStyle = rg; c2.beginPath(); c2.arc(0, 0, S * 0.5, 0, Math.PI * 2); c2.fill();
+        c2.strokeStyle = 'rgba(20,12,0,0.55)'; c2.lineWidth = 7; c2.beginPath(); c2.arc(0, 0, S * 0.5, 0, Math.PI * 2); c2.stroke();
+        c2.strokeStyle = 'rgba(255,214,120,1)'; c2.lineWidth = 3.5; c2.shadowColor = 'rgba(255,190,80,1)'; c2.shadowBlur = 10;
+        c2.beginPath(); c2.arc(0, 0, S * 0.5, 0, Math.PI * 2); c2.stroke(); c2.restore();
+        c2.save(); c2.shadowColor = 'rgba(255,200,90,0.95)'; c2.shadowBlur = 16;
+      }
+      c2.drawImage(m.img, m.x - S / 2, m.y - S * foot, S, S);
+      if (m.on) { c2.drawImage(m.img, m.x - S / 2, m.y - S * foot, S, S); c2.restore(); }
+    });
+  }
+  $('orbitPins').addEventListener('mouseover', function (e) { var n = e.target.closest('[data-b]'); var i = n ? +n.getAttribute('data-b') : -1; if (i !== orbitHover) { orbitHover = i; drawOrbitModels(); } });
+  $('orbitPins').addEventListener('mouseout', function (e) { if (!e.relatedTarget || !$('orbitPins').contains(e.relatedTarget)) { orbitHover = -1; drawOrbitModels(); } });
   function pickBuilding(i) {
     var b = orbitBuilds[i];
     Array.prototype.forEach.call($('orbitBuild').querySelectorAll('[data-b]'), function (n) { n.setAttribute('aria-pressed', String(+n.getAttribute('data-b') === i)); });
     Array.prototype.forEach.call($('orbitPins').children, function (n) { n.classList.toggle('on', +n.getAttribute('data-b') === i); });
+    drawOrbitModels();
     $('orbitBuildDesc').innerHTML = b ? '<b>' + esc(b.name) + '.</b> ' + esc(b.text) : (orbitBuilds.length ? 'Нажмите на постройку, чтобы узнать о ней.' : '');
   }
   function onBuildClick(e) {
@@ -911,7 +966,7 @@
     void o.offsetWidth;
     o.classList.add('zoom-in');
     // Анимация закончилась — класс снимаем, чтобы браузер перерисовал корабли и планету в полную чёткость.
-    clearTimeout(zoomFrom.t); zoomFrom.t = setTimeout(function () { o.classList.remove('zoom-in'); }, 950);
+    clearTimeout(zoomFrom.t); zoomFrom.t = setTimeout(function () { o.classList.remove('zoom-in'); drawOrbitModels(); }, 950);
   }
 
 
@@ -1938,6 +1993,7 @@
       view.tx = view.w / 2 + (view.tx - ow / 2) * f; view.ty = view.cy + (view.ty - oc) * f;
       render(true);
       if (mapShips) mapShips.resize();
+      if (orbitPlanet) drawOrbitModels();
     }, 80);
   });
   measure();

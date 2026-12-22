@@ -1134,11 +1134,13 @@
     ocean: [[206, 214, 224], [80, 112, 140]], rocky: [[166, 160, 150], [102, 98, 92]], gas: [[190, 180, 168], [110, 100, 96]],
     crystal: [[196, 196, 216], [112, 112, 140]], dark: [[118, 118, 134], [52, 52, 62]]
   };
-  function tones(p) { var t = BTONE[p && p.type] || BTONE.rocky; return {wall: lin(t[0]), pad: lin(t[1]), metal: METAL, dark: METAL_D, gold: GOLD, moss: /forest|swamp|ocean/.test(p && p.type || '')}; }
+  function tones(p) { var t = BTONE[p && p.type] || BTONE.rocky; return {wall: lin(t[0]), pad: lin(t[1]), metal: METAL, dark: METAL_D, gold: GOLD, moss: /forest|swamp|ocean/.test(p && p.type || ''), dry: /desert|volcano|ice|dark|crystal|gas/.test(p && p.type || '')}; }
+  // Пятно земли с неровным краем (поле, карьер, вода) — не идеальный круг, а «клякса».
+  function sdBlob(x, y, z, R, h) { var a = Math.atan2(z, x), r = R * (0.84 + 0.09 * Math.sin(3 * a + 1.3) + 0.05 * Math.sin(7 * a + 0.4) + 0.03 * Math.sin(13 * a)); return Math.max((Math.sqrt(x * x + z * z) - r) * 0.85, Math.abs(y) - h); }
 
   function padPart(T, r) {
     r = r || 0.8;
-    return {d: function (x, y, z) { return sdCylY(x, y - G0 + 0.035, z, r - 0.02, 0.025) - 0.012; },
+    return {pad: true, d: function (x, y, z) { return sdCylY(x, y - G0 + 0.035, z, r - 0.02, 0.025) - 0.012; },
       m: function (M, x, y, z) {
         var q = Math.sqrt(x * x + z * z), n = 0.88 + 0.16 * hash3(Math.floor(x * 14 + 40), Math.floor(z * 14 + 40), 5);
         setC(M, T.pad, n); if (Math.abs(q - r * 0.84) < 0.014) setC(M, T.pad, 1.45); M.spec = 0.08; M.gloss = 12;
@@ -1253,8 +1255,12 @@
     },
     farm: function (T) {
       return [
-        {d: function (x, y, z) { return sdCylY(x, y - G0 + 0.035, z, 0.78, 0.025) - 0.012; },
-          m: function (M, x, y, z, nx, ny) { var s = Math.floor((x * 0.8 + z * 0.6) * 9), k = hash3(s, 3, 1); setC(M, k < 0.5 ? lin([96, 140, 60]) : k < 0.8 ? lin([200, 170, 80]) : lin([120, 96, 60]), 0.85 + 0.25 * fract((x * 0.6 - z * 0.8) * 60)); if (ny < 0.5) setC(M, T.pad); M.spec = 0.05; }},
+        // На сухих мирах — влагосборная ферма на утоптанной земле; на остальных — поля полосами. Край неровный.
+        {d: function (x, y, z) { return sdBlob(x, y - G0 + 0.01, z, 0.66, 0.01); },
+          m: function (M, x, y, z, nx, ny) { var s = Math.floor((x * 0.8 + z * 0.6) * 9), k = hash3(s, 3, 1);
+            if (T.dry) setC(M, T.pad, 1.15 + 0.12 * Math.sin((x * 0.6 - z * 0.8) * 50));
+            else setC(M, k < 0.5 ? lin([96, 140, 60]) : k < 0.8 ? lin([200, 170, 80]) : lin([120, 96, 60]), 0.85 + 0.25 * fract((x * 0.6 - z * 0.8) * 60));
+            M.spec = 0.05; }},
         {d: function (x, y, z) { return Math.min(sdCylY(x + 0.3, y - G0 - 0.28, z + 0.25, 0.1, 0.28), sdSph(x + 0.3, y - G0 - 0.56, z + 0.25, 0.1)); }, m: function (M, x, y, z) { setC(M, T.wall, 1.1); if (fract((y - G0) * 10) < 0.08) setC(M, lin([170, 70, 50])); M.spec = 0.5; }},
         {d: function (x, y, z) { return sdBox3(x + 0.05, y - G0 - 0.1, z + 0.4, 0.16, 0.1, 0.1) - 0.01; }, m: wallM(T, 0.95, 30, 25, WARM, 0.5)},
         {d: function (x, y, z) { var d = 9, P = [[0.3, 0.2], [0.45, -0.1], [0.15, -0.35], [-0.1, 0.4]]; for (var i = 0; i < P.length; i++) d = Math.min(d, sdCylY(x - P[i][0], y - G0 - 0.14, z - P[i][1], 0.018, 0.14), sdCylY(x - P[i][0], y - G0 - 0.2, z - P[i][1], 0.04, 0.012)); return d; },
@@ -1263,7 +1269,7 @@
     },
     seacity: function (T) {
       return [
-        {d: function (x, y, z) { return sdCylY(x, y - G0 + 0.03, z, 0.8, 0.02) - 0.01; }, m: function (M, x, y, z) { setC(M, lin([30, 70, 110]), 0.9 + 0.2 * Math.sin(x * 50 + Math.sin(z * 30) * 2)); M.spec = 1; M.gloss = 120; }},
+        {d: function (x, y, z) { return sdBlob(x, y - G0 + 0.01, z, 0.74, 0.01); }, m: function (M, x, y, z) { setC(M, lin([30, 70, 110]), 0.9 + 0.2 * Math.sin(x * 50 + Math.sin(z * 30) * 2)); M.spec = 1; M.gloss = 120; }},
         {d: function (x, y, z) { var d = 9; for (var i = 0; i < 6; i++) { var a = i / 6 * TAU; d = Math.min(d, sdCylY(x - Math.cos(a) * 0.4, y - G0 - 0.12, z - Math.sin(a) * 0.4, 0.025, 0.14)); } return d; }, m: metalM(METAL_D, 1.1)},
         {d: function (x, y, z) { return sdCylY(x, y - G0 - 0.26, z, 0.55, 0.035) - 0.01; }, m: function (M, x, y, z, nx, ny) { setC(M, T.wall, 1.05); M.spec = 0.5; if (Math.abs(ny) < 0.5) { M.c[0] *= 0.3; M.c[1] *= 0.3; M.c[2] *= 0.35; if (fract(Math.atan2(z, x) * 12) < 0.4) setE(M, WARM, 0.6); } }},
         {d: function (x, y, z) { return Math.min(Math.max(sdSph(x + 0.08, y - G0 - 0.3, z - 0.05, 0.3), G0 + 0.29 - y), Math.max(sdSph(x - 0.32, y - G0 - 0.3, z + 0.2, 0.15), G0 + 0.29 - y), sdCylY(x + 0.08, y - G0 - 0.7, z - 0.05, 0.012, 0.12)); },
@@ -1273,8 +1279,8 @@
     mine: function (T) {
       var P = [[-0.12, -0.12], [0.12, -0.12], [0.12, 0.12], [-0.12, 0.12]];
       return [
-        {d: function (x, y, z) { return Math.max(sdCylY(x, y - G0 + 0.035, z, 0.78, 0.025) - 0.012, -(Math.sqrt((x - 0.25) * (x - 0.25) + (z - 0.12) * (z - 0.12)) - 0.24 + (y - G0) * 0.6)); },
-          m: function (M, x, y, z, nx, ny) { setC(M, T.pad, ny > 0.6 ? 1 : 0.55); if (ny < 0.6 && Math.abs(Math.sin((y - G0) * 120)) < 0.3) setC(M, T.pad, 0.75); M.spec = 0.05; }},
+        {d: function (x, y, z) { return Math.max(sdBlob(x - 0.2, y - G0 + 0.012, z - 0.1, 0.38, 0.012), -(Math.sqrt((x - 0.25) * (x - 0.25) + (z - 0.12) * (z - 0.12)) - 0.24 + (y - G0) * 0.6)); },
+          m: function (M, x, y, z, nx, ny) { setC(M, T.pad, ny > 0.6 ? 0.85 : 0.5); if (ny < 0.6 && Math.abs(Math.sin((y - G0) * 120)) < 0.3) setC(M, T.pad, 0.75); M.spec = 0.05; }},
         {d: function (x, y, z) { var d = 9, bx = -0.25, bz = -0.15; for (var i = 0; i < 4; i++) d = Math.min(d, sdSeg(x, y, z, bx + P[i][0], G0, bz + P[i][1], bx + P[i][0] * 0.3, G0 + 0.7, bz + P[i][1] * 0.3, 0.014)); for (var k = 1; k < 5; k++) { var yy = G0 + k * 0.14, s = 1 - k * 0.14; d = Math.min(d, sdBox3(x - bx, y - yy, z - bz, 0.12 * s + 0.01, 0.008, 0.12 * s + 0.01) + 0.0, 9); } return d; },
           m: function (M, x, y, z) { setC(M, lin([180, 120, 50])); M.spec = 0.4; if (y - G0 > 0.68) setE(M, RED, 0.9); }},
         {d: function (x, y, z) { return sdTorus(x + 0.25, y - G0 - 0.72, z + 0.15, 0.06, 0.012); }, m: metalM(METAL_D)},
@@ -1342,13 +1348,26 @@
         {d: function (x, y, z) { return sdBox3(x + 0.05, y - G0 - 0.36, z, 0.12, 0.04, 0.1) - 0.01; }, m: wallM(T, 1.1, 0, 0)}
       ];
     },
+    // Наземная верфь — стапель: корабль на опорах, по бокам — два башенных крана со стрелами, огни и искры сварки.
     shipyard: function (T) {
-      var P = [-0.36, -0.12, 0.12, 0.36];
-      return [padPart(T),
-        {d: function (x, y, z) { return sdHull(x - 0.02, y - G0 - 0.14, z, 0.38, 0.32, 0.08); }, m: function (M, x, y, z, nx, ny) { setC(M, METAL, 1.1); M.spec = 0.6; M.gloss = 70; if (ny > 0.5 && Math.abs(Math.sin(x * 30)) < 0.18) setC(M, lin([170, 50, 40])); if (x < -0.12 && fract(x * 20) < 0.5) setC(M, METAL_D, 0.7); }},
-        {d: function (x, y, z) { var d = 9; for (var i = 0; i < 4; i++) d = Math.min(d, sdBox3(x - P[i], y - G0 - 0.2, z - 0.3, 0.025, 0.2, 0.025), sdBox3(x - P[i], y - G0 - 0.2, z + 0.3, 0.025, 0.2, 0.025), sdBox3(x - P[i], y - G0 - 0.4, z, 0.02, 0.02, 0.32)); return d; },
-          m: function (M, x, y, z) { setC(M, lin([200, 170, 60]), 0.9); M.spec = 0.4; if (Math.abs(y - G0 - 0.4) < 0.025 && fract(z * 8) < 0.3) setE(M, COLD, 0.7); }},
-        {d: function (x, y, z) { return Math.min(sdSph(x - 0.2, y - G0 - 0.23, z - 0.08, 0.012), sdSph(x + 0.15, y - G0 - 0.22, z + 0.1, 0.012)); }, m: glowM([1, 0.7, 0.3], 1.2)}
+      var YEL = lin([214, 176, 64]);
+      function crane(x, y, z, cx, cz, dir) {
+        var yy = y - G0, tower = sdBox3(x - cx, yy - 0.3, z - cz, 0.03, 0.3, 0.03);
+        var boom = sdBox3(x - cx, yy - 0.6, z - cz - dir * 0.2, 0.022, 0.018, 0.27);
+        var cab = sdBox3(x - cx, yy - 0.56, z - cz + dir * 0.02, 0.04, 0.035, 0.05);
+        var cable = sdSeg(x, y, z, cx, G0 + 0.6, cz + dir * 0.36, cx, G0 + 0.3, cz + dir * 0.36, 0.004);
+        return Math.min(tower, boom, cab, cable);
+      }
+      return [
+        {d: function (x, y, z) { return sdHull(x, y - G0 - 0.17, z, 0.5, 0.4, 0.075); },
+          m: function (M, x, y, z, nx, ny) { panelTone(M, lin([196, 200, 208]), Math.floor(x * 16 + 50), Math.floor(z * 16 + 50), 1); M.spec = 0.7; M.gloss = 80;
+            if (ny > 0.55 && x > -0.15 && Math.abs(z) < (0.5 - x) * 0.2 && Math.abs(z) > (0.5 - x) * 0.11) setC(M, lin([170, 46, 40]));
+            if (x < -0.18 && fract(x * 18) < 0.45) setC(M, METAL_D, 0.6); }},
+        {d: function (x, y, z) { var d = 9; for (var i = -1; i <= 1; i++) d = Math.min(d, sdBox3(x - i * 0.24, y - G0 - 0.045, z, 0.035, 0.045, 0.14)); return Math.min(d, sdBox3(x + 0.05, y - G0 - 0.012, z, 0.62, 0.012, 0.24)); },
+          m: function (M, x, y, z, nx, ny) { setC(M, T.dark, 0.9); M.spec = 0.3; if (ny > 0.6 && y - G0 < 0.03 && (Math.abs(Math.abs(z) - 0.22) < 0.012)) setE(M, [0.9, 0.7, 0.2], 0.6); }},
+        {d: function (x, y, z) { return Math.min(crane(x, y, z, -0.12, 0.4, -1), crane(x, y, z, 0.25, -0.4, 1)); },
+          m: function (M, x, y, z) { setC(M, YEL, 0.95); M.spec = 0.4; if (fract((y - G0) * 16) < 0.12 && y - G0 < 0.58) setC(M, YEL, 0.45); if (y - G0 > 0.6 && Math.abs(Math.abs(z) - 0.2) > 0.22) setE(M, RED, 0.9); }},
+        {d: function (x, y, z) { return Math.min(sdSph(x + 0.12, y - G0 - 0.26, z - 0.04, 0.014), sdSph(x - 0.25, y - G0 - 0.24, z + 0.04, 0.013)); }, m: glowM([1, 0.75, 0.35], 1.4)}
       ];
     },
     academy: function (T) {
@@ -1419,16 +1438,18 @@
     seacity: 'seacity', mine: 'mine', refinery: 'refinery', outpost: 'outpost', village: 'village', gas: 'refinery', crystal: 'crystal',
     ruins: 'ruins', garrison: 'garrison', medical: 'medical', shipyard: 'shipyard', academy: 'academy', dome: 'dome', temple: 'temple',
     palace: 'palace', clone: 'clone', droid: 'factory', arena: 'arena', hive: 'hive', tree: 'tree', bank: 'bank', lab: 'lab', casino: 'casino', orbit: 'orbit'};
-  var BUILD_VIEW = {yaw: 0.62, pitch: 0.6};
+  var BUILD_VIEW = {yaw: 0.62, pitch: 0.6}, BUILD_FOOT = (1 + 0.5 * Math.cos(0.6) / 0.8) / 2;
   function buildingModel(icon, p) {
     var arch = ARCH_OF[icon] || 'port', T = tones(p), R = rng(hashStr(String(p && p.id || '') + '|' + icon));
-    var parts = ARCH[arch](T, R), n = parts.length;
+    // Обновление 109: без круглой площадки — модель стоит прямо на участке (тень рисуется под ней отдельно).
+    var parts = ARCH[arch](T, R).filter(function (q) { return !q.pad; }), n = parts.length;
     function sdf(x, y, z) { var d = 9; for (var i = 0; i < n; i++) { var v = parts[i].d(x, y, z); if (v < d) d = v; } return d; }
     function shade(x, y, z, nx, ny, nz, M) {
       var best = 0, bd = 9; for (var i = 0; i < n; i++) { var v = parts[i].d(x, y, z); if (v < bd) { bd = v; best = i; } }
       parts[best].m(M, x, y, z, nx, ny, nz);
     }
-    return {sdf: sdf, shade: shade, bound: 1.0, zoom: 0.9, yaw: BUILD_VIEW.yaw, pitch: BUILD_VIEW.pitch, roll: 0, step: 0.8, arch: arch};
+    // Точка «земли» под центром модели — на 75,8% высоты картинки (см. BUILD_FOOT).
+    return {sdf: sdf, shade: shade, bound: 1.0, zoom: 0.8, yaw: BUILD_VIEW.yaw, pitch: BUILD_VIEW.pitch, roll: 0, step: 0.8, arch: arch};
   }
 
   /* Орбитальная верфь: открытый каркас-док (балки и рёбра), внутри — корабль, задняя часть ещё «скелетом»;
@@ -2806,5 +2827,5 @@
   }
 
   return {texture: texture, globe: globe, orb: orb, scene: scene, models: {station: stationModel, wheel: wheelModel, ring: ringModel, rocks: asteroidModel, maw: mawModel, building: buildingModel, yard: yardModel},
-    building: building, yard: yard, buildingKinds: ARCH_OF, spriteReady: spriteReady, march: marcher, flyby: flyby, galaxyShips: galaxyShips, ground: ground, terrainOf: terrainOf, terrains: TERRAIN, skyFleet: skyFleet, kindOf: kindOf, flyHeading: flyHeading, flyFrame: flyFrame, flyShade: flyShade, kind: kindOf, extras: extrasOf, hash: hashStr, atmosphere: function (type) { return ATMO[type] || '#9fc4ff'; }};
+    building: building, buildingFoot: BUILD_FOOT, yard: yard, buildingKinds: ARCH_OF, spriteReady: spriteReady, march: marcher, flyby: flyby, galaxyShips: galaxyShips, ground: ground, terrainOf: terrainOf, terrains: TERRAIN, skyFleet: skyFleet, kindOf: kindOf, flyHeading: flyHeading, flyFrame: flyFrame, flyShade: flyShade, kind: kindOf, extras: extrasOf, hash: hashStr, atmosphere: function (type) { return ATMO[type] || '#9fc4ff'; }};
 });
