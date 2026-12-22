@@ -1357,3 +1357,36 @@ test('map update 106: ships in the sky only when the planet has fleets (the sky 
   assert.match(g.d.getElementById('orbitFleets').textContent, /флотов нет/);
   g.w.close();
 });
+
+test('map update 107: planets get relief, shine on water and ice and a soft atmosphere; stations, the asteroid field and the black holes are real lit 3D shapes; everything stays safe without a canvas', () => {
+  const Art = require('../map-planet.js');
+  // У шара есть высота и блеск: вода блестит, у газового гиганта рельефа почти нет.
+  const sea = Art.texture({id: 'test-sea', type: 'ocean'}, 64);
+  assert.ok(sea.hgt && sea.hgt.length === 64 * 32);
+  assert.ok(sea.spec && Math.max(...sea.spec) > 100, 'water shines');
+  const gas = Art.texture({id: 'test-gas', type: 'gas'}, 64), rock = Art.texture({id: 'test-rock', type: 'rocky'}, 64);
+  assert.ok(gas.bump < rock.bump);
+  assert.ok(!rock.spec || Math.max(...rock.spec) < Math.max(...sea.spec));
+  // Особые объекты считаются как настоящие тела: у станции есть свет, тень и прозрачный фон вокруг.
+  for (const [k, id] of [['station', 'centerpoint-station'], ['wheel', 'the-wheel'], ['ring', 'ringo-vinda'], ['maw', 'the-maw']]) {
+    const m = Art.models[k]({id, type: 'rocky'}), px = m.pixel(), out = [0, 0, 0, 0];
+    let lit = 0, empty = 0, tones = new Set();
+    for (let y = -1; y <= 1; y += 0.1) for (let x = -1; x <= 1; x += 0.1) {
+      px(x, y, out, 0.01);
+      if (out[3] > 0.5) { lit++; tones.add(Math.round((out[0] + out[1] + out[2]) * 8)); } else empty++;
+    }
+    assert.ok(lit > 10 && empty > 10, k + ': shape with space around it');
+    assert.ok(tones.size > 6, k + ': light and shadow');
+  }
+  // Без холста (или со «слепым» холстом) ничего не падает.
+  for (const id of ['centerpoint-station', 'the-wheel', 'ringo-vinda', 'the-maw', 'roche-asteroids']) {
+    const s = Art.scene({getContext: () => null, width: 10, height: 10}, {id, type: 'rocky'}, 200, {});
+    assert.equal(typeof s.destroy, 'function');
+    s.destroy();
+  }
+  const blind = {width: 10, height: 10, getContext: () => ({save() {}, restore() {}, clearRect() {}, fillRect() {}})};
+  const b = Art.scene(blind, {id: 'the-maw', type: 'dark'}, 240, {});
+  b.destroy();
+  // Огромное кольцо вместо тени вокруг шара в досье больше не рисуется.
+  assert.doesNotMatch(fs.readFileSync('map.css', 'utf8'), /\.dos-art::before \{[^}]*box-shadow/);
+});
