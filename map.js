@@ -826,14 +826,28 @@
     $('orbitBuildCount').textContent = String(orbitBuilds.length);
     $('orbitBuild').innerHTML = orbitBuilds.map(function (b, i) {
       return '<button type="button" class="ob-item" role="listitem" data-b="' + i + '" aria-pressed="false">' +
-        '<span class="ob-icon">' + icon(b.icon, 30) + '</span><span class="ob-name">' + esc(b.name) + '</span></button>';
+        '<span class="ob-icon">' + icon(b.icon, 30) + '<canvas class="ob-model" width="96" height="96" aria-hidden="true"></canvas></span><span class="ob-name">' + esc(b.name) + '</span></button>';
     }).join('') || '<p class="ob-none">Построек нет — дикая планета.</p>';
     // Те же постройки стоят на участке поверхности (метки-голограммы); места — свои у каждой планеты, но всегда одни и те же.
     var spots = buildSpots(p, orbitBuilds.length);
     $('orbitPins').innerHTML = orbitBuilds.map(function (b, i) {
       return '<button type="button" class="og-pin" data-b="' + i + '" tabindex="-1" style="left:' + spots[i][0] + '%;top:' + spots[i][1] + '%" title="' + esc(b.name) + '">' +
-        '<span class="og-mark">' + icon(b.icon, 22) + '</span></button>';
+        '<span class="og-mark">' + icon(b.icon, 22) + '</span><canvas class="og-model" width="128" height="128" aria-hidden="true"></canvas></button>';
     }).join('');
+    // Обновление 108: вместо значков — объёмные модели построек (считаются в фоне; пока не готовы — видны значки).
+    if (Art && Art.building) orbitBuilds.forEach(function (b, i) {
+      Art.building(b.icon, p, 128, function (img) {
+        if (orbitPlanet !== p) return;
+        [$('orbitPins'), $('orbitBuild')].forEach(function (box, j) {
+          var n = box.querySelector('[data-b="' + i + '"]'), cv = n && n.querySelector('canvas'), c2 = cv && cv.getContext ? cv.getContext('2d') : null;
+          if (!c2) return;
+          c2.clearRect(0, 0, cv.width, cv.height);
+          // В кружке внизу модель крупнее (обрезаем пустые края).
+          if (j) c2.drawImage(img, 20, 24, 88, 88, 0, 0, cv.width, cv.height); else c2.drawImage(img, 0, 0, cv.width, cv.height);
+          n.classList.add('m-ready');
+        });
+      });
+    });
     pickBuilding(typeof buildIndex === 'number' ? buildIndex : -1);
     zoomFrom(p);
     if (orbitGlobe) { orbitGlobe.destroy(); orbitGlobe = null; }
@@ -1150,7 +1164,16 @@
     // Станция-верфь — висит справа сверху (если среди построек есть верфь).
     var docks = featuresOf(p).docks;
     $('orbitDock').hidden = !docks;
-    $('orbitDock').innerHTML = docks ? '<i class="od-st" aria-hidden="true"></i><span>' + (docks > 1 ? 'Верфи ×' + docks : 'Верфь') + '</span>' : '';
+    $('orbitDock').innerHTML = docks ? '<i class="od-st" aria-hidden="true"></i><canvas class="od-cv" width="240" height="240" aria-hidden="true"></canvas><span>' + (docks > 1 ? 'Верфи ×' + docks : 'Верфь') + '</span>' : '';
+    $('orbitDock').classList.remove('ready');
+    // Обновление 108: объёмный док с кораблём внутри вместо картинки станции.
+    if (docks && Art && Art.yard) Art.yard(0, 240, function (img) {
+      if (orbitPlanet !== p) return;
+      var cv = $('orbitDock').querySelector('canvas'), c2 = cv && cv.getContext ? cv.getContext('2d') : null;
+      if (!c2) return;
+      c2.clearRect(0, 0, 240, 240); c2.drawImage(img, 0, 0);
+      $('orbitDock').classList.add('ready');
+    });
     if (orbitGlobe) drawFleetArt();
   }
   // Корабли над планетой: по каждой стороне — до 4 крупных и до 4 кораблей поменьше (не больше 2 одного класса) и до 3 звеньев истребителей.

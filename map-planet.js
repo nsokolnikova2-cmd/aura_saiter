@@ -584,6 +584,13 @@
        вверх и по ходу орбиты поворачивается к нам разными сторонами. Свет — слева сверху, как у планеты; в тени планеты
        станция темнеет, за планетой прячется. Огни мягкие: маяк на шпиле плавно «дышит», без резкого мигания. */
     function dock(o, st) {
+      // Обновление 108: верфь — объёмный док с кораблём внутри (считается в фоне); пока не готов — прежняя станция.
+      var q0 = at(o, st), f0 = Math.round(((q0.a / TAU) % 1 + 1) % 1 * YARD_N) % YARD_N;
+      var ypx = Math.max(96, Math.min(288, Math.round(Rg * 1.3 / 32) * 32));
+      // Готовая картинка — сразу; иначе заказываем расчёт (один раз) и перерисуем, когда будет готово.
+      var spr = spriteReady('yard:' + f0 + ':' + ypx);
+      if (!spr) yard(f0, ypx, function () { if (api && api.draw) api.draw(); });
+      if (spr) { yardDraw(o, q0, spr); return; }
       var rec = shipImage(STATION.src);
       if (!rec.ok) { if (rec.img && !rec.waiting) { rec.waiting = 1; rec.img.addEventListener('load', function () { if (api && api.draw) api.draw(); }); } return; }
       var q = at(o, st), n = STATION.n, depth = 0.86 + 0.14 * q.z;
@@ -619,6 +626,24 @@
       var bg = ctx.createRadialGradient(q.x, by, 0, q.x, by, br);
       bg.addColorStop(0, 'rgba(190,225,255,' + (0.35 + 0.5 * breath).toFixed(3) + ')'); bg.addColorStop(0.35, 'rgba(120,180,255,' + (0.15 + 0.2 * breath).toFixed(3) + ')'); bg.addColorStop(1, 'rgba(120,180,255,0)');
       ctx.fillStyle = bg; ctx.fillRect(q.x - br, by - br, br * 2, br * 2);
+      ctx.restore();
+    }
+    function yardDraw(o, q, spr) {
+      var depth = 0.86 + 0.14 * q.z, D = Math.max(8, Math.ceil(Rg * 1.15 * depth));
+      var shade = flyShade(Math.cos(q.a) * o.ro / Rg, 0, q.z * o.ro / Rg) * (q.z < 0 ? 0.8 : 1);
+      if (!stCanvas || stCanvas.width !== D || stCanvas.height !== D) stCanvas = makeCanvas(D, D);
+      var sc = ctx2d(stCanvas);
+      if (!sc) return;
+      sc.globalCompositeOperation = 'source-over'; sc.clearRect(0, 0, D, D);
+      sc.imageSmoothingEnabled = true; sc.drawImage(spr, 0, 0, D, D);
+      if (shade < 0.999) { sc.globalCompositeOperation = 'source-atop'; sc.fillStyle = 'rgba(4,6,12,' + (1 - shade).toFixed(3) + ')'; sc.fillRect(0, 0, D, D); }
+      sc.globalCompositeOperation = 'source-over';
+      ctx.save();
+      var halo = ctx.createRadialGradient(q.x, q.y, 0, q.x, q.y, D * 0.42);
+      halo.addColorStop(0, 'rgba(150,190,255,' + (0.1 * shade).toFixed(3) + ')'); halo.addColorStop(1, 'rgba(150,190,255,0)');
+      ctx.fillStyle = halo; ctx.fillRect(q.x - D / 2, q.y - D / 2, D, D);
+      ctx.shadowColor = 'rgba(0,0,0,0.7)'; ctx.shadowBlur = Math.max(3, D * 0.04);
+      ctx.drawImage(stCanvas, q.x - D / 2, q.y - D / 2);
       ctx.restore();
     }
     function band(st, front) {
@@ -1066,6 +1091,453 @@
       };
     }
     return {key: 'maw:' + p.id, pixel: pixel};
+  }
+
+  /* ---------- обновление 108: постройки и верфи — объёмные модели ----------
+     Каждая постройка (космопорт, дворец, храм, щит, завод, шахта…) — маленькая 3D-модель со светом и тенью, тем же
+     способом, что станции (обновление 107). Цвет стен и площадки — по планете (песчаник на пустынях, белый на льду,
+     металл в городах). Модели считаются в фоне маленькими порциями (страница не подвисает) и запоминаются.
+     Орбитальная верфь — открытый каркас-док, внутри — недостроенный корабль, искры сварки и огни. */
+  var G0 = -0.5;
+  function sdCylY(x, y, z, r, h) { var d = Math.sqrt(x * x + z * z) - r, e = Math.abs(y) - h; return Math.min(Math.max(d, e), 0) + Math.sqrt((d > 0 ? d * d : 0) + (e > 0 ? e * e : 0)); }
+  // Конус: основание радиуса r на высоте 0, вершина — на высоте h.
+  function sdConeY(x, y, z, r, h) { var q = Math.sqrt(x * x + z * z), k = Math.sqrt(h * h + r * r); return Math.max((q * h - (h - y) * r) / k, -y, y - h); }
+  function sdSeg(px, py, pz, ax, ay, az, bx, by, bz, r) {
+    var bax = bx - ax, bay = by - ay, baz = bz - az, pax = px - ax, pay = py - ay, paz = pz - az;
+    var t = (pax * bax + pay * bay + paz * baz) / (bax * bax + bay * bay + baz * baz); t = t < 0 ? 0 : t > 1 ? 1 : t;
+    var qx = pax - bax * t, qy = pay - bay * t, qz = paz - baz * t; return Math.sqrt(qx * qx + qy * qy + qz * qz) - r;
+  }
+  function sdSph(x, y, z, r) { return Math.sqrt(x * x + y * y + z * z) - r; }
+  function setC(M, c, k) { k = k == null ? 1 : k; M.c[0] = c[0] * k; M.c[1] = c[1] * k; M.c[2] = c[2] * k; }
+  function setE(M, c, k) { k = k == null ? 1 : k; M.e[0] = c[0] * k; M.e[1] = c[1] * k; M.e[2] = c[2] * k; }
+  var WARM = [0.75, 0.52, 0.22], COLD = [0.25, 0.6, 1.0], RED = [0.9, 0.12, 0.08], PINK = [0.95, 0.3, 0.7];
+  // Окна на стенах: сетка, часть горит (p — доля горящих).
+  function windows(M, x, y, z, nx, ny, nz, rows, cols, col, p, seed) {
+    if (Math.abs(ny) > 0.45) return false;
+    var u = (Math.abs(nx) > Math.abs(nz) ? z : x) * cols, v = y * rows;
+    if (fract(u) < 0.5 && fract(v) < 0.42) {
+      M.c[0] *= 0.25; M.c[1] *= 0.25; M.c[2] *= 0.3;
+      if (hash3(Math.floor(u), Math.floor(v), seed || 1) < p) setE(M, col, 0.7 + 0.3 * hash3(Math.floor(u), Math.floor(v), 9));
+      return true;
+    }
+    return false;
+  }
+  // Корпус корабля-клина (нос — к +x): длина L, ширина W, высота H.
+  function sdHull(x, y, z, L, W, H) {
+    var w = W * (L - x) / (1.7 * L), h = H * (0.35 + 0.65 * (L - x) / (1.7 * L));
+    return Math.max(Math.abs(z) - w, Math.abs(y) - h, x - L, -x - L * 0.7) * 0.8;
+  }
+  // Цвета построек по виду планеты: [стены, площадка].
+  var BTONE = {
+    urban: [[150, 156, 170], [74, 80, 92]], desert: [[210, 182, 140], [156, 126, 90]], ice: [[226, 232, 240], [170, 182, 198]],
+    forest: [[164, 150, 124], [78, 94, 64]], swamp: [[138, 136, 112], [66, 80, 58]], volcano: [[120, 112, 106], [56, 48, 46]],
+    ocean: [[206, 214, 224], [80, 112, 140]], rocky: [[166, 160, 150], [102, 98, 92]], gas: [[190, 180, 168], [110, 100, 96]],
+    crystal: [[196, 196, 216], [112, 112, 140]], dark: [[118, 118, 134], [52, 52, 62]]
+  };
+  function tones(p) { var t = BTONE[p && p.type] || BTONE.rocky; return {wall: lin(t[0]), pad: lin(t[1]), metal: METAL, dark: METAL_D, gold: GOLD, moss: /forest|swamp|ocean/.test(p && p.type || '')}; }
+
+  function padPart(T, r) {
+    r = r || 0.8;
+    return {d: function (x, y, z) { return sdCylY(x, y - G0 + 0.035, z, r - 0.02, 0.025) - 0.012; },
+      m: function (M, x, y, z) {
+        var q = Math.sqrt(x * x + z * z), n = 0.88 + 0.16 * hash3(Math.floor(x * 14 + 40), Math.floor(z * 14 + 40), 5);
+        setC(M, T.pad, n); if (Math.abs(q - r * 0.84) < 0.014) setC(M, T.pad, 1.45); M.spec = 0.08; M.gloss = 12;
+      }};
+  }
+  function wallM(T, k, rows, cols, col, p) {
+    return function (M, x, y, z, nx, ny, nz) {
+      setC(M, T.wall, (k || 1) * (0.92 + 0.12 * hash3(Math.floor(y * 30 + 50), Math.floor((x + z) * 6 + 50), 3))); M.spec = 0.25; M.gloss = 30;
+      if (ny > 0.7) setC(M, T.wall, (k || 1) * 0.8);
+      if (rows) windows(M, x, y, z, nx, ny, nz, rows, cols, col || WARM, p == null ? 0.55 : p, 4);
+    };
+  }
+  function metalM(base, k, spec) { return function (M, x, y, z) { panelTone(M, base, Math.floor(x * 12 + 99), Math.floor((y + z) * 12 + 99), k || 1); M.spec = spec || 0.55; M.gloss = 60; }; }
+  function glowM(col, k) { return function (M) { setC(M, [0.05, 0.05, 0.05]); setE(M, col, k || 1); }; }
+  function colM(c, spec, gloss) { return function (M) { setC(M, c); M.spec = spec || 0.2; M.gloss = gloss || 24; }; }
+
+  var ARCH = {
+    port: function (T, R) {
+      var tx = -0.42, tz = -0.32;
+      return [padPart(T),
+        {d: function (x, y, z) { return sdCylY(x - 0.08, y - G0 - 0.05, z + 0.05, 0.5, 0.035) - 0.01; },
+          m: function (M, x, y, z, nx, ny) { var q = Math.hypot(x - 0.08, z + 0.05); setC(M, T.dark, 1.1); M.spec = 0.3; if (ny > 0.6 && (Math.abs(q - 0.4) < 0.014 || Math.abs(q - 0.22) < 0.01)) setE(M, [0.9, 0.7, 0.2], 0.55); if (ny > 0.6 && q > 0.47) setE(M, COLD, fract(Math.atan2(z + 0.05, x - 0.08) * 3) < 0.25 ? 0.8 : 0); }},
+        {d: function (x, y, z) { return sdCylY(x - tx, y - G0 - 0.28, z - tz, 0.055, 0.28); }, m: wallM(T, 1)},
+        {d: function (x, y, z) { return sdCylY(x - tx, y - G0 - 0.58, z - tz, 0.15, 0.045) - 0.01; }, m: function (M, x, y, z, nx, ny, nz) { setC(M, T.wall, 1.05); M.spec = 0.4; if (Math.abs(ny) < 0.6) { M.c[0] *= 0.2; M.c[1] *= 0.2; M.c[2] *= 0.25; setE(M, COLD, 0.55); } }},
+        {d: function (x, y, z) { var c = Math.cos(0.5), s = Math.sin(0.5), u = (x - 0.1) * c - (z + 0.05) * s, w = (x - 0.1) * s + (z + 0.05) * c; return sdHull(u, y - G0 - 0.12, w, 0.24, 0.2, 0.05); },
+          m: function (M, x, y, z, nx, ny) { setC(M, METAL, 1.1); M.spec = 0.6; M.gloss = 70; if (ny > 0.5 && Math.abs(Math.sin(x * 40)) < 0.15) setC(M, lin([170, 50, 40])); }}
+      ];
+    },
+    city: function (T, R) {
+      var parts = [padPart(T)], n = 5 + Math.floor(R() * 3);
+      for (var i = 0; i < n; i++) (function (i) {
+        var a = i / n * TAU + R() * 0.5, rr = i === 0 ? 0 : 0.28 + R() * 0.3, cx = Math.cos(a) * rr, cz = Math.sin(a) * rr;
+        var w = 0.07 + R() * 0.06, h = (i === 0 ? 0.9 : 0.3 + R() * 0.45), dd = 0.07 + R() * 0.05, round = R() < 0.35;
+        parts.push({d: function (x, y, z) { return round ? sdCylY(x - cx, y - G0 - h / 2, z - cz, w, h / 2) : sdBox3(x - cx, y - G0 - h / 2, z - cz, w, h / 2, dd) - 0.004; },
+          m: function (M, x, y, z, nx, ny, nz) { setC(M, T.wall, 0.85 + (i % 3) * 0.08); M.spec = 0.5; M.gloss = 70; windows(M, x, y, z, nx, ny, nz, 46, 34, WARM, 0.45, i + 3); }});
+        parts.push({d: function (x, y, z) { return sdSph(x - cx, y - G0 - h - 0.012, z - cz, 0.014); }, m: glowM(RED, 1)});
+      })(i);
+      return parts;
+    },
+    casino: function (T) {
+      return [padPart(T),
+        {d: function (x, y, z) { return sdCylY(x, y - G0 - 0.4, z, 0.13 - (y - G0) * 0.05, 0.4); }, m: function (M, x, y, z, nx, ny, nz) { setC(M, METAL_D, 0.9); M.spec = 0.7; M.gloss = 90; var b = fract((y - G0) * 9); if (b < 0.18) setE(M, Math.floor((y - G0) * 9) % 2 ? PINK : COLD, 0.9); }},
+        {d: function (x, y, z) { return sdTorus(x, y - G0 - 0.7, z, 0.24, 0.035); }, m: function (M, x, y, z) { setC(M, METAL, 1); M.spec = 0.7; if (fract(Math.atan2(z, x) * 4) < 0.3) setE(M, PINK, 0.9); }},
+        {d: function (x, y, z) { return sdCylY(x + 0.35, y - G0 - 0.12, z - 0.2, 0.2, 0.12) - 0.02; }, m: function (M, x, y, z, nx, ny, nz) { setC(M, T.wall, 0.9); windows(M, x, y, z, nx, ny, nz, 28, 24, PINK, 0.6, 5); }},
+        {d: function (x, y, z) { return sdSph(x, y - G0 - 0.86, z, 0.05); }, m: glowM(COLD, 1)}
+      ];
+    },
+    bank: function (T) {
+      return [padPart(T),
+        {d: function (x, y, z) { return sdBox3(x, y - G0 - 0.05, z, 0.5, 0.05, 0.36) - 0.005; }, m: wallM(T, 1.1)},
+        {d: function (x, y, z) { var cx = Math.max(-0.4, Math.min(0.4, Math.round(x / 0.1) * 0.1)), d1 = sdCylY(x - cx, y - G0 - 0.25, z - 0.26, 0.032, 0.16); return Math.min(d1, sdBox3(x, y - G0 - 0.25, z + 0.06, 0.42, 0.16, 0.28)); }, m: wallM(T, 1.15, 0, 0)},
+        {d: function (x, y, z) { var yy = y - G0 - 0.43; return Math.max(Math.abs(z) - 0.36, -yy, Math.abs(x) * 0.45 + yy - 0.17) * 0.9; }, m: function (M) { setC(M, GOLD, 1.2); M.spec = 0.8; M.gloss = 80; }},
+        {d: function (x, y, z) { return sdBox3(x, y - G0 - 0.42, z, 0.48, 0.03, 0.34); }, m: wallM(T, 1.05)}
+      ];
+    },
+    factory: function (T, R) {
+      var dome = R() < 0.4;
+      return [padPart(T),
+        {d: function (x, y, z) { var yy = y - G0, saw = 0.22 + fract(x * 5) * 0.06; return Math.max(sdBox3(x + 0.05, yy - 0.15, z, 0.48, 0.15, 0.28), yy - saw); },
+          m: function (M, x, y, z, nx, ny, nz) { setC(M, T.dark, 1.15); M.spec = 0.45; M.gloss = 50; if (ny > 0.3 && nx < -0.3) setE(M, WARM, 0.55); else windows(M, x, y, z, nx, ny, nz, 30, 22, WARM, 0.7, 6); }},
+        {d: function (x, y, z) { return Math.min(sdCylY(x - 0.28, y - G0 - 0.4, z + 0.12, 0.05, 0.4), sdCylY(x - 0.12, y - G0 - 0.32, z + 0.14, 0.045, 0.32)); },
+          m: function (M, x, y, z) { setC(M, T.wall, 0.9); if (fract((y - G0) * 10) < 0.15) setC(M, lin([180, 60, 40])); if (y - G0 > 0.74 || (y - G0 > 0.6 && Math.abs(x - 0.12) < 0.06)) setE(M, [1, 0.45, 0.15], 0.5); M.spec = 0.3; }},
+        dome ? {d: function (x, y, z) { return Math.max(sdSph(x + 0.35, y - G0 - 0.02, z - 0.38, 0.22), G0 - y); }, m: metalM(METAL, 1, 0.7)}
+          : {d: function (x, y, z) { return Math.min(sdSph(x + 0.4, y - G0 - 0.16, z - 0.4, 0.13), sdCylY(x + 0.4, y - G0 - 0.08, z - 0.4, 0.13, 0.08)); }, m: metalM(METAL, 1.1, 0.7)}
+      ];
+    },
+    refinery: function (T, R) {
+      var tanks = [[-0.3, 0.3, 0.17], [0.05, 0.38, 0.14], [0.36, 0.22, 0.15]];
+      return [padPart(T),
+        {d: function (x, y, z) { var d = 9; for (var i = 0; i < 3; i++) { var t = tanks[i]; d = Math.min(d, sdSph(x - t[0], y - G0 - t[2] - 0.08, z - t[1], t[2]), sdCylY(x - t[0], y - G0 - 0.05, z - t[1], t[2] * 0.6, 0.05)); } return d; },
+          m: function (M, x, y, z) { setC(M, T.wall, 1.1); M.spec = 0.8; M.gloss = 80; if (Math.abs(y - G0 - 0.25) < 0.012) setC(M, lin([200, 80, 40])); }},
+        {d: function (x, y, z) { return Math.min(sdCylY(x + 0.1, y - G0 - 0.42, z + 0.25, 0.06, 0.42), sdSeg(x, y, z, -0.3, G0 + 0.18, 0.3, 0.36, G0 + 0.12, 0.22, 0.022), sdSeg(x, y, z, -0.1, G0 + 0.2, -0.25, 0.05, G0 + 0.2, 0.38, 0.02)); },
+          m: function (M, x, y, z) { setC(M, METAL_D, 1.2); M.spec = 0.5; if (y - G0 > 0.8) setE(M, [1, 0.5, 0.15], 0.9); else if (fract((y - G0) * 8) < 0.12 && y - G0 > 0.3) setC(M, lin([220, 200, 60])); }},
+        {d: function (x, y, z) { return sdBox3(x + 0.42, y - G0 - 0.1, z + 0.2, 0.12, 0.1, 0.14) - 0.01; }, m: wallM(T, 0.9, 30, 30, WARM, 0.7)}
+      ];
+    },
+    shield: function (T) {
+      return [padPart(T),
+        {d: function (x, y, z) { return sdCylY(x, y - G0 - 0.06, z, 0.36, 0.06) - 0.01; }, m: wallM(T, 0.9, 40, 20, COLD, 0.6)},
+        {d: function (x, y, z) { return sdConeY(x, y - G0 - 0.1, z, 0.16, 0.62); }, m: function (M, x, y, z) { setC(M, T.wall, 1.05); M.spec = 0.5; M.gloss = 60; if (fract((y - G0) * 7) < 0.1) setE(M, COLD, 0.5); }},
+        {d: function (x, y, z) { return sdTorus(x, y - G0 - 0.28, z, 0.24, 0.025); }, m: function (M, x, y, z) { setC(M, METAL, 1); M.spec = 0.7; setE(M, COLD, fract(Math.atan2(z, x) * 1.6) < 0.4 ? 0.6 : 0.15); }},
+        {d: function (x, y, z) { return sdSph(x, y - G0 - 0.7, z, 0.09); }, m: function (M) { setC(M, [0.2, 0.4, 0.6]); setE(M, [0.45, 0.8, 1], 1); M.spec = 1; M.gloss = 120; }},
+        {d: function (x, y, z) { var d = 9; for (var i = 0; i < 4; i++) { var a = i / 4 * TAU + 0.4; d = Math.min(d, sdSeg(x, y, z, Math.cos(a) * 0.34, G0 + 0.1, Math.sin(a) * 0.34, Math.cos(a) * 0.1, G0 + 0.46, Math.sin(a) * 0.1, 0.016)); } return d; }, m: metalM(METAL_D, 1.1)}
+      ];
+    },
+    cantina: function (T) {
+      return [padPart(T),
+        {d: function (x, y, z) { return Math.min(Math.max(sdSph(x, y - G0, z, 0.36), G0 - y), Math.max(sdSph(x + 0.4, y - G0, z - 0.22, 0.2), G0 - y)) - 0.004; },
+          m: function (M, x, y, z, nx, ny, nz) { setC(M, T.wall, 1.05 + 0.08 * Math.sin(x * 40 + z * 30)); M.spec = 0.08; M.gloss = 10; var yy = y - G0; if (yy < 0.16 && nz > 0.7 && Math.abs(x) < 0.07) { setC(M, [0.02, 0.02, 0.02]); setE(M, WARM, 0.5); } if (Math.abs(yy - 0.2) < 0.012) setC(M, T.wall, 0.75); }},
+        {d: function (x, y, z) { return sdCylY(x - 0.18, y - G0 - 0.4, z - 0.12, 0.012, 0.08); }, m: metalM(METAL_D)},
+        {d: function (x, y, z) { return Math.min(sdCylY(x - 0.42, y - G0 - 0.12, z + 0.3, 0.05, 0.12), sdCylY(x - 0.55, y - G0 - 0.09, z + 0.12, 0.04, 0.09)); }, m: function (M, x, y, z) { setC(M, T.wall, 0.9); M.spec = 0.2; if (fract((y - G0) * 14) < 0.2) setC(M, METAL_D, 0.8); }}
+      ];
+    },
+    market: function (T, R) {
+      var tents = [], cols = [lin([190, 60, 50]), lin([220, 180, 70]), lin([70, 120, 190]), lin([210, 200, 180]), lin([120, 160, 80])];
+      for (var i = 0; i < 6; i++) { var a = i / 6 * TAU + R(), r = 0.18 + R() * 0.32; tents.push([Math.cos(a) * r, Math.sin(a) * r, 0.1 + R() * 0.06, 0.18 + R() * 0.12, cols[i % 5]]); }
+      return [padPart(T),
+        {d: function (x, y, z) { var d = 9; for (var i = 0; i < tents.length; i++) { var t = tents[i]; d = Math.min(d, sdConeY(x - t[0], y - G0 - 0.08, z - t[1], t[2] * 1.3, t[3] - 0.08)); } return d; },
+          m: function (M, x, y, z) { var best = 0, bd = 9; for (var i = 0; i < tents.length; i++) { var dd = Math.hypot(x - tents[i][0], z - tents[i][1]); if (dd < bd) { bd = dd; best = i; } } setC(M, tents[best][4], fract(Math.atan2(z - tents[best][1], x - tents[best][0]) * 1.9) < 0.5 ? 1 : 0.75); M.spec = 0.05; }},
+        {d: function (x, y, z) { var d = 9; for (var i = 0; i < tents.length; i++) { var t = tents[i]; d = Math.min(d, sdCylY(x - t[0], y - G0 - 0.045, z - t[1], t[2] * 0.9, 0.045)); } return d; }, m: function (M) { setC(M, [0.03, 0.025, 0.02]); setE(M, WARM, 0.35); }},
+        {d: function (x, y, z) { return Math.min(sdBox3(x - 0.5, y - G0 - 0.04, z + 0.1, 0.05, 0.04, 0.05), sdBox3(x - 0.42, y - G0 - 0.035, z + 0.24, 0.04, 0.035, 0.04), sdBox3(x + 0.48, y - G0 - 0.04, z - 0.2, 0.05, 0.04, 0.06)); }, m: colM(lin([130, 96, 60]), 0.1)}
+      ];
+    },
+    village: function (T, R) {
+      var huts = []; for (var i = 0; i < 5; i++) { var a = i / 5 * TAU + R() * 0.6, r = i ? 0.38 + R() * 0.15 : 0; huts.push([Math.cos(a) * r, Math.sin(a) * r, 0.09 + R() * 0.05 + (i ? 0 : 0.05)]); }
+      return [padPart(T),
+        {d: function (x, y, z) { var d = 9; for (var i = 0; i < huts.length; i++) { var h = huts[i]; d = Math.min(d, sdCylY(x - h[0], y - G0 - h[2] * 0.6, z - h[1], h[2], h[2] * 0.6)); } return d; },
+          m: function (M, x, y, z, nx, ny, nz) { setC(M, T.wall, 0.95); M.spec = 0.08; if (Math.abs(ny) < 0.4 && fract(Math.atan2(nz, nx) * 1.27) < 0.12 && y - G0 < 0.1) { setC(M, [0.02, 0.02, 0.02]); setE(M, WARM, 0.5); } }},
+        {d: function (x, y, z) { var d = 9; for (var i = 0; i < huts.length; i++) { var h = huts[i]; d = Math.min(d, sdConeY(x - h[0], y - G0 - h[2] * 1.2, z - h[1], h[2] * 1.3, h[2] * 1.1)); } return d; },
+          m: function (M, x, y, z) { setC(M, lin([120, 86, 52]), 0.9 + 0.2 * Math.sin((x + z) * 90)); M.spec = 0.05; }}
+      ];
+    },
+    farm: function (T) {
+      return [
+        {d: function (x, y, z) { return sdCylY(x, y - G0 + 0.035, z, 0.78, 0.025) - 0.012; },
+          m: function (M, x, y, z, nx, ny) { var s = Math.floor((x * 0.8 + z * 0.6) * 9), k = hash3(s, 3, 1); setC(M, k < 0.5 ? lin([96, 140, 60]) : k < 0.8 ? lin([200, 170, 80]) : lin([120, 96, 60]), 0.85 + 0.25 * fract((x * 0.6 - z * 0.8) * 60)); if (ny < 0.5) setC(M, T.pad); M.spec = 0.05; }},
+        {d: function (x, y, z) { return Math.min(sdCylY(x + 0.3, y - G0 - 0.28, z + 0.25, 0.1, 0.28), sdSph(x + 0.3, y - G0 - 0.56, z + 0.25, 0.1)); }, m: function (M, x, y, z) { setC(M, T.wall, 1.1); if (fract((y - G0) * 10) < 0.08) setC(M, lin([170, 70, 50])); M.spec = 0.5; }},
+        {d: function (x, y, z) { return sdBox3(x + 0.05, y - G0 - 0.1, z + 0.4, 0.16, 0.1, 0.1) - 0.01; }, m: wallM(T, 0.95, 30, 25, WARM, 0.5)},
+        {d: function (x, y, z) { var d = 9, P = [[0.3, 0.2], [0.45, -0.1], [0.15, -0.35], [-0.1, 0.4]]; for (var i = 0; i < P.length; i++) d = Math.min(d, sdCylY(x - P[i][0], y - G0 - 0.14, z - P[i][1], 0.018, 0.14), sdCylY(x - P[i][0], y - G0 - 0.2, z - P[i][1], 0.04, 0.012)); return d; },
+          m: function (M, x, y, z) { setC(M, METAL, 1.1); M.spec = 0.7; if (y - G0 > 0.27) setE(M, COLD, 0.5); }}
+      ];
+    },
+    seacity: function (T) {
+      return [
+        {d: function (x, y, z) { return sdCylY(x, y - G0 + 0.03, z, 0.8, 0.02) - 0.01; }, m: function (M, x, y, z) { setC(M, lin([30, 70, 110]), 0.9 + 0.2 * Math.sin(x * 50 + Math.sin(z * 30) * 2)); M.spec = 1; M.gloss = 120; }},
+        {d: function (x, y, z) { var d = 9; for (var i = 0; i < 6; i++) { var a = i / 6 * TAU; d = Math.min(d, sdCylY(x - Math.cos(a) * 0.4, y - G0 - 0.12, z - Math.sin(a) * 0.4, 0.025, 0.14)); } return d; }, m: metalM(METAL_D, 1.1)},
+        {d: function (x, y, z) { return sdCylY(x, y - G0 - 0.26, z, 0.55, 0.035) - 0.01; }, m: function (M, x, y, z, nx, ny) { setC(M, T.wall, 1.05); M.spec = 0.5; if (Math.abs(ny) < 0.5) { M.c[0] *= 0.3; M.c[1] *= 0.3; M.c[2] *= 0.35; if (fract(Math.atan2(z, x) * 12) < 0.4) setE(M, WARM, 0.6); } }},
+        {d: function (x, y, z) { return Math.min(Math.max(sdSph(x + 0.08, y - G0 - 0.3, z - 0.05, 0.3), G0 + 0.29 - y), Math.max(sdSph(x - 0.32, y - G0 - 0.3, z + 0.2, 0.15), G0 + 0.29 - y), sdCylY(x + 0.08, y - G0 - 0.7, z - 0.05, 0.012, 0.12)); },
+          m: function (M, x, y, z, nx, ny, nz) { setC(M, T.wall, 1.15); M.spec = 0.8; M.gloss = 90; var yy = y - G0; if (Math.abs(yy - 0.42) < 0.03 && Math.abs(ny) < 0.6) setE(M, WARM, 0.55); if (yy > 0.75) setE(M, RED, 1); }}
+      ];
+    },
+    mine: function (T) {
+      var P = [[-0.12, -0.12], [0.12, -0.12], [0.12, 0.12], [-0.12, 0.12]];
+      return [
+        {d: function (x, y, z) { return Math.max(sdCylY(x, y - G0 + 0.035, z, 0.78, 0.025) - 0.012, -(Math.sqrt((x - 0.25) * (x - 0.25) + (z - 0.12) * (z - 0.12)) - 0.24 + (y - G0) * 0.6)); },
+          m: function (M, x, y, z, nx, ny) { setC(M, T.pad, ny > 0.6 ? 1 : 0.55); if (ny < 0.6 && Math.abs(Math.sin((y - G0) * 120)) < 0.3) setC(M, T.pad, 0.75); M.spec = 0.05; }},
+        {d: function (x, y, z) { var d = 9, bx = -0.25, bz = -0.15; for (var i = 0; i < 4; i++) d = Math.min(d, sdSeg(x, y, z, bx + P[i][0], G0, bz + P[i][1], bx + P[i][0] * 0.3, G0 + 0.7, bz + P[i][1] * 0.3, 0.014)); for (var k = 1; k < 5; k++) { var yy = G0 + k * 0.14, s = 1 - k * 0.14; d = Math.min(d, sdBox3(x - bx, y - yy, z - bz, 0.12 * s + 0.01, 0.008, 0.12 * s + 0.01) + 0.0, 9); } return d; },
+          m: function (M, x, y, z) { setC(M, lin([180, 120, 50])); M.spec = 0.4; if (y - G0 > 0.68) setE(M, RED, 0.9); }},
+        {d: function (x, y, z) { return sdTorus(x + 0.25, y - G0 - 0.72, z + 0.15, 0.06, 0.012); }, m: metalM(METAL_D)},
+        {d: function (x, y, z) { return Math.min(sdConeY(x + 0.1, y - G0 - 0.005, z - 0.45, 0.22, 0.18), sdConeY(x - 0.45, y - G0, z + 0.3, 0.16, 0.12)); }, m: function (M, x, y, z) { setC(M, lin([110, 90, 70]), 0.8 + 0.4 * hash3(Math.floor(x * 60 + 99), Math.floor(y * 60 + 99), Math.floor(z * 60 + 99))); M.spec = 0.1; if (hash3(Math.floor(x * 50 + 99), Math.floor(y * 50 + 99), Math.floor(z * 50 + 99)) > 0.94) setE(M, [0.4, 0.8, 0.9], 0.6); }},
+        {d: function (x, y, z) { return sdBox3(x - 0.42, y - G0 - 0.07, z + 0.4, 0.12, 0.07, 0.08) - 0.008; }, m: wallM(T, 0.9, 30, 25, WARM, 0.6)}
+      ];
+    },
+    outpost: function (T) {
+      return [padPart(T, 0.7),
+        {d: function (x, y, z) { return sdBox3(x + 0.12, y - G0 - 0.09, z - 0.1, 0.24, 0.09, 0.16) - 0.02; }, m: wallM(T, 1, 26, 22, WARM, 0.6)},
+        {d: function (x, y, z) { return sdCylY(x - 0.28, y - G0 - 0.36, z + 0.14, 0.022, 0.36); }, m: metalM(METAL_D, 1.1)},
+        {d: function (x, y, z) { var cx = x - 0.28, cy = y - G0 - 0.62, cz = z + 0.14, c = 0.8, s = 0.6, u = cx * c + cy * s, v = -cx * s + cy * c; return Math.max(Math.abs(Math.sqrt((u + 0.3) * (u + 0.3) + v * v + cz * cz) - 0.3) - 0.01, -u - 0.08); }, m: function (M) { setC(M, METAL, 1.2); M.spec = 0.6; }},
+        {d: function (x, y, z) { return sdSph(x - 0.28, y - G0 - 0.74, z + 0.14, 0.022); }, m: glowM(RED, 1)},
+        {d: function (x, y, z) { return sdCylY(x + 0.4, y - G0 - 0.05, z + 0.32, 0.1, 0.05) - 0.01; }, m: metalM(METAL_D)}
+      ];
+    },
+    orbit: function (T) {
+      return [padPart(T, 0.72),
+        {d: function (x, y, z) { return sdCylY(x, y - G0 - 0.12, z, 0.12, 0.12); }, m: wallM(T, 1, 30, 30, COLD, 0.5)},
+        {d: function (x, y, z) { var cy = y - G0 - 0.42, c = 0.75, s = 0.66, u = x * c + cy * s, v = -x * s + cy * c; return Math.max(Math.abs(Math.sqrt((u + 0.6) * (u + 0.6) + v * v + z * z) - 0.6) - 0.012, -u - 0.16); }, m: function (M) { setC(M, METAL, 1.25); M.spec = 0.6; }},
+        {d: function (x, y, z) { return sdSeg(x, y, z, 0, G0 + 0.24, 0, 0.12, G0 + 0.55, 0, 0.02); }, m: metalM(METAL_D)},
+        {d: function (x, y, z) { return sdSph(x - 0.12, y - G0 - 0.56, z, 0.03); }, m: glowM(COLD, 1)}
+      ];
+    },
+    crystal: function (T, R) {
+      var cr = []; for (var i = 0; i < 7; i++) { var a = i / 7 * TAU + R(), r = i ? 0.18 + R() * 0.3 : 0; cr.push([Math.cos(a) * r, Math.sin(a) * r, 0.05 + R() * 0.05 + (i ? 0 : 0.04), 0.25 + R() * 0.4 + (i ? 0 : 0.25)]); }
+      var tint = lin([150, 210, 255]);
+      return [padPart(T),
+        {d: function (x, y, z) { var d = 9; for (var i = 0; i < cr.length; i++) { var c = cr[i], px = Math.abs(x - c[0]), pz = Math.abs(z - c[1]), hx = Math.max(px * 0.866 + pz * 0.5, pz) - c[2]; d = Math.min(d, Math.max(hx, G0 - y, (y - G0) - c[3] + Math.max(px, pz) * 2.2)); } return d * 0.8; },
+          m: function (M, x, y, z, nx, ny, nz) { setC(M, tint, 0.5); M.spec = 1; M.gloss = 140; setE(M, [0.25, 0.55, 0.9], 0.25 + 0.5 * (y - G0)); }}
+      ];
+    },
+    ruins: function (T, R) {
+      var cols = []; for (var i = 0; i < 6; i++) { var a = i / 6 * TAU, h = 0.12 + R() * 0.4; cols.push([Math.cos(a) * 0.38, Math.sin(a) * 0.3, h]); }
+      var moss = lin([80, 110, 60]);
+      return [padPart(T),
+        {d: function (x, y, z) { return sdBox3(x, y - G0 - 0.035, z, 0.5, 0.035, 0.4) - 0.01; }, m: wallM(T, 0.85)},
+        {d: function (x, y, z) { var d = 9; for (var i = 0; i < cols.length; i++) { var c = cols[i]; d = Math.min(d, Math.max(sdCylY(x - c[0], y - G0 - c[2] / 2 - 0.07, z - c[1], 0.045, c[2] / 2), (y - G0) - 0.07 - c[2] + (x - c[0]) * 0.6)); } return d; },
+          m: function (M, x, y, z, nx, ny) { setC(M, T.wall, 0.9 + 0.1 * Math.cos(Math.atan2(z, x) * 30)); if (ny > 0.6 || hash3(Math.floor(x * 40 + 99), Math.floor(y * 40 + 99), Math.floor(z * 40 + 99)) > 0.8) setC(M, moss); M.spec = 0.05; }},
+        {d: function (x, y, z) { return sdSeg(x, y, z, -0.18, G0 + 0.115, 0.06, 0.22, G0 + 0.115, -0.14, 0.045); }, m: wallM(T, 0.8)}
+      ];
+    },
+    garrison: function (T) {
+      var C = [[-0.38, -0.3], [0.38, -0.3], [0.38, 0.3], [-0.38, 0.3]];
+      return [padPart(T),
+        {d: function (x, y, z) { return Math.max(sdBox3(x, y - G0 - 0.07, z, 0.4, 0.07, 0.32), -sdBox3(x, y - G0 - 0.07, z, 0.36, 0.2, 0.28)); }, m: wallM(T, 0.9)},
+        {d: function (x, y, z) { var d = 9; for (var i = 0; i < 4; i++) d = Math.min(d, sdCylY(x - C[i][0], y - G0 - 0.13, z - C[i][1], 0.07, 0.13), sdConeY(x - C[i][0], y - G0 - 0.26, z - C[i][1], 0.09, 0.08)); return d; }, m: function (M, x, y, z, nx, ny, nz) { setC(M, T.wall, 1); if (y - G0 > 0.26) setC(M, lin([170, 50, 40])); windows(M, x, y, z, nx, ny, nz, 30, 30, WARM, 0.4, 2); M.spec = 0.3; }},
+        {d: function (x, y, z) { return Math.min(sdBox3(x + 0.08, y - G0 - 0.09, z, 0.18, 0.09, 0.1) - 0.01, sdBox3(x - 0.18, y - G0 - 0.13, z + 0.05, 0.08, 0.13, 0.08) - 0.01); }, m: wallM(T, 1.05, 34, 30, WARM, 0.6)},
+        {d: function (x, y, z) { return Math.min(sdCylY(x - 0.18, y - G0 - 0.38, z + 0.05, 0.006, 0.13), sdBox3(x - 0.13, y - G0 - 0.47, z + 0.05, 0.05, 0.03, 0.004)); }, m: function (M, x) { setC(M, x < 0.17 ? lin([200, 60, 50]) : METAL); }}
+      ];
+    },
+    clone: function (T) {
+      return [padPart(T),
+        {d: function (x, y, z) { return Math.max(sdSph(x, (y - G0 - 0.02) * 1.8, z, 0.42) / 1.8, G0 - y); }, m: function (M, x, y, z, nx, ny, nz) { setC(M, lin([226, 232, 240]), 1); M.spec = 0.9; M.gloss = 100; var yy = y - G0; if (Math.abs(yy - 0.12) < 0.014) setE(M, COLD, 0.7); }},
+        {d: function (x, y, z) { return Math.min(Math.max(sdSph(x - 0.5, y - G0, z + 0.25, 0.16), G0 - y), Math.max(sdSph(x + 0.45, y - G0, z + 0.32, 0.14), G0 - y), sdSeg(x, y, z, 0, G0 + 0.06, 0, 0.5, G0 + 0.06, -0.25, 0.04), sdSeg(x, y, z, 0, G0 + 0.06, 0, -0.45, G0 + 0.06, -0.32, 0.04)); }, m: function (M, x, y, z) { setC(M, lin([210, 218, 228])); M.spec = 0.8; M.gloss = 90; if (Math.abs(y - G0 - 0.06) < 0.01) setE(M, COLD, 0.6); }},
+        {d: function (x, y, z) { return sdCylY(x, y - G0 - 0.34, z, 0.012, 0.12); }, m: metalM(METAL_D)},
+        {d: function (x, y, z) { return sdSph(x, y - G0 - 0.47, z, 0.02); }, m: glowM(RED, 1)}
+      ];
+    },
+    medical: function (T) {
+      var white = lin([228, 232, 238]);
+      return [padPart(T),
+        {d: function (x, y, z) { return sdBox3(x, y - G0 - 0.16, z, 0.34, 0.16, 0.22) - 0.03; }, m: function (M, x, y, z, nx, ny, nz) { setC(M, white); M.spec = 0.4; M.gloss = 50; var yy = y - G0; if (nz > 0.7 && ((Math.abs(x) < 0.03 && Math.abs(yy - 0.18) < 0.09) || (Math.abs(x) < 0.09 && Math.abs(yy - 0.18) < 0.03))) { setC(M, [0.05, 0.01, 0.01]); setE(M, RED, 1); } else windows(M, x, y, z, nx, ny, nz, 30, 30, COLD, 0.6, 8); }},
+        {d: function (x, y, z) { return sdCylY(x - 0.42, y - G0 - 0.02, z - 0.28, 0.16, 0.02) - 0.004; }, m: function (M, x, y, z, nx, ny) { setC(M, T.dark, 1.1); var q = Math.hypot(x - 0.42, z - 0.28); if (ny > 0.6 && Math.abs(q - 0.11) < 0.012) setE(M, [0.9, 0.9, 0.9], 0.5); if (ny > 0.6 && Math.abs(x - 0.42) < 0.012 && Math.abs(z - 0.28) < 0.06) setE(M, [0.9, 0.9, 0.9], 0.6); }},
+        {d: function (x, y, z) { return sdBox3(x + 0.05, y - G0 - 0.36, z, 0.12, 0.04, 0.1) - 0.01; }, m: wallM(T, 1.1, 0, 0)}
+      ];
+    },
+    shipyard: function (T) {
+      var P = [-0.36, -0.12, 0.12, 0.36];
+      return [padPart(T),
+        {d: function (x, y, z) { return sdHull(x - 0.02, y - G0 - 0.14, z, 0.38, 0.32, 0.08); }, m: function (M, x, y, z, nx, ny) { setC(M, METAL, 1.1); M.spec = 0.6; M.gloss = 70; if (ny > 0.5 && Math.abs(Math.sin(x * 30)) < 0.18) setC(M, lin([170, 50, 40])); if (x < -0.12 && fract(x * 20) < 0.5) setC(M, METAL_D, 0.7); }},
+        {d: function (x, y, z) { var d = 9; for (var i = 0; i < 4; i++) d = Math.min(d, sdBox3(x - P[i], y - G0 - 0.2, z - 0.3, 0.025, 0.2, 0.025), sdBox3(x - P[i], y - G0 - 0.2, z + 0.3, 0.025, 0.2, 0.025), sdBox3(x - P[i], y - G0 - 0.4, z, 0.02, 0.02, 0.32)); return d; },
+          m: function (M, x, y, z) { setC(M, lin([200, 170, 60]), 0.9); M.spec = 0.4; if (Math.abs(y - G0 - 0.4) < 0.025 && fract(z * 8) < 0.3) setE(M, COLD, 0.7); }},
+        {d: function (x, y, z) { return Math.min(sdSph(x - 0.2, y - G0 - 0.23, z - 0.08, 0.012), sdSph(x + 0.15, y - G0 - 0.22, z + 0.1, 0.012)); }, m: glowM([1, 0.7, 0.3], 1.2)}
+      ];
+    },
+    academy: function (T) {
+      var S = [[0, 0, 0.5], [-0.2, -0.2, 0.32], [0.2, -0.2, 0.32], [0.2, 0.2, 0.32], [-0.2, 0.2, 0.32]];
+      return [padPart(T),
+        {d: function (x, y, z) { var yy = y - G0; return Math.min(sdBox3(x, yy - 0.07, z, 0.42, 0.07, 0.42), sdBox3(x, yy - 0.18, z, 0.34, 0.06, 0.34), sdBox3(x, yy - 0.28, z, 0.27, 0.05, 0.27)) - 0.006; }, m: wallM(T, 1.08, 36, 36, WARM, 0.5)},
+        {d: function (x, y, z) { var d = 9; for (var i = 0; i < 5; i++) { var s = S[i]; d = Math.min(d, sdConeY(x - s[0], y - G0 - 0.32, z - s[1], 0.055, s[2])); } return d; }, m: function (M, x, y, z, nx, ny, nz) { setC(M, T.wall, 1.15); M.spec = 0.6; M.gloss = 70; if (y - G0 > 0.74) setE(M, WARM, 0.5); }}
+      ];
+    },
+    temple: function (T) {
+      return [padPart(T),
+        {d: function (x, y, z) { var yy = y - G0, d = 9; for (var i = 0; i < 5; i++) d = Math.min(d, sdBox3(x, yy - 0.05 - i * 0.1, z, 0.46 - i * 0.08, 0.05, 0.4 - i * 0.07)); return Math.min(d - 0.004, sdBox3(x, yy - 0.12, z - 0.35, 0.05, 0.12, 0.14)); },
+          m: function (M, x, y, z, nx, ny) { setC(M, T.wall, 0.95 + 0.1 * hash3(Math.floor(x * 30 + 99), Math.floor(y * 20 + 99), Math.floor(z * 30 + 99))); M.spec = 0.1; if (T.moss && ny > 0.6) setC(M, lin([96, 120, 70])); }},
+        {d: function (x, y, z) { return sdBox3(x, y - G0 - 0.56, z, 0.1, 0.07, 0.09) - 0.005; }, m: function (M, x, y, z, nx, ny, nz) { setC(M, T.wall, 1.1); if (nz > 0.6 && Math.abs(x) < 0.04 && y - G0 < 0.6) { setC(M, [0.02, 0.02, 0.02]); setE(M, WARM, 0.6); } }}
+      ];
+    },
+    palace: function (T) {
+      return [padPart(T),
+        {d: function (x, y, z) { return Math.min(sdCylY(x + 0.12, y - G0 - 0.26, z, 0.22, 0.26), sdSph(x + 0.12, y - G0 - 0.52, z, 0.22)) - 0.006; }, m: wallM(T, 1.05, 24, 18, WARM, 0.35)},
+        {d: function (x, y, z) { return Math.min(sdCylY(x - 0.3, y - G0 - 0.17, z - 0.18, 0.13, 0.17), sdSph(x - 0.3, y - G0 - 0.34, z - 0.18, 0.13), sdBox3(x - 0.05, y - G0 - 0.1, z + 0.26, 0.32, 0.1, 0.14) - 0.04); }, m: wallM(T, 0.98, 24, 18, WARM, 0.35)},
+        {d: function (x, y, z) { return Math.min(sdCylY(x + 0.12, y - G0 - 0.82, z, 0.008, 0.1), sdSeg(x, y, z, -0.12, G0 + 0.74, 0, 0.12, G0 + 0.6, -0.3, 0.008)); }, m: metalM(METAL_D)},
+        {d: function (x, y, z) { return sdBox3(x - 0.08, y - G0 - 0.06, z - 0.42, 0.08, 0.06, 0.06); }, m: function (M) { setC(M, lin([80, 60, 40])); M.spec = 0.2; }}
+      ];
+    },
+    dome: function (T) {
+      return [padPart(T),
+        {d: function (x, y, z) { return Math.max(sdSph(x, y - G0, z, 0.45), G0 - y); }, m: function (M, x, y, z) { var a = Math.atan2(z, x), b = Math.asin(Math.max(-1, Math.min(1, (y - G0) / 0.45))); var g = fract(a * 12 / TAU) < 0.06 || fract(b * 8 / Math.PI) < 0.08; setC(M, g ? METAL : lin([100, 140, 170]), g ? 1.1 : 0.7); M.spec = g ? 0.5 : 1; M.gloss = g ? 50 : 120; if (!g) setE(M, [0.3, 0.5, 0.6], 0.18); }},
+        {d: function (x, y, z) { return Math.min(sdSeg(x, y, z, 0.4, G0 + 0.08, 0.15, 0.68, G0 + 0.08, 0.25, 0.06), sdCylY(x - 0.68, y - G0 - 0.08, z - 0.25, 0.08, 0.08)); }, m: wallM(T, 1, 0, 0)},
+        {d: function (x, y, z) { return sdCylY(x, y - G0 - 0.52, z, 0.01, 0.08); }, m: glowM(RED, 0.9)}
+      ];
+    },
+    arena: function (T) {
+      function ell(x, z) { return Math.sqrt(x * x / 1 + z * z / 0.55) ; }
+      return [padPart(T),
+        {d: function (x, y, z) { var e = ell(x, z), yy = y - G0; return Math.max(Math.abs(e - 0.5) - 0.11, yy - 0.08 - (e - 0.39) * 0.9, -yy) * 0.7; }, m: function (M, x, y, z, nx, ny) { var e = ell(x, z); setC(M, T.wall, 0.85 + (fract(e * 30) < 0.5 ? 0.15 : 0)); M.spec = 0.15; if (ny > 0.5 && e < 0.48 && fract(Math.atan2(z, x) * 8) < 0.5) setC(M, lin([150, 60, 50]), 0.9); }},
+        {d: function (x, y, z) { return Math.max(ell(x, z) - 0.4, Math.abs(y - G0 - 0.012) - 0.012); }, m: function (M) { setC(M, lin([196, 160, 110])); M.spec = 0.05; }},
+        {d: function (x, y, z) { var d = 9; for (var i = 0; i < 4; i++) { var a = i / 4 * TAU + 0.78; d = Math.min(d, sdCylY(x - Math.cos(a) * 0.6, y - G0 - 0.17, z - Math.sin(a) * 0.6 * 0.74, 0.03, 0.17)); } return d; }, m: function (M, x, y) { setC(M, T.wall); if (y - G0 > 0.3) setE(M, WARM, 0.9); }}
+      ];
+    },
+    hive: function (T, R) {
+      var sp = []; for (var i = 0; i < 5; i++) { var a = i / 5 * TAU + R(), r = i ? 0.25 + R() * 0.25 : 0; sp.push([Math.cos(a) * r, Math.sin(a) * r, 0.1 + R() * 0.05, 0.4 + R() * 0.35 + (i ? 0 : 0.25)]); }
+      var ochre = lin([190, 130, 80]);
+      return [padPart(T),
+        {d: function (x, y, z) { var d = 9; for (var i = 0; i < sp.length; i++) { var s = sp[i], yy = y - G0, bulge = 0.012 * Math.sin(yy * 30 + i); d = Math.min(d, sdConeY(x - s[0], yy, z - s[1], s[2] + bulge, s[3])); } return d * 0.85; },
+          m: function (M, x, y, z, nx, ny, nz) { setC(M, ochre, 0.85 + 0.25 * Math.sin((y - G0) * 60 + Math.atan2(z, x) * 3)); M.spec = 0.08; var u = Math.atan2(nz, nx), v = (y - G0) * 14; if (fract(u * 1.5) < 0.15 && fract(v) < 0.3) { setC(M, [0.02, 0.01, 0.01]); setE(M, [1, 0.55, 0.2], hash3(Math.floor(u * 1.5 + 9), Math.floor(v), 3) > 0.5 ? 0.6 : 0); } }}
+      ];
+    },
+    tree: function (T) {
+      var green = lin([60, 110, 50]), bark = lin([90, 64, 40]);
+      return [padPart(T),
+        {d: function (x, y, z) { var yy = y - G0, r = 0.11 + 0.12 * Math.exp(-yy * 9) - yy * 0.03; return sdCylY(x, yy - 0.4, z, r, 0.4) * 0.8; }, m: function (M, x, y, z) { setC(M, bark, 0.8 + 0.3 * Math.sin(Math.atan2(z, x) * 14 + y * 10)); M.spec = 0.05; }},
+        {d: function (x, y, z) { return Math.min(sdSph(x, y - G0 - 0.78, z, 0.3), sdSph(x + 0.22, y - G0 - 0.66, z - 0.1, 0.2), sdSph(x - 0.24, y - G0 - 0.7, z + 0.08, 0.21), sdSph(x + 0.05, y - G0 - 0.68, z + 0.24, 0.18)) + 0.015 * Math.sin(x * 50) * Math.sin(z * 50) * Math.sin(y * 50); },
+          m: function (M, x, y, z, nx, ny) { setC(M, green, 0.7 + 0.5 * hash3(Math.floor(x * 30 + 99), Math.floor(y * 30 + 99), Math.floor(z * 30 + 99)) + ny * 0.2); M.spec = 0.05; }},
+        {d: function (x, y, z) { return Math.min(Math.max(sdCylY(x, y - G0 - 0.3, z, 0.3, 0.012), -(Math.sqrt(x * x + z * z) - 0.12)), Math.max(sdCylY(x, y - G0 - 0.48, z, 0.24, 0.012), -(Math.sqrt(x * x + z * z) - 0.1))); }, m: function (M, x, y, z, nx, ny) { setC(M, lin([150, 110, 70])); M.spec = 0.1; if (Math.abs(ny) < 0.5 && fract(Math.atan2(z, x) * 2.5) < 0.2) setE(M, WARM, 0.8); }}
+      ];
+    },
+    lab: function (T) {
+      return [padPart(T),
+        {d: function (x, y, z) { return sdCylY(x + 0.05, y - G0 - 0.17, z, 0.26, 0.17) - 0.01; }, m: wallM(T, 1.08, 30, 30, COLD, 0.55)},
+        {d: function (x, y, z) { return Math.max(sdSph(x + 0.05, y - G0 - 0.34, z, 0.2), G0 + 0.34 - y); }, m: function (M) { setC(M, lin([90, 150, 190]), 0.6); M.spec = 1; M.gloss = 140; setE(M, [0.2, 0.55, 0.7], 0.35); }},
+        {d: function (x, y, z) { return Math.min(sdCylY(x - 0.42, y - G0 - 0.18, z - 0.2, 0.09, 0.18), sdSph(x - 0.42, y - G0 - 0.36, z - 0.2, 0.09), sdSeg(x, y, z, 0.2, G0 + 0.2, 0.08, 0.36, G0 + 0.24, 0.18, 0.018)); }, m: function (M, x, y, z) { setC(M, METAL, 1.1); M.spec = 0.7; if (Math.abs(y - G0 - 0.22) < 0.02) setE(M, [0.3, 0.9, 0.5], 0.6); }},
+        {d: function (x, y, z) { return sdCylY(x + 0.05, y - G0 - 0.62, z, 0.008, 0.08); }, m: glowM(COLD, 0.8)}
+      ];
+    }
+  };
+  // Значок постройки → модель.
+  var ARCH_OF = {port: 'port', city: 'city', factory: 'factory', shield: 'shield', cantina: 'cantina', market: 'market', farm: 'farm',
+    seacity: 'seacity', mine: 'mine', refinery: 'refinery', outpost: 'outpost', village: 'village', gas: 'refinery', crystal: 'crystal',
+    ruins: 'ruins', garrison: 'garrison', medical: 'medical', shipyard: 'shipyard', academy: 'academy', dome: 'dome', temple: 'temple',
+    palace: 'palace', clone: 'clone', droid: 'factory', arena: 'arena', hive: 'hive', tree: 'tree', bank: 'bank', lab: 'lab', casino: 'casino', orbit: 'orbit'};
+  var BUILD_VIEW = {yaw: 0.62, pitch: 0.6};
+  function buildingModel(icon, p) {
+    var arch = ARCH_OF[icon] || 'port', T = tones(p), R = rng(hashStr(String(p && p.id || '') + '|' + icon));
+    var parts = ARCH[arch](T, R), n = parts.length;
+    function sdf(x, y, z) { var d = 9; for (var i = 0; i < n; i++) { var v = parts[i].d(x, y, z); if (v < d) d = v; } return d; }
+    function shade(x, y, z, nx, ny, nz, M) {
+      var best = 0, bd = 9; for (var i = 0; i < n; i++) { var v = parts[i].d(x, y, z); if (v < bd) { bd = v; best = i; } }
+      parts[best].m(M, x, y, z, nx, ny, nz);
+    }
+    return {sdf: sdf, shade: shade, bound: 1.0, zoom: 0.9, yaw: BUILD_VIEW.yaw, pitch: BUILD_VIEW.pitch, roll: 0, step: 0.8, arch: arch};
+  }
+
+  /* Орбитальная верфь: открытый каркас-док (балки и рёбра), внутри — корабль, задняя часть ещё «скелетом»;
+     сбоку — жилой модуль с окнами, на балках — голубые огни, у корпуса — оранжевые искры сварки. */
+  function yardModel(yaw) {
+    var FL = 0.86, FY = 0.16, FZ = 0.3, TOP = FY * 0.55, RS = 0.29;
+    // Колыбель-док, открытая сверху: нижние и боковые балки, U-образные рёбра; поперёк — кран-арка.
+    function frame(x, y, z) {
+      var ex = Math.abs(x) - FL, d = 9;
+      for (var b = -1; b <= 1; b += 2) {
+        d = Math.min(d, Math.max(sdBox2(y + FY, z - b * FZ, 0.016, 0.016, 0.004), ex), Math.max(sdBox2(y - TOP, z - b * FZ, 0.014, 0.014, 0.004), ex));
+      }
+      var rx = (fract(x / RS + 0.5) - 0.5) * RS;
+      var u = Math.min(sdBox2(y + FY, z, 0.012, FZ, 0), sdBox2(y - (TOP - FY) / 2, Math.abs(z) - FZ, (TOP + FY) / 2, 0.012, 0));
+      d = Math.min(d, Math.max(Math.abs(rx) - 0.012, u, ex));
+      // Диагональные связи по бокам.
+      var dg = Math.abs((fract(x / RS) - 0.5) * RS) - (y + FY) / (TOP + FY) * RS * 0.5;
+      d = Math.min(d, Math.max(Math.abs(dg) - 0.008, Math.abs(Math.abs(z) - FZ) - 0.008, y - TOP, -y - FY, ex));
+      // Кран-арка.
+      var ax = x - 0.18, arch = Math.min(sdBox3(ax, y - 0.33, z, 0.02, 0.02, FZ + 0.02), sdBox3(ax, y - (0.33 + TOP) / 2, Math.abs(z) - FZ, 0.018, (0.33 - TOP) / 2, 0.018), sdBox3(ax, y - 0.26, z - 0.06, 0.035, 0.03, 0.04));
+      return Math.min(d, arch);
+    }
+    function ship(x, y, z) {
+      var hx = x - 0.04, h = sdHull(hx, y + 0.04, z, 0.68, 0.46, 0.07);
+      // Задняя часть ещё не обшита: только рёбра и киль.
+      if (hx < -0.36) { var ribs = Math.max(h, Math.abs((fract(hx / 0.06) - 0.5) * 0.06) - 0.01), keel = Math.max(h, Math.abs(z) - 0.018); h = Math.min(ribs, keel); }
+      var tower = Math.min(sdBox3(hx + 0.24, y - 0.06, z, 0.07, 0.035, 0.05) - 0.008, sdBox3(hx + 0.27, y - 0.11, z, 0.03, 0.02, 0.09) - 0.005);
+      return Math.min(h, tower);
+    }
+    function hab(x, y, z) { return Math.min(sdBox3(x + 0.2, y + 0.02, z + FZ + 0.15, 0.2, 0.05, 0.06) - 0.015, sdSeg(x, y, z, -0.2, -0.02, -FZ - 0.1, -0.2, -0.02, -FZ, 0.02), sdCylY(x + 0.42, y + 0.02, z + FZ + 0.15, 0.06, 0.07)); }
+    function sparks(x, y, z) { return Math.min(sdSph(x + 0.33, y + 0.0, z - 0.1, 0.013), sdSph(x + 0.4, y - 0.01, z + 0.08, 0.011), sdSph(x - 0.18, y - 0.215, z - 0.06, 0.016)); }
+    function sdf(x, y, z) { return Math.min(frame(x, y, z), ship(x, y, z), hab(x, y, z), sparks(x, y, z)); }
+    function shade(x, y, z, nx, ny, nz, M) {
+      var f = frame(x, y, z), s = ship(x, y, z), m = hab(x, y, z), k = sparks(x, y, z), b = Math.min(f, s, m, k);
+      M.spec = 0.6; M.gloss = 70;
+      if (b === k) { setC(M, [0.1, 0.05, 0.02]); setE(M, [1, 0.78, 0.4], 1.5); return; }
+      if (b === f) {
+        setC(M, lin([176, 160, 120]), 0.95); M.spec = 0.4;
+        var rx = fract(x / RS + 0.5);
+        if (Math.abs(y - TOP) < 0.02 && Math.abs(Math.abs(z) - FZ) < 0.02 && rx < 0.12) setE(M, Math.abs(x) > FL - 0.15 ? RED : COLD, 1);
+        if (y > 0.3) setE(M, [1, 0.75, 0.2], fract(z * 6) < 0.25 ? 0.6 : 0);
+        return;
+      }
+      if (b === s) {
+        var hx = x - 0.04;
+        panelTone(M, lin([196, 200, 208]), Math.floor(x * 16 + 50), Math.floor(z * 16 + 50), 1);
+        M.spec = 0.7; M.gloss = 80;
+        if (hx < -0.36) setC(M, METAL_D, 0.65);
+        else if (ny > 0.55 && hx > -0.1 && Math.abs(z) < (0.68 - hx) * 0.2 && Math.abs(z) > (0.68 - hx) * 0.12) setC(M, lin([170, 46, 40]));
+        if (Math.abs(ny) < 0.5 && hx > -0.36 && fract(hx * 34) < 0.35 && hash3(Math.floor(hx * 34 + 50), Math.floor(y * 80 + 50), 2) > 0.45) setE(M, WARM, 0.55);
+        if (hx < -0.62) setE(M, [0.35, 0.6, 1], 0.6);
+        return;
+      }
+      setC(M, METAL, 0.95); windows(M, x, y, z, nx, ny, nz, 46, 46, WARM, 0.75, 5);
+    }
+    return {sdf: sdf, shade: shade, bound: 1.12, zoom: 1.0, yaw: yaw, pitch: 0.5, roll: 0.0, step: 0.8};
+  }
+
+  // Очередь фоновых расчётов маленьких моделей: по 10 мс за раз, готовые картинки запоминаются.
+  var SPRITES = {}, SPRITE_KEYS = [], spriteQ = [], spriteT = 0;
+  function spriteReady(key) { var s = SPRITES[key]; return s && s.done ? s.canvas : null; }
+  function sprite(key, px, makeModel, cb, pri) {
+    var s = SPRITES[key];
+    if (s && s.done) { if (cb) cb(s.canvas); return s.canvas; }
+    if (s) { if (cb) s.cbs.push(cb); return null; }
+    var cv = makeCanvas(px), c2 = cv && ctx2d(cv);
+    if (!c2 || typeof c2.createImageData !== 'function' || typeof c2.putImageData !== 'function') return null;
+    s = SPRITES[key] = {canvas: cv, px: px, row: 0, cbs: cb ? [cb] : [], make: makeModel, pix: null, done: false, pri: pri || 0};
+    SPRITE_KEYS.push(key);
+    if (SPRITE_KEYS.length > 120) { var old = SPRITE_KEYS.shift(); if (SPRITES[old] && SPRITES[old].done) delete SPRITES[old]; }
+    // Постройки (их видно первыми) — раньше верфей; начатую модель не прерываем.
+    var at = spriteQ.length; while (at > 1 && spriteQ[at - 1].pri > s.pri) at--;
+    spriteQ.splice(at, 0, s); pumpSprites();
+    return null;
+  }
+  function pumpSprites() {
+    if (spriteT || !spriteQ.length) return;
+    spriteT = setTimeout(function () {
+      spriteT = 0;
+      var t0 = Date.now();
+      while (spriteQ.length && Date.now() - t0 < 10) {
+        var s = spriteQ[0];
+        if (!s.pix) s.pix = marcher(s.make());
+        var to = Math.min(s.px, s.row + 6), c2 = ctx2d(s.canvas), img = c2.createImageData(s.px, to - s.row), d = img.data, out = [0, 0, 0, 0], eps = 1.2 / s.px;
+        for (var y = s.row; y < to; y++) for (var x = 0; x < s.px; x++) {
+          s.pix((x + 0.5) / s.px * 2 - 1, 1 - (y + 0.5) / s.px * 2, out, eps);
+          var k = ((y - s.row) * s.px + x) * 4; d[k] = out[0]; d[k + 1] = out[1]; d[k + 2] = out[2]; d[k + 3] = out[3];
+        }
+        c2.putImageData(img, 0, s.row);
+        s.row = to;
+        if (to >= s.px) {
+          s.done = true; s.pix = null; s.make = null; spriteQ.shift();
+          var cbs = s.cbs; s.cbs = [];
+          cbs.forEach(function (f) { try { f(s.canvas); } catch (_) { /* окно уже закрыто */ } });
+        }
+      }
+      pumpSprites();
+    }, 0);
+  }
+  // Постройка для экрана орбиты: cb(canvas) — когда модель готова. Без холста — ничего не делает.
+  function building(icon, p, px, cb) {
+    px = px || 128;
+    var arch = ARCH_OF[icon] || 'port', key = 'b:' + arch + ':' + (p && p.id || '') + ':' + (p && p.type || '') + ':' + px;
+    return sprite(key, px, function () { return buildingModel(icon, p); }, cb);
+  }
+  var YARD_N = 24;
+  function yard(frame, px, cb) {
+    frame = ((frame % YARD_N) + YARD_N) % YARD_N;
+    return sprite('yard:' + frame + ':' + px, px, function () { return yardModel(0.5 + frame / YARD_N * TAU); }, cb, 1);
   }
 
   // Единая точка для окна планеты, орбиты и досье: шар со спутниками или нарисованный объект. Тот же интерфейс, что у globe().
@@ -2333,5 +2805,6 @@
     return (orbs[key] = url);
   }
 
-  return {texture: texture, globe: globe, orb: orb, scene: scene, models: {station: stationModel, wheel: wheelModel, ring: ringModel, rocks: asteroidModel, maw: mawModel}, flyby: flyby, galaxyShips: galaxyShips, ground: ground, terrainOf: terrainOf, terrains: TERRAIN, skyFleet: skyFleet, kindOf: kindOf, flyHeading: flyHeading, flyFrame: flyFrame, flyShade: flyShade, kind: kindOf, extras: extrasOf, hash: hashStr, atmosphere: function (type) { return ATMO[type] || '#9fc4ff'; }};
+  return {texture: texture, globe: globe, orb: orb, scene: scene, models: {station: stationModel, wheel: wheelModel, ring: ringModel, rocks: asteroidModel, maw: mawModel, building: buildingModel, yard: yardModel},
+    building: building, yard: yard, buildingKinds: ARCH_OF, spriteReady: spriteReady, march: marcher, flyby: flyby, galaxyShips: galaxyShips, ground: ground, terrainOf: terrainOf, terrains: TERRAIN, skyFleet: skyFleet, kindOf: kindOf, flyHeading: flyHeading, flyFrame: flyFrame, flyShade: flyShade, kind: kindOf, extras: extrasOf, hash: hashStr, atmosphere: function (type) { return ATMO[type] || '#9fc4ff'; }};
 });

@@ -1390,3 +1390,43 @@ test('map update 107: planets get relief, shine on water and ice and a soft atmo
   // Огромное кольцо вместо тени вокруг шара в досье больше не рисуется.
   assert.doesNotMatch(fs.readFileSync('map.css', 'utf8'), /\.dos-art::before \{[^}]*box-shadow/);
 });
+
+test('map update 108: every building is a small lit 3D model (on the surface and in the row below; icons until it is ready); the orbital shipyard is an open dock with a ship inside; no endless redraw', () => {
+  const Art = require('../map-planet.js');
+  const js = fs.readFileSync('map.js', 'utf8'), css = fs.readFileSync('map.css', 'utf8');
+  // У каждого значка постройки есть своя модель.
+  const icons = [...js.slice(js.indexOf('var ICON = {'), js.indexOf('function icon(')).matchAll(/^\s+(\w+): '/gm)].map(m => m[1]);
+  assert.ok(icons.length > 25);
+  for (const ic of icons) assert.ok(Art.buildingKinds[ic], 'model for ' + ic);
+  // Модель — объём со светом и тенью и пустым фоном вокруг; цвет стен — по планете.
+  const look = (m, n) => {
+    const px = Art.march(m), out = [0, 0, 0, 0], tones = new Set(); let lit = 0, empty = 0;
+    for (let y = -1; y <= 1; y += 2 / n) for (let x = -1; x <= 1; x += 2 / n) { px(x, y, out, 0.01); if (out[3]) { lit++; tones.add(Math.round((out[0] + out[1] + out[2]) / 12)); } else empty++; }
+    return {lit, empty, tones: tones.size};
+  };
+  for (const ic of ['palace', 'temple', 'shield', 'port', 'hive', 'seacity']) {
+    const r = look(Art.models.building(ic, {id: 'tatooine', type: 'desert'}), 24);
+    assert.ok(r.lit > 40 && r.empty > 40 && r.tones > 8, ic);
+  }
+  const sand = Art.models.building('palace', {id: 'a', type: 'desert'}), ice = Art.models.building('palace', {id: 'a', type: 'ice'});
+  const ps = Art.march(sand), pi = Art.march(ice), o1 = [0, 0, 0, 0], o2 = [0, 0, 0, 0];
+  ps(0.05, 0.1, o1, 0.01); pi(0.05, 0.1, o2, 0.01);
+  assert.notDeepEqual(o1, o2, 'walls take the colour of the planet');
+  const yard = look(Art.models.yard(0.5), 30);
+  assert.ok(yard.lit > 60 && yard.tones > 10, 'shipyard dock with a ship');
+  // Без холста ничего не падает и ничего не считается.
+  assert.equal(Art.building('palace', {id: 'x', type: 'desert'}, 64, () => assert.fail('no canvas')), null);
+  assert.equal(Art.yard(0, 64, () => assert.fail('no canvas')), null);
+  // Готовая верфь рисуется сразу, расчёт заказывается один раз (иначе сцена перерисовывалась бы без конца).
+  const src = fs.readFileSync('map-planet.js', 'utf8'), dock = src.slice(src.indexOf('function dock('), src.indexOf('function yardDraw('));
+  assert.match(dock, /spriteReady\('yard:/);
+  assert.match(dock, /if \(!spr\) yard\(/);
+  // На экране орбиты: модели на участке и в кружках внизу, пока считаются — значки; верфь справа сверху.
+  assert.match(js, /class="og-model"/);
+  assert.match(js, /class="ob-model"/);
+  assert.match(js, /Art\.building\(b\.icon, p, 128/);
+  assert.match(js, /Art\.yard\(/);
+  assert.match(css, /\.og-pin\.m-ready \.og-model \{ display: block; \}/);
+  assert.match(css, /\.og-pin\.m-ready \.og-mark, \.og-pin\.m-ready::before \{ display: none; \}/);
+  assert.match(css, /\.orbit-dock\.ready \.od-cv \{ display: block; \}/);
+});
