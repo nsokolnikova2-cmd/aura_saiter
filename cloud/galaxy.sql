@@ -536,7 +536,26 @@ begin
       and cardinality(voc_private.galaxy_match(c))=0 and cardinality(voc_private.galaxy_match(upper(c)))=0),'{}');
 end $$;
 
--- Куда поставить новость: рубрика → заголовок → лид → самая упоминаемая планета текста.
+-- Рит (Риит) — город на Рилоте, а не планета. Требуем контекст города или боя за него,
+-- чтобы не путать с именем Рита или другими похожими словами.
+create or replace function voc_private.galaxy_city(p_src jsonb) returns text
+language sql immutable set search_path='' as $$
+  select case when concat_ws(' ',p_src->>'title',p_src->>'lead',p_src->>'body') ~
+    '(^|[^А-Яа-яЁё])([Гг]ород[аеуы]?|[Зз]а|[Вв]|[Нн]а|[Уу])\s+[«"“]?([Рр]иит|[Рр]ит)([аеуоы]?м?)?($|[^А-Яа-яЁё])'
+    then 'ryloth' else '' end
+$$;
+
+-- Ответу ИИ нельзя доверять без подтверждения: название мира в самой новости или конкретный известный город.
+-- Рубрика отдельно не служит доказательством: она может остаться от старой новости.
+create or replace function voc_private.galaxy_evidence(p_src jsonb,p_planet text) returns boolean
+language sql stable security definer set search_path='' as $$
+  select p_src is not null and not exists(select 1 from voc_private.galaxy_planets p where p.id=p_planet and lower(p.name) in ('рит','риит'))
+    and (coalesce(p_planet=any(voc_private.galaxy_match(concat_ws(' ',p_src->>'title',p_src->>'lead',p_src->>'body'))),false)
+    or (p_planet='ryloth' and voc_private.galaxy_city(p_src)='ryloth')
+    or (p_planet='coruscant' and concat_ws(' ',p_src->>'title',p_src->>'lead',p_src->>'body') ~ '(^|[^А-Яа-яЁё])([Сс]енат[аеуыо]*|[Хх]рам джедаев)($|[^А-Яа-яЁё])'))
+$$;
+
+-- Куда поставить новость: проверенный город и название в заголовке → рубрика → лид → текст.
 create or replace function voc_private.galaxy_pick(p_src jsonb) returns jsonb
 language plpgsql stable security definer set search_path='' as $$
 declare v text[]; t text[];
@@ -544,9 +563,19 @@ begin
   if p_src is null then return jsonb_build_object('ids','[]'::jsonb,'method',''); end if;
   v:=voc_private.galaxy_match(p_src->>'tag');
   t:=voc_private.galaxy_match(p_src->>'title');
-  -- «КОРУСАНТ» в рубрике часто остаётся из формы: если заголовок называет другую планету — верим заголовку.
+  -- Город в заголовке/тексте указывает на свою планету, а не на старую рубрику.
+  if voc_private.galaxy_city(p_src)='ryloth' and (cardinality(t)=0
+      or voc_private.galaxy_city(jsonb_build_object('title',p_src->>'title'))='ryloth') then
+    return jsonb_build_object('ids',jsonb_build_array('ryloth'),'method','name');
+  end if;
+  -- У Корусанта в рубрике есть отдельное правило: даже если он тоже назван в заголовке,
+  -- другой мир (например «с Форулона на Корусант») важнее служебной метки.
   if v='{coruscant}'::text[] and cardinality(array_remove(t,'coruscant'))>0 then
     return jsonb_build_object('ids',to_jsonb((array_remove(t,'coruscant'))[1:2]),'method','name');
+  end if;
+  -- Названная в заголовке другая планета важнее потенциально устаревшей рубрики (не только КОРУСАНТ).
+  if cardinality(t)>0 and cardinality(v)>0 and not (t && v) then
+    return jsonb_build_object('ids',to_jsonb(t[1:2]),'method','name');
   end if;
   if cardinality(v)>0 then return jsonb_build_object('ids',to_jsonb(v[1:3]),'method','tag'); end if;
   v:=t;
@@ -562,6 +591,7 @@ create or replace function voc_private.galaxy_link(p_site text,p_id text,p_src j
 language plpgsql security definer set search_path='' as $$
 begin
   if p_src is null or p_planet is null or p_planet='' then return false; end if;
+  if p_method='ai' and not voc_private.galaxy_evidence(p_src,p_planet) then return false; end if;
   if exists(select 1 from voc_private.galaxy_hidden h where h.site=p_site and h.post_id=p_id and h.planet_id=p_planet) then return false; end if;
   if not exists(select 1 from voc_private.galaxy_catalog where id=p_planet) and not exists(select 1 from voc_private.galaxy_planets where id=p_planet) then return false; end if;
   insert into voc_private.galaxy_news(site,post_id,planet_id,title,lead,image,posted_at,method)
@@ -736,7 +766,7 @@ declare
   -- Общие слова и названия областей — не планеты.
   v_stop constant text[]:=array['республика','галактическая республика','конфедерация','кнс','галактика','сенат','ядро','кольцо',
     'внешнее кольцо','среднее кольцо','внутреннее кольцо','глубокое ядро','центральные миры','колонии','неизведанные регионы',
-    'регион экспансии','фронт','орден','орден джедаев','империя','флот','армия','голонет','холонет','столица','система','планета'];
+    'регион экспансии','фронт','орден','орден джедаев','империя','флот','армия','голонет','холонет','столица','система','планета','рит','риит'];
   types constant text[]:=array['urban','desert','ocean','volcano','ice','forest','gas','crystal','dark','swamp','rocky'];
   regions constant text[]:=array['deep','core','colonies','inner','expansion','mid','outer','unknown'];
 begin
@@ -1314,7 +1344,7 @@ revoke all on function voc_private.galaxy_plain(text),voc_private.galaxy_time(js
   voc_private.galaxy_link(text,text,jsonb,text,text),voc_private.galaxy_scan(),voc_private.galaxy_find(text),
   voc_private.galaxy_region_of(text),voc_private.galaxy_map_link(text,text),voc_private.galaxy_poke(text,text),
   voc_private.galaxy_candidates(jsonb),voc_private.galaxy_discover(),
-  voc_private.galaxy_planets_of(text,text),voc_private.galaxy_warlike(jsonb) from public,anon,authenticated;
+  voc_private.galaxy_planets_of(text,text),voc_private.galaxy_warlike(jsonb),voc_private.galaxy_city(jsonb),voc_private.galaxy_evidence(jsonb,text) from public,anon,authenticated;
 
 -- Версия 2: один раз пересобрать карту по новым правилам.
 do $$ begin
@@ -1406,6 +1436,61 @@ do $$ begin
   end if;
 end $$;
 
+-- Обновление 117: подтверждённые владельцем миры и исправление прежних неверных автоматических связей.
+do $$
+declare w record; r record; src jsonb;
+begin
+  if (select rules from voc_private.galaxy_config where id=1)<11 then
+    -- Сначала индексируем доступные новости, включая архив на новой установке.
+    perform voc_private.galaxy_scan();
+    -- Местоположение пока неизвестно; точки создаются только если мир упомянут в доступных новостях.
+    for w in select * from (values
+      ('Моролондия',array['Моролондия','Моролондии','Моролондию','Моролондией','МОРОЛОНДИЯ','МОРОЛОНДИИ','МОРОЛОНДИЮ','МОРОЛОНДИЕЙ']),
+      ('Ротур',array['Ротур','Ротура','Ротуру','Ротуре','Ротуром','РОТУР','РОТУРА','РОТУРУ','РОТУРЕ','РОТУРОМ']),
+      ('Поровон',array['Поровон','Поровона','Поровону','Поровоне','Поровоном','ПОРОВОН','ПОРОВОНА','ПОРОВОНУ','ПОРОВОНЕ','ПОРОВОНОМ']),
+      ('Ланет',array['Ланет','Ланета','Ланету','Ланете','Ланетом','ЛАНЕТ','ЛАНЕТА','ЛАНЕТУ','ЛАНЕТЕ','ЛАНЕТОМ'])
+    ) as x(name,forms) loop
+      if voc_private.galaxy_find(w.name) is null and exists(
+        select 1 from voc_private.galaxy_seen s
+        where concat_ws(' ',voc_private.galaxy_source(s.site,s.post_id)->>'title',voc_private.galaxy_source(s.site,s.post_id)->>'lead',
+          voc_private.galaxy_source(s.site,s.post_id)->>'body') ~ voc_private.galaxy_pattern(w.forms)) then
+        insert into voc_private.galaxy_planets(id,name,type,region,near,about,forms,approx)
+        values('x-'||left(md5(lower(w.name)),10),w.name,'rocky','outer','',
+          'Мир из новостей. Местоположение на карте пока приблизительное.',w.forms,true)
+        on conflict do nothing;
+      end if;
+    end loop;
+    -- Убираем только неподтверждённые связи, которые ИИ придумал без упоминания мира.
+    for r in select g.site,g.post_id,g.planet_id from voc_private.galaxy_news g where g.method='ai' loop
+      src:=voc_private.galaxy_source(r.site,r.post_id);
+      if src is not null and not voc_private.galaxy_evidence(src,r.planet_id) then
+        delete from voc_private.galaxy_news where site=r.site and post_id=r.post_id and planet_id=r.planet_id and method='ai';
+        perform voc_private.galaxy_poke(r.site,r.post_id);
+      end if;
+    end loop;
+    -- Перераскладываем известные публикации без сброса отметок владельца и без повторной очереди ИИ.
+    for r in select site,post_id,posted_at,sig from voc_private.galaxy_seen loop
+      src:=voc_private.galaxy_source(r.site,r.post_id);
+      if src is not null then perform voc_private.galaxy_place(r.site,r.post_id,src,r.posted_at,r.sig); end if;
+    end loop;
+    -- Удаляем лишь автоматически созданный город без данных редакции; ручные планеты и изменения остаются.
+    for r in select p.id from voc_private.galaxy_planets p
+      where lower(p.name) in ('рит','риит') and p.approx and p.site<>''
+        and not exists(select 1 from voc_private.galaxy_maps m where m.planet_id=p.id)
+        and not exists(select 1 from voc_private.galaxy_fleets f where f.planet_id=p.id and f.source='manual')
+        and not exists(select 1 from voc_private.galaxy_control c where c.planet_id=p.id and c.source='manual')
+        and not exists(select 1 from voc_private.galaxy_planets q where q.near=p.id)
+    loop
+      delete from voc_private.galaxy_news where planet_id=r.id;
+      delete from voc_private.galaxy_fleets where planet_id=r.id and source<>'manual';
+      delete from voc_private.galaxy_control where planet_id=r.id and source<>'manual';
+      delete from voc_private.galaxy_planets where id=r.id;
+    end loop;
+    update voc_private.galaxy_config set rules=11,voc_revision=-1 where id=1;
+    insert into voc_private.galaxy_log(result,detail) values('rules','Исправлены связи новостей: Рит — город Рилота; подтверждённые миры добавлены приблизительно');
+  end if;
+end $$;
+
 -- Будильник: раз в минуту смотрит новые публикации и будит galaxy-ai, только когда для ИИ есть работа.
 create or replace function voc_private.galaxy_tick() returns void
 language plpgsql security definer set search_path='' as $$
@@ -1450,4 +1535,4 @@ select jsonb_build_object('планет_на_карте',(select count(*) from v
   'заявок разработчику',(select count(*) from voc_private.galaxy_requests where status<>'done'),
   'смен_сторон_в_истории',(select count(*) from voc_private.galaxy_control_log),
   'новых_планет_со_стороной',(select count(*) from voc_private.galaxy_control k join voc_private.galaxy_planets p on p.id=k.planet_id),
-  'версия',12) as "карта галактики";
+  'версия',13) as "карта галактики";
