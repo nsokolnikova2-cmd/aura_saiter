@@ -200,12 +200,11 @@
     var type = typeOf(p), rr = radius(p);
     var kind = Art && Art.kind ? Art.kind(p) : 'planet';
     var gp = el('g', {'class': 'planet' + (p.major ? ' major' : '') + (p.capital ? ' capital' : '') + (p.ai ? ' ai' : '') + (kind !== 'planet' ? ' k-obj k-' + kind : ''), tabindex: 0, role: 'button',
-      'aria-label': p.name + ', ' + type.name + (p.zone ? ', ' + p.zone : '') + (p.ai ? ', добавлена ИИ по новостям' : ''), 'data-id': p.id}, planetLayer);
+      'aria-label': p.name + ', ' + type.name + (p.zone ? ', ' + p.zone : ''), 'data-id': p.id}, planetLayer);
     el('circle', {r: rr + 11, 'class': 'hit'}, gp);
     el('circle', {r: rr + 13, 'class': 'sel'}, gp);
     el('circle', {r: rr + 7, 'class': 'news-ring'}, gp);
     el('circle', {r: rr + 3.5, 'class': 'halo'}, gp);
-    if (p.ai) el('circle', {r: rr + 1.5, 'class': 'ai-ring'}, gp);
     el('circle', {r: rr + 2.6, 'class': 'ctl-ring'}, gp);
     el('circle', {r: rr, fill: 'url(#o-' + (D.types[p.type] ? p.type : 'rocky') + ')', 'class': 'orb-base'}, gp);
     var s = rr * 2 / 0.86;
@@ -219,7 +218,7 @@
     el('circle', {r: 7}, badge);
     p.badgeText = el('text', {y: 3.5, 'text-anchor': 'middle'}, badge);
     var label = el('text', {x: 0, y: rr + 13, 'class': 'plabel' + (p.major ? ' major' : '') + (p.capital ? ' capital' : ''), 'text-anchor': 'middle', 'data-id': p.id}, nameLayer);
-    label.textContent = p.name + (p.ai ? ' ✦' : '');
+    label.textContent = p.name;
     p.label = label;
     p.node = gp;
   }
@@ -414,7 +413,7 @@
         var rank = labelRank(p);
         if (!(all || rank <= 5)) return;
         var x = p.x * s, y = p.y * s, rr = radius(p) * m;
-        var w = (p.name.length + (p.ai ? 2 : 0)) * (p.major ? 7.2 : 6.6) * m, h = 13 * m;
+        var w = p.name.length * (p.major ? 7.2 : 6.6) * m, h = 13 * m;
         var box = [x - w / 2 - 2, y + rr + 2, x + w / 2 + 2, y + rr + 3 + h];
         var off = rank > 1 && (placed.some(function (b) { return hit(box, b); }) ||
           (rank > 3 && orbs.some(function (b) { return b[4] !== p && hit(box, b); })));
@@ -508,7 +507,7 @@
   var tip = $('tip');
   function tipHtml(p) {
     var type = typeOf(p);
-    var text = p.about || (p.ai ? 'Добавлена ИИ по новостям.' : '');
+    var text = p.about || '';
     var fresh = (newsBy[p.id] || []).filter(function (n) { return Date.now() - n.at < FRESH_MS; }).length;
     return '<div class="tip-head"><i class="tip-orb" style="--c:' + esc(type.color) + '"></i><b>' + esc(p.name) + '</b></div>' +
       '<p class="tip-zone">' + esc(kindName(p)) + ' · ' + esc(p.zone || (regions[p.region] ? regions[p.region].name : '')) + '</p>' +
@@ -639,7 +638,7 @@
       (img ? '<img src="' + esc(img) + '" alt="" loading="lazy" referrerpolicy="no-referrer">' : '<span class="ni-ph" aria-hidden="true">◆</span>') +
       '<div><p class="ni-meta"><b>' + esc(SITES[n.site] ? SITES[n.site].short : n.site) + '</b> · ' + esc(ago(n.at)) +
       (withPlanet && planet ? ' · <button type="button" class="ni-planet" data-go="' + esc(planet.id) + '">' + esc(planet.name) + '</button>' : '') +
-      (n.method === 'ai' ? ' · <span title="Связь нашёл ИИ">✦</span>' : '') + '</p>' +
+      '</p>' +
       '<a href="' + esc(safeUrl(n.url)) + '" target="_blank" rel="noopener">' + esc(n.title || 'Публикация') + '</a></div>' +
       (isOwner && !withPlanet ? '<button type="button" class="ni-x" data-unlink="' + esc(n.site + '|' + n.postId + '|' + n.planet) + '" title="Новость не про эту планету" aria-label="Убрать связь">×</button>' : '') +
       '</li>';
@@ -703,7 +702,6 @@
     body.innerHTML =
       '<h2 id="panelName">' + esc(p.name) + '</h2>' +
       '<p class="p-type"><i style="background:' + esc(type.color) + '"></i>' + esc(kindName(p)) + ' · ' + esc(zone) + '</p>' +
-      (p.ai ? '<p class="ai-note">✦ Добавлена ИИ по новостям' + (p.approx ? ' · <b>примерное положение</b>' : ' · положение подтверждено') + '</p>' : '') +
       (p.about ? '<p class="p-about">' + esc(p.about) + '</p>' : '') +
       (p.species ? '<p class="p-species"><span>Жители:</span> ' + esc(p.species) + '</p>' : '') +
       (near ? '<p class="muted">Рядом: ' + esc(near) + '</p>' : '') +
@@ -753,6 +751,7 @@
     var nears = [['', '— не рядом с известной —']].concat(planets.filter(function (q) { return q.id !== p.id; })
       .sort(function (a, b) { return a.name.localeCompare(b.name, 'ru'); }).map(function (q) { return [q.id, q.name]; }));
     return '<form class="ai-tools"><h3 class="cap">Поправить (видите только вы)</h3>' +
+      (p.approx ? '<p class="muted">Положение примерное — выберите, рядом с какой планетой она стоит, и сохраните.</p>' : '') +
       '<label>Название<input name="name" maxlength="40" value="' + esc(p.name) + '"></label>' +
       '<label>Тип<select name="type">' + options(types, p.type) + '</select></label>' +
       '<label>Область<select name="region">' + options(regs, p.region) + '</select></label>' +
@@ -810,7 +809,7 @@
     var zone = p.zone || (regions[p.region] ? regions[p.region].name : '');
     $('orbitKicker').textContent = zone;
     $('orbitName').textContent = p.name;
-    $('orbitSub').textContent = kindName(p) + (p.ai ? ' · добавлена ИИ' : '');
+    $('orbitSub').textContent = kindName(p);
     var list = newsBy[p.id] || [];
     var nears = p.lanes.map(function (id) { return byId[id]; }).filter(Boolean).sort(function (a, b) { return a.name.localeCompare(b.name, 'ru'); });
     var L = loreOf(p);
@@ -1286,7 +1285,7 @@
     box.style.setProperty('--atmo', Art ? Art.atmosphere(p.type) : '#9fc4ff');
     $('dosKicker').textContent = zone;
     $('dosName').textContent = p.name;
-    $('dosSub').textContent = kindName(p) + (p.ai ? ' · добавлена по новостям' : '');
+    $('dosSub').textContent = kindName(p);
     $('dosText').innerHTML = paragraphs(L.text);
     var facts = [['Область', zone], ['Контроль', control[p.id] ? CTL_NAME[control[p.id]] : ''], ['Климат', L.climate], ['Рельеф', L.terrain], ['Население', L.population], ['Столица', L.capital],
       ['Жители', p.species], ['Гиперпути', nears.map(function (q) { return q.name; }).join(', ')], ['Новости', (newsBy[p.id] || []).length ? String((newsBy[p.id] || []).length) + ' за 30 дней' : '']];
@@ -1694,7 +1693,7 @@
     if (!search.value.trim()) { results.hidden = true; return; }
     results.innerHTML = list.length ? list.map(function (p) {
       return '<button type="button" role="option" data-id="' + esc(p.id) + '"><i style="background:' + esc(typeOf(p).color) + '"></i>' +
-        esc(p.name) + '<small>' + esc(p.ai ? 'добавлена ИИ' : (p.zone || (regions[p.region] || {}).name || '')) + '</small></button>';
+        esc(p.name) + '<small>' + esc(p.zone || (regions[p.region] || {}).name || '') + '</small></button>';
     }).join('') : '<p class="muted">Такой системы на карте нет</p>';
     results.hidden = false;
   });

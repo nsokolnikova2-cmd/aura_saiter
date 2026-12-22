@@ -91,7 +91,6 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .planet.capital .halo { stroke: var(--gold); stroke-width: 1.8; }
 .planet.selected .orb-base { filter: drop-shadow(0 0 6px rgba(120, 190, 255, 0.8)); }
 .planet .orb { pointer-events: none; }
-.planet .ai-ring { fill: none; stroke: var(--gold); stroke-width: 1.2; stroke-dasharray: 3 3; }
 .planet .sel { fill: none; stroke: var(--lane); stroke-width: 1.8; stroke-dasharray: 5 4; opacity: 0; }
 .planet.selected .sel { opacity: 1; }
 .planet:hover .halo, .planet:focus-visible .halo { stroke: #fff; stroke-width: 2; }
@@ -241,7 +240,6 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .p-species { margin: 0 0 8px; font-size: 13px; color: #d6e2ff; }
 .p-species span { color: var(--muted); }
 .p-about { margin: 8px 0; color: #c9d3f0; font-size: 13px; }
-.ai-note { margin: 6px 0; padding: 6px 8px; font-size: 12px; border: 1px dashed rgba(244, 201, 93, 0.5); color: #ffe2a0; }
 .p-builds { display: flex; flex-wrap: wrap; gap: 5px; margin: 10px 0 0; }
 .p-build { display: inline-flex; align-items: center; gap: 5px; padding: 4px 8px 4px 5px; border: 1px solid rgba(79, 107, 143, 0.7); background: rgba(2, 6, 14, 0.6); font-size: 12px; color: #d6e2ff; }
 .p-build .bi { color: var(--lane); flex: none; }
