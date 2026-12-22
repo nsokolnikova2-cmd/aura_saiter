@@ -381,10 +381,10 @@ test('map news: fresh news marks planets, card lists them with safe links, AI pl
   api.select('ryloth');
   assert.equal(panel.querySelector('.news-item a').getAttribute('href'), '#');
   assert.equal(panel.querySelector('.news-item img'), null);
-  // Карточка планеты от ИИ.
+  // Карточка планеты, добавленной по новостям: про ИИ ничего не пишем (обновление 111); владелец видит только правку.
   click(planet('x-abc'));
-  assert.match(panel.textContent, /Добавлена ИИ по новостям/);
-  assert.match(panel.textContent, /примерное положение/);
+  assert.doesNotMatch(panel.textContent, /ИИ|✦/);
+  assert.match(panel.querySelector('.ai-tools').textContent, /Положение примерное/);
   assert.match(panel.textContent, /Рядом: Хот/);
   assert.equal(panel.querySelector('.news-item a').getAttribute('href'), 'index.html?post=p9');
   assert.doesNotMatch(panel.textContent, /Вестник: Зефф наш/, 'the КНС post is not on the Republic map');
@@ -1495,4 +1495,31 @@ test('map update 110: the ticker shows only news of its own side; big forest wor
   assert.match(tk, /\[ТИНЕЛЬ\] Республика укрепляет Тинель/);
   assert.doesNotMatch(tk, /КНС смотрит|Свежих новостей/);
   g.w.close();
+});
+
+test('map update 111: no word about AI for planets added from the news — card, label, orbit, dossier, search; the dry dock on the tile is a concrete pit with a ship, a crane and lights', async () => {
+  const g = cloudPage({user: null, data: {isOwner: false, open: true, edit: null, control: {}, fleets: [],
+    planets: [{id: 'x-abc', name: 'Зефф', type: 'urban', region: 'outer', near: 'hoth', about: 'Город-мир у Хота.', approx: true, ai: true}],
+    news: [{site: 'voc', postId: 'v1', planet: 'x-abc', title: 'Флот у Зеффа', at: Date.now() - 60e3, method: 'ai', url: 'index.html?post=v1'}]}});
+  await g.tick(60);
+  g.api.select('x-abc');
+  const node = g.d.querySelector('.planet[data-id="x-abc"]');
+  assert.doesNotMatch(node.getAttribute('aria-label'), /ИИ|новостям/);
+  assert.equal(node.querySelector('.ai-ring'), null);
+  assert.doesNotMatch(g.d.querySelector('.pnames').textContent, /✦/);
+  const panel = g.d.getElementById('panel');
+  assert.match(panel.textContent, /Зефф/); assert.match(panel.textContent, /Флот у Зеффа/);
+  assert.doesNotMatch(panel.textContent, /ИИ|✦|примерное положение|Добавлена/);
+  assert.equal(panel.querySelector('.ai-tools'), null, 'guests get no edit form');
+  g.api.openOrbit(g.api.planets.find(p => p.id === 'x-abc'));
+  assert.doesNotMatch(g.d.getElementById('orbitSub').textContent, /ИИ|новостям/);
+  g.w.close();
+  const js = fs.readFileSync('map.js', 'utf8');
+  assert.doesNotMatch(js, /Добавлена ИИ|добавлена ИИ|добавлена по новостям|Связь нашёл ИИ/);
+  assert.doesNotMatch(fs.readFileSync('map.css', 'utf8'), /\.ai-note|\.ai-ring/);
+  // Сухой док: котлован, корабль-клин, кран-мост; не две длинные полосы.
+  const src = fs.readFileSync('map-planet.js', 'utf8');
+  const dock = src.slice(src.indexOf('    docks: function (ctx, W, H, rnd) {'), src.indexOf('    // Учебные плацы'));
+  assert.match(dock, /Котлован/); assert.match(dock, /Кран-мост/); assert.match(dock, /createRadialGradient/);
+  assert.doesNotMatch(dock, /for \(var i = 0; i < 2; i\+\+\)/);
 });

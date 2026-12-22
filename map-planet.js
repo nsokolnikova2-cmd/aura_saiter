@@ -2332,16 +2332,50 @@
       ctx.strokeStyle = 'rgba(232,206,150,0.9)'; ctx.lineWidth = 3; strokePts(ctx, pts);
       ctx.fillStyle = '#fff'; ctx.fillRect(pts[0][0] - 1, pts[0][1] - 3, 2, 6);
     },
+    // Сухой док (обновление 111): бетонный котлован с тенью внутри, в нём корабль на опорах (свет сверху слева),
+    // над котлованом — жёлтый кран-мост, по краю огни. Раньше здесь были две длинные плоские полосы — непонятно, что это.
     docks: function (ctx, W, H, rnd) {
-      for (var i = 0; i < 2; i++) {
-        var w = W * (0.28 + rnd() * 0.12), h = 18 + rnd() * 6, x = W * (0.06 + rnd() * 0.5), y = H * (0.15 + rnd() * 0.6);
-        ctx.fillStyle = 'rgba(0,0,0,0.5)'; ctx.fillRect(x + 3, y + 3, w, h);
-        ctx.fillStyle = '#1d222b'; ctx.fillRect(x, y, w, h);
-        ctx.fillStyle = '#c9cdd2'; ctx.beginPath(); ctx.moveTo(x + w * 0.08, y + h * 0.25); ctx.lineTo(x + w * 0.85, y + h * 0.5); ctx.lineTo(x + w * 0.08, y + h * 0.75); ctx.closePath(); ctx.fill();
-        ctx.fillStyle = 'rgba(170,40,40,0.8)'; ctx.fillRect(x + w * 0.1, y + h * 0.42, w * 0.5, h * 0.16);
-        ctx.fillStyle = '#6b7380'; for (var g = x + 6; g < x + w; g += 14) ctx.fillRect(g, y - 1, 2, h + 2);
-        ctx.fillStyle = 'rgba(255,210,120,0.9)'; for (var l = x; l < x + w; l += 5) { ctx.fillRect(l, y, 1, 1); ctx.fillRect(l, y + h - 1, 1, 1); }
-      }
+      var w = W * (0.19 + rnd() * 0.05), h = w * (0.3 + rnd() * 0.04), x = W * (0.1 + rnd() * 0.55), y = H * (0.18 + rnd() * 0.5);
+      x = Math.round(x); y = Math.round(y); w = Math.round(w); h = Math.round(h);
+      var rim = 5;
+      // Бетонная площадка вокруг котлована и её тень.
+      ctx.fillStyle = 'rgba(0,0,0,0.45)'; ctx.fillRect(x - rim + 3, y - rim + 3, w + rim * 2, h + rim * 2);
+      ctx.fillStyle = '#7c838c'; ctx.fillRect(x - rim, y - rim, w + rim * 2, h + rim * 2);
+      ctx.fillStyle = 'rgba(255,255,255,0.18)'; ctx.fillRect(x - rim, y - rim, w + rim * 2, 1.5);
+      ctx.fillStyle = 'rgba(0,0,0,0.25)'; ctx.fillRect(x - rim, y + h + rim - 1.5, w + rim * 2, 1.5);
+      // Жёлто-чёрная кромка.
+      for (var k = 0; k < w + rim * 2; k += 6) { ctx.fillStyle = (k / 6) % 2 ? 'rgba(30,30,30,0.9)' : 'rgba(235,190,60,0.9)'; ctx.fillRect(x - rim + k, y - rim, 3, 1.6); ctx.fillRect(x - rim + k, y + h + rim - 1.6, 3, 1.6); }
+      // Котлован: глубокий, тень от верхней и левой стенок.
+      var g = ctx.createLinearGradient(0, y, 0, y + h); g.addColorStop(0, '#0d1116'); g.addColorStop(1, '#272e37');
+      ctx.fillStyle = g; ctx.fillRect(x, y, w, h);
+      ctx.fillStyle = 'rgba(0,0,0,0.55)'; ctx.fillRect(x, y, w, h * 0.22); ctx.fillRect(x, y, w * 0.04, h);
+      ctx.fillStyle = 'rgba(160,170,182,0.35)'; ctx.fillRect(x, y + h - 2, w, 2);
+      // Опоры под корпусом.
+      ctx.fillStyle = '#4a525c'; for (var c = x + w * 0.16; c < x + w * 0.86; c += w * 0.1) ctx.fillRect(c, y + h * 0.18, 2.4, h * 0.64);
+      // Корабль: клин с острым носом, свет сверху слева — верхняя половина светлее, по центру гребень.
+      var nx = x + w * 0.93, ax = x + w * 0.1, cy = y + h * 0.5, half = h * 0.32;
+      ctx.fillStyle = 'rgba(0,0,0,0.5)';
+      ctx.beginPath(); ctx.moveTo(nx + 2, cy + 3); ctx.lineTo(ax + 2, cy - half + 3); ctx.lineTo(ax + 2, cy + half + 3); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = '#d7dce2'; ctx.beginPath(); ctx.moveTo(nx, cy); ctx.lineTo(ax, cy - half); ctx.lineTo(ax, cy); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = '#8c949e'; ctx.beginPath(); ctx.moveTo(nx, cy); ctx.lineTo(ax, cy); ctx.lineTo(ax, cy + half); ctx.closePath(); ctx.fill();
+      ctx.strokeStyle = 'rgba(255,255,255,0.75)'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(nx, cy); ctx.lineTo(ax, cy); ctx.stroke();
+      // Рубка, красные полосы по борту, недостроенная корма — открытый каркас.
+      ctx.fillStyle = '#eef1f4'; ctx.fillRect(ax + w * 0.08, cy - half * 0.32, w * 0.1, half * 0.64);
+      ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.fillRect(ax + w * 0.08, cy + half * 0.1, w * 0.1, half * 0.22);
+      ctx.fillStyle = 'rgba(190,40,40,0.9)'; ctx.fillRect(ax + w * 0.34, cy - half * 0.62, w * 0.24, 1.4); ctx.fillRect(ax + w * 0.34, cy + half * 0.5, w * 0.24, 1.4);
+      ctx.strokeStyle = 'rgba(150,160,170,0.9)'; ctx.lineWidth = 0.8;
+      for (var r = 0; r < 4; r++) { var rx = ax - r * w * 0.025; ctx.beginPath(); ctx.moveTo(rx, cy - half * (1 - r * 0.15)); ctx.lineTo(rx, cy + half * (1 - r * 0.15)); ctx.stroke(); }
+      // Кран-мост поперёк котлована: тень, балка, тележка.
+      var bx = x + w * (0.45 + rnd() * 0.25);
+      ctx.fillStyle = 'rgba(0,0,0,0.45)'; ctx.fillRect(bx + 4, y - rim + 4, 5, h + rim * 2);
+      ctx.fillStyle = '#e8b632'; ctx.fillRect(bx, y - rim - 1, 5, h + rim * 2 + 2);
+      ctx.fillStyle = 'rgba(0,0,0,0.3)'; for (var q = y - rim; q < y + h + rim; q += 4) ctx.fillRect(bx, q, 5, 1);
+      ctx.fillStyle = '#3a3f46'; ctx.fillRect(bx - 1.5, cy - half - 3, 8, 5);
+      // Сварка и огни по краю.
+      var sg = ctx.createRadialGradient(bx + 2, cy - half + 2, 0, bx + 2, cy - half + 2, 7); sg.addColorStop(0, 'rgba(190,230,255,0.95)'); sg.addColorStop(1, 'rgba(120,200,255,0)');
+      ctx.fillStyle = sg; ctx.fillRect(bx - 6, cy - half - 6, 16, 16);
+      ctx.fillStyle = 'rgba(255,214,120,0.95)';
+      for (var l = x - rim + 2; l < x + w + rim; l += 9) { ctx.fillRect(l, y - rim + 2.5, 1.2, 1.2); ctx.fillRect(l, y + h + rim - 3.5, 1.2, 1.2); }
     },
     // Учебные плацы и полигоны: прямоугольники утоптанной земли с разметкой.
     grounds: function (ctx, W, H, rnd, D, P) {
