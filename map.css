@@ -978,3 +978,13 @@ body.touring .map-wrap::after { content: ""; position: absolute; inset: 0; z-ind
 .chip.f-contested[aria-pressed="true"], .ctl-set button[aria-pressed="true"].c-contested { border-color: #ee9add; color: #ee9add; }
 .p-ctl.c-contested b, .c-contested { color: #ee9add; }
 .orbit-ctl.c-contested { border-color: #ee9add; }
+
+/* Ручные постройки в карточке планеты. */
+.p-structure-wrap { display: inline-flex; align-items: center; gap: 2px; }
+.structure-remove { cursor: pointer; color: #f1a6a6; background: #24161f; border: 1px solid #79545c; border-radius: 3px; font-size: 17px; line-height: 1; }
+.structure-editor { margin: 8px 0 14px; color: var(--muted); }
+.structure-editor summary { cursor: pointer; color: var(--holo); }
+.structure-form { display: grid; gap: 7px; padding: 9px; border: 1px solid var(--line); }
+.structure-form label { display: grid; gap: 3px; font-size: 11px; }
+.structure-form input, .structure-form select { width: 100%; background: #0b1728; border: 1px solid #38516f; color: #e4edfa; padding: 6px; }
+.structure-form button { cursor: pointer; padding: 7px; background: #14283b; color: #c5eaff; border: 1px solid #47758d; }

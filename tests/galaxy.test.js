@@ -1104,3 +1104,47 @@ test('galaxy contested flows from a new battle article through galaxy-ai and the
   assert.equal(rep.control.christophsis,'contested');assert.equal(cis.control.christophsis,'contested');assert.equal(rep.controlWhy.christophsis,post.title);
  }finally{await db.close();}
 });
+
+test('galaxy structures: repeatable targeted migration preserves data, manual additions and faction permissions',async()=>{
+ const db=await database();try{
+  // Start with exactly the installed contested RPC, using Windows line endings.
+  const previous=fs.readFileSync('cloud/galaxy-contested.sql','utf8').match(/create or replace function public\.voc_galaxy\(p_action text,p_data jsonb default '\{\}'\)[\s\S]*?\bas \$\$[\s\S]*?\$\$;/i)[0];
+  await db.exec(previous.replace(/\n/g,'\r\n'));await db.exec('drop table voc_private.galaxy_structures');
+  await call(db,owner,'map');await call(db,owner,'control_set',{planet:'onderon',side:'contested'});
+  const snapshot=async()=> (await db.query(`select (select jsonb_agg(to_jsonb(t) order by planet_id) from voc_private.galaxy_control t) control,
+   (select jsonb_agg(to_jsonb(t) order by site,post_id) from voc_private.galaxy_seen t) seen,
+   (select jsonb_agg(to_jsonb(t) order by id) from voc_private.galaxy_fleets t) fleets,
+   (select to_jsonb(t) from voc_private.galaxy_config t) config`)).rows[0];
+  const before=await snapshot(),upgrade=fs.readFileSync('cloud/galaxy-structures.sql','utf8');
+  await db.exec(upgrade.replace(/\n/g,'\r\n'));await db.exec(upgrade);assert.deepEqual(await snapshot(),before);
+  const rep='c3333333-3333-4333-8333-333333333333';await db.query('insert into auth.users values($1)',[rep]);
+  await db.query("insert into public.voc_profiles(id,username,is_admin,access_role) values($1,'Редактор',false,'editor')",[rep]);
+  await assert.rejects(call(db,null,'structure_add',{planet:'onderon',side:'rep',kind:'outpost'}),/GALAXY_LOGIN/);
+  await assert.rejects(call(db,member,'structure_add',{planet:'onderon',side:'rep',kind:'outpost'}),/GALAXY_EDITOR_REQUIRED/);
+  await assert.rejects(call(db,rep,'structure_add',{planet:'onderon',side:'cis',kind:'fort'}),/GALAXY_SIDE_FORBIDDEN/);
+  await assert.rejects(call(db,owner,'structure_add',{planet:'unknown-planet',side:'rep',kind:'outpost'}),/GALAXY_NOT_FOUND/);
+  await assert.rejects(call(db,owner,'structure_add',{planet:'onderon',side:'rep',kind:'bogus'}),/GALAXY_INVALID/);
+  const b=await call(db,rep,'structure_add',{planet:'onderon',side:'rep',kind:'outpost',name:'<b>Север</b>',note:'Связь'});
+  const cis='d4444444-4444-4444-8444-444444444444';await db.query('insert into auth.users values($1)',[cis]);
+  await db.query("insert into public.voc_profiles(id,username,is_admin,access_role) values($1,'Редактор КНС',false,'member')",[cis]);
+  await db.query('insert into voc_private.shadow_editors(user_id,added_by) values($1,$2)',[cis,owner]);
+  const c=await call(db,cis,'structure_add',{planet:'onderon',side:'cis',kind:'fort'});
+  await assert.rejects(call(db,cis,'structure_add',{planet:'onderon',side:'rep',kind:'base'}),/GALAXY_SIDE_FORBIDDEN/);
+  for(const side of ['rep','cis']){const map=await call(db,null,'map',{side});assert.equal(map.control.onderon,'contested');assert.equal(map.structuresReady,true);assert.deepEqual(map.structures.filter(x=>x.planet==='onderon').map(x=>[x.id,x.side,x.kind,x.name]),[[b.id,'rep','outpost','Север'],[c.id,'cis','fort','']]);}
+  await assert.rejects(call(db,rep,'structure_delete',{id:c.id}),/GALAXY_SIDE_FORBIDDEN/);
+  await assert.rejects(call(db,cis,'structure_delete',{id:b.id}),/GALAXY_SIDE_FORBIDDEN/);
+  await call(db,rep,'structure_delete',{id:b.id});
+  await db.exec(upgrade);assert.equal((await call(db,owner,'map')).structures.find(x=>x.id===c.id).kind,'fort','rerun preserves manual buildings');
+  for(let i=0;i<7;i++)await call(db,owner,'structure_add',{planet:'onderon',side:'rep',kind:'base'});
+  await assert.rejects(call(db,owner,'structure_add',{planet:'onderon',side:'rep',kind:'base'}),/GALAXY_STRUCTURES_LIMIT/);
+  assert.equal((await call(db,owner,'map')).structures.filter(x=>x.planet==='onderon').length,8);
+ }finally{await db.close();}
+});
+
+test('galaxy structures migration rejects unknown RPC and rolls back',async()=>{
+ const db=await database();try{
+  await db.exec("create or replace function public.voc_galaxy(p_action text,p_data jsonb default '{}') returns jsonb language sql as $$select '{}'::jsonb$$;");
+  await assert.rejects(db.exec(fs.readFileSync('cloud/galaxy-structures.sql','utf8')),/GALAXY_STRUCTURES_REQUIRES_CONTESTED_VERSION/);
+  await db.exec('rollback');
+ }finally{await db.close();}
+});
