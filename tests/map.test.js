@@ -1034,7 +1034,7 @@ test('map update 101: real week of the year with the year («новый год»
   click(d.querySelector('#viewFilter [data-show="hutt"]'));
   const panel = d.getElementById('panel');
   assert.match(panel.textContent, /Контроль: КНС/);
-  assert.match(panel.querySelector('.p-why').textContent, /по новости «Флот КНС у Кашиика»/);
+  assert.doesNotMatch(panel.querySelector('.p-ctl').textContent, /новости|ИИ/i);
   assert.deepEqual([...panel.querySelectorAll('.ctl-set button')].map(b => b.getAttribute('data-ctl')), ['rep', 'cis', 'neutral', 'hutt', '']);
   click(panel.querySelector('.ctl-set [data-ctl="hutt"]'));
   await pg.tick(30);
@@ -1553,6 +1553,7 @@ test('map update 112: territories, named trade routes, hot spots and space event
   assert.ok(g.planet('christophsis').classList.contains('hot'));
   api.select('christophsis');
   assert.match(d.getElementById('panel').textContent, /Здесь идут бои/);
+  assert.doesNotMatch(d.querySelector('.p-fx').textContent, /новост|ИИ/i);
   api.select('ryloth');
   assert.match(d.getElementById('panel').textContent, /Поле обломков/);
   api.select(null);
@@ -1755,11 +1756,43 @@ test('map disputed status on both versions: marker, territory, filter, reason an
    assert.equal(api.control.kamino,'contested');assert.ok(planet('kamino').classList.contains('ctl-contested'));
    assert.equal(api.territoryAt(api.planets.find(p=>p.id==='kamino').x,api.planets.find(p=>p.id==='kamino').y),'contested');
    assert.match(d.getElementById('panel').textContent,/Спорная территория · бои ВАР и КНС/);
-   assert.match(d.querySelector('#panel .p-why').textContent,/Бои на Камино/);
+   assert.doesNotMatch(d.querySelector('#panel .p-ctl').textContent,/новости|ИИ|Бои на Камино/i);
+   assert.equal(d.querySelector('#panel .p-why'),null);
    assert.ok(d.querySelector('#panel [data-ctl="contested"]').getAttribute('aria-pressed')==='true');
    click(d.querySelector('#viewFilter [data-show="contested"]'));assert.ok(!planet('kamino').classList.contains('dim'));assert.ok(planet('geonosis').classList.contains('dim'));
    click(d.querySelector('#panel [data-ctl="cis"]'));await pg.tick(30);
    assert.deepEqual(calls.filter(c=>c[0]==='control_set').pop()[1],{planet:'kamino',side:'cis'});
+  }finally{pg.w.close();}
+ }
+});
+
+test('map structures: both maps add, display and remove faction buildings without disturbing defaults',async()=>{
+ for(const page of ['map.html','map-cis.html']){
+  const data={open:true,isOwner:true,structuresReady:true,contestedReady:true,edit:{rep:true,cis:true},planets:[],news:[],fleets:[],control:{onderon:'contested'},controlWhy:{onderon:'Условная новость'},structures:[{id:10,planet:'onderon',side:'cis',kind:'fort',name:'',note:''},{id:11,planet:'onderon',side:'rep',kind:'outpost',name:'Север',note:'Связь'}]};
+  const pg=cloudPage({page,hash:'#onderon',data});try{
+   await pg.tick(80);const {d,api,click,calls}=pg,body=d.getElementById('panelBody');
+   assert.match(body.querySelector('.p-ctl').textContent,/Спорная территория · бои ВАР и КНС/);
+   assert.doesNotMatch(body.querySelector('.p-ctl').textContent,/новост|ИИ/i);assert.equal(body.querySelector('.p-why'),null);
+   assert.match(body.querySelector('.p-builds').textContent,/Форт · КНС/);assert.match(body.querySelector('.p-builds').textContent,/Север · ВАР/);
+   assert.ok(body.querySelectorAll('.p-build').length>2,'original buildings remain');
+   const f=body.querySelector('.structure-form');f.elements.side.value='rep';f.elements.kind.value='outpost';f.elements.name.value='Альфа';f.elements.note.value='Охрана';
+   f.dispatchEvent(new pg.w.Event('submit',{bubbles:true,cancelable:true}));await pg.tick(40);
+   assert.deepEqual(calls.find(x=>x[0]==='structure_add')[1],{planet:'onderon',side:'rep',kind:'outpost',name:'Альфа',note:'Охрана'});
+   click(d.querySelector('[data-structure-delete="10"]'));await pg.tick(40);
+   assert.deepEqual(calls.find(x=>x[0]==='structure_delete')[1],{id:'10'});
+   api.openOrbit(api.planets.find(p=>p.id==='onderon'));
+   assert.match(d.getElementById('orbitBuild').textContent,/Форт · КНС/);assert.match(d.getElementById('orbitBuild').textContent,/Север · ВАР/);
+  }finally{pg.w.close();}
+ }
+});
+
+test('map structures: editors may manage only their faction; guests cannot edit and old servers stay usable',async()=>{
+ const base={open:true,isOwner:false,edit:{rep:true,cis:false},structuresReady:true,planets:[],news:[],fleets:[],control:{},structures:[{id:1,planet:'onderon',side:'rep',kind:'outpost',name:'',note:''},{id:2,planet:'onderon',side:'cis',kind:'fort',name:'',note:''}]};
+ for(const [user,data] of [[{key:'rep',accessRole:'editor'},base],[null,{...base,edit:null}],[{key:'rep',accessRole:'editor'},{...base,structuresReady:false,structures:[]}]]){
+  const pg=cloudPage({user,data,hash:'#onderon'});try{await pg.tick(60);
+   const form=pg.d.querySelector('.structure-form');
+   if(data.structuresReady&&user){assert.deepEqual([...form.elements.side.options].map(o=>o.value),['rep']);assert.ok(pg.d.querySelector('[data-structure-delete="1"]'));assert.equal(pg.d.querySelector('[data-structure-delete="2"]'),null);}
+   else assert.equal(form,null);
   }finally{pg.w.close();}
  }
 });

@@ -6,7 +6,7 @@ import re
 import subprocess
 
 root = Path(__file__).resolve().parent.parent
-sql = (root / 'cloud/galaxy.sql').read_text()
+sql = subprocess.check_output(['git', 'show', '57c72f8:cloud/galaxy.sql'], cwd=root, text=True)
 # The installed version 14 from before this change is the only supported baseline.
 base = subprocess.check_output(['git', 'show', '6247fc7:cloud/galaxy.sql'], cwd=root, text=True)
 

@@ -729,13 +729,42 @@
     return '<svg class="bi" viewBox="0 0 24 24" width="' + (size || 22) + '" height="' + (size || 22) + '" aria-hidden="true"><path d="' +
       (ICON[name] || ICON.port) + '" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   }
-  // Свои постройки планеты (build) или постройки по её виду (typeBuildings).
+  // Ручные объекты добавляются к штатным постройкам, не заменяя их.
+  var structures = [], structuresReady = false;
+  var STRUCTURE_TYPES = {outpost: ['Аванпост','outpost'], fort: ['Форт','garrison'], base: ['База','garrison'],
+    garrison: ['Гарнизон','garrison'], shield: ['Защитный щит','shield'], factory: ['Завод','factory'],
+    spaceport: ['Космопорт','port'], shipyard: ['Верфь','shipyard']};
   function buildingsOf(p) {
     var list = Array.isArray(p.build) && p.build.length ? p.build : ((D.typeBuildings || {})[p.type] || ['spaceport']);
-    return list.map(function (b) {
+    var ordinary = list.map(function (b) {
       var v = typeof b === 'string' ? (D.buildings || {})[b] : b;
       return Array.isArray(v) ? {name: String(v[0]), icon: String(v[1]), text: String(v[2] || '')} : null;
     }).filter(Boolean);
+    return ordinary.concat(structures.filter(function (b) { return b.planet === p.id; }).map(function (b) {
+      var kind = STRUCTURE_TYPES[b.kind], side = b.side === 'rep' ? 'ВАР' : 'КНС';
+      return {name: (b.name || kind[0]) + ' · ' + side, icon: kind[1], text: b.note || ('Принадлежность: ' + side), structureId: b.id, side: b.side};
+    }));
+  }
+  function structureForm(p) {
+    if (!structuresReady || !canEdit() || !Cloud || timeWeek) return '';
+    var sides = []; if (canEdit('rep')) sides.push(['rep','ВАР']); if (canEdit('cis')) sides.push(['cis','КНС']);
+    var kinds = Object.keys(STRUCTURE_TYPES).map(function (k) { return [k, STRUCTURE_TYPES[k][0]]; });
+    return '<details class="structure-editor"><summary>＋ Добавить постройку</summary><form class="structure-form">' +
+      '<label>Сторона<select name="side">' + options(sides, sides[0][0]) + '</select></label>' +
+      '<label>Постройка<select name="kind">' + options(kinds, 'outpost') + '</select></label>' +
+      '<label>Название (необязательно)<input name="name" maxlength="80" placeholder="Например, Северный форт"></label>' +
+      '<label>Описание (необязательно)<input name="note" maxlength="200"></label>' +
+      '<button type="submit">Поставить</button></form></details>';
+  }
+  function bindStructures(root, p) {
+    var form = root.querySelector('.structure-form');
+    if (form) form.addEventListener('submit', function (e) {
+      e.preventDefault(); var f = form.elements;
+      act('structure_add', {planet:p.id, side:f.side.value, kind:f.kind.value, name:f.name.value.trim(), note:f.note.value.trim()}, 'Постройка добавлена');
+    });
+    Array.prototype.forEach.call(root.querySelectorAll('[data-structure-delete]'), function (b) {
+      b.onclick = function () { if (window.confirm('Убрать эту постройку?')) act('structure_delete',{id:b.getAttribute('data-structure-delete')},'Постройка убрана'); };
+    });
   }
   function cardBody() {
     var p = selected; if (!p) return;
@@ -756,8 +785,9 @@
       ctlLine(p) + (timeWeek ? '<p class="muted p-past">Так было в конце выбранной недели. <button type="button" class="link-btn now-btn">Вернуться в сегодня</button></p>' : ctlButtons(p)) + fxLine(p) +
       (facts.length ? '<dl class="p-facts">' + facts.map(function (f) { return '<dt>' + esc(f[0]) + '</dt><dd>' + esc(f[1]) + '</dd>'; }).join('') + '</dl>' : '') +
       '<div class="p-builds" aria-label="Постройки">' + builds.map(function (b, i) {
-        return '<button type="button" class="p-build" data-build="' + i + '" title="' + esc(b.name) + '">' + icon(b.icon, 18) + '<span>' + esc(b.name) + '</span></button>';
-      }).join('') + '</div>' +
+        return '<span class="p-structure-wrap"><button type="button" class="p-build" data-build="' + i + '" title="' + esc(b.name) + '">' + icon(b.icon, 18) + '<span>' + esc(b.name) + '</span></button>' +
+          (b.structureId && !timeWeek && canEdit(b.side) ? '<button type="button" class="structure-remove" data-structure-delete="' + esc(String(b.structureId)) + '" aria-label="Убрать ' + esc(b.name) + '">×</button>' : '') + '</span>';
+      }).join('') + '</div>' + structureForm(p) +
       '<div class="p-btns"><button type="button" class="orbit-btn">' + icon('orbit', 16) + ' На орбиту</button><button type="button" class="dossier-btn">📜 Досье</button><button type="button" class="focus">◎ На карте</button></div>' +
       fleetsBlock(p, true) +
       (ms.length || (isOwner && Cloud) ? '<h3 class="cap">Карты и схемы' + (ms.length ? ' <small>' + ms.length + '</small>' : '') + '</h3>' + thumbs(p) +
@@ -777,6 +807,7 @@
     if (addMap) addMap.onclick = function () { openDossier(selected, true); };
     bindThumbs(body, p);
     bindFleets(body, p);
+    bindStructures(body, p);
     Array.prototype.forEach.call(body.querySelectorAll('[data-build]'), function (b) {
       b.onclick = function () { openOrbit(selected, +b.getAttribute('data-build')); };
     });
@@ -938,7 +969,7 @@
   }
   // Места построек на участке: сетка 3×2 с небольшим сдвигом (по названию планеты), чтобы метки не налезали друг на друга.
   function buildSpots(p, n) {
-    var h = hashOf(p.id), cells = [[22, 34], [52, 30], [80, 38], [32, 72], [64, 68], [86, 76], [12, 60], [46, 52]], out = [];
+    var h = hashOf(p.id), cells = n > 8 ? [[14,23],[37,23],[61,23],[84,23],[14,41],[37,41],[61,41],[84,41],[14,59],[37,59],[61,59],[84,59],[14,77],[37,77],[61,77],[84,77]] : [[22, 34], [52, 30], [80, 38], [32, 72], [64, 68], [86, 76], [12, 60], [46, 52]], out = [];
     for (var i = 0; i < n; i++) {
       var c = cells[(i + (h % 3)) % cells.length];
       out.push([c[0] + ((h >> (i + 2)) % 9) - 4, c[1] + ((h >> (i + 5)) % 9) - 4]);
@@ -1149,9 +1180,7 @@
   function ctlLine(p) {
     var c = control[p.id];
     // Пока редакция ничего не поставила — строки нет (карта без лишнего).
-    // Сторона сменилась по новости — видно, по какой (обновление 101).
-    return c ? '<p class="p-ctl c-' + c + '"><span>Контроль:</span> <b>' + esc(CTL_NAME[c]) + '</b>' +
-      (controlWhy[p.id] ? '<small class="p-why">по новости «' + esc(controlWhy[p.id]) + '»</small>' : '') + '</p>' : '';
+    return c ? '<p class="p-ctl c-' + c + '"><span>Контроль:</span> <b>' + esc(CTL_NAME[c]) + '</b></p>' : '';
   }
   function ctlButtons(p) {
     if (!canEdit() || !Cloud) return '';
@@ -1161,7 +1190,7 @@
     opts.push(['', 'Нет данных']);
     return '<div class="ctl-set" role="group" aria-label="Контроль планеты">' + opts.map(function (o) {
       return '<button type="button" data-ctl="' + o[0] + '" class="c-' + (o[0] || 'free') + '" aria-pressed="' + (c === o[0]) + '">' + o[1] + '</button>';
-    }).join('') + '</div><small class="p-why">' + (contestedReady ? 'Спорный статус: идут бои ВАР и КНС. Поздние новости могут обновить его; проверяйте решения ИИ. Для автоматической работы нужна обновлённая функция galaxy-ai.' : 'Для спорного статуса нужно установить обновление SQL карты.') + '</small>';
+    }).join('') + '</div>';
   }
   // Панель флота, как на загрузочных экранах: рамка цвета стороны, название, силуэты кораблей с «×N».
   function fleetPanel(f, compact) {
@@ -2175,7 +2204,7 @@
   function fxLine(p) {
     var list = fxBy[p.id] || [];
     return list.length ? '<ul class="p-fx">' + list.map(function (f) {
-      return '<li class="fx-' + f.kind + '">' + esc(FX_TEXT[f.kind]) + (f.title ? ' <small>по новости «' + esc(f.title) + '»</small>' : '') + '</li>';
+      return '<li class="fx-' + f.kind + '">' + esc(FX_TEXT[f.kind]) + '</li>';
     }).join('') + '</ul>' : '';
   }
   function drawSkyFx(ctx, t, dpr) {
@@ -2417,6 +2446,8 @@
     setMaps(data.maps);
     setHistory(data.controlLog);
     contestedReady = data.contestedReady === true;
+    structuresReady = data.structuresReady === true;
+    structures = (Array.isArray(data.structures) ? data.structures : []).filter(function (b) { return b && b.id != null && typeof b.planet === 'string' && (b.side === 'rep' || b.side === 'cis') && Object.prototype.hasOwnProperty.call(STRUCTURE_TYPES, b.kind) && typeof b.name === 'string' && typeof b.note === 'string'; });
     setControl(data.control, data.fleets, data.controlWhy);
     computeFx();
     renderTimeBar();
@@ -2475,7 +2506,7 @@
       // Обновление 114: тайная ссылка map.html#echo — камера летит к тайнику и открывает переход «Вселенная Эхо».
       window.addEventListener('hashchange', function () { if (location.hash === '#echo') openEchoHere(); });
       // Новости обновляются сами раз в 2 минуты.
-      setInterval(function () { if (!doc.hidden && !busy && $('orbit').hidden && $('viewer').hidden && $('fleetDlg').hidden && !dosForm() && !doc.body.classList.contains('locked')) refresh().catch(function () {}); }, 120000);
+      setInterval(function () { if (!doc.hidden && !busy && $('orbit').hidden && $('viewer').hidden && $('fleetDlg').hidden && !dosForm() && !doc.querySelector('.structure-editor[open]') && !doc.body.classList.contains('locked')) refresh().catch(function () {}); }, 120000);
     }
   }
   if ($('ownerLogin')) $('ownerLogin').addEventListener('click', function () { if (Cloud && Cloud.login) Cloud.login(); });

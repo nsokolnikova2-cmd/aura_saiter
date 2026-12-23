@@ -207,6 +207,19 @@ create table if not exists voc_private.galaxy_fleets(
   updated_at timestamptz not null default now()
 );
 create index if not exists galaxy_fleets_planet on voc_private.galaxy_fleets(planet_id,id);
+-- Ручные постройки, общие для обеих карт. Штатные постройки планет не изменяются.
+create table if not exists voc_private.galaxy_structures(
+  id bigserial primary key,
+  planet_id text not null,
+  side text not null check (side in ('rep','cis')),
+  kind text not null check (kind in ('outpost','fort','base','garrison','shield','factory','spaceport','shipyard')),
+  name text not null default '',
+  note text not null default '',
+  created_at timestamptz not null default now()
+);
+create index if not exists galaxy_structures_planet on voc_private.galaxy_structures(planet_id,id);
+revoke all on voc_private.galaxy_structures from public,anon,authenticated;
+
 -- Новость ↔ планета.
 create table if not exists voc_private.galaxy_news(
   site text not null check (site in ('voc','cis')),
@@ -496,6 +509,7 @@ begin
     delete from voc_private.galaxy_hidden where planet_id=r.old_id;
     update voc_private.galaxy_maps set planet_id=r.new_id where planet_id=r.old_id;
     update voc_private.galaxy_fleets set planet_id=r.new_id where planet_id=r.old_id;
+    update voc_private.galaxy_structures set planet_id=r.new_id where planet_id=r.old_id;
     update voc_private.galaxy_control set planet_id=r.new_id where planet_id=r.old_id
       and not exists(select 1 from voc_private.galaxy_control where planet_id=r.new_id);
     delete from voc_private.galaxy_control where planet_id=r.old_id;
@@ -1161,6 +1175,7 @@ begin
         or (f.side='rep' and f.visible='rep' and v_ed_rep) or (f.side='cis' and f.visible='cis' and v_ed_cis);
     return jsonb_build_object('version',1,'isOwner',v_is_owner,'open',c.open,'news',v_list,'planets',v_known,'maps',v_maps,
       'control',v_ctl,'controlWhy',v_why,'contestedReady',true,'fleets',v_fleets,
+      'structuresReady',true,'structures',(select coalesce(jsonb_agg(jsonb_build_object('id',b.id,'planet',b.planet_id,'side',b.side,'kind',b.kind,'name',b.name,'note',b.note) order by b.id),'[]'::jsonb) from voc_private.galaxy_structures b),
       -- Версия 10: смены сторон за полгода (машина времени). Стороны на карте видят все — история тоже общая.
       'controlLog',(select coalesce(jsonb_agg(jsonb_build_object('planet',h.planet_id,'prev',h.prev,'side',h.side,
           'at',(extract(epoch from h.at)*1000)::bigint) order by h.id desc),'[]')
@@ -1180,6 +1195,29 @@ begin
         'lastError',nullif(c.last_error,''),'lastRun',case when c.last_run is not null then (extract(epoch from c.last_run)*1000)::bigint end,
         'log',(select coalesce(jsonb_agg(jsonb_build_object('at',(extract(epoch from l.at)*1000)::bigint,'title',l.title,'result',l.result,'detail',l.detail) order by l.id desc),'[]')
           from (select * from voc_private.galaxy_log order by id desc limit 10) l)) end);
+  end if;
+
+  -- Постройки можно добавлять и удалять только редакции соответствующей стороны; владелец управляет обеими.
+  if p_action in ('structure_add','structure_delete') then
+    if v_uid is null then raise exception 'GALAXY_LOGIN'; end if;
+    if not (v_ed_rep or v_ed_cis) then raise exception 'GALAXY_EDITOR_REQUIRED'; end if;
+    if p_action='structure_add' then
+      v_id:=p_data->>'planet'; v_side:=p_data->>'side';
+      if not exists(select 1 from voc_private.galaxy_catalog where id=v_id) and not exists(select 1 from voc_private.galaxy_planets where id=v_id) then raise exception 'GALAXY_NOT_FOUND'; end if;
+      if v_side not in ('rep','cis') or coalesce(p_data->>'kind','') not in ('outpost','fort','base','garrison','shield','factory','spaceport','shipyard') then raise exception 'GALAXY_INVALID'; end if;
+      if not (v_side='rep' and v_ed_rep or v_side='cis' and v_ed_cis) then raise exception 'GALAXY_SIDE_FORBIDDEN'; end if;
+      perform pg_advisory_xact_lock(hashtext('voc-galaxy-structures'),hashtext(v_id));
+      if (select count(*) from voc_private.galaxy_structures where planet_id=v_id)>=8 then raise exception 'GALAXY_STRUCTURES_LIMIT'; end if;
+      insert into voc_private.galaxy_structures(planet_id,side,kind,name,note)
+        values(v_id,v_side,p_data->>'kind',left(voc_private.galaxy_plain(p_data->>'name'),80),left(voc_private.galaxy_plain(p_data->>'note'),200)) returning id into n;
+      return jsonb_build_object('ok',true,'id',n);
+    end if;
+    if coalesce(p_data->>'id','') !~ '^[0-9]{1,18}$' then raise exception 'GALAXY_INVALID'; end if;
+    select * into r from voc_private.galaxy_structures where id=(p_data->>'id')::bigint;
+    if r.id is null then raise exception 'GALAXY_NOT_FOUND'; end if;
+    if not (r.side='rep' and v_ed_rep or r.side='cis' and v_ed_cis) then raise exception 'GALAXY_SIDE_FORBIDDEN'; end if;
+    delete from voc_private.galaxy_structures where id=r.id;
+    return jsonb_build_object('ok',true);
   end if;
 
   -- Версия 7: контроль и флоты — редакторы своей стороны (владелец — обеих).
@@ -1439,6 +1477,7 @@ begin
     delete from voc_private.galaxy_maps where planet_id=p_data->>'id';
     delete from voc_private.galaxy_control where planet_id=p_data->>'id';
     delete from voc_private.galaxy_fleets where planet_id=p_data->>'id';
+    delete from voc_private.galaxy_structures where planet_id=p_data->>'id';
     return jsonb_build_object('ok',true);
   elsif p_action='rescan' then
     -- Заново разложить новости за 30 дней (без повторной траты квоты ИИ).
@@ -1592,6 +1631,7 @@ begin
     for r in select p.id from voc_private.galaxy_planets p
       where lower(p.name) in ('рит','риит') and p.approx and p.site<>''
         and not exists(select 1 from voc_private.galaxy_maps m where m.planet_id=p.id)
+        and not exists(select 1 from voc_private.galaxy_structures b where b.planet_id=p.id)
         and not exists(select 1 from voc_private.galaxy_fleets f where f.planet_id=p.id and f.source='manual')
         and not exists(select 1 from voc_private.galaxy_control c where c.planet_id=p.id and c.source='manual')
         and not exists(select 1 from voc_private.galaxy_planets q where q.near=p.id)
