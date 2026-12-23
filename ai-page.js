@@ -1,7 +1,7 @@
 /* Dedicated editorial page. No provider key is accepted or stored in the browser. */
 (function(){
  'use strict';
- const build='20261231-images-119';window.VocBuildGuard?.loaded(build);
+ const build='20261231-gallery-120';window.VocBuildGuard?.loaded(build);
  if(window.VocBuildGuard&&window.VocBuildGuard.build!==build)return;
  const $=id=>document.getElementById(id),config=window.VOC_SYNC_CONFIG?.supabase;
  let shadowCan=false,shadowBlock=null;
@@ -243,7 +243,7 @@
   if(permissions().settings&&!item.mirrorError){if(search)card.append(button('Проверить и добавить',()=>{const form=$('aiMediaForm');['title','url','source','credit','license','tags'].forEach(k=>form.elements[k].value=item[k]||'');form.elements.rights.checked=false;form.scrollIntoView({behavior:'smooth'});}));else card.append(button('Убрать из медиатеки',()=>{if(confirm('Убрать иллюстрацию из будущего подбора? Уже опубликованные статьи не изменятся.'))void action(()=>rpc('remove_media',{id:item.id}),'Иллюстрация убрана.');}));}
   return card;
  }
- document.querySelectorAll('[data-tab]').forEach(tab=>tab.addEventListener('click',()=>{if(busy)return;document.querySelectorAll('.ai-tab').forEach(e=>e.hidden=e.id!=='aiTab-'+tab.dataset.tab);document.querySelectorAll('[data-tab]').forEach(e=>e.classList.toggle('active',e===tab));closeDraft();}));
+ document.querySelectorAll('[data-tab]').forEach(tab=>tab.addEventListener('click',()=>{if(busy)return;document.querySelectorAll('.ai-tab').forEach(e=>e.hidden=e.id!=='aiTab-'+tab.dataset.tab);document.querySelectorAll('[data-tab]').forEach(e=>e.classList.toggle('active',e===tab));closeDraft();if(tab.dataset.tab==='media')void showCatalog();}));
  $('aiCloseDraft').onclick=closeDraft;
  $('aiNew').onclick=()=>void action(async()=>{const item=await rpc('new');selected=item;},'Новый черновик создан. Опишите задачу ниже.');
  $('aiTopicForm').onsubmit=event=>{
@@ -370,6 +370,37 @@
   }catch(error){if(generation===identity&&canEdit())output.textContent='Проверка не выполнена: '+error.message;}
   finally{if(generation===identity)lock(false);}
  };
+ let catalogueRows=null,catalogueGeneration=0;
+ function cataloguePreview(row){
+  try{const url=new URL(row.image);if(url.protocol!=='https:'||url.hostname!=='lumiere-a.akamaihd.net'||url.username||url.password||url.hash||!url.pathname.startsWith('/v1/images/')||url.searchParams.size!==1||!url.searchParams.has('region'))return '';url.searchParams.set('width','320');return url.href;}catch(_){return '';}
+ }
+ function catalogueCard(row){
+  const card=element('article',undefined,'ai-media-card'),preview=cataloguePreview(row);
+  if(preview){const img=element('img');img.src=preview;img.alt=row.title||'Иллюстрация';img.loading='lazy';img.referrerPolicy='no-referrer';img.addEventListener('error',()=>{img.hidden=true;},{once:true});card.append(img);}
+  card.append(element('strong',row.title),element('small','Иллюстрация · право на использование не подтверждено'));
+  if(/^https:\/\/www\.starwars\.com\//.test(row.source||'')){const link=element('a','Источник и условия использования');link.href=row.source;link.target='_blank';link.rel='noopener noreferrer';card.append(link);}
+  if(permissions().settings)card.append(button('Проверить и добавить',()=>void action(async()=>{
+   // The already deployed search endpoint prepares bounded server copies only
+   // after an editor chooses a card (the endpoint may prepare up to four results).
+   // Never trust a URL from this JSON directly.
+   const session=identity;if(!permissions().settings)throw Error('Только владелец или помощник может добавить иллюстрацию.');
+   const query=row.place?row.title:row.title.split(/\s+/)[0];
+   const result=await edge({action:'search',query,offset:0});
+   if(session!==identity||!canEdit()||!permissions().settings)throw Error('Сеанс редактора изменился. Повторите выбор.');
+   const image=(result.images||[]).find(m=>m.title===row.title&&m.source===row.source);
+   if(!image||image.mirrorError||image.upstreamUrl!==row.image+'&width=1280'||!/^https:\/\//.test(image.url||''))throw Error('Не удалось подготовить эту копию. Проверьте источник или попробуйте поиск по названию.');
+   const form=$('aiMediaForm');['title','url','source','credit','license','tags'].forEach(k=>form.elements[k].value=image[k]||'');form.elements.rights.checked=false;form.scrollIntoView({behavior:'smooth'});
+  },'Проверьте права и подтвердите добавление в форму ниже.')));
+  return card;
+ }
+ async function showCatalog(){
+  if(!canEdit())return;const session=identity,generation=++catalogueGeneration,status=$('aiCatalogStatus');status.textContent='Загружаем каталог…';
+  try{
+   if(!catalogueRows){const response=await fetch('supabase/functions/ai-editor/databank-catalog.json?v='+encodeURIComponent(build),{cache:'force-cache'});if(!response.ok)throw Error('Каталог недоступен');const data=await response.json();if(!Array.isArray(data))throw Error('Каталог недоступен');catalogueRows=data.filter(row=>row&&!row.legacyOnly&&typeof row.title==='string'&&typeof row.source==='string'&&cataloguePreview(row));}
+   if(session!==identity||generation!==catalogueGeneration||!canEdit())return;
+   $('aiCatalog').replaceChildren(...catalogueRows.map(catalogueCard));status.textContent='Показаны все иллюстрации: '+catalogueRows.length+'.';
+  }catch(_){if(session===identity&&generation===catalogueGeneration)status.textContent='Каталог не загрузился. Повторно откройте вкладку или используйте поиск.';}
+ }
  let imageQuery='',imageOffset=null;
  async function searchImages(query,offset,append){
   const generation=identity,result=await edge({action:'search',query,offset});
@@ -409,8 +440,9 @@
  const refreshRow=element('div',undefined,'ai-actions');refreshRow.append(refresh);$('aiWorkspace').prepend(refreshRow);
  if(!config?.url||!config?.publishableKey||!window.VocCloudSync){message('Облачная конфигурация сайта не найдена.',true);$('aiLocked').hidden=false;return;}
  client=window.VocCloudSync(config,{status(text,ok){if(!ok&&text.includes('Облако:'))message(text,true);},snapshot(value){site=value?.state||value||{};workflowUI?.update();},user(value){
-  identity++;topicTime?.reset();draftTime?.reset();scheduleDraftId=null;user=value;workflowUI?.update();lock(false);$('aiCoverCheckResult').textContent='';$('aiCoverCheckResult').hidden=true;user=value;selected=null;providerReady=false;editorTopicsReady=false;backgroundReady=false;recoveryReady=false;calendarSupport=null;generationMemos.clear();topicDraft=null;$('aiShadowTwinBox').hidden=true;$('aiShadowTwin').checked=false;$('aiTopic').value='';$('aiTopicBrief').value='';$('aiTopicStatus').textContent='Проверяем поддержку заданных тем на сервере…';const allowed=canEdit();$('aiLocked').hidden=allowed;$('aiWorkspace').hidden=!allowed;
+  identity++;catalogueGeneration++;$('aiCatalog').replaceChildren();$('aiCatalogStatus').textContent='';topicTime?.reset();draftTime?.reset();scheduleDraftId=null;user=value;workflowUI?.update();lock(false);$('aiCoverCheckResult').textContent='';$('aiCoverCheckResult').hidden=true;user=value;selected=null;providerReady=false;editorTopicsReady=false;backgroundReady=false;recoveryReady=false;calendarSupport=null;generationMemos.clear();topicDraft=null;$('aiShadowTwinBox').hidden=true;$('aiShadowTwin').checked=false;$('aiTopic').value='';$('aiTopicBrief').value='';$('aiTopicStatus').textContent='Проверяем поддержку заданных тем на сервере…';const allowed=canEdit();$('aiLocked').hidden=allowed;$('aiWorkspace').hidden=!allowed;
   $('aiDraftEditor').hidden=true;if(!allowed){$('aiIdentity').textContent=value?.username||'Вход на основном сайте';message('Для доступа нужна роль редактора, помощника или владельца.');return;}
+  if(!$('aiTab-media').hidden)void showCatalog();
   const generation=identity;void shadowAccess(generation);void load().then(()=>{if(generation===identity)message(model.config?.lastError?'Последняя ошибка подготовки (не статус сегодняшнего выпуска): '+(translations[model.config.lastError]||model.config.lastError):'Редакция загружена. Неопубликованные материалы видит только редакция.');}).catch(error=>message(error.message,true));
   void edge({action:'status'}).then(status=>{if(generation!==identity)return;providerReady=status.configured===true;editorTopicsReady=status.editorialTopics===true;backgroundReady=status.backgroundJobs===true;recoveryReady=status.recoveryVersion>=1;calendarSupport=status.calendarVersion>=1;renderDailyPublication();$('aiTopicStatus').textContent=editorTopicsReady&&!backgroundReady?translations.AI_BACKGROUND_REQUIRED:editorTopicsReady?'Можно задать свою тему. Публикация на сайте — только по выбранному вами действию.':'Для этой формы требуется обновление «Темы редактора»: cloud/AI-EDITOR-TOPICS.md. Обычный помощник и план работают отдельно.';const imageInfo=$('aiImageProviderInfo');imageInfo.textContent=['starwars-databank-storage-v3','starwars-databank-variety-v4'].includes(status.images)?databankInfo:'Сервер ещё использует предыдущий источник изображений. Для перехода на официальный Databank требуется установка нового SQL и ai-editor; показанный тест CDN сам источник не переключает. Без земных фото на замену и генерации картинок.';imageInfo.hidden=false;const bank=$('aiTopicBank');bank.replaceChildren();(status.topics||[]).forEach(t=>{const li=element('li');li.append(element('strong',t.label),element('p',t.seed));bank.append(li);});if(!bank.childElementCount)bank.append(element('li','Банк направлений появится после обновления серверной функции.'));$('aiProvider').textContent=providerReady?(status.provider||'ИИ')+' · сервер настроен (доступ к модели ещё требует проверки)':'ИИ · не подключён';}).catch(error=>{if(generation===identity){$('aiProvider').textContent='ИИ · не подключён';message(error.message,true);}});
  }});

@@ -1653,3 +1653,42 @@ test('AI quota retry SQL is a repeatable targeted function replacement and prese
   assert.equal((await db.query('select voc_private.ai_failure_ready(i) as ready from voc_private.ai_items i where id=$1',[item.id])).rows[0].ready,true);
  }finally{await db.close();}
 });
+
+test('AI catalogue: every available image is shown lazily without search or storage, preparation is explicit and verifies exact upstream',async()=>{
+ const dom=new JSDOM(fs.readFileSync('ai.html','utf8'),{url:'https://site.test/ai.html',runScripts:'outside-only'}),w=dom.window;
+ const catalogue=JSON.parse(fs.readFileSync('supabase/functions/ai-editor/databank-catalog.json','utf8'));
+ const target=catalogue.find(r=>r.slug==='naboo-cruiser-room-concept');const calls=[];
+ w.VocAccess=require('../vendor/access-model');w.VOC_SYNC_CONFIG={supabase:{url:'https://project.supabase.co',publishableKey:'public'}};
+ w.fetch=async(url,opts)=>{
+  if(String(url).includes('databank-catalog.json')){calls.push({action:'catalogue'});return Response.json(catalogue);}
+  const data=JSON.parse(opts.body);if(String(url).includes('/functions/')){
+   if(data.action==='status')return Response.json({configured:true,images:'starwars-databank-variety-v4'});
+   calls.push(data);return Response.json({images:[{title:target.title,source:target.source,upstreamUrl:target.image+'&width=1280',url:'https://project.supabase.co/storage/v1/object/public/voc-ai-covers/test.jpg',credit:'Автор на странице',license:'Несвободное изображение; разрешение не подтверждено',tags:target.terms}],nextOffset:null});
+  }return Response.json({items:[],today:'2026-12-04',media:[],config:{}});
+ };
+ w.VocCloudSync=(_config,h)=>({accessToken:async()=> 'user-token-valid',start:async()=>h.user({key:ids[0],username:'Owner',accessRole:'owner'}),sync:async()=>{}});
+ w.AbortSignal=AbortSignal;w.HTMLElement.prototype.scrollIntoView=function(){};
+ const settle=async()=>{for(let i=0;i<10;i++)await new Promise(setImmediate);};
+ try{
+  w.eval(fs.readFileSync('ai-page.js','utf8'));await settle();const d=w.document;
+  d.querySelector('[data-tab="media"]').click();await settle();
+  const cards=[...d.querySelectorAll('#aiCatalog article')];assert.equal(cards.length,catalogue.filter(r=>!r.legacyOnly).length);
+  assert.equal(calls.filter(x=>x.action==='search').length,0,'browsing does not search, download into Storage, or approve');
+  assert.ok(cards.every(c=>c.querySelector('img').loading==='lazy'&&new URL(c.querySelector('img').src).searchParams.get('width')==='320'));
+  assert.ok(!cards.some(c=>catalogue.filter(r=>r.legacyOnly).some(r=>c.querySelector('strong').textContent===r.title)));
+  const chosen=cards.find(c=>c.querySelector('strong').textContent===target.title);assert.equal(chosen.querySelector('a').href,target.source);
+  chosen.querySelector('button').click();await settle();assert.equal(calls.filter(x=>x.action==='search').length,1);
+  assert.equal(calls.find(x=>x.action==='search').query,'Каюта');
+  const form=d.getElementById('aiMediaForm');assert.equal(form.elements.title.value,target.title);assert.equal(form.elements.rights.checked,false);
+  assert.equal(form.elements.url.value,'https://project.supabase.co/storage/v1/object/public/voc-ai-covers/test.jpg');
+ }finally{w.close();}
+});
+
+test('AI catalogue: each direct card lookup finds its exact reviewed entry within the installed endpoint page',async()=>{
+ const {DATABANK_CATALOG,searchDatabank}=await import('../supabase/functions/ai-editor/databank-images.mjs');
+ for(const row of DATABANK_CATALOG.filter(r=>!r.legacyOnly)){
+  const query=row.place?row.title:row.title.split(/\s+/)[0];
+  assert.ok(query.length>=2&&query.length<=100);
+  assert.ok(searchDatabank(query).slice(0,4).some(image=>image.url===row.image+'&width=1280'&&image.title===row.title&&image.source===row.source),row.slug);
+ }
+});
