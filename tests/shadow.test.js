@@ -852,8 +852,9 @@ test('Shadow picker: tagged shared catalogue is searchable for CIS and can page 
  const {w,d}=shadowPage('#editor',{canEdit:true,fetch:async(url)=>{requests++;assert.match(url,/databank-catalog\.json\?v=/);return {ok:true,json:async()=>catalogue};}});await tick(40);
  try{
   click(d,'Править');await tick(20);click(d,'🖼 Databank и библиотека');await tick(20);
-  const galleries=()=>[...d.querySelectorAll('.picker .gallery')];assert.equal(galleries()[1].querySelectorAll('button').length,12);
-  for(let n=0;n<Math.ceil(eligible.length/12)-1;n++)click(d,'Показать ещё');assert.equal(galleries()[1].querySelectorAll('button').length,eligible.length);
+  const galleries=()=>[...d.querySelectorAll('.picker .gallery')];assert.equal(galleries()[1].querySelectorAll('button').length,eligible.length);
+  assert.equal(galleries()[1].querySelectorAll('img[loading=lazy]').length,eligible.length);
+  assert.ok([...galleries()[1].querySelectorAll('img')].every(img=>new URL(img.src).searchParams.get('width')==='320'));
   assert.ok([...galleries()[1].querySelectorAll('button')].every(button=>!catalogue.filter(row=>row.legacyOnly).some(row=>button.title.includes(row.title))));
   const q=d.querySelector('.picker input');q.value='Раксус переговоры';click(d,'Найти');await tick(20);
   const focused=[...galleries()[1].querySelectorAll('button')];assert.ok(focused.length>0);assert.ok(focused.every(button=>catalogue.some(row=>row.place==='Raxus'&&button.title===row.title+' · '+row.source)));

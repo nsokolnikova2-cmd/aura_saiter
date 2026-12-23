@@ -4,7 +4,7 @@
    Весь текст выводится только через textContent. */
 (function(){
  'use strict';
- const build='20261231-images-119';window.VocBuildGuard?.loaded(build);
+ const build='20261231-gallery-120';window.VocBuildGuard?.loaded(build);
  if(window.VocBuildGuard&&window.VocBuildGuard.build!==build)return;
  const config=window.VOC_SYNC_CONFIG?.supabase;
  const SITE='index.html?post=';
@@ -320,19 +320,20 @@
   const box=$('div',{});let shown=false,searchGeneration=0;
   const q=$('input',{maxlength:'100',placeholder:'Поиск: дроиды, Корусант, флот, Джеонозис…'});
   const results=$('div',{});
-  const tile=(m,review=false)=>$('button',{type:'button','aria-label':m.title||'Выбрать изображение',title:(m.title||'')+(m.source?' · '+m.source:m.own?' · своя библиотека':' · библиотека ИИ-редакции'),bg:m.url,onclick:()=>{if(review&&!confirm('Проверьте источник и права на использование. Изображение должно подходить теме и месту статьи. Использовать эту иллюстрацию?'))return;onPick(m.url);++searchGeneration;box.replaceChildren();shown=false;}});
-  const bankTile=m=>$('div',{class:'bank-tile'},tile(m,true),$('span',{class:'bank-title'},m.title||'Иллюстрация'),/^https:\/\/www\.starwars\.com\//.test(m.source||'')?$('a',{href:m.source,target:'_blank',rel:'noopener noreferrer'},'Источник ↗'):null);
+  const tile=(m,review=false)=>$('button',{type:'button','aria-label':m.title||'Выбрать изображение',title:(m.title||'')+(m.source?' · '+m.source:m.own?' · своя библиотека':' · библиотека ИИ-редакции'),bg:review?undefined:m.url,onclick:()=>{if(review&&!confirm('Проверьте источник и права на использование. Изображение должно подходить теме и месту статьи. Использовать эту иллюстрацию?'))return;onPick(m.url);++searchGeneration;box.replaceChildren();shown=false;}});
+  const bankTile=m=>{
+   const button=tile(m,true);
+   try{const u=new URL(m.url);if(u.protocol==='https:'&&u.hostname==='lumiere-a.akamaihd.net'&&!u.username&&!u.password&&!u.hash&&u.pathname.startsWith('/v1/images/')){u.searchParams.set('width','320');button.append($('img',{src:u.href,alt:'',loading:'lazy',referrerpolicy:'no-referrer'}));}}catch(_){}
+   return $('div',{class:'bank-tile'},button,$('span',{class:'bank-title'},m.title||'Иллюстрация'),/^https:\/\/www\.starwars\.com\//.test(m.source||'')?$('a',{href:m.source,target:'_blank',rel:'noopener noreferrer'},'Источник ↗'):null);
+  };
   const search=()=>{const text=q.value.trim(),generation=++searchGeneration;results.replaceChildren($('p',{class:'hint'},'Поиск…'));
    void Promise.all([call('media',{q:text}).then(r=>r.items||[],()=>[]),databank(text).then(items=>({items}),()=>({items:[],error:true}))]).then(([lib,found])=>{
     if(generation!==searchGeneration||!shown)return;
-    const db=found.items,gallery=$('div',{class:'gallery'}),more=$('button',{type:'button',class:'btn ghost'},'Показать ещё');let shownCount=0;
-    const append=()=>{gallery.append(...db.slice(shownCount,shownCount+12).map(bankTile));shownCount=Math.min(db.length,shownCount+12);more.hidden=shownCount>=db.length;};
-    more.addEventListener('click',append);append();
+    const db=found.items,gallery=$('div',{class:'gallery'},db.map(bankTile));
     results.replaceChildren(
      $('div',{class:'hint'},'БИБЛИОТЕКА'),lib.length?$('div',{class:'gallery'},lib.map(tile)):$('p',{class:'hint'},'Ничего не найдено.'),
      $('div',{class:'hint',style:'margin-top:8px'},'DATABANK «ЗВЁЗДНЫХ ВОЙН»'),
      found.error?$('p',{class:'hint'},'Каталог недоступен. Попробуйте позже.'):db.length?gallery:$('p',{class:'hint'},'Ничего не найдено.'),
-     db.length?more:null,
      $('p',{class:'hint'},'Проверьте соответствие изображения статье и разрешение на использование. Откройте источник под изображением.'));
    });};
   q.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();search();}});
