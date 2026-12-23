@@ -971,3 +971,10 @@ body.touring .map-wrap::after { content: ""; position: absolute; inset: 0; z-ind
   .tour-name { font-size: 19px; }
 }
 .tour-news .t-ctl { color: var(--text); }
+
+/* Спорная территория: иной цвет и штрих, отличимый от обеих сторон. */
+.planet.ctl-contested .ctl-ring { display: block; stroke: #ee9add; stroke-dasharray: 2 2; stroke-width: 2.4; }
+.mini-dots circle.ctl-contested { stroke: #ee9add; stroke-width: 8; }
+.chip.f-contested[aria-pressed="true"], .ctl-set button[aria-pressed="true"].c-contested { border-color: #ee9add; color: #ee9add; }
+.p-ctl.c-contested b, .c-contested { color: #ee9add; }
+.orbit-ctl.c-contested { border-color: #ee9add; }

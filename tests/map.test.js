@@ -714,7 +714,7 @@ test('map control & fleets (update 97): exact control set by editors, fleet pane
   // Карточка: контроль, кнопки редакции, плашка флота с силуэтами и «x3».
   const panel = d.getElementById('panel');
   assert.match(panel.textContent, /Контроль: Республика/);
-  assert.equal(panel.querySelectorAll('.ctl-set button').length, 5, 'Республика, КНС, нейтралы, хатты, нет данных (update 101)');
+  assert.equal(panel.querySelectorAll('.ctl-set button').length, 5, 'older backend does not offer the unsupported status');
   const fp = panel.querySelector('.fleet-panel.fp-rep');
   assert.ok(fp, 'fleet panel');
   assert.deepEqual([...fp.querySelectorAll('img.ship-img')].map(i => i.getAttribute('src')), ['assets/ships/venator.webp', 'assets/ships/arc170.webp'], 'real ship pictures');
@@ -1745,4 +1745,21 @@ test('map 118: invented worlds show their dossier, original buildings, and owner
     assert.equal(g.d.querySelectorAll('#dosText p').length,2,'two readable paragraphs');
     g.w.close();
   }
+});
+
+test('map disputed status on both versions: marker, territory, filter, reason and manual editor action',async()=>{
+ for(const page of ['map.html','map-cis.html']){
+  const pg=cloudPage({page,hash:'#kamino',data:{open:true,isOwner:true,contestedReady:true,edit:{rep:true,cis:true},planets:[],news:[],fleets:[],control:{kamino:'contested',geonosis:'cis'},controlWhy:{kamino:'Бои на Камино'}}});
+  try{
+   await pg.tick(100);const {d,click,api,planet,calls}=pg;
+   assert.equal(api.control.kamino,'contested');assert.ok(planet('kamino').classList.contains('ctl-contested'));
+   assert.equal(api.territoryAt(api.planets.find(p=>p.id==='kamino').x,api.planets.find(p=>p.id==='kamino').y),'contested');
+   assert.match(d.getElementById('panel').textContent,/Спорная территория · бои ВАР и КНС/);
+   assert.match(d.querySelector('#panel .p-why').textContent,/Бои на Камино/);
+   assert.ok(d.querySelector('#panel [data-ctl="contested"]').getAttribute('aria-pressed')==='true');
+   click(d.querySelector('#viewFilter [data-show="contested"]'));assert.ok(!planet('kamino').classList.contains('dim'));assert.ok(planet('geonosis').classList.contains('dim'));
+   click(d.querySelector('#panel [data-ctl="cis"]'));await pg.tick(30);
+   assert.deepEqual(calls.filter(c=>c[0]==='control_set').pop()[1],{planet:'kamino',side:'cis'});
+  }finally{pg.w.close();}
+ }
 });

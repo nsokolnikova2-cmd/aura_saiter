@@ -257,7 +257,7 @@ alter table voc_private.galaxy_seen add column if not exists hint text not null 
 -- news — ИИ по новости, manual — редакция. news_at — время новости: более старая новость не перебивает более новую,
 -- а ручная правка редакции сильнее всех новостей, вышедших до неё. why — заголовок новости.
 alter table voc_private.galaxy_control drop constraint if exists galaxy_control_side_check;
-alter table voc_private.galaxy_control add constraint galaxy_control_side_check check (side in ('rep','cis','neutral','hutt'));
+alter table voc_private.galaxy_control add constraint galaxy_control_side_check check (side in ('rep','cis','neutral','hutt','contested'));
 alter table voc_private.galaxy_control add column if not exists source text not null default 'manual';
 alter table voc_private.galaxy_control add column if not exists news_at timestamptz;
 alter table voc_private.galaxy_control add column if not exists why text not null default '';
@@ -747,7 +747,7 @@ create or replace function voc_private.galaxy_warlike(p_src jsonb) returns boole
 language sql immutable set search_path='' as $$
   select translate(coalesce(concat_ws(' ',p_src->>'title',p_src->>'lead',p_src->>'body'),''),
     'АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ','абвгдеёжзийклмнопрстуфхцчшщъыьэюя')
-    ~ '(захват|освобо|оккупа|штурм|битв|сражени|вторжени|высади|высадк|блокад|осад|капитул|отбит|отбил|пала |пало |пали |падени|сдал|сдач|присоедин|переш[её]л|перешл|нейтралитет|хатт|пират|флот|эскадр|армад|отступ|разгром|уничтож|побед|контрол|занял|заняли|занят|отвёл|отвели|вывел|вывели|оборон|прорыв|гарнизон|мятеж|восстани|переворот)'
+    ~ '(захват|освобо|оккупа|штурм|битв|сражени|(^|[^а-яёa-z])(бой|бои|боя|бою|бо[её]в)|вторжени|высади|высадк|блокад|осад|капитул|отбит|отбил|пала |пало |пали |падени|сдал|сдач|присоедин|переш[её]л|перешл|нейтралитет|хатт|пират|флот|эскадр|армад|отступ|разгром|уничтож|побед|контрол|занял|заняли|занят|отвёл|отвели|вывел|вывели|оборон|прорыв|гарнизон|мятеж|восстани|переворот)'
 $$;
 
 -- Разложить одну новость по планетам (заново). Связи от ИИ остаются, только если база ничего не нашла
@@ -934,19 +934,25 @@ begin
         v_title:=left(coalesce(v_src->>'title',''),300);
         n:=0;
         for x in select * from jsonb_array_elements(case when jsonb_typeof(p_data->'control')='array' then p_data->'control' else '[]' end) limit 4 loop
-          continue when jsonb_typeof(x)<>'object' or coalesce(x->>'side','') not in ('rep','cis','neutral','hutt');
+          continue when jsonb_typeof(x)<>'object' or coalesce(x->>'side','') not in ('rep','cis','neutral','hutt','contested');
           v_id:=voc_private.galaxy_find(left(coalesce(x->>'planet',''),40));
           continue when v_id is null;
+          perform pg_advisory_xact_lock(hashtext('voc-galaxy-control'),hashtext(v_id));
           select k.side into v_side from voc_private.galaxy_control k where k.planet_id=v_id;
-          continue when v_side is not distinct from x->>'side';
           continue when exists(select 1 from voc_private.galaxy_control k where k.planet_id=v_id
             and (k.source='manual' and k.updated_at>r.posted_at or k.source='news' and k.news_at>r.posted_at));
+          -- A later confirmation of the same status must advance its timestamp too:
+          -- otherwise an older report processed out of order can undo it.
+          if v_side is not distinct from x->>'side' then
+            update voc_private.galaxy_control set source='news',news_at=r.posted_at,why=v_title,updated_at=now() where planet_id=v_id;
+            continue;
+          end if;
           insert into voc_private.galaxy_control(planet_id,side,source,news_at,why,updated_at) values(v_id,x->>'side','news',r.posted_at,v_title,now())
           on conflict (planet_id) do update set side=excluded.side,source='news',news_at=excluded.news_at,why=excluded.why,updated_at=now();
           insert into voc_private.galaxy_log(site,post_id,title,result,detail)
           values(v_site,v_post,v_title,'control',coalesce((select name from voc_private.galaxy_catalog where id=v_id),(select name from voc_private.galaxy_planets where id=v_id),v_id)
-            ||': '||case v_side when 'rep' then 'Республика' when 'cis' then 'КНС' when 'neutral' then 'нейтралы' when 'hutt' then 'хатты и пираты' else 'нет данных' end
-            ||' → '||case x->>'side' when 'rep' then 'Республика' when 'cis' then 'КНС' when 'neutral' then 'нейтралы' else 'хатты и пираты' end);
+            ||': '||case v_side when 'rep' then 'Республика' when 'cis' then 'КНС' when 'neutral' then 'нейтралы' when 'hutt' then 'хатты и пираты' when 'contested' then 'спорная территория' else 'нет данных' end
+            ||' → '||case x->>'side' when 'rep' then 'Республика' when 'cis' then 'КНС' when 'neutral' then 'нейтралы' when 'contested' then 'спорная территория' else 'хатты и пираты' end);
           n:=n+1;
         end loop;
         for x in select * from jsonb_array_elements(case when jsonb_typeof(p_data->'fleets')='array' then p_data->'fleets' else '[]' end) limit 4 loop
@@ -1154,7 +1160,7 @@ begin
       where v_is_owner or f.visible='all' or f.visible=v_side
         or (f.side='rep' and f.visible='rep' and v_ed_rep) or (f.side='cis' and f.visible='cis' and v_ed_cis);
     return jsonb_build_object('version',1,'isOwner',v_is_owner,'open',c.open,'news',v_list,'planets',v_known,'maps',v_maps,
-      'control',v_ctl,'controlWhy',v_why,'fleets',v_fleets,
+      'control',v_ctl,'controlWhy',v_why,'contestedReady',true,'fleets',v_fleets,
       -- Версия 10: смены сторон за полгода (машина времени). Стороны на карте видят все — история тоже общая.
       'controlLog',(select coalesce(jsonb_agg(jsonb_build_object('planet',h.planet_id,'prev',h.prev,'side',h.side,
           'at',(extract(epoch from h.at)*1000)::bigint) order by h.id desc),'[]')
@@ -1185,7 +1191,8 @@ begin
       if not exists(select 1 from voc_private.galaxy_catalog where id=v_id) and not exists(select 1 from voc_private.galaxy_planets where id=v_id) then
         raise exception 'GALAXY_NOT_FOUND'; end if;
       v_side:=coalesce(p_data->>'side','');
-      if v_side not in ('rep','cis','neutral','hutt','') then raise exception 'GALAXY_INVALID'; end if;
+      if v_side not in ('rep','cis','neutral','hutt','contested','') then raise exception 'GALAXY_INVALID'; end if;
+      perform pg_advisory_xact_lock(hashtext('voc-galaxy-control'),hashtext(v_id));
       -- Ставить или снимать контроль может редактор любой стороны: карта одна на всех, решение — общее.
       if v_side='' then delete from voc_private.galaxy_control where planet_id=v_id;
       else
@@ -1657,7 +1664,7 @@ select jsonb_build_object('планет_на_карте',(select count(*) from v
   'флотов',(select count(*) from voc_private.galaxy_fleets),
   'планет_под_контролем',(select count(*) from voc_private.galaxy_control),
   'стороны',(select jsonb_object_agg(x.side,x.n) from (select case side when 'rep' then 'Республика' when 'cis' then 'КНС'
-    when 'neutral' then 'нейтралы' else 'хатты и пираты' end side,count(*) n from voc_private.galaxy_control group by 1) x),
+    when 'neutral' then 'нейтралы' when 'contested' then 'спорная территория' else 'хатты и пираты' end side,count(*) n from voc_private.galaxy_control group by 1) x),
   'военных_новостей_в_очереди_ИИ',(select count(*) from voc_private.galaxy_seen where war='queued'),
   'заявок разработчику',(select count(*) from voc_private.galaxy_requests where status<>'done'),
   'смен_сторон_в_истории',(select count(*) from voc_private.galaxy_control_log),

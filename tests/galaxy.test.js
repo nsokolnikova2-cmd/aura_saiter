@@ -1034,3 +1034,72 @@ test('galaxy 118: a news control for a new profiled planet supersedes its provis
   assert.equal((await db.query('select source from voc_private.galaxy_control where planet_id=$1',[miro.id])).rows[0].source,'news');
   await db.close();
 });
+
+test('galaxy contested: strict AI evidence, editorial control, chronological updates, no queue reset and repeatable targeted SQL', async () => {
+  const {warAnswer, PROMPT_WAR} = await load();
+  assert.match(PROMPT_WAR, /contested/); assert.match(PROMPT_WAR, /прошл/);
+  const known = [{name:'Кристофсис',forms:['Кристофсисе']},{name:'Набу',forms:[]}];
+  const proposal = {control:[{planet:'Кристофсис',side:'contested'}],fleets:[]};
+  assert.equal(warAnswer(proposal,{title:'Бои на Кристофсисе',text:'Клоны Республики сражаются с дроидами КНС.'},known).control[0].side,'contested');
+  assert.equal(warAnswer(proposal,{title:'Бои на Кристофсисе',text:'Клоны Республики сражаются с пиратами.'},known).control.length,0);
+  assert.equal(warAnswer(proposal,{title:'Кристофсис',text:'Клоны и дроиды потребовали переговоры.'},known).control.length,0);
+  assert.equal(warAnswer(proposal,{title:'Кашиик',text:'Республика и КНС ведут бои.'},known).control.length,0);
+  const db=await database();try{
+    await db.exec(fs.readFileSync('tests/fixtures/galaxy-contested-v14.sql','utf8'));
+    await call(db,owner,'map');
+    const sql=fs.readFileSync('cloud/galaxy-contested.sql','utf8');
+    const snap=async()=> (await db.query(`select
+      (select jsonb_agg(to_jsonb(t) order by planet_id) from voc_private.galaxy_control t) control,
+      (select jsonb_agg(to_jsonb(t) order by site,post_id) from voc_private.galaxy_seen t) seen,
+      (select jsonb_agg(to_jsonb(t) order by id) from voc_private.galaxy_fleets t) fleets,
+      (select to_jsonb(t) from voc_private.galaxy_config t) config`)).rows[0];
+    const before=await snap();await db.exec(sql);await db.exec(sql);assert.deepEqual(await snap(),before,'upgrade must not alter existing rows');
+    assert.equal((await db.query("select voc_private.galaxy_warlike('{\"title\":\"На Кристофсисе идут бои\"}'::jsonb) v")).rows[0].v,true);
+    await assert.rejects(call(db,member,'control_set',{planet:'christophsis',side:'contested'}),/GALAXY_EDITOR_REQUIRED/);
+    await call(db,owner,'control_set',{planet:'christophsis',side:'contested'});
+    assert.equal((await call(db,null,'map',{side:'cis'})).control.christophsis,'contested');
+    assert.equal((await call(db,null,'map',{side:'rep'})).control.christophsis,'contested');
+    assert.equal((await db.query("select side from voc_private.galaxy_control_log where planet_id='christophsis' order by id desc limit 1")).rows[0].side,'contested');
+    const secret=await token(db);
+    const war=async(post,side)=>{await db.exec('set role service_role');try{return await db.query("select public.voc_galaxy('war',$1::jsonb)",[JSON.stringify({token:secret,site:'voc',postId:post,result:'ok',control:[{planet:'Кристофсис',side}]})]);}finally{await db.exec('reset role');}};
+    await war('p-war','cis');assert.equal((await call(db,null,'map')).control.christophsis,'contested','news older than manual edit cannot overwrite it');
+    await db.exec("update voc_private.galaxy_seen set posted_at=now()+interval '1 minute' where post_id='p-war'; update voc_private.galaxy_seen set posted_at=now()+interval '3 minute' where post_id='p-body'; update voc_private.galaxy_seen set posted_at=now()+interval '2 minute' where post_id='p-default'");
+    await war('p-war','contested');await war('p-body','contested');await war('p-default','cis');
+    assert.equal((await call(db,null,'map')).control.christophsis,'contested','a newer confirmation blocks a stale intervening report');
+    await db.exec("update voc_private.galaxy_seen set posted_at=now()+interval '4 minute' where post_id='p-default'");
+    await war('p-default','cis');assert.equal((await call(db,null,'map')).control.christophsis,'cis','later conclusive result replaces disputed status');
+    await db.exec(sql);assert.equal((await call(db,null,'map')).control.christophsis,'cis');
+  }finally{await db.close();}
+});
+
+test('galaxy contested upgrade refuses unknown function versions without altering control or queue', async()=>{
+ const db=await database();try{
+  await db.exec("create or replace function voc_private.galaxy_warlike(p_src jsonb) returns boolean language sql immutable set search_path='' as $$select false$$;");
+  const before=(await db.query('select count(*)::int n from voc_private.galaxy_control')).rows[0].n;
+  await assert.rejects(db.exec(fs.readFileSync('cloud/galaxy-contested.sql','utf8')),/GALAXY_CONTESTED_REQUIRES_VERSION_14/);
+  await db.exec('rollback');assert.equal((await db.query('select count(*)::int n from voc_private.galaxy_control')).rows[0].n,before);
+ }finally{await db.close();}
+});
+
+test('galaxy contested flows from a new battle article through galaxy-ai and the RPC to both maps',async()=>{
+ const db=await database();try{
+  const post={id:'p-battle',createdAt:Date.now()-1000,title:'Бои на Кристофсисе продолжаются',lead:'ВАР и КНС сражаются за планету.',categoryLine:'ВОЙНА | КРИСТОФСИС',paragraphs:['Клоны отражают атаки дроидов. Итог боя ещё не известен.']};
+  await db.query("update public.voc_room set state=jsonb_set(state,'{articles,p-battle}',$1::jsonb),state_revision=state_revision+1 where id=1",[JSON.stringify(post)]);
+  await call(db,owner,'map');
+  await db.exec("update voc_private.galaxy_seen set ai='done',war=case when post_id='p-battle' then 'queued' else 'done' end");
+  const {createGalaxyHandler,PROMPT_WAR}=await load();let asked=0;
+  const handler=createGalaxyHandler({supabaseUrl:'https://project.supabase.co',serviceKey:'service',workerUrl:'https://ai.example.workers.dev',workerSecret:'x'.repeat(40),freeTierConfirmed:'true',
+   fetch:async(url,opts)=>{
+    if(url.startsWith('https://project.supabase.co/rest/v1/rpc/voc_galaxy')){
+     const body=JSON.parse(opts.body);await db.exec('set role service_role');
+     try{const row=(await db.query('select public.voc_galaxy($1,$2::jsonb) r',[body.p_action,JSON.stringify(body.p_data)])).rows[0].r;return {ok:true,status:200,text:async()=>JSON.stringify(row)};}
+     finally{await db.exec('reset role');}
+    }
+    const request=JSON.parse(opts.body);assert.equal(request.system,PROMPT_WAR);assert.match(JSON.parse(request.prompt).title,/Кристофсисе/);asked++;
+    return {ok:true,status:200,json:async()=>({text:JSON.stringify({control:[{planet:'Кристофсис',side:'contested',why:'Идёт сражение'}],fleets:[]})})};
+   }});
+  await handler(new Request('https://f.test',{method:'POST',body:JSON.stringify({token:await token(db)})}));
+  assert.equal(asked,1);const rep=await call(db,null,'map',{side:'rep'}),cis=await call(db,null,'map',{side:'cis'});
+  assert.equal(rep.control.christophsis,'contested');assert.equal(cis.control.christophsis,'contested');assert.equal(rep.controlWhy.christophsis,post.title);
+ }finally{await db.close();}
+});

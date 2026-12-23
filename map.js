@@ -1035,10 +1035,10 @@
 
   /* ---------- контроль и флоты (обновление 97): ставят редакторы; контроль точный — Республика, КНС или ничья ---------- */
   var SHIPS = window.VocGalaxyShips || {classes: [], byId: {}, sides: {rep: {name: 'Республика', fleet: 'Флот Республики'}, cis: {name: 'КНС', fleet: 'Флот КНС'}}};
-  var control = {}, controlWhy = {}, fleets = [], fleetsBy = {}, edit = null;
+  var control = {}, controlWhy = {}, fleets = [], fleetsBy = {}, edit = null, contestedReady = false;
   // Обновление 101: ещё две стороны — нейтральные миры и хатты с пиратами.
-  var CTL_NAME = {rep: 'Республика', cis: 'КНС', neutral: 'Нейтралы', hutt: 'Хатты и пираты'};
-  var CTL_SIDES = ['rep', 'cis', 'neutral', 'hutt'];
+  var CTL_NAME = {rep: 'Республика', cis: 'КНС', neutral: 'Нейтралы', hutt: 'Хатты и пираты', contested: 'Спорная территория · бои ВАР и КНС'};
+  var CTL_SIDES = ['rep', 'cis', 'neutral', 'hutt', 'contested'];
   function canEdit(side) { return !!(edit && (side ? edit[side] : (edit.rep || edit.cis))); }
   function setControl(map, list, why) {
     control = {}; controlWhy = {};
@@ -1156,9 +1156,12 @@
   function ctlButtons(p) {
     if (!canEdit() || !Cloud) return '';
     var c = control[p.id] || '';
-    return '<div class="ctl-set" role="group" aria-label="Контроль планеты">' + [['rep', 'Республика'], ['cis', 'КНС'], ['neutral', 'Нейтралы'], ['hutt', 'Хатты'], ['', 'Нет данных']].map(function (o) {
+    var opts = [['rep', 'Республика'], ['cis', 'КНС'], ['neutral', 'Нейтралы'], ['hutt', 'Хатты']];
+    if (contestedReady) opts.push(['contested', '⚔ Спорная']);
+    opts.push(['', 'Нет данных']);
+    return '<div class="ctl-set" role="group" aria-label="Контроль планеты">' + opts.map(function (o) {
       return '<button type="button" data-ctl="' + o[0] + '" class="c-' + (o[0] || 'free') + '" aria-pressed="' + (c === o[0]) + '">' + o[1] + '</button>';
-    }).join('') + '</div>';
+    }).join('') + '</div><small class="p-why">' + (contestedReady ? 'Спорный статус: идут бои ВАР и КНС. Поздние новости могут обновить его; проверяйте решения ИИ. Для автоматической работы нужна обновлённая функция galaxy-ai.' : 'Для спорного статуса нужно установить обновление SQL карты.') + '</small>';
   }
   // Панель флота, как на загрузочных экранах: рамка цвета стороны, название, силуэты кораблей с «×N».
   function fleetPanel(f, compact) {
@@ -1661,6 +1664,7 @@
       ['cis', 'КНС', planets.filter(function (p) { return control[p.id] === 'cis'; }).length],
       ['neutral', 'Нейтралы', planets.filter(function (p) { return control[p.id] === 'neutral'; }).length],
       ['hutt', 'Хатты и пираты', planets.filter(function (p) { return control[p.id] === 'hutt'; }).length],
+      ['contested', '⚔ Спорные', planets.filter(function (p) { return control[p.id] === 'contested'; }).length],
       ['free', 'Без стороны', planets.filter(function (p) { return !control[p.id]; }).length],
       ['fleets', '⚔ С флотами', planets.filter(function (p) { return fleetsOf(p).length; }).length]];
     $('viewFilter').innerHTML = chips.map(function (s) {
@@ -2023,8 +2027,8 @@
 
   // Территории сторон: мягкая заливка вокруг планет (Республика — синяя, КНС — красная), на стыке сторон — яркая линия фронта.
   // Считается один раз на холсте при смене сторон (ячейки «чья ближайшая планета», с затуханием от планеты) и ставится картинкой.
-  var TERR_COL = {rep: [56, 140, 255], cis: [255, 62, 52], neutral: [190, 198, 210], hutt: [236, 182, 70]};
-  var TERR_A = {rep: 0.42, cis: 0.42, neutral: 0.1, hutt: 0.16};
+  var TERR_COL = {rep: [56, 140, 255], cis: [255, 62, 52], neutral: [190, 198, 210], hutt: [236, 182, 70], contested: [219, 109, 205]};
+  var TERR_A = {rep: 0.42, cis: 0.42, neutral: 0.1, hutt: 0.16, contested: 0.28};
   var TERR_R = 118;   // радиус «влияния» планеты в мировых единицах
   var terrLayer = el('g', {'class': 'territory', 'aria-hidden': 'true'}, null);
   world.insertBefore(terrLayer, laneLayer);
@@ -2412,6 +2416,7 @@
     setNews(data.news);
     setMaps(data.maps);
     setHistory(data.controlLog);
+    contestedReady = data.contestedReady === true;
     setControl(data.control, data.fleets, data.controlWhy);
     computeFx();
     renderTimeBar();
