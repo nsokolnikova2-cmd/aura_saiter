@@ -2,7 +2,10 @@
 // Binding: Workers AI named AI. Secret: AI_SHARED_SECRET (at least 32 characters).
 // Never put this secret into the website or send it in chat.
 const MODEL = '@cf/google/gemma-4-26b-a4b-it';
-const MAX_BYTES = 180000;
+// UTF-8 Russian text can occupy several bytes per character, and the Edge
+// adapter JSON-encodes the already-serialized prompt again. Allow that overhead
+// without removing the separate per-field character limits below.
+const MAX_BYTES = 1000000;
 const json = (value, status = 200) => Response.json(value, {
   status, headers: { 'Cache-Control': 'no-store' }
 });
@@ -62,7 +65,7 @@ export default {
     } catch { return json({ error: 'INVALID_JSON' }, 400); }
     if (!input || typeof input.system !== 'string' || !input.system.trim() ||
         input.system.length > 12000 || typeof input.prompt !== 'string' ||
-        !input.prompt.trim() || input.prompt.length > 160000) {
+        !input.prompt.trim() || input.prompt.length > 240000) {
       return json({ error: 'INVALID_INPUT' }, 400);
     }
     try {
