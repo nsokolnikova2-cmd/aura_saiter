@@ -4,7 +4,7 @@
    Весь текст выводится только через textContent. */
 (function(){
  'use strict';
- const build='20261231-maps-118';window.VocBuildGuard?.loaded(build);
+ const build='20261231-images-119';window.VocBuildGuard?.loaded(build);
  if(window.VocBuildGuard&&window.VocBuildGuard.build!==build)return;
  const config=window.VOC_SYNC_CONFIG?.supabase;
  const SITE='index.html?post=';
@@ -291,10 +291,16 @@
  // ===== Иллюстрации: Databank, общая библиотека (ИИ-редакция + своя), ссылка, загрузка своего фото =====
  const norm=v=>String(v||'').toLowerCase().replace(/ё/g,'е').replace(/[^a-zа-я0-9]+/g,' ').trim();
  async function databank(query){
-  if(!bank){const r=await fetch('supabase/functions/ai-editor/databank-catalog.json',{cache:'force-cache'});if(!r.ok)throw Error('Databank недоступен');bank=(await r.json()).filter(x=>/^https:\/\//.test(x?.image||''));}
-  const words=norm(query).split(' ').filter(w=>w.length>2);
-  return bank.map((row,i)=>({row,i,score:words.filter(w=>norm(row.title+' '+row.terms+' '+row.slug+' '+(row.placeRu||'')).includes(w)).length}))
-   .filter(x=>!words.length||x.score).sort((a,b)=>b.score-a.score||a.i-b.i).slice(0,24).map(({row})=>({url:row.image+'&width=1280',title:row.title,source:'Databank'}));
+  if(!bank){const r=await fetch('supabase/functions/ai-editor/databank-catalog.json?v='+encodeURIComponent(build),{cache:'force-cache'});if(!r.ok)throw Error('Databank недоступен');bank=(await r.json()).filter(x=>!x?.legacyOnly&&/^https:\/\//.test(x?.image||''));}
+  const text=norm(query),haystack=' '+text+' ';
+  const places=[...new Set(bank.filter(row=>row.place&&[row.place,row.placeRu].some(name=>name&&haystack.includes(' '+norm(name)+' '))).map(row=>row.place))];
+  let rest=haystack;
+  for(const row of bank.filter(r=>places.includes(r.place)))for(const name of [row.place,row.placeRu]){
+   const phrase=norm(name);if(phrase)rest=rest.replaceAll(' '+phrase+' ',' ');
+  }
+  const words=(places.length?rest:text).trim().split(/\s+/).filter(w=>w.length>2&&!['для','про','над','при','планета','планете','планеты','the','and','from'].includes(w));
+  return bank.filter(row=>!places.length||places.includes(row.place)).map((row,i)=>({row,i,score:words.filter(w=>norm(row.title+' '+row.terms+' '+row.slug+' '+(row.placeRu||'')+' '+(row.place||'')).includes(w)).length}))
+   .filter(x=>!words.length||x.score).sort((a,b)=>b.score-a.score||a.i-b.i).map(({row})=>({url:row.image+'&width=1280',title:row.title,source:row.source||'Databank'}));
  }
  async function uploadOwn(file){
   if(!window.VocImageTools||!window.VocMediaStorage)throw Error('Загрузка фото недоступна в этом браузере — вставьте ссылку.');
@@ -311,17 +317,26 @@
   return [$('button',{type:'button',class:'btn ghost',onclick:()=>inputFile.click()},text),inputFile];
  };
  function coverPicker(onPick){
-  const box=$('div',{});let shown=false;
+  const box=$('div',{});let shown=false,searchGeneration=0;
   const q=$('input',{maxlength:'100',placeholder:'Поиск: дроиды, Корусант, флот, Джеонозис…'});
   const results=$('div',{});
-  const tile=m=>$('button',{type:'button',title:(m.title||'')+(m.source?' · '+m.source:m.own?' · своя библиотека':' · библиотека ИИ-редакции'),bg:m.url,onclick:()=>{onPick(m.url);box.replaceChildren();shown=false;}});
-  const search=()=>{const text=q.value.trim();results.replaceChildren($('p',{class:'hint'},'Поиск…'));
-   void Promise.all([call('media',{q:text}).then(r=>r.items||[],()=>[]),databank(text).catch(()=>[])]).then(([lib,db])=>{
+  const tile=(m,review=false)=>$('button',{type:'button','aria-label':m.title||'Выбрать изображение',title:(m.title||'')+(m.source?' · '+m.source:m.own?' · своя библиотека':' · библиотека ИИ-редакции'),bg:m.url,onclick:()=>{if(review&&!confirm('Проверьте источник и права на использование. Изображение должно подходить теме и месту статьи. Использовать эту иллюстрацию?'))return;onPick(m.url);++searchGeneration;box.replaceChildren();shown=false;}});
+  const bankTile=m=>$('div',{class:'bank-tile'},tile(m,true),$('span',{class:'bank-title'},m.title||'Иллюстрация'),/^https:\/\/www\.starwars\.com\//.test(m.source||'')?$('a',{href:m.source,target:'_blank',rel:'noopener noreferrer'},'Источник ↗'):null);
+  const search=()=>{const text=q.value.trim(),generation=++searchGeneration;results.replaceChildren($('p',{class:'hint'},'Поиск…'));
+   void Promise.all([call('media',{q:text}).then(r=>r.items||[],()=>[]),databank(text).then(items=>({items}),()=>({items:[],error:true}))]).then(([lib,found])=>{
+    if(generation!==searchGeneration||!shown)return;
+    const db=found.items,gallery=$('div',{class:'gallery'}),more=$('button',{type:'button',class:'btn ghost'},'Показать ещё');let shownCount=0;
+    const append=()=>{gallery.append(...db.slice(shownCount,shownCount+12).map(bankTile));shownCount=Math.min(db.length,shownCount+12);more.hidden=shownCount>=db.length;};
+    more.addEventListener('click',append);append();
     results.replaceChildren(
      $('div',{class:'hint'},'БИБЛИОТЕКА'),lib.length?$('div',{class:'gallery'},lib.map(tile)):$('p',{class:'hint'},'Ничего не найдено.'),
-     $('div',{class:'hint',style:'margin-top:8px'},'DATABANK «ЗВЁЗДНЫХ ВОЙН»'),db.length?$('div',{class:'gallery'},db.map(tile)):$('p',{class:'hint'},'Ничего не найдено.'));});};
+     $('div',{class:'hint',style:'margin-top:8px'},'DATABANK «ЗВЁЗДНЫХ ВОЙН»'),
+     found.error?$('p',{class:'hint'},'Каталог недоступен. Попробуйте позже.'):db.length?gallery:$('p',{class:'hint'},'Ничего не найдено.'),
+     db.length?more:null,
+     $('p',{class:'hint'},'Проверьте соответствие изображения статье и разрешение на использование. Откройте источник под изображением.'));
+   });};
   q.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();search();}});
-  const open=()=>{if(shown){box.replaceChildren();shown=false;return;}shown=true;
+  const open=()=>{if(shown){++searchGeneration;box.replaceChildren();shown=false;return;}shown=true;
    box.replaceChildren($('div',{class:'picker'},$('div',{class:'row-btns',style:'margin:0 0 8px'},q,$('button',{type:'button',class:'btn ghost',onclick:search},'Найти')),results));search();};
   return {button:$('button',{type:'button',class:'btn ghost',onclick:open},'🖼 Databank и библиотека'),upload:fileButton('⬆ Загрузить своё',url=>{onPick(url);}),box};
  }

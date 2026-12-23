@@ -175,7 +175,43 @@ language sql stable security definer set search_path='' as $$
    'https://www.starwars.com/databank/ryloth',
    'https://www.starwars.com/databank/lothal',
    'https://www.starwars.com/databank/dagobah',
-   'https://www.starwars.com/databank/malastare'
+   'https://www.starwars.com/databank/malastare',
+   'https://www.starwars.com/series/clone-wars/evil-plans-episode-gallery',
+   'https://www.starwars.com/series/clone-wars/heroes-on-both-sides-concept-art-gallery',
+   'https://www.starwars.com/series/clone-wars/evil-plans-concept-art-gallery',
+   'https://www.starwars.com/series/clone-wars/the-mandalore-plot-episode-gallery',
+   'https://www.starwars.com/series/clone-wars/sphere-of-influence-episode-gallery',
+   'https://www.starwars.com/series/clone-wars/heroes-on-both-sides-episode-gallery',
+   'https://www.starwars.com/series/clone-wars/bounty-hunters-episode-gallery',
+   'https://www.starwars.com/series/clone-wars/innocents-of-ryloth-episode-gallery',
+   'https://www.starwars.com/series/clone-wars/bombad-jedi-episode-gallery',
+   'https://www.starwars.com/series/clone-wars/bounty-hunters-concept-art-gallery',
+   'https://www.starwars.com/series/clone-wars/the-mandalore-plot-concept-art-gallery',
+   'https://www.starwars.com/series/clone-wars/assassin-concept-art-gallery',
+   'https://www.starwars.com/series/clone-wars/senate-murders-episode-gallery',
+   'https://www.starwars.com/series/clone-wars/corruption-concept-art-gallery',
+   'https://www.starwars.com/series/clone-wars/jedi-crash-concept-art-gallery',
+   'https://www.starwars.com/series/clone-wars/blue-shadow-virus-episode-gallery',
+   'https://www.starwars.com/series/clone-wars/corruption-episode-gallery',
+   'https://www.starwars.com/series/clone-wars/the-academy-episode-gallery',
+   'https://www.starwars.com/series/clone-wars/trespass-episode-gallery',
+   'https://www.starwars.com/series/clone-wars/pursuit-of-peace-episode-gallery',
+   'https://www.starwars.com/series/clone-wars/senate-spy-episode-gallery',
+   'https://www.starwars.com/series/clone-wars/senate-spy-concept-art-gallery',
+   'https://www.starwars.com/series/clone-wars/water-war-episode-gallery',
+   'https://www.starwars.com/series/clone-wars/liberty-on-ryloth-episode-gallery',
+   'https://www.starwars.com/series/clone-wars/water-war-concept-art-gallery',
+   'https://www.starwars.com/series/clone-wars/landing-at-point-rain-concept-art-gallery',
+   'https://www.starwars.com/series/clone-wars/supply-lines-episode-gallery',
+   'https://www.starwars.com/series/clone-wars/duchess-of-mandalore-episode-gallery',
+   'https://www.starwars.com/series/clone-wars/supply-lines-concept-art-gallery',
+   'https://www.starwars.com/series/clone-wars/liberty-on-ryloth-concept-art-gallery',
+   'https://www.starwars.com/series/clone-wars/blue-shadow-virus-concept-art-gallery',
+   'https://www.starwars.com/series/clone-wars/bombad-jedi-concept-art-gallery',
+   'https://www.starwars.com/series/clone-wars/defenders-of-peace-concept-art-gallery',
+   'https://www.starwars.com/series/clone-wars/children-of-the-force-concept-art-gallery',
+   'https://www.starwars.com/series/clone-wars/hostage-crisis-concept-art-gallery',
+   'https://www.starwars.com/series/clone-wars/innocents-of-ryloth-concept-art-gallery'
   ])
   when 'wookieepedia' then p_source ~ '^https://starwars\.fandom\.com/wiki/File(:|%3[Aa])'
   else false end from voc_private.ai_config where id=1),false)
@@ -1299,7 +1335,8 @@ var databank_catalog_default = [
     placeRu: "лотал",
     image: "https://lumiere-a.akamaihd.net/v1/images/lothal-main_4b6d48c0.jpeg?region=245%2C0%2C1429%2C804",
     source: "https://www.starwars.com/databank/lothal",
-    terms: "landscape city farm пейзаж город ферма"
+    terms: "landscape city farm пейзаж город ферма",
+    legacyOnly: true
   },
   {
     slug: "dagobah",
@@ -1344,7 +1381,8 @@ var databank_catalog_default = [
     placeRu: "лотал",
     image: "https://lumiere-a.akamaihd.net/v1/images/lothal-bio-1_535e05a7.jpeg?region=0%2C0%2C1280%2C720",
     source: "https://www.starwars.com/databank/lothal",
-    terms: "shuttle transport travel city шаттл транспорт город"
+    terms: "shuttle transport travel city шаттл транспорт город",
+    legacyOnly: true
   },
   {
     slug: "lothal",
@@ -1353,7 +1391,8 @@ var databank_catalog_default = [
     placeRu: "лотал",
     image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-o2n9sf_c3d94e73.jpeg?region=0%2C0%2C1280%2C720",
     source: "https://www.starwars.com/databank/lothal",
-    terms: "city architecture infrastructure skyline город архитектура инфраструктура панорама"
+    terms: "city architecture infrastructure skyline город архитектура инфраструктура панорама",
+    legacyOnly: true
   },
   {
     slug: "lothal",
@@ -1362,7 +1401,1108 @@ var databank_catalog_default = [
     placeRu: "лотал",
     image: "https://lumiere-a.akamaihd.net/v1/images/lothal-bio-3_b7083b1b.jpeg?region=0%2C0%2C1280%2C720",
     source: "https://www.starwars.com/databank/lothal",
-    terms: "market bazaar trade food рынок базар торговля кухня"
+    terms: "market bazaar trade food рынок базар торговля кухня",
+    legacyOnly: true
+  },
+  {
+    slug: "evil-plans-droid-spa",
+    title: "Дроидный салон на Корусанте — кадр из «Войн клонов»",
+    place: "Coruscant",
+    placeRu: "корусант",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-bjt8co_e507c34b.jpeg?region=0%2C0%2C1280%2C720",
+    source: "https://www.starwars.com/series/clone-wars/evil-plans-episode-gallery",
+    terms: "droid spa maintenance service astromech R2-D2 робот дроид астромех уход обслуживание салон сервис бытовая жизнь республика republic",
+    manualOnly: true
+  },
+  {
+    slug: "evil-plans-banquet-cake",
+    title: "Подготовка к приёму на Корусанте — кадр из «Войн клонов»",
+    place: "Coruscant",
+    placeRu: "корусант",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-k8ljmt_e0dbabbe.jpeg?region=0%2C0%2C1280%2C720",
+    source: "https://www.starwars.com/series/clone-wars/evil-plans-episode-gallery",
+    terms: "banquet cake food protocol droid Padme Anakin C-3PO прием банкет торт еда десерт протокол дроид падме энакин республика republic",
+    manualOnly: true
+  },
+  {
+    slug: "heroes-both-sides-raxus-art",
+    title: "Подлёт корабля к Раксусу — концепт-арт",
+    place: "Raxus",
+    placeRu: "раксус",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-18pu242_43d2c7d6.jpeg?region=0%2C0%2C1280%2C544",
+    source: "https://www.starwars.com/series/clone-wars/heroes-on-both-sides-concept-art-gallery",
+    terms: "concept art illustration freighter spaceship landing platform architecture city transport концепт арт иллюстрация грузовой корабль посадочная площадка архитектура город транспорт КНС конфедерация CIS separatist separatists сепаратисты",
+    manualOnly: true
+  },
+  {
+    slug: "evil-street-art",
+    title: "Улица Корусанта — концепт-арт",
+    place: "Coruscant",
+    placeRu: "корусант",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-1hvjyzc_aa1b9d29.jpeg?region=0%2C0%2C1280%2C543",
+    source: "https://www.starwars.com/series/clone-wars/evil-plans-concept-art-gallery",
+    terms: "street city pedestrians transport architecture повседневная жизнь улица город пешеходы транспорт архитектура концепт арт иллюстрация республика republic",
+    manualOnly: true
+  },
+  {
+    slug: "evil-residence-art",
+    title: "Интерьер резиденции Падме — концепт-арт",
+    place: "Coruscant",
+    placeRu: "корусант",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-1ftxljz_c715133d.jpeg?region=0%2C0%2C1280%2C543",
+    source: "https://www.starwars.com/series/clone-wars/evil-plans-concept-art-gallery",
+    terms: "interior apartment residence architecture Padme интерьер резиденция квартира падме архитектура концепт арт иллюстрация республика republic",
+    manualOnly: true
+  },
+  {
+    slug: "evil-skyline-art",
+    title: "Резиденция Падме и панорама Корусанта — концепт-арт",
+    place: "Coruscant",
+    placeRu: "корусант",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-z8tvg2_cd93dab7.jpeg?region=0%2C0%2C1280%2C543",
+    source: "https://www.starwars.com/series/clone-wars/evil-plans-concept-art-gallery",
+    terms: "skyline city residence architecture apartment панорама город резиденция архитектура квартира концепт арт иллюстрация республика republic",
+    manualOnly: true
+  },
+  {
+    slug: "mandalore-palace",
+    title: "Дворец Сундари на Мандалоре",
+    place: "Mandalore",
+    placeRu: "мандалор",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-vufzro_223579b6.jpeg?region=0%2C0%2C1280%2C720",
+    source: "https://www.starwars.com/series/clone-wars/the-mandalore-plot-episode-gallery",
+    terms: "Sundari city palace architecture transport shuttle Сундари город дворец архитектура шаттл транспорт мандалор",
+    manualOnly: true
+  },
+  {
+    slug: "sphere-pantoran-delegation",
+    title: "Панторанская делегация на Корусанте",
+    place: "Coruscant",
+    placeRu: "корусант",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-1ohoj6f_f269c488.jpeg?region=0%2C0%2C1280%2C720",
+    source: "https://www.starwars.com/series/clone-wars/sphere-of-influence-episode-gallery",
+    terms: "Pantora Pantoran delegation Papanoida Riyo Chuchi diplomacy senate семья пантора панторанцы делегация папанойда рийо чучи дипломатия сенат республика republic",
+    manualOnly: true
+  },
+  {
+    slug: "sphere-ahsoka-chuchi",
+    title: "Асока и сенатор Чучи",
+    place: "Coruscant",
+    placeRu: "корусант",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-1e20w3_f50b0ffa.jpeg?region=0%2C0%2C1280%2C720",
+    source: "https://www.starwars.com/series/clone-wars/sphere-of-influence-episode-gallery",
+    terms: "Ahsoka Riyo Chuchi diplomacy conversation Pantora асока рийо чучи дипломатия разговор пантора республика republic",
+    manualOnly: true
+  },
+  {
+    slug: "sphere-delegation-ahsoka",
+    title: "Асока и представители Панторы",
+    place: "Coruscant",
+    placeRu: "корусант",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-soaddu_34fcf347.jpeg?region=0%2C0%2C1280%2C720",
+    source: "https://www.starwars.com/series/clone-wars/sphere-of-influence-episode-gallery",
+    terms: "Ahsoka Riyo Chuchi Papanoida Pantora diplomacy асока рийо чучи папанойда пантора дипломатия делегация республика republic",
+    manualOnly: true
+  },
+  {
+    slug: "heroes-senate-hallway",
+    title: "Падме, Энакин и Асока в Сенате",
+    place: "Coruscant",
+    placeRu: "корусант",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-w5zpb5_a24a1faf.jpeg?region=0%2C0%2C1280%2C720",
+    source: "https://www.starwars.com/series/clone-wars/heroes-on-both-sides-episode-gallery",
+    terms: "Padme Anakin Ahsoka senate diplomacy conversation сенат политика дипломатия падме энакин асока республика republic",
+    manualOnly: true
+  },
+  {
+    slug: "heroes-raxus-arrival",
+    title: "Встреча на Раксусе",
+    place: "Raxus",
+    placeRu: "раксус",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-14j2exn_27650992.jpeg?region=0%2C0%2C1280%2C720",
+    source: "https://www.starwars.com/series/clone-wars/heroes-on-both-sides-episode-gallery",
+    terms: "Padme Ahsoka Mina Bonteri diplomacy arrival падме асока мина бонтери дипломатия встреча КНС конфедерация CIS separatist separatists сепаратисты",
+    manualOnly: true
+  },
+  {
+    slug: "heroes-raxus-talks",
+    title: "Переговоры Падме и Мины Бонтери на Раксусе",
+    place: "Raxus",
+    placeRu: "раксус",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-1vgi3qs_37087e83.jpeg?region=0%2C0%2C1280%2C720",
+    source: "https://www.starwars.com/series/clone-wars/heroes-on-both-sides-episode-gallery",
+    terms: "Padme Mina Bonteri talks peace diplomacy переговоры мир дипломатия падме мина бонтери КНС конфедерация CIS separatist separatists сепаратисты",
+    manualOnly: true
+  },
+  {
+    slug: "raxus-senate-bonteri",
+    title: "Выступление Мины Бонтери в Сенате КНС",
+    place: "Raxus",
+    placeRu: "раксус",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-nss6ux_253b3aa9.jpeg?region=0%2C0%2C1280%2C720",
+    source: "https://www.starwars.com/series/clone-wars/heroes-on-both-sides-episode-gallery",
+    terms: "КНС конфедерация сенат сепаратисты Мина Бонтери политика выступление мир переговоры CIS separatist senate Mina Bonteri politics speech peace diplomacy",
+    manualOnly: true
+  },
+  {
+    slug: "raxus-senate-concept",
+    title: "Зал Сената КНС — концепт-арт",
+    place: "Raxus",
+    placeRu: "раксус",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-r9ulqq_8b1193eb.jpeg?region=0%2C0%2C1280%2C544",
+    source: "https://www.starwars.com/series/clone-wars/heroes-on-both-sides-concept-art-gallery",
+    terms: "КНС конфедерация сепаратисты сенат зал политика архитектура концепт арт иллюстрация CIS separatist senate parliament politics architecture concept art",
+    manualOnly: true
+  },
+  {
+    slug: "felucia-farm-village",
+    title: "Фермерская деревня на Фелуции",
+    place: "Felucia",
+    placeRu: "фелуция",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-kpy5ze_84e68415.jpeg?region=0%2C0%2C1280%2C720",
+    source: "https://www.starwars.com/series/clone-wars/bounty-hunters-episode-gallery",
+    terms: "village farm Felucian agriculture countryside landscape деревня ферма фелуцийцы сельское хозяйство поля пейзаж",
+    manualOnly: true
+  },
+  {
+    slug: "rodia-arrival",
+    title: "Падме и Силуд на Родии",
+    place: "Rodia",
+    placeRu: "родия",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-1ew0wz3_c0c08dd0.jpeg?region=0%2C0%2C1280%2C720",
+    source: "https://www.starwars.com/series/clone-wars/bombad-jedi-episode-gallery",
+    terms: "Padme Silood arrival diplomacy Rodian падме силуд прибытие дипломатия родиец республика republic",
+    manualOnly: true
+  },
+  {
+    slug: "rodia-arrest",
+    title: "Падме под охраной дроидов на Родии",
+    place: "Rodia",
+    placeRu: "родия",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-ypajp3_6815b750.jpeg?region=0%2C0%2C1280%2C720",
+    source: "https://www.starwars.com/series/clone-wars/bombad-jedi-episode-gallery",
+    terms: "Padme battle droids arrest capture Trade Federation падме боевые дроиды арест плен торговая федерация КНС CIS",
+    manualOnly: true
+  },
+  {
+    slug: "rodia-jarjar-swamp",
+    title: "Джа-Джа и C-3PO на Родии",
+    place: "Rodia",
+    placeRu: "родия",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-1bz55km_530545cf.jpeg?region=0%2C0%2C1280%2C720",
+    source: "https://www.starwars.com/series/clone-wars/bombad-jedi-episode-gallery",
+    terms: "Jar Jar C-3PO droid ship swamp джаджа дроид корабль болото природа родия",
+    manualOnly: true
+  },
+  {
+    slug: "coruscant-droids-street",
+    title: "Дроиды на улице Корусанта",
+    place: "Coruscant",
+    placeRu: "корусант",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-1gybald_e5b33d11.jpeg?region=0%2C0%2C1280%2C720",
+    source: "https://www.starwars.com/series/clone-wars/evil-plans-episode-gallery",
+    terms: "C-3PO R2-D2 Todo droids city street дроиды улица город повседневная жизнь корусант республика republic",
+    manualOnly: true
+  },
+  {
+    slug: "coruscant-r2-street",
+    title: "R2-D2 на улице Корусанта",
+    place: "Coruscant",
+    placeRu: "корусант",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-1qrnvx5_404df744.jpeg?region=0%2C0%2C1280%2C720",
+    source: "https://www.starwars.com/series/clone-wars/evil-plans-episode-gallery",
+    terms: "R2-D2 astromech droid speeder street астромех дроид спидер улица город корусант республика republic",
+    manualOnly: true
+  },
+  {
+    slug: "ryloth-numa-comfort",
+    title: "Клон успокаивает Нуму в Набате",
+    place: "Ryloth",
+    placeRu: "рилот",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-gzsa8d_92ddaff0.jpeg?region=0%2C0%2C1280%2C720",
+    source: "https://www.starwars.com/series/clone-wars/innocents-of-ryloth-episode-gallery",
+    terms: "Nabat Numa Waxer clone twilek doll помощь нума ваксер клон первая фаза твилек кукла набат рилот республика republic",
+    manualOnly: true
+  },
+  {
+    slug: "ryloth-kenobi-numa",
+    title: "Кеноби и Нума в Набате",
+    place: "Ryloth",
+    placeRu: "рилот",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-1q7sgb4_9453b14f.jpeg?region=0%2C0%2C1280%2C720",
+    source: "https://www.starwars.com/series/clone-wars/innocents-of-ryloth-episode-gallery",
+    terms: "Nabat Numa Kenobi clone troopers phase one нума кеноби клоны первая фаза рилот набат республика republic",
+    manualOnly: true
+  },
+  {
+    slug: "pantora-senate-debate",
+    title: "Обсуждение Панторы в Сенате",
+    place: "Coruscant",
+    placeRu: "корусант",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-1a05s0w_1725cd37.jpeg?region=0%2C0%2C1280%2C720",
+    source: "https://www.starwars.com/series/clone-wars/sphere-of-influence-episode-gallery",
+    terms: "Pantora senate Riyo Chuchi politics diplomacy республика senate пантора сенат рийо чучи политика дипломатия корусант",
+    manualOnly: true
+  },
+  {
+    slug: "felucia-crop-concept",
+    title: "Поля нисиллина на Фелуции — концепт-арт",
+    place: "Felucia",
+    placeRu: "фелуция",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-1ytlqfe_b3950f81.jpeg?region=0%2C0%2C1280%2C616",
+    source: "https://www.starwars.com/series/clone-wars/bounty-hunters-concept-art-gallery",
+    terms: "nysillin crops farm village landscape нисиллин ферма урожай деревня пейзаж концепт арт иллюстрация",
+    manualOnly: true
+  },
+  {
+    slug: "felucia-farmers-concept",
+    title: "Фермеры Фелуции — концепт-арт",
+    place: "Felucia",
+    placeRu: "фелуция",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-11zxb21_92770c00.jpeg?region=0%2C0%2C1280%2C692",
+    source: "https://www.starwars.com/series/clone-wars/bounty-hunters-concept-art-gallery",
+    terms: "farmers farming village фермеры ферма сельское хозяйство деревня концепт арт иллюстрация",
+    manualOnly: true
+  },
+  {
+    slug: "felucia-crash-concept",
+    title: "Крушение шаттла на Фелуции — концепт-арт",
+    place: "Felucia",
+    placeRu: "фелуция",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-1up46zc_47c2f65c.jpeg?region=0%2C0%2C1280%2C692",
+    source: "https://www.starwars.com/series/clone-wars/bounty-hunters-concept-art-gallery",
+    terms: "shuttle crash jungle landscape корабль шаттл крушение джунгли пейзаж концепт арт иллюстрация",
+    manualOnly: true
+  },
+  {
+    slug: "felucia-anakin-concept",
+    title: "Энакин на Фелуции — концепт-арт",
+    place: "Felucia",
+    placeRu: "фелуция",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-1th6ifv_10034763.jpeg?region=0%2C0%2C1280%2C692",
+    source: "https://www.starwars.com/series/clone-wars/bounty-hunters-concept-art-gallery",
+    terms: "Anakin Skywalker jungle rancor энакин скайуокер джунгли ранкор концепт арт иллюстрация",
+    manualOnly: true
+  },
+  {
+    slug: "sundari-city-concept",
+    title: "Город Сундари на Мандалоре — концепт-арт",
+    place: "Mandalore",
+    placeRu: "мандалор",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-dalo0n_30b33652.jpeg?region=0%2C0%2C1280%2C697",
+    source: "https://www.starwars.com/series/clone-wars/the-mandalore-plot-concept-art-gallery",
+    terms: "Sundari city architecture buildings Сундари город архитектура здания концепт арт иллюстрация",
+    manualOnly: true
+  },
+  {
+    slug: "naboo-cruiser-room-concept",
+    title: "Каюта на корабле Набу — концепт-арт",
+    place: "",
+    placeRu: "",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-17r2jug_1078653f.jpeg?region=0%2C0%2C1280%2C851",
+    source: "https://www.starwars.com/series/clone-wars/assassin-concept-art-gallery",
+    terms: "Naboo cruiser Padme quarters room интерьер каюта корабль набу падме концепт арт иллюстрация",
+    manualOnly: true
+  },
+  {
+    slug: "senate-colleagues",
+    title: "Падме и сенаторы Республики",
+    place: "Coruscant",
+    placeRu: "корусант",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-10mjy5h_0d92390c.jpeg?region=0%2C0%2C1280%2C720",
+    source: "https://www.starwars.com/series/clone-wars/senate-murders-episode-gallery",
+    terms: "Padme Onaconda Farr Lolo Purs senate republic politics сенаторы падме онаконда фарр лоло пурс политика республика",
+    manualOnly: true
+  },
+  {
+    slug: "senate-chamber",
+    title: "Заседание Сената Республики",
+    place: "Coruscant",
+    placeRu: "корусант",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-1ckntlf_abd82858.jpeg?region=0%2C0%2C1280%2C720",
+    source: "https://www.starwars.com/series/clone-wars/senate-murders-episode-gallery",
+    terms: "senate chamber republic political assembly сенат заседание республика политика собрание",
+    manualOnly: true
+  },
+  {
+    slug: "senate-investigation",
+    title: "Падме, Бейл Органа и Лоло Пурс",
+    place: "Coruscant",
+    placeRu: "корусант",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-12xj8dv_69570074.jpeg?region=0%2C0%2C1280%2C720",
+    source: "https://www.starwars.com/series/clone-wars/senate-murders-episode-gallery",
+    terms: "Padme Bail Organa Lolo Purs senate investigation падме бейл органа лоло пурс сенат расследование республика",
+    manualOnly: true
+  },
+  {
+    slug: "raxus-bonteri-family",
+    title: "Мина Бонтери и Падме в резиденции на Раксусе",
+    place: "Raxus",
+    placeRu: "раксус",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-ovko93_854c6155.jpeg?region=0%2C0%2C1280%2C720",
+    source: "https://www.starwars.com/series/clone-wars/heroes-on-both-sides-episode-gallery",
+    terms: "Mina Bonteri Padme Ahsoka CIS separatist diplomacy мина бонтери падме асока переговоры КНС конфедерация сепаратисты",
+    manualOnly: true
+  },
+  {
+    slug: "mandalore-city-light",
+    title: "Панорама Мандалора — концепт-арт",
+    place: "Mandalore",
+    placeRu: "мандалор",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-igabnc_c76d0c44.jpeg?region=0%2C0%2C1200%2C675",
+    source: "https://www.starwars.com/series/clone-wars/corruption-concept-art-gallery",
+    terms: "city architecture skyline buildings город архитектура панорама здания концепт арт иллюстрация",
+    manualOnly: true
+  },
+  {
+    slug: "mandalore-dining-art",
+    title: "Обеденный зал на Мандалоре — концепт-арт",
+    place: "Mandalore",
+    placeRu: "мандалор",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-1p2inal_48544dbf.jpeg?region=0%2C0%2C1200%2C675",
+    source: "https://www.starwars.com/series/clone-wars/corruption-concept-art-gallery",
+    terms: "dining room interior table architecture обед стол зал интерьер архитектура концепт арт иллюстрация",
+    manualOnly: true
+  },
+  {
+    slug: "mandalore-pier-art",
+    title: "Причал на Мандалоре — концепт-арт",
+    place: "Mandalore",
+    placeRu: "мандалор",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-1akjczo_320db059.jpeg?region=0%2C0%2C1200%2C675",
+    source: "https://www.starwars.com/series/clone-wars/corruption-concept-art-gallery",
+    terms: "pier port ship transport night причал порт корабль транспорт ночь концепт арт иллюстрация",
+    manualOnly: true
+  },
+  {
+    slug: "maridun-lurmen-village",
+    title: "Деревня лурменов на Маридуне — концепт-арт",
+    place: "Maridun",
+    placeRu: "маридун",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-1cor2cq_ceed1470.jpeg?region=0%2C0%2C1280%2C540",
+    source: "https://www.starwars.com/series/clone-wars/jedi-crash-concept-art-gallery",
+    terms: "Lurmen village night fire community лурмены деревня ночь костер жители концепт арт иллюстрация",
+    manualOnly: true
+  },
+  {
+    slug: "maridun-overlook",
+    title: "Асока и Айла над деревней лурменов — концепт-арт",
+    place: "Maridun",
+    placeRu: "маридун",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-7u6ppm_1aa1387e.jpeg?region=0%2C0%2C1280%2C541",
+    source: "https://www.starwars.com/series/clone-wars/jedi-crash-concept-art-gallery",
+    terms: "Ahsoka Aayla Lurmen village landscape асока айла лурмены деревня пейзаж концепт арт иллюстрация",
+    manualOnly: true
+  },
+  {
+    slug: "maridun-lurmen",
+    title: "Лурмены на Маридуне — концепт-арт",
+    place: "Maridun",
+    placeRu: "маридун",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-8mfpjx_943c14fd.jpeg?region=0%2C0%2C1280%2C548",
+    source: "https://www.starwars.com/series/clone-wars/jedi-crash-concept-art-gallery",
+    terms: "Lurmen people residents лурмены жители община концепт арт иллюстрация",
+    manualOnly: true
+  },
+  {
+    slug: "maridun-tee-aayla",
+    title: "Ти Уот Ка и Айла Секура — концепт-арт",
+    place: "Maridun",
+    placeRu: "маридун",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-13w2312_909ef73b.jpeg?region=0%2C0%2C1280%2C546",
+    source: "https://www.starwars.com/series/clone-wars/jedi-crash-concept-art-gallery",
+    terms: "Tee Watt Kaa Aayla Secura Lurmen conversation ти уот ка айла секура лурмены разговор концепт арт иллюстрация",
+    manualOnly: true
+  },
+  {
+    slug: "naboo-droid-inspection",
+    title: "Осмотр боевого дроида на Набу",
+    place: "Naboo",
+    placeRu: "набу",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-19slhvu_bba3dd33.jpeg?region=0%2C0%2C1280%2C720",
+    source: "https://www.starwars.com/series/clone-wars/blue-shadow-virus-episode-gallery",
+    terms: "Padme droid investigation repair осмотр дроид расследование падме мастерская республика republic",
+    manualOnly: true
+  },
+  {
+    slug: "naboo-scout-landing",
+    title: "Падме и Джа-Джа у корабля на Набу",
+    place: "Naboo",
+    placeRu: "набу",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-1iscy21_e5b44a0e.jpeg?region=0%2C0%2C1280%2C720",
+    source: "https://www.starwars.com/series/clone-wars/blue-shadow-virus-episode-gallery",
+    terms: "Padme Jar Jar landing protective suit ship падме джа джа посадка защитные костюмы корабль",
+    manualOnly: true
+  },
+  {
+    slug: "naboo-tactical-droid",
+    title: "C-3PO и тактический дроид на Набу",
+    place: "Naboo",
+    placeRu: "набу",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-1b4re5u_12f3063f.jpeg?region=0%2C0%2C1280%2C720",
+    source: "https://www.starwars.com/series/clone-wars/blue-shadow-virus-episode-gallery",
+    terms: "C-3PO tactical droid Padme investigation тактический дроид падме расследование республика КНС republic CIS",
+    manualOnly: true
+  },
+  {
+    slug: "mandalore-padme-satine",
+    title: "Падме и Сатин на Мандалоре",
+    place: "Mandalore",
+    placeRu: "мандалор",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-4sw8cm_54cba8a0.jpeg?region=0%2C0%2C1280%2C720",
+    source: "https://www.starwars.com/series/clone-wars/corruption-episode-gallery",
+    terms: "Padme Satine diplomacy conversation падме сатин дипломатия встреча разговор",
+    manualOnly: true
+  },
+  {
+    slug: "mandalore-hospital-visit",
+    title: "Падме и Сатин во время визита в больницу",
+    place: "Mandalore",
+    placeRu: "мандалор",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-oob7xi_8e328578.jpeg?region=0%2C0%2C1280%2C720",
+    source: "https://www.starwars.com/series/clone-wars/corruption-episode-gallery",
+    terms: "Satine Padme hospital doctor meeting сатин падме больница врачи визит",
+    manualOnly: true
+  },
+  {
+    slug: "mandalore-satine-dinner",
+    title: "Сатин за ужином на Мандалоре",
+    place: "Mandalore",
+    placeRu: "мандалор",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-19y6yc5_ee0a5b8b.jpeg?region=0%2C0%2C1280%2C720",
+    source: "https://www.starwars.com/series/clone-wars/corruption-episode-gallery",
+    terms: "Satine dinner conversation dining сатин ужин разговор стол прием",
+    manualOnly: true
+  },
+  {
+    slug: "mandalore-school-visit",
+    title: "Осмотр школы на Мандалоре",
+    place: "Mandalore",
+    placeRu: "мандалор",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-1kdipr8_a21d12fd.jpeg?region=0%2C0%2C1280%2C720",
+    source: "https://www.starwars.com/series/clone-wars/corruption-episode-gallery",
+    terms: "school child inspection Satine Padme школа дети проверка сатин падме",
+    manualOnly: true
+  },
+  {
+    slug: "mandalore-guards-briefing",
+    title: "Стража Сатин получает задание",
+    place: "Mandalore",
+    placeRu: "мандалор",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-btv632_cf7668d6.jpeg?region=0%2C0%2C1280%2C720",
+    source: "https://www.starwars.com/series/clone-wars/corruption-episode-gallery",
+    terms: "guards Satine briefing стража сатин задание проверка",
+    manualOnly: true
+  },
+  {
+    slug: "mandalore-academy-class",
+    title: "Асока ведёт занятие в академии",
+    place: "Mandalore",
+    placeRu: "мандалор",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-1k421k2_099e4bd9.jpeg?region=0%2C0%2C1280%2C720",
+    source: "https://www.starwars.com/series/clone-wars/the-academy-episode-gallery",
+    terms: "Ahsoka academy education students classroom кадеты академия образование урок асока ученики",
+    manualOnly: true
+  },
+  {
+    slug: "mandalore-academy-students",
+    title: "Кадеты академии на занятии",
+    place: "Mandalore",
+    placeRu: "мандалор",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-9hsy9y_4f96119b.jpeg?region=0%2C0%2C1280%2C720",
+    source: "https://www.starwars.com/series/clone-wars/the-academy-episode-gallery",
+    terms: "cadets students classroom school education кадеты ученики аудитория школа образование",
+    manualOnly: true
+  },
+  {
+    slug: "mandalore-academy-discussion",
+    title: "Кадеты обсуждают ситуацию в академии",
+    place: "Mandalore",
+    placeRu: "мандалор",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-cq227j_71c60d6f.jpeg?region=0%2C0%2C1280%2C720",
+    source: "https://www.starwars.com/series/clone-wars/the-academy-episode-gallery",
+    terms: "cadets academy students conversation кадеты академия ученики обсуждение",
+    manualOnly: true
+  },
+  {
+    slug: "orto-riyo-assembly",
+    title: "Рийо Чучи связывается с Ассамблеей Панторы",
+    place: "Orto Plutonia",
+    placeRu: "орто плутония",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-fsh1nj_71931f51.jpeg?region=0%2C0%2C1280%2C720",
+    source: "https://www.starwars.com/series/clone-wars/trespass-episode-gallery",
+    terms: "Riyo Chuchi Pantora assembly hologram diplomacy рийо чучи пантора ассамблея голограмма дипломатия",
+    manualOnly: true
+  },
+  {
+    slug: "orto-chairman-cho",
+    title: "Председатель Чо на Орто-Плутонии",
+    place: "Orto Plutonia",
+    placeRu: "орто плутония",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-wll2oc_3bea8104.jpeg?region=0%2C0%2C1280%2C720",
+    source: "https://www.starwars.com/series/clone-wars/trespass-episode-gallery",
+    terms: "Chairman Cho Pantora meeting председатель чо пантора встреча переговоры",
+    manualOnly: true
+  },
+  {
+    slug: "orto-talz-threepio",
+    title: "C-3PO и тальцы на Орто-Плутонии",
+    place: "Orto Plutonia",
+    placeRu: "орто плутония",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-1uo3p6o_a922b71d.jpeg?region=0%2C0%2C1280%2C720",
+    source: "https://www.starwars.com/series/clone-wars/trespass-episode-gallery",
+    terms: "C-3PO Talz Thi-Sen Pantoran diplomacy тальцы ти сен пантора дроид переговоры дипломатия",
+    manualOnly: true
+  },
+  {
+    slug: "orto-riyo-chuchi",
+    title: "Рийо Чучи на Орто-Плутонии",
+    place: "Orto Plutonia",
+    placeRu: "орто плутония",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-13evo7v_c71aa0e6.jpeg?region=0%2C0%2C1280%2C720",
+    source: "https://www.starwars.com/series/clone-wars/trespass-episode-gallery",
+    terms: "Riyo Chuchi Pantora outpost рийо чучи пантора пост снег",
+    manualOnly: true
+  },
+  {
+    slug: "senate-padme-senators",
+    title: "Падме беседует с сенаторами",
+    place: "Coruscant",
+    placeRu: "корусант",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-p5tmmn_ed918ea9.jpeg?region=0%2C0%2C1280%2C720",
+    source: "https://www.starwars.com/series/clone-wars/pursuit-of-peace-episode-gallery",
+    terms: "Padme senators discussion senate падме сенаторы обсуждение сенат республика republic",
+    manualOnly: true
+  },
+  {
+    slug: "senate-organa-padme",
+    title: "Бейл Органа и Падме",
+    place: "Coruscant",
+    placeRu: "корусант",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-txwg3e_62a9473e.jpeg?region=0%2C0%2C1280%2C720",
+    source: "https://www.starwars.com/series/clone-wars/pursuit-of-peace-episode-gallery",
+    terms: "Bail Organa Padme senators senate бейл органа падме сенаторы сенат республика republic",
+    manualOnly: true
+  },
+  {
+    slug: "senate-padme-organa-discuss",
+    title: "Падме обсуждает законопроект с Органой",
+    place: "Coruscant",
+    placeRu: "корусант",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-pka6zo_6b9a182a.jpeg?region=0%2C0%2C1280%2C720",
+    source: "https://www.starwars.com/series/clone-wars/pursuit-of-peace-episode-gallery",
+    terms: "Padme Bail Organa loan senate finance падме бейл органа кредит сенат финансы республика republic",
+    manualOnly: true
+  },
+  {
+    slug: "senate-farr-padme",
+    title: "Сенатор Фарр и Падме в Сенате",
+    place: "Coruscant",
+    placeRu: "корусант",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-1yy26xl_5bf1a1bf.jpeg?region=0%2C0%2C1280%2C720",
+    source: "https://www.starwars.com/series/clone-wars/pursuit-of-peace-episode-gallery",
+    terms: "Padme Onaconda Farr senate senators падме онаконда фарр сенат сенаторы республика republic",
+    manualOnly: true
+  },
+  {
+    slug: "senate-christo-meeting",
+    title: "Визит к сенатору Кристо",
+    place: "Coruscant",
+    placeRu: "корусант",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-11agq26_a578360f.jpeg?region=0%2C0%2C1280%2C720",
+    source: "https://www.starwars.com/series/clone-wars/pursuit-of-peace-episode-gallery",
+    terms: "Padme Farr Christo meeting senate падме фарр кристо сенатор встреча республика republic",
+    manualOnly: true
+  },
+  {
+    slug: "cato-dod-clovis",
+    title: "Лот Дод встречает делегацию на Като-Неймодии",
+    place: "Cato Neimoidia",
+    placeRu: "като неймодия",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-dhc0vw_9b96e62e.jpeg?region=0%2C0%2C1280%2C720",
+    source: "https://www.starwars.com/series/clone-wars/senate-spy-episode-gallery",
+    terms: "Lott Dod Clovis Trade Federation diplomacy лот дод кловис торговая федерация дипломатия КНС CIS Padme delegation droids падме делегация дроиды",
+    manualOnly: true
+  },
+  {
+    slug: "cis-hologram-conference",
+    title: "Представители организаций КНС на связи с Дуку",
+    place: "Coruscant",
+    placeRu: "корусант",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-1vysexj_a6960af3.jpeg?region=0%2C0%2C1280%2C720",
+    source: "https://www.starwars.com/series/clone-wars/heroes-on-both-sides-episode-gallery",
+    terms: "Dooku hologram separatists banking clan Trade Federation переговоры дуку голограмма КНС сепаратисты банковский клан торговая федерация CIS",
+    manualOnly: true
+  },
+  {
+    slug: "raxus-bonteri-padme-art",
+    title: "Падме и Мина Бонтери на Раксусе — концепт-арт",
+    place: "Raxus",
+    placeRu: "раксус",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-dh6o8_4246c229.jpeg?region=0%2C0%2C1280%2C544",
+    source: "https://www.starwars.com/series/clone-wars/heroes-on-both-sides-concept-art-gallery",
+    terms: "Padme Mina Bonteri diplomacy CIS Padme падме мина бонтери дипломатия КНС сепаратисты концепт арт иллюстрация",
+    manualOnly: true
+  },
+  {
+    slug: "raxus-lux-ahsoka-art",
+    title: "Люкс и Асока на Раксусе — концепт-арт",
+    place: "Raxus",
+    placeRu: "раксус",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-gcp7h9_1d0eb834.jpeg?region=0%2C0%2C1280%2C544",
+    source: "https://www.starwars.com/series/clone-wars/heroes-on-both-sides-concept-art-gallery",
+    terms: "Lux Bonteri Ahsoka garden CIS люкс бонтери асока сад КНС сепаратисты концепт арт иллюстрация",
+    manualOnly: true
+  },
+  {
+    slug: "coruscant-anakin-padme-home",
+    title: "Энакин и Падме дома на Корусанте",
+    place: "Coruscant",
+    placeRu: "корусант",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-x6s6sx_1fd0716b.jpeg?region=0%2C0%2C1280%2C720",
+    source: "https://www.starwars.com/series/clone-wars/senate-spy-episode-gallery",
+    terms: "Anakin Padme home family личная жизнь энакин падме квартира республика republic",
+    manualOnly: true
+  },
+  {
+    slug: "coruscant-padme-anakin-senate",
+    title: "Падме и Энакин в здании Сената",
+    place: "Coruscant",
+    placeRu: "корусант",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-10dnbf_53746cc8.jpeg?region=0%2C0%2C1280%2C720",
+    source: "https://www.starwars.com/series/clone-wars/senate-spy-episode-gallery",
+    terms: "Padme Anakin senate conversation падме энакин сенат разговор республика republic",
+    manualOnly: true
+  },
+  {
+    slug: "coruscant-jedi-council-padme",
+    title: "Падме на встрече с Советом джедаев",
+    place: "Coruscant",
+    placeRu: "корусант",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-17urg6_703bd44f.jpeg?region=0%2C0%2C1280%2C720",
+    source: "https://www.starwars.com/series/clone-wars/senate-spy-episode-gallery",
+    terms: "Padme Anakin Jedi Council meeting падме энакин совет джедаев собрание республика republic",
+    manualOnly: true
+  },
+  {
+    slug: "coruscant-padme-clovis",
+    title: "Падме и Кловис в ресторане Сената",
+    place: "Coruscant",
+    placeRu: "корусант",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-1onuiwk_d89dd761.jpeg?region=0%2C0%2C1280%2C720",
+    source: "https://www.starwars.com/series/clone-wars/senate-spy-episode-gallery",
+    terms: "Padme Clovis dinner senator падме кловис ресторан ужин сенатор республика republic",
+    manualOnly: true
+  },
+  {
+    slug: "coruscant-delegation-departure",
+    title: "Делегация перед вылетом с Корусанта",
+    place: "Coruscant",
+    placeRu: "корусант",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-4jovmz_74f7096d.jpeg?region=0%2C0%2C1280%2C720",
+    source: "https://www.starwars.com/series/clone-wars/senate-spy-episode-gallery",
+    terms: "Padme Clovis Anakin delegation departure падме кловис энакин делегация вылет республика republic",
+    manualOnly: true
+  },
+  {
+    slug: "cato-landing-art",
+    title: "Посадочная платформа Като-Неймодии — концепт-арт",
+    place: "Cato Neimoidia",
+    placeRu: "като неймодия",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-10p9voz_7651d202.jpeg?region=0%2C0%2C1280%2C798",
+    source: "https://www.starwars.com/series/clone-wars/senate-spy-concept-art-gallery",
+    terms: "landing platform city architecture иллюстрация концепт арт посадочная платформа город архитектура торговая федерация Trade Federation",
+    manualOnly: true
+  },
+  {
+    slug: "cato-library-art",
+    title: "Библиотека замка Като-Неймодии — концепт-арт",
+    place: "Cato Neimoidia",
+    placeRu: "като неймодия",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-1c23nx2_681f4a58.jpeg?region=0%2C0%2C1280%2C803",
+    source: "https://www.starwars.com/series/clone-wars/senate-spy-concept-art-gallery",
+    terms: "library architecture culture interior концепт арт библиотека культура архитектура интерьер неймодианцы Neimoidian Trade Federation торговая федерация",
+    manualOnly: true
+  },
+  {
+    slug: "coruscant-apartment-art",
+    title: "Энакин и Падме в квартире — концепт-арт",
+    place: "Coruscant",
+    placeRu: "корусант",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-1jx3jsb_eefc93ca.jpeg?region=0%2C0%2C1280%2C542",
+    source: "https://www.starwars.com/series/clone-wars/senate-spy-concept-art-gallery",
+    terms: "Anakin Padme apartment family home concept art энакин падме квартира дом семья концепт арт республика republic",
+    manualOnly: true
+  },
+  {
+    slug: "mon-cala-negotiations",
+    title: "Переговоры на Мон-Кале",
+    place: "Mon Cala",
+    placeRu: "мон кала",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-1wvdf4p_e69264a3.jpeg?region=0%2C0%2C1280%2C720",
+    source: "https://www.starwars.com/series/clone-wars/water-war-episode-gallery",
+    terms: "negotiation diplomacy Quarren Republic Padme переговоры дипломатия кваррены республика падме CIS КНС",
+    manualOnly: true
+  },
+  {
+    slug: "mon-cala-ackbar-prince",
+    title: "Акбар и принц Ли-Чар на Мон-Кале",
+    place: "Mon Cala",
+    placeRu: "мон кала",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-eeqi8a_7391fbde.jpeg?region=0%2C0%2C1280%2C720",
+    source: "https://www.starwars.com/series/clone-wars/water-war-episode-gallery",
+    terms: "Ackbar Lee Char senator Mon Calamari акбар ли чар сенатор мон каламари республика republic",
+    manualOnly: true
+  },
+  {
+    slug: "ryloth-tambor-shuttle",
+    title: "Уот Тамбор и дроиды в Лессу",
+    place: "Ryloth",
+    placeRu: "рилот",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-llx7j7_19afb4ef.jpeg?region=0%2C0%2C1280%2C720",
+    source: "https://www.starwars.com/series/clone-wars/liberty-on-ryloth-episode-gallery",
+    terms: "Wat Tambor droids Lessu plunder separatists CIS уот тамбор дроиды лессу сепаратисты разграбление КНС",
+    manualOnly: true
+  },
+  {
+    slug: "mon-cala-reef-art",
+    title: "Коралловый риф Мон-Калы — концепт-арт",
+    place: "Mon Cala",
+    placeRu: "мон кала",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-ug6bbp_78260579.jpeg?region=0%2C0%2C1280%2C853",
+    source: "https://www.starwars.com/series/clone-wars/water-war-concept-art-gallery",
+    terms: "coral reef ocean nature underwater коралловый риф океан природа подводный концепт арт",
+    manualOnly: true
+  },
+  {
+    slug: "mon-cala-city-art",
+    title: "Подводный город Мон-Калы — концепт-арт",
+    place: "Mon Cala",
+    placeRu: "мон кала",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-7ptqs5_14f7b052.jpeg?region=0%2C0%2C707%2C900",
+    source: "https://www.starwars.com/series/clone-wars/water-war-concept-art-gallery",
+    terms: "city ocean buildings underwater город океан здания подводный архитектура концепт арт",
+    manualOnly: true
+  },
+  {
+    slug: "mon-cala-attack-art",
+    title: "Атака на город Мон-Калы — концепт-арт",
+    place: "Mon Cala",
+    placeRu: "мон кала",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-1ph4eiw_9e15c071.jpeg?region=0%2C0%2C1280%2C841",
+    source: "https://www.starwars.com/series/clone-wars/water-war-concept-art-gallery",
+    terms: "city attack CIS droids underwater город нападение КНС дроиды подводный концепт арт",
+    manualOnly: true
+  },
+  {
+    slug: "geonosis-wall-art",
+    title: "Оборонительная стена Джеонозиса — концепт-арт",
+    place: "Geonosis",
+    placeRu: "джеонозис",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-1awy8hg_6897799b.jpeg?region=0%2C0%2C1280%2C800",
+    source: "https://www.starwars.com/series/clone-wars/landing-at-point-rain-concept-art-gallery",
+    terms: "defensive wall canyon architecture geonosian КНС CIS стена каньон архитектура джеонозийцы концепт арт",
+    manualOnly: true
+  },
+  {
+    slug: "toydaria-supply-talks",
+    title: "Обсуждение помощи Рилоту на Тойдарии",
+    place: "Toydaria",
+    placeRu: "тойдария",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-6gnij3_8263747c.jpeg?region=0%2C0%2C1280%2C720",
+    source: "https://www.starwars.com/series/clone-wars/supply-lines-episode-gallery",
+    terms: "humanitarian aid negotiations king hologram республика КНС дипломатия гуманитарная помощь переговоры король голограмма CIS Republic",
+    manualOnly: true
+  },
+  {
+    slug: "toydaria-king-bail",
+    title: "Король Катунко и Бейл Органа на Тойдарии",
+    place: "Toydaria",
+    placeRu: "тойдария",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-6j00lo_ee166f30.jpeg?region=0%2C0%2C1280%2C720",
+    source: "https://www.starwars.com/series/clone-wars/supply-lines-episode-gallery",
+    terms: "King Katuunko Bail Organa diplomacy relief король катунко бейл органа дипломатия помощь республика Republic",
+    manualOnly: true
+  },
+  {
+    slug: "toydaria-dinner-dod",
+    title: "Лот Дод и король Катунко перед ужином",
+    place: "Toydaria",
+    placeRu: "тойдария",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-7ph0ew_207b2eff.jpeg?region=0%2C0%2C1280%2C720",
+    source: "https://www.starwars.com/series/clone-wars/supply-lines-episode-gallery",
+    terms: "Lott Dod Katuunko dinner diplomacy Trade Federation лот дод катунко ужин дипломатия торговая федерация КНС CIS",
+    manualOnly: true
+  },
+  {
+    slug: "toydaria-bail-arrival",
+    title: "Бейл Органа прибывает на Тойдарию",
+    place: "Toydaria",
+    placeRu: "тойдария",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-1d3rgip_94bdf40f.jpeg?region=0%2C0%2C1280%2C720",
+    source: "https://www.starwars.com/series/clone-wars/supply-lines-episode-gallery",
+    terms: "Bail Organa Jar Jar arrival reception diplomacy бейл органа джа джа прибытие дипломатия республика Republic",
+    manualOnly: true
+  },
+  {
+    slug: "coruscant-satine-kenobi",
+    title: "Сатин и Оби-Ван на Корусанте",
+    place: "Coruscant",
+    placeRu: "корусант",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-6qbt2g_04b4dfb1.jpeg?region=0%2C0%2C1280%2C720",
+    source: "https://www.starwars.com/series/clone-wars/duchess-of-mandalore-episode-gallery",
+    terms: "Satine Kenobi dialogue republic сатин кено би оби ван разговор республика Republic",
+    manualOnly: true
+  },
+  {
+    slug: "coruscant-satine-airport",
+    title: "Сатин покидает Сенат на Корусанте",
+    place: "Coruscant",
+    placeRu: "корусант",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-gj1b2r_2526254c.jpeg?region=0%2C0%2C1280%2C720",
+    source: "https://www.starwars.com/series/clone-wars/duchess-of-mandalore-episode-gallery",
+    terms: "Satine Obi Wan Senate landing platform сатин оби ван сенат посадочная платформа республика Republic",
+    manualOnly: true
+  },
+  {
+    slug: "coruscant-palpatine-office",
+    title: "Палпатин и Мас Амедда в кабинете",
+    place: "Coruscant",
+    placeRu: "корусант",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-ilmi1s_160e9185.jpeg?region=0%2C0%2C1280%2C720",
+    source: "https://www.starwars.com/series/clone-wars/duchess-of-mandalore-episode-gallery",
+    terms: "Palpatine Mas Amedda chancellor office politics палатин палпатин мас амедда канцлер кабинет политика республика Republic",
+    manualOnly: true
+  },
+  {
+    slug: "toydaria-port-art",
+    title: "Космопорт Тойдарии — концепт-арт",
+    place: "Toydaria",
+    placeRu: "тойдария",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-o30fqu_cfe2a25a.jpeg?region=0%2C0%2C1280%2C704",
+    source: "https://www.starwars.com/series/clone-wars/supply-lines-concept-art-gallery",
+    terms: "port landing platform architecture city транспорт посадочная платформа космопорт архитектура город концепт арт",
+    manualOnly: true
+  },
+  {
+    slug: "toydaria-palace-platform-art",
+    title: "Дворцовая платформа Тойдарии — концепт-арт",
+    place: "Toydaria",
+    placeRu: "тойдария",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-12uv0p8_fab28b73.jpeg?region=0%2C0%2C1280%2C670",
+    source: "https://www.starwars.com/series/clone-wars/supply-lines-concept-art-gallery",
+    terms: "palace landing platform city architecture дворец посадочная платформа архитектура город концепт арт",
+    manualOnly: true
+  },
+  {
+    slug: "ryloth-lessu-bridge-art",
+    title: "Мост к Лессу на Рилоте — концепт-арт",
+    place: "Ryloth",
+    placeRu: "рилот",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-16c186m_8c3e2fdf.jpeg?region=0%2C0%2C1280%2C541",
+    source: "https://www.starwars.com/series/clone-wars/liberty-on-ryloth-concept-art-gallery",
+    terms: "Lessu plasma bridge canyon лессу плазменный мост каньон архитектура концепт арт",
+    manualOnly: true
+  },
+  {
+    slug: "ryloth-bombing-art",
+    title: "Бомбардировка города Рилота — концепт-арт",
+    place: "Ryloth",
+    placeRu: "рилот",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-hw6z5t_a90e1368.jpeg?region=0%2C0%2C1280%2C546",
+    source: "https://www.starwars.com/series/clone-wars/liberty-on-ryloth-concept-art-gallery",
+    terms: "bombing city fire attack бомбардировка город пожар нападение концепт арт",
+    manualOnly: true
+  },
+  {
+    slug: "ryloth-tambor-loot-art",
+    title: "Уот Тамбор наблюдает за погрузкой — концепт-арт",
+    place: "Ryloth",
+    placeRu: "рилот",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-2bjyq0_0d8631ff.jpeg?region=0%2C0%2C1280%2C549",
+    source: "https://www.starwars.com/series/clone-wars/liberty-on-ryloth-concept-art-gallery",
+    terms: "Wat Tambor loot droids сепаратисты уот тамбор дроиды разграбление КНС CIS концепт арт",
+    manualOnly: true
+  },
+  {
+    slug: "naboo-padme-jarjar-art",
+    title: "Падме и Джа-Джа в окружении дроидов — концепт-арт",
+    place: "Naboo",
+    placeRu: "набу",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-1pq4nw9_ef35e534.jpeg?region=0%2C0%2C1280%2C554",
+    source: "https://www.starwars.com/series/clone-wars/blue-shadow-virus-concept-art-gallery",
+    terms: "Padme Jar Jar battle droids capture падме джа джа боевые дроиды плен республика Republic концепт арт",
+    manualOnly: true
+  },
+  {
+    slug: "naboo-hologram-art",
+    title: "Голографическая связь на Набу — концепт-арт",
+    place: "Naboo",
+    placeRu: "набу",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-v8uoia_9d566682.jpeg?region=0%2C0%2C1280%2C550",
+    source: "https://www.starwars.com/series/clone-wars/blue-shadow-virus-concept-art-gallery",
+    terms: "hologram communication Padme Jar Jar голограмма связь падме джа джа концепт арт республика Republic",
+    manualOnly: true
+  },
+  {
+    slug: "naboo-lab-tunnel-art",
+    title: "Тоннель лаборатории на Набу — концепт-арт",
+    place: "Naboo",
+    placeRu: "набу",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-9ojp0b_d2421a2b.jpeg?region=0%2C0%2C1280%2C548",
+    source: "https://www.starwars.com/series/clone-wars/blue-shadow-virus-concept-art-gallery",
+    terms: "laboratory tunnel investigation лаборатория тоннель расследование концепт арт джедай Jedi",
+    manualOnly: true
+  },
+  {
+    slug: "rodia-residence-art",
+    title: "Купол резиденции сенатора на Родии — концепт-арт",
+    place: "Rodia",
+    placeRu: "родия",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-raarhb_dd9deaf2.jpeg?region=0%2C0%2C1280%2C720",
+    source: "https://www.starwars.com/series/clone-wars/bombad-jedi-concept-art-gallery",
+    terms: "residence dome city nature архитектура резиденция купол город природа концепт арт",
+    manualOnly: true
+  },
+  {
+    slug: "rodia-padme-farr-art",
+    title: "Падме и сенатор Фарр на Родии — концепт-арт",
+    place: "Rodia",
+    placeRu: "родия",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-li9oem_434fb4f5.jpeg?region=0%2C0%2C1280%2C720",
+    source: "https://www.starwars.com/series/clone-wars/bombad-jedi-concept-art-gallery",
+    terms: "Padme Farr senator diplomacy падме фарр сенатор дипломатия республика Republic концепт арт",
+    manualOnly: true
+  },
+  {
+    slug: "coruscant-satine-contact",
+    title: "Сатин и связной на Корусанте",
+    place: "Coruscant",
+    placeRu: "корусант",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-1r9cty9_d94cdc46.jpeg?region=0%2C0%2C1280%2C720",
+    source: "https://www.starwars.com/series/clone-wars/duchess-of-mandalore-episode-gallery",
+    terms: "Satine contact meeting night сатин связной встреча ночь мандалор Republic республика",
+    manualOnly: true
+  },
+  {
+    slug: "maridun-fire-art",
+    title: "Вечер у костра в деревне лурменов — концепт-арт",
+    place: "Maridun",
+    placeRu: "маридун",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-1pgsxgq_3115770d.jpeg?region=0%2C0%2C1280%2C545",
+    source: "https://www.starwars.com/series/clone-wars/defenders-of-peace-concept-art-gallery",
+    terms: "Lurmen village night campfire village nature лурмены деревня ночь костёр природа концепт арт",
+    manualOnly: true
+  },
+  {
+    slug: "maridun-tee-art",
+    title: "Вождь лурменов Ти Ват Каа — концепт-арт",
+    place: "Maridun",
+    placeRu: "маридун",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-srzrqn_443cb389.jpeg?region=0%2C0%2C1280%2C543",
+    source: "https://www.starwars.com/series/clone-wars/defenders-of-peace-concept-art-gallery",
+    terms: "Tee Watt Kaa Lurmen chief droids ти ват каа лурмены вождь дроиды концепт арт",
+    manualOnly: true
+  },
+  {
+    slug: "maridun-lurmen-hut-art",
+    title: "Лурмены в хижине — концепт-арт",
+    place: "Maridun",
+    placeRu: "маридун",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-ivk93x_8b4adecd.jpeg?region=0%2C0%2C1280%2C545",
+    source: "https://www.starwars.com/series/clone-wars/defenders-of-peace-concept-art-gallery",
+    terms: "Lurmen hut civilian village лурмены хижина жители деревня концепт арт",
+    manualOnly: true
+  },
+  {
+    slug: "maridun-cruisers-art",
+    title: "Джедаи и лурмены встречают корабли — концепт-арт",
+    place: "Maridun",
+    placeRu: "маридун",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-seurhb_8ebd3646.jpeg?region=0%2C0%2C1280%2C550",
+    source: "https://www.starwars.com/series/clone-wars/defenders-of-peace-concept-art-gallery",
+    terms: "Lurmen Jedi Aayla Anakin Ahsoka cruisers лурмены джедаи эйла энакин асока корабли концепт арт Republic республика",
+    manualOnly: true
+  },
+  {
+    slug: "mon-cala-quarren-council",
+    title: "Кваррены на переговорах Мон-Калы",
+    place: "Mon Cala",
+    placeRu: "мон кала",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-187rpi2_fc7dc99f.jpeg?region=0%2C0%2C1280%2C720",
+    source: "https://www.starwars.com/series/clone-wars/water-war-episode-gallery",
+    terms: "Quarren Nossor Ri Riff Tamson negotiations CIS кваррены носсор ри рифф тамсон переговоры КНС дипломатия",
+    manualOnly: true
+  },
+  {
+    slug: "ryloth-cham-mace",
+    title: "Чам Синдулла и Мейс Винду на Рилоте",
+    place: "Ryloth",
+    placeRu: "рилот",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-1fi6r4i_33dce5e6.jpeg?region=0%2C0%2C1280%2C720",
+    source: "https://www.starwars.com/series/clone-wars/liberty-on-ryloth-episode-gallery",
+    terms: "Cham Syndulla Mace Windu dialogue resistance чам синдулла мейс винду разговор сопротивление республика Republic",
+    manualOnly: true
+  },
+  {
+    slug: "mustafar-landscape-art",
+    title: "Вулканический пейзаж Мустафара — концепт-арт",
+    place: "Mustafar",
+    placeRu: "мустафар",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-q1q8rs_6bc17a22.jpeg?region=0%2C0%2C1280%2C773",
+    source: "https://www.starwars.com/series/clone-wars/children-of-the-force-concept-art-gallery",
+    terms: "lava volcano landscape lava facility лава вулкан пейзаж комплекс концепт арт",
+    manualOnly: true
+  },
+  {
+    slug: "rodia-landing-art",
+    title: "Посадочная площадка Родии — концепт-арт",
+    place: "Rodia",
+    placeRu: "родия",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-1ya7hsw_6eb7117e.jpeg?region=0%2C0%2C1280%2C845",
+    source: "https://www.starwars.com/series/clone-wars/children-of-the-force-concept-art-gallery",
+    terms: "landing platform city dome architecture посадочная площадка город купол архитектура концепт арт",
+    manualOnly: true
+  },
+  {
+    slug: "coruscant-bane-ziro-art",
+    title: "Кэд Бейн и Зиро в спидере — концепт-арт",
+    place: "Coruscant",
+    placeRu: "корусант",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-i8lmt6_7687f641.jpeg?region=0%2C0%2C1280%2C542",
+    source: "https://www.starwars.com/series/clone-wars/hostage-crisis-concept-art-gallery",
+    terms: "Cad Bane Ziro speeder city transport кэд бейн зиро спидер транспорт преступность концепт арт",
+    manualOnly: true
+  },
+  {
+    slug: "coruscant-organa-droid-art",
+    title: "Бейл Органа и C-3PO в Сенате — концепт-арт",
+    place: "Coruscant",
+    placeRu: "корусант",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-157q7l8_7c903085.jpeg?region=0%2C0%2C1280%2C560",
+    source: "https://www.starwars.com/series/clone-wars/hostage-crisis-concept-art-gallery",
+    terms: "Bail Organa C-3PO senate corridor бейл органа дроид сенат коридор концепт арт республика Republic",
+    manualOnly: true
+  },
+  {
+    slug: "ryloth-numa-waxer-art",
+    title: "Нума прощается с Ваксером — концепт-арт",
+    place: "Ryloth",
+    placeRu: "рилот",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-33jcpl_34fa57c6.jpeg?region=0%2C0%2C1280%2C544",
+    source: "https://www.starwars.com/series/clone-wars/innocents-of-ryloth-concept-art-gallery",
+    terms: "Numa Waxer clone Twilek Nabat нума ваксер клон тви лек набат республика Republic концепт арт",
+    manualOnly: true
+  },
+  {
+    slug: "ryloth-numa-art",
+    title: "Нума на Рилоте — концепт-арт",
+    place: "Ryloth",
+    placeRu: "рилот",
+    image: "https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-27674-16qrh17_1c6d0b7d.jpeg?region=0%2C0%2C1280%2C544",
+    source: "https://www.starwars.com/series/clone-wars/innocents-of-ryloth-concept-art-gallery",
+    terms: "Numa Twilek child Nabat нума тви лек ребёнок набат концепт арт",
+    manualOnly: true
   }
 ];
 
@@ -1411,16 +2551,26 @@ function ranked(rows, query) {
 }
 function searchDatabank(query) {
   const text = normalize(query), places = placeMatches(text);
-  if (places.length) return ranked(databank_catalog_default.filter((row) => places.includes(row.place)), query);
-  if (["star wars", "звездные войны", "databank"].includes(text)) return databank_catalog_default.map(media);
+  if (places.length) {
+    let rest = " " + text + " ";
+    for (const row of databank_catalog_default.filter((r) => places.includes(r.place))) for (const name of [row.place, row.placeRu]) {
+      const phrase = normalize(name);
+      if (phrase) rest = rest.replaceAll(" " + phrase + " ", " ");
+    }
+    const words2 = rest.trim().split(/\s+/).filter((w) => w.length > 2 && !["на", "для", "про", "из", "над", "при", "планета", "планете", "планеты", "the", "and", "from"].includes(w));
+    const rows = databank_catalog_default.filter((row) => !row.legacyOnly && places.includes(row.place));
+    return ranked(words2.length ? rows.filter((row) => words2.some((w) => normalize(row.title + " " + row.terms + " " + row.slug).includes(w))) : rows, query);
+  }
+  if (["star wars", "звездные войны", "databank"].includes(text)) return databank_catalog_default.filter((row) => !row.legacyOnly).map(media);
   const words = text.split(" ").filter((w) => w.length > 2);
-  return ranked(databank_catalog_default.filter((row) => words.some((w) => normalize(row.title + " " + row.terms + " " + row.slug).includes(w))), query);
+  return ranked(databank_catalog_default.filter((row) => !row.legacyOnly && words.some((w) => normalize(row.title + " " + row.terms + " " + row.slug).includes(w))), query);
 }
 function databankForArticle(body) {
-  if (body.topicId === "civil-medicine") return databank_catalog_default.filter((row) => !row.place && row.slug === "medical-droid").map(media);
-  if (body.topicId === "everyday-droids") return databank_catalog_default.filter((row) => !row.place && ["astromech-droid", "medical-droid"].includes(row.slug)).map(media);
+  const eligible = (row) => !row.legacyOnly && !row.manualOnly;
+  if (body.topicId === "civil-medicine") return databank_catalog_default.filter((row) => eligible(row) && !row.place && row.slug === "medical-droid").map(media);
+  if (body.topicId === "everyday-droids") return databank_catalog_default.filter((row) => eligible(row) && !row.place && ["astromech-droid", "medical-droid"].includes(row.slug)).map(media);
   const places = placeMatches(normalize(body.planet));
-  if (places.length) return ranked(databank_catalog_default.filter((row) => places.includes(row.place)), [body.title, body.topicId, body.tags].join(" "));
+  if (places.length) return ranked(databank_catalog_default.filter((row) => eligible(row) && places.includes(row.place)), [body.title, body.topicId, body.tags].join(" "));
   return [];
 }
 var topicWords = { "city-transport": "transport taxi шаттл такси транспорт", "music-festivals": "music opera музыка опера", "holocinema": "theatre opera театр опера", "food-markets": "market food рынок кухня", "urban-gardens": "nature landscape природа пейзаж", "planet-weather": "weather landscape погода пейзаж", "hydroponics": "farm agriculture ферма хозяйство", "education": "education academy образование", "museums-history": "history museum история", "spaceport-life": "spaceport port космопорт порт", "infrastructure": "infrastructure architecture инфраструктура архитектура" };
@@ -1964,10 +3114,13 @@ function createHandler(config, { network = fetch, random = randomUnit } = {}) {
       }
       if (input.action === "search") {
         if (typeof input.query !== "string" || input.query.trim().length < 2 || input.query.length > 100) throw Error("AI_INVALID_REQUEST");
+        const offset = input.offset === void 0 ? 0 : input.offset;
+        if (!Number.isInteger(offset) || offset < 0 || offset > 1e4) throw Error("AI_INVALID_REQUEST");
         let images = await search(input.query.trim());
+        const nextOffset = images.length > offset + 4 ? offset + 4 : null;
+        images = images.slice(offset, offset + 4);
         if (mirror) {
           const results = [];
-          images = images.slice(0, 4);
           for (let i = 0; i < images.length; i += 2) {
             results.push(...await Promise.all(images.slice(i, i + 2).map(async (image) => {
               try {
@@ -1979,7 +3132,7 @@ function createHandler(config, { network = fetch, random = randomUnit } = {}) {
           }
           images = results;
         }
-        return json({ images });
+        return json({ images, nextOffset });
       }
       if (input.action !== "generate" || input.id !== void 0 && !uuid(input.id) || input.notes !== void 0 && (typeof input.notes !== "string" || input.notes.length > 8e3)) throw Error("AI_INVALID_REQUEST");
       return json(await runJob(user, input));
