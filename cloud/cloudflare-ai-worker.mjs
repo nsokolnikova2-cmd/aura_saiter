@@ -96,7 +96,14 @@ export default {
       }
       return json({ text });
     } catch (error) {
-      console.error(JSON.stringify(safeFailure(error)));
+      const failure = safeFailure(error);
+      console.error(JSON.stringify(failure));
+      // Code 4006 has been observed for Workers AI's daily allocation (the
+      // documented equivalent is 3036). Require the quota classification too:
+      // the same numeric code with an unrelated message remains a generic 503.
+      if (['4006', '3036'].includes(failure.code) && failure.reason === 'QUOTA_OR_RATE_LIMIT') {
+        return json({ error: 'AI_QUOTA_OR_RATE_LIMIT' }, 429);
+      }
       return json({ error: 'AI_UNAVAILABLE_OR_QUOTA' }, 503);
     }
   }

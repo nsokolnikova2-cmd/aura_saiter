@@ -2,14 +2,14 @@ const {test}=require('node:test');const assert=require('node:assert/strict');con
 const catalog=JSON.parse(fs.readFileSync('supabase/functions/ai-editor/databank-catalog.json','utf8'));
 const adapter=import('../supabase/functions/ai-editor/databank-images.mjs');
 test('Official catalogue: exact published Databank image+source pairs only, no shared-CDN proxy or forged attribution',async()=>{
- const {databankImageUrl,isDatabankMedia,isDatabankSource}=await adapter;assert.equal(catalog.length,29);
- for(const row of catalog){const u=new URL(row.image);assert.equal(u.hostname,'lumiere-a.akamaihd.net');assert.equal(u.searchParams.size,1);assert.match(u.searchParams.get('region'),/^\d+,\d+,\d+,\d+$/);assert.equal(row.source,'https://www.starwars.com/databank/'+row.slug);assert.equal(isDatabankSource(row.source),true);assert.equal(databankImageUrl(row.image),row.image+'&width=1280');assert.equal(isDatabankMedia({...row,url:row.image}),true);}
+ const {databankImageUrl,isDatabankMedia,isDatabankSource}=await adapter;assert.equal(catalog.length,139);
+ for(const row of catalog){const u=new URL(row.image);assert.equal(u.hostname,'lumiere-a.akamaihd.net');assert.equal(u.searchParams.size,1);assert.match(u.searchParams.get('region'),/^\d+,\d+,\d+,\d+$/);assert.match(row.source,/^https:\/\/www\.starwars\.com\/(databank|series\/clone-wars)\/[a-z0-9-]+$/);assert.equal(isDatabankSource(row.source),true);assert.equal(databankImageUrl(row.image),row.image+'&width=1280');assert.equal(isDatabankMedia({...row,url:row.image}),true);}
  const first=catalog[0];for(const url of [first.image.replace('lumiere-a.akamaihd.net','evil.test'),first.image+'&evil=1',first.image+'&width=2000',first.image+'&width=1280&width=1280',first.image.replace('/v1/images/','/private/'),first.image+'#fragment',first.image.replace('https:','http:'),first.image.replace('245%2C0%2C1430%2C804','0%2C0%2C1%2C1')])assert.equal(databankImageUrl(url),'');
  assert.equal(isDatabankMedia({url:first.image,source:catalog[1].source}),false);assert.equal(isDatabankSource(first.source+'?redirect=1'),false);
 });
 test('Official search uses finite real scene catalogue, Russian/English, respects article planet and never defaults an unknown planet to Coruscant',async()=>{
  const {searchDatabank,databankForArticle}=await adapter;
- assert.deepEqual(searchDatabank('Корусант').map(r=>r.source).sort(),searchDatabank('Coruscant').map(r=>r.source).sort());assert.equal(searchDatabank('Coruscant').length,5);assert.equal(searchDatabank('Rebel Legion').length,0);assert.equal(searchDatabank('Summer Vacation poster').length,0);assert.equal(searchDatabank('cosplay').length,0);
+ assert.deepEqual(searchDatabank('Корусант').map(r=>r.source).sort(),searchDatabank('Coruscant').map(r=>r.source).sort());assert.equal(searchDatabank('Coruscant').length,38);assert.equal(searchDatabank('Rebel Legion').length,0);assert.equal(searchDatabank('Summer Vacation poster').length,0);assert.equal(searchDatabank('cosplay').length,0);
  assert.equal(searchDatabank('astromech')[0].source,'https://www.starwars.com/databank/astromech-droid');
  assert.equal(databankForArticle({planet:'Илум',topicId:'hydroponics',title:'Новая ферма'}).length,0);
  assert.equal(databankForArticle({planet:'Чандрила',topicId:'local-sport',title:'Городской турнир'})[0].source,'https://www.starwars.com/databank/chandrila');
@@ -58,4 +58,43 @@ test('Variety: seeded sampling reaches every eligible Coruscant frame for identi
  const counts=new Map();for(let n=0;n<800;n++){const [m]=await orderDatabankImages({planet:'Корусант',title:'Такси',topicId:'city-transport'},{random});counts.set(m.source,(counts.get(m.source)||0)+1);}
  assert.equal(counts.size,5);assert.ok(counts.get('https://www.starwars.com/databank/coruscant-air-taxi')>counts.get('https://www.starwars.com/databank/jedi-temple')*2);
  for(let n=0;n<100;n++){const r=randomUnit();assert.ok(r>=0&&r<1);}
+});
+
+test('Lothal imperial-era scenes are not offered again, but existing media remains valid',async()=>{
+ const {searchDatabank,databankForArticle,isDatabankMedia}=await adapter;
+ const legacy=catalog.filter(row=>row.legacyOnly);assert.equal(legacy.length,4);
+ assert.equal(searchDatabank('Лотал').length,0);
+ assert.equal(searchDatabank('Star Wars').length,135);
+ assert.equal(databankForArticle({planet:'Лотал',title:'Город'}).length,0);
+ for(const row of legacy)assert.equal(isDatabankMedia({url:row.image,source:row.source}),true);
+});
+
+test('Reviewed civilian frames and concept art are searchable by tags but need editorial approval',async()=>{
+ const {searchDatabank,databankForArticle,isDatabankMedia}=await adapter;
+ const spa=searchDatabank('салон').find(x=>x.title.includes('Дроидный'));
+ const cake=searchDatabank('банкет').find(x=>x.title.includes('Подготовка'));
+ const art=searchDatabank('концепт').find(x=>x.title.includes('Раксус'));
+ for(const image of [spa,cake,art]){assert.ok(image);assert.ok(isDatabankMedia(image));assert.equal(image.license,'Несвободное изображение; разрешение не подтверждено');}
+ assert.equal(databankForArticle({planet:'Корусант'}).some(x=>x.url===spa.url||x.url===cake.url),false);
+ assert.deepEqual(databankForArticle({planet:'Раксус',topicId:'spaceport-life'}),[]);
+ assert.deepEqual(databankForArticle({planet:'Моролондия',topicId:'spaceport-life'}),[]);
+});
+
+test('New curated civilian scenes remain manual and cannot be used for a different planet',async()=>{
+ const {searchDatabank,databankForArticle}=await adapter;
+ for(const query of ['панорама','переговоры','делегация','Сундари'])assert.ok(searchDatabank(query).some(x=>x.source.includes('/series/clone-wars/')));
+ for(const row of catalog.filter(r=>r.source.includes('/series/clone-wars/'))) {
+  assert.equal(row.manualOnly,true);
+  assert.ok(!databankForArticle({planet:row.placeRu,topicId:'infrastructure'}).some(m=>m.url.startsWith(row.image)));
+  assert.ok(!databankForArticle({planet:'Моролондия',topicId:'infrastructure'}).some(m=>m.url.startsWith(row.image)));
+ }
+});
+
+test('Official search: explicit planet and topic both constrain results',async()=>{
+ const {searchDatabank}=await adapter;
+ const raxus=searchDatabank('Раксус переговоры');assert.ok(raxus.length>0);
+ for(const result of raxus){const row=catalog.find(x=>result.url.startsWith(x.image));assert.equal(row.place,'Raxus');assert.match((row.title+' '+row.terms).toLowerCase(),/переговоры/);}
+ assert.deepEqual(searchDatabank('Раксус мармелад'),[]);
+ assert.ok(searchDatabank('Като Неймодия библиотека').some(x=>x.title.includes('Библиотека')));
+ assert.ok(searchDatabank('На Раксус').length>0);
 });

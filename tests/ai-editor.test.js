@@ -849,7 +849,8 @@ test('Official Databank source is retained by paragraph sanitizer; external and 
  const app=fs.readFileSync('app.js','utf8'),start=app.indexOf('function sanitizeRichParagraph('),end=app.indexOf('  const mskFullFormatter',start);const dom=new JSDOM('');
  try{const escape=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');const sanitize=new Function('document','Node','escapeHtml','URL','return '+app.slice(start,end).trim())(dom.window.document,dom.window.Node,escape,URL);
   assert.match(sanitize('Иллюстрация: <a href="https://www.starwars.com/databank/coruscant" onclick="bad()">Источник изображения</a>'),/href="https:\/\/www.starwars.com\/databank\/coruscant"/);
-  for(const url of ['https://www.starwars.com.evil.test/databank/coruscant','https://user:pass@www.starwars.com/databank/coruscant','https://www.starwars.com/news/promo','https://www.starwars.com/databank/coruscant?next=https://evil.test'])assert.ok(!sanitize('<a href="'+url+'">Источник</a>').includes('<a'));
+  for(const path of ['/series/clone-wars/evil-plans-episode-gallery','/series/clone-wars/heroes-on-both-sides-concept-art-gallery'])assert.ok(sanitize('<a href="https://www.starwars.com'+path+'">Источник</a>').includes('<a'));
+  for(const url of ['https://www.starwars.com/series/clone-wars/unapproved-episode-gallery','https://www.starwars.com/series/clone-wars/evil-plans-episode-gallery?redirect=evil','https://www.starwars.com.evil.test/databank/coruscant','https://user:pass@www.starwars.com/databank/coruscant','https://www.starwars.com/news/promo','https://www.starwars.com/databank/coruscant?next=https://evil.test'])assert.ok(!sanitize('<a href="'+url+'">Источник</a>').includes('<a'));
  }finally{dom.window.close();}
 });
 
@@ -1584,5 +1585,71 @@ test('AI formatting upgrade v2: save/publish all colors, sizes and custom poll, 
   const item=await call(db,2,'new');
   for(const presentation of [{poll:null},{poll:{enabled:'yes'}},{poll:{enabled:true,question:'?',options:[{id:'a',label:'Один'}]}},{poll:{enabled:true,question:'?',options:[{id:'a',label:'ДА'},{id:'b',label:'да'}]}},{poll:{enabled:true,question:'?',options:[{id:'a',label:'Да'},{id:'a',label:'Нет'}]}},{richParagraphs:[[{text:body.paragraphs[0],size:'999px'}]]},{richParagraphs:[[{text:body.paragraphs[0],tone:'evil" onclick="bad'}]]}])await assert.rejects(draft(db,2,'save',{id:item.id,revision:item.revision,body,presentation}),/AI_INVALID_PRESENTATION/);
   await draft(db,2,'save',{id:item.id,revision:item.revision,body,presentation:{poll:{enabled:false}}});const saved=await draft(db,2,'get',{id:item.id});const pub=await call(db,2,'publish',{id:item.id,revision:saved.revision});const noPoll=(await db.query('select state from public.voc_room')).rows[0].state.articles[pub.result];assert.equal(noPoll.pollDisabled,true);assert.equal(noPoll.issuePoll,null);
+ }finally{await db.close();}
+});
+
+test('AI Edge: catalogue search pagination is bounded and rejects invalid offsets',async()=>{
+ const {createHandler}=await handlerModule();const mock=transport();
+ const handler=createHandler({...settings,imageSource:'starwars',imageProvider:'databank'},mock);
+ let offset=0;const all=[];
+ do {const page=await (await handler(post({action:'search',query:'Корусант',offset}))).json();assert.ok(page.images.length>0&&page.images.length<=4);all.push(...page.images);if(page.nextOffset!==null)assert.equal(page.nextOffset,offset+4);offset=page.nextOffset;}while(offset!==null);
+ assert.equal(all.length,38);assert.equal(new Set(all.map(x=>x.url)).size,38);
+ for(const offset of [-1,1.5,'4',10001,null]){
+  const response=await handler(post({action:'search',query:'Корусант',offset}));
+  assert.equal(response.status,400);assert.equal((await response.json()).code,'AI_INVALID_REQUEST');
+ }
+});
+
+test('AI page: load more preserves query, appends results and ends at last page',async()=>{
+ const dom=new JSDOM(fs.readFileSync('ai.html','utf8'),{url:'https://site.test/ai.html',runScripts:'outside-only'}),w=dom.window;
+ const calls=[];w.VocAccess=require('../vendor/access-model');w.VOC_SYNC_CONFIG={supabase:{url:'https://project.supabase.co',publishableKey:'public'}};
+ w.fetch=async(url,opts)=>{const data=JSON.parse(opts.body);if(String(url).includes('/functions/')){
+  if(data.action==='status')return Response.json({configured:true,images:'starwars-databank-variety-v4'});
+  calls.push(data);return Response.json({images:[{title:'Кадр '+data.offset,url:'https://site.test/'+data.offset,source:'https://www.starwars.com/databank/coruscant',credit:'Источник',license:'Проверить'}],nextOffset:data.offset===0?4:null});
+ }return Response.json({items:[],today:'2026-12-04',media:[],config:{}});};
+ w.VocCloudSync=(_config,h)=>({accessToken:async()=> 'user-token-valid',start:async()=>h.user({key:ids[0],username:'Owner',accessRole:'owner'}),sync:async()=>{}});
+ w.AbortSignal=AbortSignal;w.HTMLElement.prototype.scrollIntoView=function(){};
+ const settle=async()=>{for(let i=0;i<5;i++)await new Promise(setImmediate);};
+ try{
+  w.eval(fs.readFileSync('ai-page.js','utf8'));await settle();const d=w.document;
+  d.getElementById('aiImageQuery').value='Корусант';d.getElementById('aiImageSearch').dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));await settle();
+  assert.equal(d.querySelectorAll('#aiImageResults article').length,1);assert.equal(d.getElementById('aiImageMore').hidden,false);
+  d.getElementById('aiImageQuery').value='Набу';d.getElementById('aiImageMore').click();await settle();
+  assert.equal(d.querySelectorAll('#aiImageResults article').length,2);assert.equal(d.getElementById('aiImageMore').hidden,true);
+  assert.deepEqual(calls.map(({query,offset})=>({query,offset})),[{query:'Корусант',offset:0},{query:'Корусант',offset:4}]);
+ }finally{w.close();}
+});
+
+test('AI quota after previous failures waits for cooldown, resumes without clearing history, and still enforces continuity',async()=>{
+ const db=await setup();try{
+  await configure(db);await call(db,0,'seed');const item=(await call(db,0,'list')).items[0];
+  await db.query("update voc_private.ai_items set body=$1::jsonb,status='stale',failures=4,failure_code='AI_PROVIDER_LIMIT',rewrite_requested=true where id=$2",[JSON.stringify(body),item.id]);
+  await db.exec("update voc_private.ai_config set cooldown_until=now()+interval '1 hour',last_error='AI_PROVIDER_LIMIT'");
+  await assert.rejects(worker(db,'claim',{calendarProtocol:1}),/AI_COOLDOWN/);
+  await db.exec("update voc_private.ai_config set cooldown_until=now()-interval '1 second'");
+  const job=await worker(db,'claim',{calendarProtocol:1});assert.equal(job.item.id,item.id);
+  assert.equal(job.item.rewrite_requested,true);
+  await worker(db,'fail',{id:job.item.id,lease:job.lease,revision:job.item.revision,error:'AI_PROVIDER_LIMIT'});
+  let state=(await db.query('select failures,body,rewrite_requested from voc_private.ai_items where id=$1',[item.id])).rows[0];
+  assert.equal(state.failures,4);assert.deepEqual(state.body,body);assert.equal(state.rewrite_requested,true);
+  await assert.rejects(worker(db,'claim',{calendarProtocol:1}),/AI_COOLDOWN/);
+  await db.exec("update voc_private.ai_config set cooldown_until=now()-interval '1 second'");
+  const retry=await worker(db,'claim',{calendarProtocol:1});assert.equal(retry.item.id,item.id);
+  await worker(db,'fail',{id:retry.item.id,lease:retry.lease,revision:retry.item.revision,error:'AI_CONTINUITY_FAILED',problems:['Проверить хронологию']});
+  await db.exec('update voc_private.ai_config set cooldown_until=null');
+  assert.equal((await worker(db,'claim',{calendarProtocol:1})).reason,'needs_attention');
+ }finally{await db.close();}
+});
+
+test('AI quota retry SQL is a repeatable targeted function replacement and preserves queue state',async()=>{
+ const db=await setup();try{
+  await configure(db);await call(db,0,'seed');const item=(await call(db,0,'list')).items[0];
+  await db.query("update voc_private.ai_items set failures=4,failure_code='AI_PROVIDER_LIMIT',rewrite_requested=true where id=$1",[item.id]);
+  await db.exec("update voc_private.ai_config set last_error='AI_PROVIDER_LIMIT',cooldown_until=now()+interval '1 hour'");
+  const before=(await db.query("select (select to_jsonb(i) from voc_private.ai_items i where id=$1) as item,(select to_jsonb(c) from voc_private.ai_config c where id=1) as config",[item.id])).rows[0];
+  const sql=fs.readFileSync('cloud/ai-quota-retry.sql','utf8');await db.exec(sql);await db.exec(sql);
+  const after=(await db.query("select (select to_jsonb(i) from voc_private.ai_items i where id=$1) as item,(select to_jsonb(c) from voc_private.ai_config c where id=1) as config",[item.id])).rows[0];
+  assert.deepEqual(after,before);
+  assert.equal((await db.query('select voc_private.ai_failure_ready(i) as ready from voc_private.ai_items i where id=$1',[item.id])).rows[0].ready,true);
  }finally{await db.close();}
 });

@@ -38,7 +38,7 @@ const due=db=>db.exec("update voc_private.shadow_queue set not_before=now()-inte
 
 // The AI editorial tables the shadow page reads (only the columns it uses).
 async function aiEditorial(db){
- await db.exec("create table if not exists voc_private.ai_media(id uuid primary key default gen_random_uuid(),url text not null,title text not null,tags text not null,approved boolean not null default false,created_at timestamptz not null default now());"+
+ await db.exec("create table if not exists voc_private.ai_media(id uuid primary key default gen_random_uuid(),url text not null,title text not null,tags text not null,source text not null default '',approved boolean not null default false,created_at timestamptz not null default now());"+
   "create table if not exists voc_private.ai_items(id uuid primary key default gen_random_uuid(),body jsonb,post_id text);");
  const media=(await db.query("insert into voc_private.ai_media(url,title,tags,approved) values('https://lumiere.example/venator.jpg','Venator','венатор флот корабль верфь куат',true),('https://lumiere.example/droids.jpg','Droid army','дроиды армия кнс',true),('https://lumiere.example/hidden.jpg','Not approved','венатор',false) returning id,url")).rows;
  return media;
@@ -557,7 +557,7 @@ function shadowMock(opts){
 function shadowPage(hash,opts){
  const {JSDOM}=require('jsdom');const html=fs.readFileSync('signal.html','utf8');
  const dom=new JSDOM(html.replace(/<script[^>]*src=[^>]*><\/script>/g,''),{runScripts:'outside-only',url:'https://x.test/signal.html'+hash,pretendToBeVisual:true});
- const w=dom.window;w.scrollTo=()=>{};w.confirm=()=>true;w.sessionStorage.setItem('voc_shadow_boot','1');
+ const w=dom.window;w.scrollTo=()=>{};w.confirm=()=>true;w.sessionStorage.setItem('voc_shadow_boot','1');if(opts.fetch)w.fetch=opts.fetch;
  const mock=shadowMock(opts);w.VOC_SYNC_CONFIG={supabase:{url:'https://p.supabase.co',publishableKey:'k'}};w.VocCloudSync=mock.VocCloudSync;
  if(!opts.noRich)w.eval(fs.readFileSync('vendor/shadow-rich.js','utf8'));
  w.eval(fs.readFileSync('signal-page.js','utf8'));
@@ -844,4 +844,42 @@ test('Shadow page update 86: without the updated bot SQL publishing works as bef
   assert.equal(d.querySelector('.ping-dlg'),null);assert.equal(calls.filter(c=>c[0]==='save').pop()[1].title,'Обычная публикация');
   w.location.hash='#editor';await tick(20);click(d,'🔑 Доступ');await tick(30);assert.match(d.getElementById('view').textContent,/выполните обновлённый cloud\/shadow-bot\.sql/);
  }finally{w.close();}
+});
+
+
+test('Shadow picker: tagged shared catalogue is searchable for CIS and can page through every result',async()=>{
+ const catalogue=JSON.parse(fs.readFileSync('supabase/functions/ai-editor/databank-catalog.json','utf8'));const eligible=catalogue.filter(row=>!row.legacyOnly);assert.ok(eligible.length<catalogue.length);let requests=0;
+ const {w,d}=shadowPage('#editor',{canEdit:true,fetch:async(url)=>{requests++;assert.match(url,/databank-catalog\.json\?v=/);return {ok:true,json:async()=>catalogue};}});await tick(40);
+ try{
+  click(d,'Править');await tick(20);click(d,'🖼 Databank и библиотека');await tick(20);
+  const galleries=()=>[...d.querySelectorAll('.picker .gallery')];assert.equal(galleries()[1].querySelectorAll('button').length,12);
+  for(let n=0;n<Math.ceil(eligible.length/12)-1;n++)click(d,'Показать ещё');assert.equal(galleries()[1].querySelectorAll('button').length,eligible.length);
+  assert.ok([...galleries()[1].querySelectorAll('button')].every(button=>!catalogue.filter(row=>row.legacyOnly).some(row=>button.title.includes(row.title))));
+  const q=d.querySelector('.picker input');q.value='Раксус переговоры';click(d,'Найти');await tick(20);
+  const focused=[...galleries()[1].querySelectorAll('button')];assert.ok(focused.length>0);assert.ok(focused.every(button=>catalogue.some(row=>row.place==='Raxus'&&button.title===row.title+' · '+row.source)));
+  q.value='Раксус мармелад';click(d,'Найти');await tick(20);assert.match(d.querySelector('.picker').textContent,/Ничего не найдено/);
+  q.value='КНС';click(d,'Найти');await tick(20);
+  const buttons=[...galleries()[1].querySelectorAll('button')];assert.ok(buttons.length>=3);assert.ok(buttons.some(b=>b.title.includes('Раксус')));
+  assert.ok(buttons.every(b=>b.title.includes('starwars.com/')));assert.equal(requests,1);
+  const sourceLink=galleries()[1].querySelector('.bank-tile a');assert.match(sourceLink.href,/^https:\/\/www\.starwars\.com\//);assert.equal(sourceLink.textContent,'Источник ↗');assert.equal(sourceLink.target,'_blank');
+  const imageInput=d.querySelector('.pane input[type=url]');const before=imageInput.value;
+  w.confirm=()=>false;buttons[0].click();assert.equal(imageInput.value,before);assert.ok(d.querySelector('.picker'));
+  w.confirm=()=>true;buttons[0].click();assert.match(imageInput.value,/^https:\/\/lumiere-a\.akamaihd\.net\//);
+ }finally{w.close();}
+});
+
+
+test('Shadow auto cover: no matching words means no random unrelated image',async()=>{
+ const db=await database();try{
+  await aiEditorial(db);
+  const pick=async text=>(await db.query('select voc_private.shadow_pick_cover($1) as url',[text])).rows[0].url;
+  assert.equal(await pick('Венатор у верфи Куата'),'https://lumiere.example/venator.jpg');
+  assert.equal(await pick('Выставка экзотических растений'),'');
+  const official='https://www.starwars.com/series/clone-wars/heroes-on-both-sides-episode-gallery';
+  const mirrored='https://project.example/raxus.jpg';
+  await db.query('insert into voc_private.ai_media(url,title,tags,source,approved) values($1,$2,$3,$4,true)',[mirrored,'Уникальный переговорный архив','уникальный переговорный',official]);
+  await db.query('insert into voc_private.shadow_media(url,title,tags) values($1,$2,$3),($4,$2,$3)',[mirrored,'Уникальный переговорный архив','уникальный переговорный','https://lumiere-a.akamaihd.net/v1/images/open-uri20150608-photo.jpeg?region=0']);
+  assert.equal(await pick('Уникальный переговорный архив'),'');
+  assert.equal(await pick(''),'');
+ }finally{await db.close();}
 });

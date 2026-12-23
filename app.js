@@ -7,7 +7,7 @@
 (function () {
   "use strict";
 
-  const APP_BUILD = "20261231-maps-118";
+  const APP_BUILD = "20261231-images-119";
   window.VocBuildGuard?.loaded(APP_BUILD);
   if (window.VocBuildGuard && window.VocBuildGuard.build !== APP_BUILD) return;
   const Portal = window.VocPortal;
@@ -193,7 +193,8 @@
               ((["starwars.fandom.com", "commons.wikimedia.org"].includes(source.hostname) &&
                 /^\/wiki\/File(?::|%3a).+/i.test(source.pathname)) ||
                (source.hostname === "www.starwars.com" && !source.search && !source.hash &&
-                /^\/databank\/[a-z0-9]+(?:-[a-z0-9]+)*$/.test(source.pathname)))) {
+                (/^\/databank\/[a-z0-9]+(?:-[a-z0-9]+)*$/.test(source.pathname) ||
+                 ["/series/clone-wars/evil-plans-episode-gallery", "/series/clone-wars/heroes-on-both-sides-concept-art-gallery", "/series/clone-wars/evil-plans-concept-art-gallery", "/series/clone-wars/the-mandalore-plot-episode-gallery", "/series/clone-wars/sphere-of-influence-episode-gallery", "/series/clone-wars/heroes-on-both-sides-episode-gallery", "/series/clone-wars/bounty-hunters-episode-gallery", "/series/clone-wars/innocents-of-ryloth-episode-gallery", "/series/clone-wars/bombad-jedi-episode-gallery", "/series/clone-wars/bounty-hunters-concept-art-gallery", "/series/clone-wars/the-mandalore-plot-concept-art-gallery", "/series/clone-wars/assassin-concept-art-gallery", "/series/clone-wars/senate-murders-episode-gallery", "/series/clone-wars/corruption-concept-art-gallery", "/series/clone-wars/jedi-crash-concept-art-gallery", "/series/clone-wars/blue-shadow-virus-episode-gallery", "/series/clone-wars/corruption-episode-gallery", "/series/clone-wars/the-academy-episode-gallery", "/series/clone-wars/trespass-episode-gallery", "/series/clone-wars/pursuit-of-peace-episode-gallery", "/series/clone-wars/senate-spy-episode-gallery", "/series/clone-wars/senate-spy-concept-art-gallery", "/series/clone-wars/water-war-episode-gallery", "/series/clone-wars/liberty-on-ryloth-episode-gallery", "/series/clone-wars/water-war-concept-art-gallery", "/series/clone-wars/landing-at-point-rain-concept-art-gallery", "/series/clone-wars/supply-lines-episode-gallery", "/series/clone-wars/duchess-of-mandalore-episode-gallery", "/series/clone-wars/supply-lines-concept-art-gallery", "/series/clone-wars/liberty-on-ryloth-concept-art-gallery", "/series/clone-wars/blue-shadow-virus-concept-art-gallery", "/series/clone-wars/bombad-jedi-concept-art-gallery", "/series/clone-wars/defenders-of-peace-concept-art-gallery", "/series/clone-wars/children-of-the-force-concept-art-gallery", "/series/clone-wars/hostage-crisis-concept-art-gallery", "/series/clone-wars/innocents-of-ryloth-concept-art-gallery"].includes(source.pathname))))) {
             return `<a href="${escapeHtml(source.href)}" target="_blank" rel="noopener noreferrer">${inner}</a>`;
           }
         } catch (_) {}

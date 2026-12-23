@@ -1,0 +1,45 @@
+-- Закрыть только старое прерванное ручное задание и разрешить один повтор 25 декабря.
+-- Если состояние изменилось, вся операция отменяется. Тексты и даты не удаляются.
+begin;
+do $$
+declare c voc_private.ai_config; old_job uuid; old_item uuid; retry_item uuid;
+begin
+  perform 1 from public.voc_room where id=1 for update;
+  select * into c from voc_private.ai_config where id=1 for update;
+  if not found or c.lease_until is not null or c.cooldown_until>now()
+     or (not c.enabled and c.batch_until is null)
+     or exists(select 1 from voc_private.ai_calendar_jobs where state in ('queued','running'))
+     or (select count(*) from voc_private.ai_manual_jobs where state in ('queued','running'))<>1 then
+    raise exception 'AI_STATE_CHANGED: task or pause changed; nothing changed';
+  end if;
+  select j.id,j.item_id into old_job,old_item
+  from voc_private.ai_manual_jobs j join voc_private.ai_items i on i.id=j.item_id
+  where j.state='queued' and j.phase='write' and j.error='AI_PROVIDER_FAILED'
+    and j.candidate is null and i.kind='assistant'
+    and j.updated_at at time zone 'Asia/Yekaterinburg' = timestamp '2026-12-22 17:01:30.505801'
+  for update of j;
+  if not found then
+    raise exception 'AI_STATE_CHANGED: old manual task changed; nothing changed';
+  end if;
+  select i.id into retry_item from voc_private.ai_items i
+  where i.kind='rp' and i.target_date=date '2026-12-25'
+    and i.target_date >= (now() at time zone c.timezone)::date
+    and i.target_date <= coalesce(c.batch_until,(now() at time zone c.timezone)::date+13)
+    and i.deleted_at is null and i.status in ('draft','approved','stale')
+    and i.failure_code='AI_PROVIDER_FAILED' and i.failures=3
+    and i.failure_day=current_date and i.failure_count_today=6
+    and i.text_retry_at>now()
+    and not exists(select 1 from voc_private.ai_audit a
+                   where a.item_id=i.id and a.action='manual_retry_once_20261225')
+  for update of i;
+  if not found then
+    raise exception 'AI_STATE_CHANGED: December 25 retry changed; nothing changed';
+  end if;
+  update voc_private.ai_manual_jobs set state='failed',error='AI_JOB_INTERRUPTED',
+    step_token=null,step_until=null,updated_at=now() where id=old_job;
+  update voc_private.ai_items set failure_count_today=5,text_retry_at=null where id=retry_item;
+  insert into voc_private.ai_audit(action,item_id) values
+    ('manual_orphan_closed_20261225',old_item),('manual_retry_once_20261225',retry_item);
+end $$;
+select 'retry-scheduled' as result;
+commit;

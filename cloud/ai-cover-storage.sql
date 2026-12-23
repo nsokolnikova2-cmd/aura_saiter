@@ -88,7 +88,43 @@ language sql stable security definer set search_path='' as $$
    'https://www.starwars.com/databank/ryloth',
    'https://www.starwars.com/databank/lothal',
    'https://www.starwars.com/databank/dagobah',
-   'https://www.starwars.com/databank/malastare'
+   'https://www.starwars.com/databank/malastare',
+   'https://www.starwars.com/series/clone-wars/evil-plans-episode-gallery',
+   'https://www.starwars.com/series/clone-wars/heroes-on-both-sides-concept-art-gallery',
+   'https://www.starwars.com/series/clone-wars/evil-plans-concept-art-gallery',
+   'https://www.starwars.com/series/clone-wars/the-mandalore-plot-episode-gallery',
+   'https://www.starwars.com/series/clone-wars/sphere-of-influence-episode-gallery',
+   'https://www.starwars.com/series/clone-wars/heroes-on-both-sides-episode-gallery',
+   'https://www.starwars.com/series/clone-wars/bounty-hunters-episode-gallery',
+   'https://www.starwars.com/series/clone-wars/innocents-of-ryloth-episode-gallery',
+   'https://www.starwars.com/series/clone-wars/bombad-jedi-episode-gallery',
+   'https://www.starwars.com/series/clone-wars/bounty-hunters-concept-art-gallery',
+   'https://www.starwars.com/series/clone-wars/the-mandalore-plot-concept-art-gallery',
+   'https://www.starwars.com/series/clone-wars/assassin-concept-art-gallery',
+   'https://www.starwars.com/series/clone-wars/senate-murders-episode-gallery',
+   'https://www.starwars.com/series/clone-wars/corruption-concept-art-gallery',
+   'https://www.starwars.com/series/clone-wars/jedi-crash-concept-art-gallery',
+   'https://www.starwars.com/series/clone-wars/blue-shadow-virus-episode-gallery',
+   'https://www.starwars.com/series/clone-wars/corruption-episode-gallery',
+   'https://www.starwars.com/series/clone-wars/the-academy-episode-gallery',
+   'https://www.starwars.com/series/clone-wars/trespass-episode-gallery',
+   'https://www.starwars.com/series/clone-wars/pursuit-of-peace-episode-gallery',
+   'https://www.starwars.com/series/clone-wars/senate-spy-episode-gallery',
+   'https://www.starwars.com/series/clone-wars/senate-spy-concept-art-gallery',
+   'https://www.starwars.com/series/clone-wars/water-war-episode-gallery',
+   'https://www.starwars.com/series/clone-wars/liberty-on-ryloth-episode-gallery',
+   'https://www.starwars.com/series/clone-wars/water-war-concept-art-gallery',
+   'https://www.starwars.com/series/clone-wars/landing-at-point-rain-concept-art-gallery',
+   'https://www.starwars.com/series/clone-wars/supply-lines-episode-gallery',
+   'https://www.starwars.com/series/clone-wars/duchess-of-mandalore-episode-gallery',
+   'https://www.starwars.com/series/clone-wars/supply-lines-concept-art-gallery',
+   'https://www.starwars.com/series/clone-wars/liberty-on-ryloth-concept-art-gallery',
+   'https://www.starwars.com/series/clone-wars/blue-shadow-virus-concept-art-gallery',
+   'https://www.starwars.com/series/clone-wars/bombad-jedi-concept-art-gallery',
+   'https://www.starwars.com/series/clone-wars/defenders-of-peace-concept-art-gallery',
+   'https://www.starwars.com/series/clone-wars/children-of-the-force-concept-art-gallery',
+   'https://www.starwars.com/series/clone-wars/hostage-crisis-concept-art-gallery',
+   'https://www.starwars.com/series/clone-wars/innocents-of-ryloth-concept-art-gallery'
   ])
   when 'wookieepedia' then p_source ~ '^https://starwars\.fandom\.com/wiki/File(:|%3[Aa])'
   else false end from voc_private.ai_config where id=1),false)
@@ -179,7 +215,7 @@ end $$;
 
 create or replace function voc_private.ai_failure_ready(i voc_private.ai_items,last_error text default '') returns boolean
 language sql stable set search_path='' as $$
- select i.failures<3 or (
+ select i.failures<3 or i.failure_code='AI_PROVIDER_LIMIT' or (
   coalesce(nullif(i.failure_code,''),last_error) in ('AI_PROVIDER_TIMEOUT','AI_PROVIDER_FAILED','AI_JOB_INTERRUPTED')
   and (i.text_retry_at is null or i.text_retry_at<=now())
   and (i.failure_day is distinct from current_date or i.failure_count_today<6)

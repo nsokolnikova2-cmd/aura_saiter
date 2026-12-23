@@ -291,13 +291,17 @@ export function createHandler(config,{network=fetch,random=randomUnit}={}){
    }
    if(input.action==='search'){
     if(typeof input.query!=='string'||input.query.trim().length<2||input.query.length>100)throw Error('AI_INVALID_REQUEST');
+    const offset=input.offset===undefined?0:input.offset;
+    if(!Number.isInteger(offset)||offset<0||offset>10000)throw Error('AI_INVALID_REQUEST');
     let images=await search(input.query.trim());
+    const nextOffset=images.length>offset+4?offset+4:null;
+    images=images.slice(offset,offset+4);
     if(mirror){
-     const results=[];images=images.slice(0,4);
+     const results=[];
      for(let i=0;i<images.length;i+=2){results.push(...await Promise.all(images.slice(i,i+2).map(async image=>{try{return await mirror(image);}catch(error){return {...image,url:'',thumbnail:'',mirrorError:mirrorError(error)};}})));}
      images=results;
     }
-    return json({images});
+    return json({images,nextOffset});
    }
    if(input.action!=='generate'||(input.id!==undefined&&!uuid(input.id))||(input.notes!==undefined&&(typeof input.notes!=='string'||input.notes.length>8000)))throw Error('AI_INVALID_REQUEST');
    return json(await runJob(user,input));

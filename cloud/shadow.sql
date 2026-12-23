@@ -324,14 +324,22 @@ $$;
 -- Обложка из библиотеки ИИ-редакции (уже сохранённые кадры Star Wars Databank): по словам темы, реже использованная.
 create or replace function voc_private.shadow_pick_cover(p_text text) returns text
 language plpgsql stable security definer set search_path='' as $$
-declare v_url text; v_lib text:='select url,title,tags from voc_private.shadow_media';
+declare v_url text; v_lib text;
 begin
+  -- Episode-gallery images are editorial-only even after approval into the AI
+  -- library. The raw CDN URLs and locally mirrored copies must not accidentally
+  -- become automatic covers through the CIS library either.
+  v_lib:='select m.url,m.title,m.tags from voc_private.shadow_media m where m.url !~ ''^https://lumiere-a\.akamaihd\.net/v1/images/open-uri''';
   if to_regclass('voc_private.ai_media') is not null then
-    v_lib:=v_lib||' union all select url,title,tags from voc_private.ai_media where approved';
+    v_lib:=v_lib||' and not exists(select 1 from voc_private.ai_media a where a.url=m.url and a.source ~ ''^https://www\.starwars\.com/series/clone-wars/'')';
+    v_lib:=v_lib||' union all select url,title,tags from voc_private.ai_media where approved and source !~ ''^https://www\.starwars\.com/series/clone-wars/''';
   end if;
   execute format($q$
     select m.url from (%s) m
     where m.url ~ '^https://'
+      -- No random unrelated image when the text and metadata have no meaningful word in common.
+      and exists(select 1 from regexp_split_to_table(lower(m.tags||' '||m.title),'[^[:alnum:]]+') w
+                 where char_length(w)>3 and position(w in lower($1))>0)
     order by (select count(*) from regexp_split_to_table(lower(m.tags||' '||m.title),'[^[:alnum:]]+') w
               where char_length(w)>3 and position(w in lower($1))>0) desc,
              (select count(*) from public.voc_shadow_posts s where s.image=m.url),

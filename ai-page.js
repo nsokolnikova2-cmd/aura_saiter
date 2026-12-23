@@ -1,7 +1,7 @@
 /* Dedicated editorial page. No provider key is accepted or stored in the browser. */
 (function(){
  'use strict';
- const build='20261231-maps-118';window.VocBuildGuard?.loaded(build);
+ const build='20261231-images-119';window.VocBuildGuard?.loaded(build);
  if(window.VocBuildGuard&&window.VocBuildGuard.build!==build)return;
  const $=id=>document.getElementById(id),config=window.VOC_SYNC_CONFIG?.supabase;
  let shadowCan=false,shadowBlock=null;
@@ -370,7 +370,18 @@
   }catch(error){if(generation===identity&&canEdit())output.textContent='Проверка не выполнена: '+error.message;}
   finally{if(generation===identity)lock(false);}
  };
- $('aiImageSearch').onsubmit=event=>{event.preventDefault();void action(async()=>{const result=await edge({action:'search',query:$('aiImageQuery').value.trim()});$('aiImageResults').replaceChildren();result.images.forEach(image=>$('aiImageResults').append(mediaCard(image,true)));$('aiImageStatus').textContent=result.images.length?(result.images.some(i=>i.url)?'Проверьте содержание и атрибуцию на странице источника. Превью загружаются из хранилища сайта.':'Материалы найдены, но сервер не смог подготовить копии. Причина указана на карточках.'):'Подходящих изображений не найдено.';},'Поиск завершён. Картинки не добавлены в медиатеку автоматически.');};
+ let imageQuery='',imageOffset=null;
+ async function searchImages(query,offset,append){
+  const generation=identity,result=await edge({action:'search',query,offset});
+  if(generation!==identity||!canEdit())return;
+  if(!append)$('aiImageResults').replaceChildren();
+  result.images.forEach(image=>$('aiImageResults').append(mediaCard(image,true)));
+  imageQuery=query;imageOffset=Number.isInteger(result.nextOffset)?result.nextOffset:null;
+  $('aiImageMore').hidden=imageOffset===null;
+  $('aiImageStatus').textContent=result.images.length?(result.images.some(i=>i.url)?'Проверьте содержание и разрешение на странице источника. Это архивные иллюстрации, не фото вымышленного события.':'Материалы найдены, но сервер не смог подготовить копии. Причина указана на карточках.'):'Подходящих изображений больше нет.';
+ }
+ $('aiImageSearch').onsubmit=event=>{event.preventDefault();const query=$('aiImageQuery').value.trim();void action(()=>searchImages(query,0,false),'Поиск завершён. Картинки не добавлены в медиатеку автоматически.');};
+ $('aiImageMore').onclick=()=>{if(imageOffset===null)return;void action(()=>searchImages(imageQuery,imageOffset,true),'Следующие иллюстрации показаны.');};
  $('aiMediaForm').onsubmit=event=>{event.preventDefault();const data=Object.fromEntries(new FormData(event.target));delete data.rights;void action(()=>rpc('media',data),'Иллюстрация одобрена и добавлена.');};
  $('aiBudgetForm').onsubmit=event=>{event.preventDefault();const dailyLimit=Number(event.target.elements.dailyLimit.value);if(!Number.isInteger(dailyLimit)||dailyLimit<2||dailyLimit>50){message('Бюджет — целое число от 2 до 50.',true);return;}if(!confirm('Изменить внутренний бюджет на '+dailyLimit+'? Это не повышает бесплатную квоту Cloudflare и не включает платные услуги.'))return;void action(()=>rpc('budget',{dailyLimit}),'Внутренний бюджет сохранён. Квота внешнего ИИ не изменилась.');};
  $('aiSettingsForm').onsubmit=event=>{event.preventDefault();const form=event.target,data={canon:form.elements.canon.value,timezone:form.elements.timezone.value,publishHour:Number(form.elements.publishHour.value),enabled:form.elements.enabled.checked,autoPublish:form.elements.autoPublish.checked};if((data.enabled||data.autoPublish)&&!model.config?.schedulerReady){message('Облачный планировщик не установлен. Выполните блок SCHEDULER в cloud/ai-editor.sql; ручная генерация доступна отдельно.',true);return;}if(data.enabled&&!providerReady){message('ИИ пока не подключён или статус не подтверждён. Сначала выполните инструкцию cloud/AI.md.',true);return;}if(data.autoPublish&&!confirm('RP-материалы будут выходить автоматически в свой день, даже без вашей отметки «Устраивает». Снятые материалы не выходят. Включить?'))return;void action(()=>rpc('settings',data),'Правила сохранены. Изменение канона или часового пояса отправляет будущие RP-материалы на перепроверку.');};

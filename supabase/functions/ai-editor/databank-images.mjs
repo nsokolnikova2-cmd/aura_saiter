@@ -23,18 +23,32 @@ function media(row){const crop=new URL(row.image).searchParams.get('region').spl
 function ranked(rows,query){const words=normalize(query).split(' ').filter(w=>w.length>2);return rows.map((row,index)=>({row,index,score:words.filter(w=>normalize(row.title+' '+row.terms+' '+row.slug).includes(w)).length})).sort((a,b)=>b.score-a.score||a.index-b.index).map(({row})=>media(row));}
 export function searchDatabank(query){
  const text=normalize(query),places=placeMatches(text);
- if(places.length)return ranked(catalog.filter(row=>places.includes(row.place)),query);
- if(['star wars','звездные войны','databank'].includes(text))return catalog.map(media);
+ if(places.length){
+  // When a place and a subject are supplied, the place is a hard constraint,
+  // not a substitute for matching the requested subject. A planet-only search
+  // still browses every scene from that planet.
+  let rest=' '+text+' ';
+  for(const row of catalog.filter(r=>places.includes(r.place)))for(const name of [row.place,row.placeRu]){
+   const phrase=normalize(name);if(phrase)rest=rest.replaceAll(' '+phrase+' ',' ');
+  }
+  const words=rest.trim().split(/\s+/).filter(w=>w.length>2&&!['на','для','про','из','над','при','планета','планете','планеты','the','and','from'].includes(w));
+  const rows=catalog.filter(row=>!row.legacyOnly&&places.includes(row.place));
+  return ranked(words.length?rows.filter(row=>words.some(w=>normalize(row.title+' '+row.terms+' '+row.slug).includes(w))):rows,query);
+ }
+ if(['star wars','звездные войны','databank'].includes(text))return catalog.filter(row=>!row.legacyOnly).map(media);
  const words=text.split(' ').filter(w=>w.length>2);
- return ranked(catalog.filter(row=>words.some(w=>normalize(row.title+' '+row.terms+' '+row.slug).includes(w))),query);
+ return ranked(catalog.filter(row=>!row.legacyOnly&&words.some(w=>normalize(row.title+' '+row.terms+' '+row.slug).includes(w))),query);
 }
 export function databankForArticle(body){
  // Planet context is mandatory for place-specific scenes. Never silently replace
- // an unknown planet with Coruscant, a Tatooine farm or another planet's arena.
- if(body.topicId==='civil-medicine')return catalog.filter(row=>!row.place&&row.slug==='medical-droid').map(media);
- if(body.topicId==='everyday-droids')return catalog.filter(row=>!row.place&&['astromech-droid','medical-droid'].includes(row.slug)).map(media);
+ // an unknown planet with another planet's landscape. Legacy-only records remain
+ // valid for existing media but must not be offered as new covers. Manual-only
+ // records can be searched by an editor but are never automatically selected.
+ const eligible=row=>!row.legacyOnly&&!row.manualOnly;
+ if(body.topicId==='civil-medicine')return catalog.filter(row=>eligible(row)&&!row.place&&row.slug==='medical-droid').map(media);
+ if(body.topicId==='everyday-droids')return catalog.filter(row=>eligible(row)&&!row.place&&['astromech-droid','medical-droid'].includes(row.slug)).map(media);
  const places=placeMatches(normalize(body.planet));
- if(places.length)return ranked(catalog.filter(row=>places.includes(row.place)),[body.title,body.topicId,body.tags].join(' '));
+ if(places.length)return ranked(catalog.filter(row=>eligible(row)&&places.includes(row.place)),[body.title,body.topicId,body.tags].join(' '));
  return [];
 }
 
