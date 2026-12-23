@@ -30,7 +30,7 @@ for name, signature, reg in [
     new_func, new_body = function(sql, signature)
     old_func, old_body = function(base, signature)
     old_functions.append(old_func)
-    checks.append(f"  if not exists(select 1 from pg_proc where oid=to_regprocedure('{reg}') and md5(prosrc) in ('{digest(old_body)}','{digest(new_body)}')) then\n    raise exception 'GALAXY_CONTESTED_REQUIRES_VERSION_14: {name}';\n  end if;")
+    checks.append(f"  if not exists(select 1 from pg_proc where oid=to_regprocedure('{reg}') and md5(replace(prosrc,E'\\r\\n',E'\\n')) in ('{digest(old_body)}','{digest(new_body)}')) then\n    raise exception 'GALAXY_CONTESTED_REQUIRES_VERSION_14: {name}';\n  end if;")
     functions.append(new_func)
 
 upgrade = '''-- Точечное обновление карты: спорный статус ВАР и КНС.

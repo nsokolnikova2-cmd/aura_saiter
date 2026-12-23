@@ -1045,7 +1045,8 @@ test('galaxy contested: strict AI evidence, editorial control, chronological upd
   assert.equal(warAnswer(proposal,{title:'Кристофсис',text:'Клоны и дроиды потребовали переговоры.'},known).control.length,0);
   assert.equal(warAnswer(proposal,{title:'Кашиик',text:'Республика и КНС ведут бои.'},known).control.length,0);
   const db=await database();try{
-    await db.exec(fs.readFileSync('tests/fixtures/galaxy-contested-v14.sql','utf8'));
+    // Windows SQL Editor inserts CRLF line endings into the original function bodies.
+    await db.exec(fs.readFileSync('tests/fixtures/galaxy-contested-v14.sql','utf8').replace(/\n/g,'\r\n'));
     await call(db,owner,'map');
     const sql=fs.readFileSync('cloud/galaxy-contested.sql','utf8');
     const snap=async()=> (await db.query(`select
@@ -1053,7 +1054,7 @@ test('galaxy contested: strict AI evidence, editorial control, chronological upd
       (select jsonb_agg(to_jsonb(t) order by site,post_id) from voc_private.galaxy_seen t) seen,
       (select jsonb_agg(to_jsonb(t) order by id) from voc_private.galaxy_fleets t) fleets,
       (select to_jsonb(t) from voc_private.galaxy_config t) config`)).rows[0];
-    const before=await snap();await db.exec(sql);await db.exec(sql);assert.deepEqual(await snap(),before,'upgrade must not alter existing rows');
+    const before=await snap();await db.exec(sql.replace(/\n/g,'\r\n'));await db.exec(sql);assert.deepEqual(await snap(),before,'upgrade must not alter existing rows, with CRLF and LF');
     assert.equal((await db.query("select voc_private.galaxy_warlike('{\"title\":\"На Кристофсисе идут бои\"}'::jsonb) v")).rows[0].v,true);
     await assert.rejects(call(db,member,'control_set',{planet:'christophsis',side:'contested'}),/GALAXY_EDITOR_REQUIRED/);
     await call(db,owner,'control_set',{planet:'christophsis',side:'contested'});
