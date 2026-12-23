@@ -5,10 +5,10 @@
 begin;
 do $check$
 begin
-  if not exists(select 1 from pg_proc where oid=to_regprocedure('voc_private.galaxy_warlike(jsonb)') and md5(prosrc) in ('d7b2e2a00e1a3b87a6ce93ad4635a677','cd13bde84469393eda6d552f173a594b')) then
+  if not exists(select 1 from pg_proc where oid=to_regprocedure('voc_private.galaxy_warlike(jsonb)') and md5(replace(prosrc,E'\r\n',E'\n')) in ('d7b2e2a00e1a3b87a6ce93ad4635a677','cd13bde84469393eda6d552f173a594b')) then
     raise exception 'GALAXY_CONTESTED_REQUIRES_VERSION_14: galaxy_warlike';
   end if;
-  if not exists(select 1 from pg_proc where oid=to_regprocedure('public.voc_galaxy(text,jsonb)') and md5(prosrc) in ('83e29305b3cb7f67e06d7d481e4284f0','863d48b7228e85f518298f3ba465a89b')) then
+  if not exists(select 1 from pg_proc where oid=to_regprocedure('public.voc_galaxy(text,jsonb)') and md5(replace(prosrc,E'\r\n',E'\n')) in ('83e29305b3cb7f67e06d7d481e4284f0','863d48b7228e85f518298f3ba465a89b')) then
     raise exception 'GALAXY_CONTESTED_REQUIRES_VERSION_14: voc_galaxy';
   end if;
 end $check$;
