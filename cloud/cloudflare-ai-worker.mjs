@@ -71,12 +71,19 @@ export default {
           { role: 'system', content: input.system + '\nReturn only a valid JSON object, without Markdown fences.' },
           { role: 'user', content: input.prompt }
         ],
+        // Gemma's internal thinking shares the completion budget. Disable it
+        // for both writing and the separate verification request so it cannot
+        // exhaust the budget before producing the required JSON response.
+        chat_template_kwargs: { enable_thinking: false },
         max_completion_tokens: 5000,
         response_format: { type: 'json_object' }
       });
       const choice = result?.choices?.[0];
       if (choice && choice.finish_reason !== 'stop') {
-        console.error(JSON.stringify({ event: 'aura_ai_incomplete_response' }));
+        // Fixed categories only; never log prompts, model text or raw metadata.
+        const finishReason = ['length', 'content_filter', 'tool_calls'].includes(choice.finish_reason)
+          ? choice.finish_reason : 'other';
+        console.error(JSON.stringify({ event: 'aura_ai_incomplete_response', finishReason }));
         return json({ error: 'AI_INCOMPLETE_RESPONSE' }, 502);
       }
       const text = choice?.message?.content ?? result?.response;
