@@ -4,7 +4,7 @@ const assert=require('node:assert/strict');
 test('Cloudflare Worker: public health never runs AI; secret required; bounded input and sanitized errors',async()=>{
  const {default:worker}=await import('../cloud/cloudflare-ai-worker.mjs');
  let calls=0,fail=false;
- const env={AI_SHARED_SECRET:'s'.repeat(48),AI:{run:async(model,input)=>{calls++;assert.equal(model,'@cf/google/gemma-4-26b-a4b-it');assert.equal(input.max_completion_tokens,5000);if(fail)throw Error('private upstream error');assert.deepEqual(input.response_format,{type:'json_object'});return {choices:[{finish_reason:'stop',message:{content:'{"ok":true}'}}]};}}};
+ const env={AI_SHARED_SECRET:'s'.repeat(48),AI:{run:async(model,input)=>{calls++;assert.equal(model,'@cf/google/gemma-4-26b-a4b-it');assert.equal(input.max_completion_tokens,5000);assert.deepEqual(input.chat_template_kwargs,{enable_thinking:false});if(fail)throw Error('private upstream error');assert.deepEqual(input.response_format,{type:'json_object'});return {choices:[{finish_reason:'stop',message:{content:'{"ok":true}'}}]};}}};
  const request=(body,secret=env.AI_SHARED_SECRET)=>new Request('https://aura-ai.example.workers.dev/generate',{method:'POST',headers:{Authorization:'Bearer '+secret,'Content-Type':'application/json'},body:JSON.stringify(body)});
  assert.deepEqual(await (await worker.fetch(new Request('https://aura-ai.example.workers.dev/'),env)).json(),{service:'aura-ai',binding:true,protected:true});
  assert.equal(calls,0);
@@ -70,12 +70,15 @@ test('Cloudflare diagnostics: only fixed categories/numeric codes; never raw exc
 
 test('Cloudflare Worker accepts chat-completion output but rejects truncation and reasoning-only responses',async(t)=>{
  const {default:worker}=await import('../cloud/cloudflare-ai-worker.mjs');
- t.mock.method(console,'error',()=>{});
+ const logs=[];t.mock.method(console,'error',text=>logs.push(JSON.parse(text)));
  let result;
  const env={AI_SHARED_SECRET:'s'.repeat(48),AI:{run:async()=>result}};
  const run=()=>worker.fetch(new Request('https://aura-ai.example.workers.dev/generate',{method:'POST',headers:{Authorization:'Bearer '+env.AI_SHARED_SECRET,'Content-Type':'application/json'},body:JSON.stringify({system:'JSON',prompt:'test'})}),env);
  result={choices:[{finish_reason:'stop',message:{content:'{"ok":true}',reasoning_content:'private reasoning'}}]};
  assert.deepEqual(await (await run()).json(),{text:'{"ok":true}'});
  result={choices:[{finish_reason:'length',message:{content:'{"partial":'}}]};assert.equal((await run()).status,502);
+ assert.deepEqual(logs.at(-1),{event:'aura_ai_incomplete_response',finishReason:'length'});
+ result={choices:[{finish_reason:'SECRET_MODEL_OUTPUT',message:{content:'secret'}}]};assert.equal((await run()).status,502);
+ assert.deepEqual(logs.at(-1),{event:'aura_ai_incomplete_response',finishReason:'other'});
  result={choices:[{finish_reason:'stop',message:{content:null,reasoning_content:'private reasoning'}}]};const response=await run();assert.equal(response.status,502);assert.ok(!(await response.text()).includes('private reasoning'));
 });
