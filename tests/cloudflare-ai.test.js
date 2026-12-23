@@ -90,3 +90,33 @@ test('Cloudflare Worker accepts chat-completion output but rejects truncation an
  assert.deepEqual(logs.at(-1),{event:'aura_ai_incomplete_response',finishReason:'other'});
  result={choices:[{finish_reason:'stop',message:{content:null,reasoning_content:'private reasoning'}}]};const response=await run();assert.equal(response.status,502);assert.ok(!(await response.text()).includes('private reasoning'));
 });
+
+test('Cloudflare Worker reports identified quota failures as 429, not an endlessly retried 503',async(t)=>{
+ const {default:worker}=await import('../cloud/cloudflare-ai-worker.mjs');
+ const logs=[];t.mock.method(console,'error',text=>logs.push(JSON.parse(text)));
+ let failure;const env={AI_SHARED_SECRET:'s'.repeat(48),AI:{run:async()=>{throw failure;}}};
+ const run=async(error)=>{failure=error;return worker.fetch(new Request('https://aura-ai.example.workers.dev/generate',{method:'POST',headers:{Authorization:'Bearer '+env.AI_SHARED_SECRET,'Content-Type':'application/json'},body:JSON.stringify({system:'JSON',prompt:'test'})}),env);};
+ for(const code of [4006,3036]){
+  const response=await run({code,message:'daily free allocation quota exceeded PRIVATE'});
+  assert.equal(response.status,429);assert.deepEqual(await response.json(),{error:'AI_QUOTA_OR_RATE_LIMIT'});
+  assert.equal(logs.at(-1).code,String(code));assert.ok(!JSON.stringify(logs.at(-1)).includes('PRIVATE'));
+ }
+ assert.equal((await run({code:4006,message:'input context too long'})).status,503);
+ assert.equal((await run({code:3040,message:'quota exceeded'})).status,503);
+});
+
+test('Cloudflare quota response reaches the Edge fail RPC as provider limit',async()=>{
+ const {createHandler}=await import('../supabase/functions/ai-editor/handler.mjs');
+ const id='11111111-1111-4111-8111-111111111111';let failed;
+ const config={provider:'cloudflare',supabaseUrl:'https://project.supabase.co',anonKey:'public',serviceKey:'service',workerUrl:'https://aura-ai.example.workers.dev',workerSecret:'s'.repeat(48),freeTierConfirmed:'true',siteUrl:'https://site.test'};
+ const network=async(url,opts={})=>{
+  const data=opts.body?JSON.parse(opts.body):{};
+  if(url.endsWith('/auth/v1/user'))return Response.json({id});
+  if(url.endsWith('/voc_access_me'))return Response.json({accessRole:'editor'});
+  if(url.endsWith('/voc_ai_worker')){if(data.p_action==='fail')failed=data.p_data;return Response.json(data.p_action==='claim'?{item:{id,kind:'assistant'},lease:id,archive:[],plan:[]}:{ok:true});}
+  assert.equal(url,config.workerUrl+'/generate');return Response.json({error:'AI_QUOTA_OR_RATE_LIMIT'},{status:429});
+ };
+ const req=new Request('https://project.supabase.co/functions/v1/ai-editor',{method:'POST',headers:{Authorization:'Bearer user-token-valid',origin:'https://site.test'},body:JSON.stringify({action:'generate',id})});
+ const response=await createHandler(config,{network})(req);
+ assert.equal((await response.json()).code,'AI_PROVIDER_LIMIT');assert.equal(failed.error,'AI_PROVIDER_LIMIT');
+});

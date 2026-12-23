@@ -1586,3 +1586,37 @@ test('AI formatting upgrade v2: save/publish all colors, sizes and custom poll, 
   await draft(db,2,'save',{id:item.id,revision:item.revision,body,presentation:{poll:{enabled:false}}});const saved=await draft(db,2,'get',{id:item.id});const pub=await call(db,2,'publish',{id:item.id,revision:saved.revision});const noPoll=(await db.query('select state from public.voc_room')).rows[0].state.articles[pub.result];assert.equal(noPoll.pollDisabled,true);assert.equal(noPoll.issuePoll,null);
  }finally{await db.close();}
 });
+
+test('AI quota after previous failures waits for cooldown, resumes without clearing history, and still enforces continuity',async()=>{
+ const db=await setup();try{
+  await configure(db);await call(db,0,'seed');const item=(await call(db,0,'list')).items[0];
+  await db.query("update voc_private.ai_items set body=$1::jsonb,status='stale',failures=4,failure_code='AI_PROVIDER_LIMIT',rewrite_requested=true where id=$2",[JSON.stringify(body),item.id]);
+  await db.exec("update voc_private.ai_config set cooldown_until=now()+interval '1 hour',last_error='AI_PROVIDER_LIMIT'");
+  await assert.rejects(worker(db,'claim',{calendarProtocol:1}),/AI_COOLDOWN/);
+  await db.exec("update voc_private.ai_config set cooldown_until=now()-interval '1 second'");
+  const job=await worker(db,'claim',{calendarProtocol:1});assert.equal(job.item.id,item.id);
+  assert.equal(job.item.rewrite_requested,true);
+  await worker(db,'fail',{id:job.item.id,lease:job.lease,revision:job.item.revision,error:'AI_PROVIDER_LIMIT'});
+  let state=(await db.query('select failures,body,rewrite_requested from voc_private.ai_items where id=$1',[item.id])).rows[0];
+  assert.equal(state.failures,4);assert.deepEqual(state.body,body);assert.equal(state.rewrite_requested,true);
+  await assert.rejects(worker(db,'claim',{calendarProtocol:1}),/AI_COOLDOWN/);
+  await db.exec("update voc_private.ai_config set cooldown_until=now()-interval '1 second'");
+  const retry=await worker(db,'claim',{calendarProtocol:1});assert.equal(retry.item.id,item.id);
+  await worker(db,'fail',{id:retry.item.id,lease:retry.lease,revision:retry.item.revision,error:'AI_CONTINUITY_FAILED',problems:['Проверить хронологию']});
+  await db.exec('update voc_private.ai_config set cooldown_until=null');
+  assert.equal((await worker(db,'claim',{calendarProtocol:1})).reason,'needs_attention');
+ }finally{await db.close();}
+});
+
+test('AI quota retry SQL is a repeatable targeted function replacement and preserves queue state',async()=>{
+ const db=await setup();try{
+  await configure(db);await call(db,0,'seed');const item=(await call(db,0,'list')).items[0];
+  await db.query("update voc_private.ai_items set failures=4,failure_code='AI_PROVIDER_LIMIT',rewrite_requested=true where id=$1",[item.id]);
+  await db.exec("update voc_private.ai_config set last_error='AI_PROVIDER_LIMIT',cooldown_until=now()+interval '1 hour'");
+  const before=(await db.query("select (select to_jsonb(i) from voc_private.ai_items i where id=$1) as item,(select to_jsonb(c) from voc_private.ai_config c where id=1) as config",[item.id])).rows[0];
+  const sql=fs.readFileSync('cloud/ai-quota-retry.sql','utf8');await db.exec(sql);await db.exec(sql);
+  const after=(await db.query("select (select to_jsonb(i) from voc_private.ai_items i where id=$1) as item,(select to_jsonb(c) from voc_private.ai_config c where id=1) as config",[item.id])).rows[0];
+  assert.deepEqual(after,before);
+  assert.equal((await db.query('select voc_private.ai_failure_ready(i) as ready from voc_private.ai_items i where id=$1',[item.id])).rows[0].ready,true);
+ }finally{await db.close();}
+});
