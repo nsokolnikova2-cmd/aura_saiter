@@ -10,10 +10,18 @@ test('Cloudflare Worker: public health never runs AI; secret required; bounded i
  assert.equal(calls,0);
  assert.equal((await worker.fetch(request({system:'JSON',prompt:'test'},'wrong'),env)).status,401);
  assert.equal((await worker.fetch(request({system:'JSON',prompt:'test'}),{AI:env.AI})).status,503);
- assert.equal((await worker.fetch(request({system:'JSON',prompt:'x'.repeat(180001)}),env)).status,413);
+ assert.equal((await worker.fetch(request({system:'JSON',prompt:'x'.repeat(1000001)}),env)).status,413);
+ assert.equal((await worker.fetch(request({system:'JSON',prompt:'x'.repeat(240001)}),env)).status,400);
  assert.equal(calls,0);
+ // Regression: valid Russian and ASCII archives can exceed the old byte limit
+ // and still fit within both independent limits after JSON encoding.
+ const prompt=JSON.stringify({archive:'я'.repeat(90275)});
+ assert.ok(Buffer.byteLength(JSON.stringify({system:'JSON',prompt}))>180580);
+ assert.ok(prompt.length<240000);
+ assert.equal((await worker.fetch(request({system:'JSON',prompt}),env)).status,200);
+ assert.equal((await worker.fetch(request({system:'JSON',prompt:'x'.repeat(180580)}),env)).status,200);
  assert.equal((await worker.fetch(request({system:'JSON',prompt:'test'}),env)).status,200);
- assert.equal(calls,1);
+ assert.equal(calls,3);
  fail=true;
  const failed=await worker.fetch(request({system:'JSON',prompt:'test'}),env);
  assert.equal(failed.status,503);assert.ok(!(await failed.text()).includes('private'));
