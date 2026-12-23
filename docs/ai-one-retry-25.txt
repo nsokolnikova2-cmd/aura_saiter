@@ -1,0 +1,38 @@
+-- Однократная дополнительная попытка для 25 декабря 2026 года.
+-- Не удаляет тексты, даты, обложки или результаты проверки хронологии.
+-- Не снимает ограничения Cloudflare; повторить этот SQL второй раз нельзя.
+begin;
+do $$
+begin
+  perform 1 from public.voc_room where id=1 for update;
+  perform 1 from voc_private.ai_config where id=1 for update;
+  if exists(select 1 from voc_private.ai_config where id=1
+            and (lease_until>now() or cooldown_until>now()))
+     or exists(select 1 from voc_private.ai_calendar_jobs where state in ('queued','running'))
+     or exists(select 1 from voc_private.ai_manual_jobs where state in ('queued','running')) then
+    raise exception 'AI_BUSY_OR_PAUSED: running task or provider cooldown; nothing changed';
+  end if;
+end $$;
+with changed as (
+  update voc_private.ai_items i
+  set failure_count_today=5, text_retry_at=null
+  from voc_private.ai_config c
+  where c.id=1 and (c.enabled or c.batch_until is not null)
+    and i.kind='rp' and i.target_date=date '2026-12-25'
+    and i.target_date >= (now() at time zone c.timezone)::date
+    and i.target_date <= coalesce(c.batch_until,(now() at time zone c.timezone)::date+13)
+    and i.deleted_at is null and i.status in ('draft','approved','stale')
+    and i.failure_code='AI_PROVIDER_FAILED' and i.failures=3
+    and i.failure_day=current_date and i.failure_count_today=6
+    and i.text_retry_at>now()
+    and not exists(select 1 from voc_private.ai_audit a
+                   where a.item_id=i.id and a.action='manual_retry_once_20261225')
+  returning i.id
+), logged as (
+  insert into voc_private.ai_audit(action,item_id)
+  select 'manual_retry_once_20261225',id from changed
+  returning item_id
+)
+select case when count(*)=1 then 'retry-scheduled' else 'not-changed' end as result
+from logged;
+commit;
