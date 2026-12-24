@@ -1760,3 +1760,46 @@ test('One exact continuity retry preserves every item and expires on change or a
   await assert.rejects(db.exec(sql),/AI_RETRY_VERSION_MISMATCH/);
  }finally{await db.close();}
 });
+
+test('Calendar cover attempts belong to a story: replacement retries, same story preserves cap and backoff',async()=>{
+ for(const scenario of ['changed','same','cover-only']){
+  const db=await setup();try{
+   await configure(db);await call(db,2,'seed');const list=await call(db,0,'list');const original={...body,planet:'Набу',title:'Прежний сюжет'};
+   const next=scenario==='changed'?{...body,planet:'Корусант',title:'Новый сюжет'}:scenario==='cover-only'?{...original,imageId:ids[0]}:original;
+   const id=list.items[2].id;
+   await db.query("update voc_private.ai_items set body=$2::jsonb,status='stale',image_attempted=true,image_attempts=4,image_error='no_match',image_retry_at=now()+interval '1 hour' where id=$1",[id,JSON.stringify(original)]);
+   const before=(await db.query('select * from voc_private.ai_items where id=$1',[id])).rows[0];
+   const job=await worker(db,'claim',{actor:ids[2],id});await worker(db,'complete',complete(job,{actor:ids[2],body:next,imageDeferred:true,newsContext:job.newsContext}));
+   const after=(await db.query('select * from voc_private.ai_items where id=$1',[id])).rows[0];
+   assert.deepEqual(after.body,next);
+   if(scenario==='changed'){assert.equal(after.image_attempts,0);assert.equal(after.image_attempted,false);assert.equal(after.image_error,'');assert.equal(after.image_retry_at,null);}
+   else {assert.equal(after.image_attempts,4);assert.equal(after.image_attempted,true);assert.equal(after.image_error,'no_match');assert.deepEqual(after.image_retry_at,before.image_retry_at);}
+  }finally{await db.close();}
+ }
+});
+
+test('Photo-story migration rearms all exhausted no-match future stories once, preserves text and excludes unsafe cases',async()=>{
+ const db=await setup();try{
+  await configure(db);await call(db,0,'seed');const list=await call(db,0,'list');
+  await db.exec(fs.readFileSync('tests/fixtures/ai-worker-before-photo-story.sql','utf8'));
+  const modes=['draft','stale','published','paused','storage','selected','continuity'];
+  for(let n=0;n<modes.length;n++){
+   const mode=modes[n],b=mode==='selected'?{...body,imageId:ids[0]}:body;
+   await db.query("update voc_private.ai_items set body=$2::jsonb,status=$3,image_attempted=true,image_attempts=4,image_error=$4,failures=$5,failure_code=$6 where id=$1",[list.items[n].id,JSON.stringify(b),['stale','published','paused'].includes(mode)?mode:'draft',mode==='storage'?'storage_failed':'no_match',mode==='continuity'?3:0,mode==='continuity'?'AI_CONTINUITY_FAILED':'']);
+  }
+  const before=(await db.query('select * from voc_private.ai_items order by target_date')).rows,config=(await db.query('select * from voc_private.ai_config')).rows[0];
+  const sql=fs.readFileSync('cloud/ai-photo-story-fix.sql','utf8');
+  await db.exec("update voc_private.ai_config set lease_until=now()+interval '1 minute'");
+  await assert.rejects(db.exec(sql),/AI_PHOTO_FIX_BUSY/);await db.exec('rollback');
+  await db.exec('update voc_private.ai_config set lease_until=null');
+  await db.exec(sql);
+  const after=(await db.query('select * from voc_private.ai_items order by target_date')).rows;
+  assert.deepEqual((await db.query('select * from voc_private.ai_config')).rows[0],config);
+  for(let n=0;n<modes.length;n++){
+   assert.deepEqual(after[n].body,before[n].body);assert.equal(after[n].status,before[n].status);
+   assert.equal(after[n].image_attempts,n<2?0:before[n].image_attempts,modes[n]);
+   assert.equal(after[n].image_error,n<2?'':before[n].image_error,modes[n]);
+  }
+  await assert.rejects(db.exec(sql),/AI_PHOTO_FIX_VERSION/);await db.exec('rollback');
+ }finally{await db.close();}
+});
