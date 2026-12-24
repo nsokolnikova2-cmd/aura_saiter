@@ -233,7 +233,7 @@ $$;
 
 create or replace function public.voc_ai_worker(p_action text,p_data jsonb default '{}') returns jsonb
 language plpgsql security definer set search_path='' as $$
-declare c voc_private.ai_config;i voc_private.ai_items;today date;due boolean;ctx jsonb;room_rev bigint;token uuid;actor public.voc_profiles;pid text;image_id uuid;image_only boolean:=false;news_hash text;blocked_text boolean:=false;blocked_code text;blocked_at timestamptz;
+declare c voc_private.ai_config;i voc_private.ai_items;today date;due boolean;ctx jsonb;room_rev bigint;token uuid;actor public.voc_profiles;pid text;image_id uuid;image_only boolean:=false;news_hash text;blocked_text boolean:=false;blocked_code text;blocked_at timestamptz;cooling_cover_only boolean:=false;
 begin
  perform 1 from public.voc_room where id=1 for update;
  select * into c from voc_private.ai_config where id=1 for update;
@@ -249,7 +249,13 @@ begin
    if actor.access_role='editor' and exists(select 1 from public.voc_room where id=1 and coalesce(state->'bannedUsers','{}') ? ('acc:'||actor.id::text)) then raise exception 'BANNED';end if;
   elsif not c.enabled and c.batch_until is null then return jsonb_build_object('idle',true);end if;
   if c.lease_until>now() then return jsonb_build_object('idle',true,'reason','busy');end if;
-  if c.cooldown_until>now() then raise exception 'AI_COOLDOWN';end if;
+  if c.cooldown_until>now() then
+   -- Only the staged calendar may use this path, and only for a ready cover.
+   -- Never call the text model or clear the provider cooldown while it is active.
+   if p_data->>'calendarProtocol'='1' and p_data->>'protocol'='2' and p_data->>'id' is null then
+    cooling_cover_only:=true;blocked_text:=true;blocked_code:=c.last_error;blocked_at:=c.cooldown_until;
+   else raise exception 'AI_COOLDOWN';end if;
+  end if;
   if c.budget_day<>current_date then c.used:=0;end if;
   if p_data->>'id' is not null then
    select * into i from voc_private.ai_items where id=(p_data->>'id')::uuid and deleted_at is null for update;
@@ -261,7 +267,8 @@ begin
    if p_data->>'calendarProtocol'='1' then
     select * into i from voc_private.ai_items where kind='rp' and deleted_at is null and status not in ('paused','published') and target_date between today and coalesce(c.batch_until,today+13) and voc_private.ai_text_needed(ai_items) order by target_date limit 1;
     if found and not voc_private.ai_failure_ready(i,c.last_error) then
-     blocked_text:=true;blocked_code:=coalesce(nullif(i.failure_code,''),c.last_error);blocked_at:=i.text_retry_at;
+     blocked_text:=true;
+     if not cooling_cover_only then blocked_code:=coalesce(nullif(i.failure_code,''),c.last_error);blocked_at:=i.text_retry_at;end if;
     end if;
    end if;
    select * into i from voc_private.ai_items where kind='rp' and deleted_at is null and status not in ('paused','published') and target_date between today and coalesce(c.batch_until,today+13)
@@ -269,7 +276,7 @@ begin
     and (not blocked_text or (p_data->>'protocol'='2' and body is not null and status in ('draft','approved') and not voc_private.ai_text_needed(ai_items) and voc_private.ai_image_needed(ai_items) and (image_retry_at is null or image_retry_at<=now()) and voc_private.ai_failure_ready(ai_items,c.last_error) and not(target_date=today and c.enabled and c.auto_publish and (now() at time zone c.timezone)::time>=make_time(c.publish_hour,0,0))))
     order by target_date limit 1 for update;
    if not found then
-    if blocked_text then return jsonb_build_object('idle',true,'reason',case when blocked_code in ('AI_PROVIDER_TIMEOUT','AI_PROVIDER_FAILED','AI_JOB_INTERRUPTED') then 'retry_wait' else 'needs_attention' end,'retryAt',blocked_at);end if;
+    if blocked_text then return jsonb_build_object('idle',true,'reason',case when cooling_cover_only then 'cooldown' when blocked_code in ('AI_PROVIDER_TIMEOUT','AI_PROVIDER_FAILED','AI_JOB_INTERRUPTED') then 'retry_wait' else 'needs_attention' end,'retryAt',blocked_at);end if;
     if c.used+2>c.daily_limit and exists(select 1 from voc_private.ai_items where kind='rp' and target_date between today and coalesce(c.batch_until,today+13) and status not in ('paused','published') and (body is null or status='stale')) then raise exception 'AI_DAILY_LIMIT';end if;
     if not exists(select 1 from voc_private.ai_items t where t.target_date between today and c.batch_until and voc_private.ai_image_needed(t)) then
      update voc_private.ai_config set batch_until=null where id=1;

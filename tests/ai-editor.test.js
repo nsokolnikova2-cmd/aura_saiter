@@ -1633,14 +1633,14 @@ test('AI quota after previous failures waits for cooldown, resumes without clear
   await configure(db);await call(db,0,'seed');const item=(await call(db,0,'list')).items[0];
   await db.query("update voc_private.ai_items set body=$1::jsonb,status='stale',failures=4,failure_code='AI_PROVIDER_LIMIT',rewrite_requested=true where id=$2",[JSON.stringify(body),item.id]);
   await db.exec("update voc_private.ai_config set cooldown_until=now()+interval '1 hour',last_error='AI_PROVIDER_LIMIT'");
-  await assert.rejects(worker(db,'claim',{calendarProtocol:1}),/AI_COOLDOWN/);
+  assert.equal((await worker(db,'claim',{calendarProtocol:1})).reason,'cooldown');
   await db.exec("update voc_private.ai_config set cooldown_until=now()-interval '1 second'");
   const job=await worker(db,'claim',{calendarProtocol:1});assert.equal(job.item.id,item.id);
   assert.equal(job.item.rewrite_requested,true);
   await worker(db,'fail',{id:job.item.id,lease:job.lease,revision:job.item.revision,error:'AI_PROVIDER_LIMIT'});
   let state=(await db.query('select failures,body,rewrite_requested from voc_private.ai_items where id=$1',[item.id])).rows[0];
   assert.equal(state.failures,4);assert.deepEqual(state.body,body);assert.equal(state.rewrite_requested,true);
-  await assert.rejects(worker(db,'claim',{calendarProtocol:1}),/AI_COOLDOWN/);
+  assert.equal((await worker(db,'claim',{calendarProtocol:1})).reason,'cooldown');
   await db.exec("update voc_private.ai_config set cooldown_until=now()-interval '1 second'");
   const retry=await worker(db,'claim',{calendarProtocol:1});assert.equal(retry.item.id,item.id);
   await worker(db,'fail',{id:retry.item.id,lease:retry.lease,revision:retry.item.revision,error:'AI_CONTINUITY_FAILED',problems:['Проверить хронологию']});
@@ -1831,5 +1831,48 @@ test('Cover-order upgrade preserves active calendar work, contents, configuratio
   const before=await snapshot(),sql=fs.readFileSync('cloud/ai-cover-fairness.sql','utf8');await db.exec(sql);assert.equal(await snapshot(),before);
   await calendar(db,'advance',{...calendarStepData(active),candidate:body});const check=await calendar(db,'take');assert.equal(check.phase,'check');assert.deepEqual(check.candidate,body);
   await assert.rejects(db.exec(sql),/AI_COVER_ORDER_VERSION/);await db.exec('rollback');
+ }finally{await db.close();}
+});
+
+test('Calendar cover search runs during text cooldown without any model call or cooldown/budget reset',async()=>{
+ for(const error of ['AI_PROVIDER_LIMIT','']){
+  const db=await setup();try{
+   await configure(db);await call(db,0,'seed');
+   await db.exec("create schema net;create table public.cooldown_ticks(body jsonb);create function net.http_post(url text,body jsonb,headers jsonb,timeout_milliseconds int) returns bigint language plpgsql as $$begin insert into public.cooldown_ticks values(body);return 1;end$$;");
+   await db.exec(aiDefinition(fs.readFileSync('cloud/ai-editor.sql','utf8'),'voc_private.ai_dispatch'));
+   const list=await call(db,0,'list'),id=list.items[1].id;
+   await db.query("update voc_private.ai_items set status='draft',body=$2::jsonb,verified_news=(select md5(coalesce(state->'articles','{}')::text) from public.voc_room where id=1),image_attempts=0,image_attempted=false where id=$1",[id,JSON.stringify(body)]);
+   await db.query("update voc_private.ai_config set cooldown_until=now()+interval '1 day',last_error=$1,used=10,budget_day=current_date where id=1",[error]);
+   const before=(await db.query('select cooldown_until,last_error,used,scheduler_token from voc_private.ai_config')).rows[0];
+   await assert.rejects(worker(db,'claim',{actor:ids[2],id}),/AI_COOLDOWN/);
+   await db.exec('select voc_private.ai_dispatch()');assert.equal((await db.query('select count(*)::int n from public.cooldown_ticks')).rows[0].n,1);
+   const {createHandler}=await handlerModule();let modelCalls=0;const promises=[];
+   const network=async(url,opts={})=>{
+    const data=opts.body?JSON.parse(opts.body):{};
+    if(String(url).endsWith('/voc_ai_worker'))return Response.json(await worker(db,data.p_action,data.p_data));
+    if(String(url).endsWith('/voc_ai_calendar_worker'))return Response.json(await calendar(db,data.p_action,data.p_data));
+    if(String(url).startsWith('https://commons.wikimedia.org/'))return Response.json({query:{pages:{}}});
+    if(String(url).startsWith('https://generativelanguage.googleapis.com/')){modelCalls++;throw Error('text model must stay paused');}
+    throw Error('Unexpected network '+url);
+   };
+   const response=await createHandler(settings,{network})(post({action:'tick',token:before.scheduler_token}),{waitUntil:p=>promises.push(p)});
+   assert.equal(response.status,202);await Promise.all(promises);assert.equal(modelCalls,0);
+   const saved=(await db.query('select image_attempts,image_error from voc_private.ai_items where id=$1',[id])).rows[0];assert.equal(saved.image_attempts,1);assert.equal(saved.image_error,'no_match');
+   const after=(await db.query('select cooldown_until,last_error,used,scheduler_token from voc_private.ai_config')).rows[0];assert.deepEqual(after,before);
+   const blocked=await calendar(db,'take');assert.equal(blocked.reason,'cooldown');
+   await db.exec('select voc_private.ai_dispatch()');assert.equal((await db.query('select count(*)::int n from public.cooldown_ticks')).rows[0].n,1,'backoff avoids hot loop');
+  }finally{await db.close();}
+ }
+});
+
+test('Cover-cooldown upgrade preserves jobs, items, quota, cooldown, configuration and continuity gate',async()=>{
+ const db=await setup();try{
+  await configure(db);await db.exec(fs.readFileSync('tests/fixtures/ai-worker-before-cover-cooldown.sql','utf8'));await db.exec(fs.readFileSync('tests/fixtures/ai-dispatch-before-cover-cooldown.sql','utf8'));
+  const active=await calendar(db,'take');assert.equal(active.phase,'write');
+  await db.exec("update voc_private.ai_config set cooldown_until=now()+interval '1 day',last_error='AI_PROVIDER_LIMIT'");
+  const snapshot=async()=>JSON.stringify({items:(await db.query('select * from voc_private.ai_items order by id')).rows,cfg:(await db.query('select * from voc_private.ai_config')).rows,jobs:(await db.query('select * from voc_private.ai_calendar_jobs order by id')).rows,gate:(await db.query("select prosrc from pg_proc where oid='voc_private.ai_failure_ready(voc_private.ai_items,text)'::regprocedure")).rows});
+  const before=await snapshot(),sql=fs.readFileSync('cloud/ai-cover-cooldown.sql','utf8');await db.exec(sql);assert.equal(await snapshot(),before);
+  await calendar(db,'advance',{...calendarStepData(active),candidate:body});const check=await calendar(db,'take');assert.equal(check.phase,'check');assert.deepEqual(check.candidate,body);
+  await assert.rejects(db.exec(sql),/AI_COVER_COOLDOWN_VERSION/);await db.exec('rollback');
  }finally{await db.close();}
 });
