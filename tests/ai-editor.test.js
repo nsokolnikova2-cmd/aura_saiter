@@ -907,6 +907,12 @@ test('Variety Edge: failed download tries next distinct candidate now, reuses le
  const c=await run({media:cached,history:[local(candidates[0])]});assert.equal(c.downloads.length,0);assert.equal(c.result.imageId,cached[1].id);
  const partial=await run({media:[cached[2]]});assert.equal(partial.downloads.length,0,'cached relevant candidate avoids slow earlier CDN attempts');assert.equal(partial.result.imageId,cached[2].id);
  const d=await run({media:cached,history:[local(candidates[0])],imageId:cached[0].id});assert.equal(d.downloads.length,0);assert.equal(d.result.imageId,cached[0].id,'do not reroll an attached cover');
+ const {DATABANK_CATALOG,databankImageUrl}=await import('../supabase/functions/ai-editor/databank-images.mjs');
+ const {coverObjectPath}=await import('../supabase/functions/ai-editor/cover-key.mjs');
+ const manual=DATABANK_CATALOG.find(row=>row.manualOnly&&row.place==='Coruscant');
+ const manualMedia={id:ids[3],approved:true,source:manual.source,url:'https://project.supabase.co/storage/v1/object/public/voc-ai-covers/'+await coverObjectPath(databankImageUrl(manual.image),'jpg')};
+ const chosen=await run({media:[manualMedia],imageId:manualMedia.id});assert.equal(chosen.downloads.length,0);assert.equal(chosen.result.imageId,manualMedia.id,'manual-only attached cover must be preserved');
+ const rejected=await run({media:[{...manualMedia,approved:false}],imageId:manualMedia.id});assert.notEqual(rejected.result.imageId,manualMedia.id,'unapproved media must not be retained');
 });
 
 test('Variety deployment: standalone Edge, targeted non-resetting SQL, exact inline guide and v3/v4 compatible UI',()=>{
@@ -1691,4 +1697,66 @@ test('AI catalogue: each direct card lookup finds its exact reviewed entry withi
   assert.ok(query.length>=2&&query.length<=100);
   assert.ok(searchDatabank(query).slice(0,4).some(image=>image.url===row.image+'&width=1280'&&image.title===row.title&&image.source===row.source),row.slug);
  }
+});
+
+test('Calendar continuity checks the replacement candidate, not an obsolete draft or a newly selected topic',async()=>{
+ const {createHandler}=await handlerModule();
+ const old={...body,title:'Старая гидропоника',topicId:'hydroponics',planet:'Кореллия'};
+ const candidate={...body,title:'Мастерская переработки',planet:'Кореллия'};
+ const job={item:{id:ids[2],kind:'rp',revision:1,status:'stale',body:old,problems:['Старая тема гидропоники'],failures:2},lease:ids[0],date:'2026-12-27',today:'2026-12-24',canon:'Нельзя противоречить канону',notes:'Не менять местные правила',archive:[{title:'Архивный факт'}],plan:[{date:'2026-12-26',body:{title:'Соседний факт'}}],contextRevision:1,roomRevision:1};
+ let checked,completed=false,model=0,rejectConflict=false,failed=false;
+ const network=async(url,opts={})=>{
+  const data=opts.body?JSON.parse(opts.body):{};
+  if(String(url).endsWith('/auth/v1/user'))return Response.json({id:ids[2]});
+  if(String(url).endsWith('/voc_access_me'))return Response.json({accessRole:'editor'});
+  if(String(url).endsWith('/voc_ai_worker')){if(data.p_action==='claim')return Response.json(job);if(data.p_action==='complete')completed=true;if(data.p_action==='fail'&&data.p_data.error==='AI_CONTINUITY_FAILED')failed=true;return Response.json({ok:true});}
+  if(String(url).startsWith('https://generativelanguage.googleapis.com/')){
+   const input=JSON.parse(data.contents[0].parts[0].text);model++;
+   if(model===2)checked=input;
+   return Response.json({candidates:[{finishReason:'STOP',content:{parts:[{text:JSON.stringify(model===1?candidate:rejectConflict?{consistent:false,problems:['Противоречие факту из архива']}:{consistent:true,problems:[]})}]}}]});
+  }
+  if(String(url).startsWith('https://commons.wikimedia.org/'))return Response.json({query:{pages:{}}});
+  throw Error('Unexpected host '+url);
+ };
+ const response=await createHandler(settings,{network})(post({action:'generate',id:ids[2]}));assert.equal(response.status,200);assert.equal(completed,true);
+ assert.equal(checked.candidate.title,candidate.title);assert.equal(checked.item.kind,'rp');assert.equal(checked.item.body,undefined);
+ assert.equal(checked.topic,undefined);assert.equal(checked.topicBank,undefined);assert.equal(checked.previousProblems,undefined);
+ assert.deepEqual(checked.archive,job.archive);assert.deepEqual(checked.plan,job.plan);assert.equal(checked.canon,job.canon);assert.equal(checked.notes,job.notes);assert.equal(checked.date,job.date);
+ model=0;completed=false;rejectConflict=true;
+ const conflict=await createHandler(settings,{network})(post({action:'generate',id:ids[2]}));assert.equal((await conflict.json()).code,'AI_CONTINUITY_FAILED');assert.equal(completed,false);assert.equal(failed,true,'actual contradictions still block publication');
+});
+
+
+test('Read-only calendar and cover diagnostic returns status without changing data',async()=>{
+ const db=await setup();try{
+  await configure(db);await call(db,0,'seed');
+  const before=await db.query('select count(*)::int n,coalesce(sum(revision),0)::int revisions from voc_private.ai_items');
+  const result=await db.query(fs.readFileSync('docs/ai-calendar-photo-diagnostic.sql','utf8'));
+  assert.ok(result.rows[0].diagnostic.config);assert.ok(Array.isArray(result.rows[0].diagnostic.items));assert.ok(result.rows[0].diagnostic.cover_cache);
+  assert.deepEqual(await db.query('select count(*)::int n,coalesce(sum(revision),0)::int revisions from voc_private.ai_items'),before);
+  assert.ok(!JSON.stringify(result.rows[0]).includes('scheduler_token'));
+ }finally{await db.close();}
+});
+
+test('One exact continuity retry preserves every item and expires on change or another failure',async()=>{
+ const db=await setup();try{
+  await configure(db);await calendarCron(db);
+  const now=(await db.query("select to_char((now() at time zone 'Europe/Moscow')::date,'YYYY-MM-DD') today")).rows[0].today;
+  // This migration intentionally refuses execution after the affected date.
+  if(String(now).slice(0,10)>'2026-12-27')return;
+  const problem=['Подмена: hydroponics и recycling'];
+  const item=(await db.query("insert into voc_private.ai_items(kind,target_date,status,body,failures,failure_code,problems) values('rp','2026-12-27','stale',$1::jsonb,3,'AI_CONTINUITY_FAILED',$2::jsonb) returning *",[JSON.stringify(body),JSON.stringify(problem)])).rows[0];
+  const other=(await db.query("insert into voc_private.ai_items(kind,target_date,status,body,failures,failure_code,problems) values('rp','2026-12-26','stale',$1::jsonb,3,'AI_CONTINUITY_FAILED',$2::jsonb) returning id",[JSON.stringify(body),JSON.stringify(problem)])).rows[0];
+  const sql=fs.readFileSync('docs/ai-continuity-retry-27.sql','utf8');
+  assert.equal((await db.query('select voc_private.ai_failure_ready(i) ready from voc_private.ai_items i where id=$1',[item.id])).rows[0].ready,false);
+  await db.exec(sql);
+  assert.deepEqual((await db.query('select * from voc_private.ai_items where id=$1',[item.id])).rows[0],item);
+  assert.equal((await db.query('select voc_private.ai_failure_ready(i) ready from voc_private.ai_items i where id=$1',[item.id])).rows[0].ready,true);
+  assert.equal((await db.query('select voc_private.ai_failure_ready(i) ready from voc_private.ai_items i where id=$1',[other.id])).rows[0].ready,false);
+  await db.query('update voc_private.ai_items set revision=revision+1 where id=$1',[item.id]);
+  assert.equal((await db.query('select voc_private.ai_failure_ready(i) ready from voc_private.ai_items i where id=$1',[item.id])).rows[0].ready,false);
+  await db.query('update voc_private.ai_items set revision=revision-1,failures=4 where id=$1',[item.id]);
+  assert.equal((await db.query('select voc_private.ai_failure_ready(i) ready from voc_private.ai_items i where id=$1',[item.id])).rows[0].ready,false);
+  await assert.rejects(db.exec(sql),/AI_RETRY_VERSION_MISMATCH/);
+ }finally{await db.close();}
 });
