@@ -1299,7 +1299,7 @@ async function calendarCron(db){
  await db.exec("create schema cron;create table cron.job(jobname text primary key,active boolean default true,schedule text,command text);insert into cron.job(jobname) values('voc-ai-editor'),('voc-ai-publish');");
 }
 
-test('Calendar stages: private exclusive steps, preserved candidate on timeout, checked save before cover, text prioritized',async()=>{
+test('Calendar stages: private exclusive steps, preserved candidate on timeout, checked save before chronological cover',async()=>{
  const db=await setup();try{
   await configure(db);await call(db,0,'seed');
   for(const role of ['anon','authenticated']){
@@ -1321,7 +1321,9 @@ test('Calendar stages: private exclusive steps, preserved candidate on timeout, 
   const list=await call(db,0,'list');assert.equal(list.config.used,2);assert.deepEqual(list.items[0].body,body);assert.equal(list.items[0].image_attempts,0);assert.equal(list.items[0].image_attempted,false);
   assert.equal(list.items[0].failure_code,'');
   const compact=(await db.query('select context,candidate,state from voc_private.ai_calendar_jobs')).rows[0];assert.deepEqual(compact,{context:{},candidate:null,state:'done'});
-  const tomorrow=await calendar(db,'take');assert.notEqual(tomorrow.item_id,write.item_id,'missing next-day text takes priority over today cover');assert.equal(tomorrow.phase,'write');
+  const cover=await calendar(db,'take');assert.equal(cover.item_id,write.item_id,'earlier checked article gets its cover before later text');assert.equal(cover.phase,'cover');
+  await calendar(db,'finish',{...calendarStepData(cover),imageError:'no_match'});
+  const tomorrow=await calendar(db,'take');assert.notEqual(tomorrow.item_id,write.item_id,'cover retry backoff permits later text');assert.equal(tomorrow.phase,'write');
  }finally{await db.close();}
 });
 
@@ -1801,5 +1803,33 @@ test('Photo-story migration rearms all exhausted no-match future stories once, p
    assert.equal(after[n].image_error,n<2?'':before[n].image_error,modes[n]);
   }
   await assert.rejects(db.exec(sql),/AI_PHOTO_FIX_VERSION/);await db.exec('rollback');
+ }finally{await db.close();}
+});
+
+test('Calendar covers continue independently of blocked text without bypassing its chronology',async()=>{
+ const db=await setup();try{
+  await configure(db);await call(db,0,'seed');
+  await db.exec("create schema net;create table public.cover_fairness_ticks(body jsonb);create function net.http_post(url text,body jsonb,headers jsonb,timeout_milliseconds int) returns bigint language plpgsql as $$begin insert into public.cover_fairness_ticks values(body);return 1;end$$;");
+  await db.exec(aiDefinition(fs.readFileSync('cloud/ai-editor.sql','utf8'),'voc_private.ai_dispatch'));
+  const list=await call(db,0,'list');
+  await db.query("update voc_private.ai_items set status='paused' where id=$1",[list.items[0].id]);
+  await db.query("update voc_private.ai_items set status='stale',body=$2::jsonb,failures=3,failure_code='AI_CONTINUITY_FAILED' where id=$1",[list.items[1].id,JSON.stringify(body)]);
+  await db.query("update voc_private.ai_items set status='draft',body=$2::jsonb,image_attempts=0,image_attempted=false where id=$1",[list.items[2].id,JSON.stringify(body)]);
+  await db.exec('select voc_private.ai_dispatch()');assert.equal((await db.query('select count(*)::int n from public.cover_fairness_ticks')).rows[0].n,1,'cron dispatches the independent cover');
+  const cover=await calendar(db,'take');assert.equal(cover.phase,'cover');assert.equal(cover.item_id,list.items[2].id);
+  await calendar(db,'finish',{...calendarStepData(cover),imageError:'no_match'});
+  const stopped=await calendar(db,'take');assert.equal(stopped.reason,'needs_attention','later text must not pass blocked earlier text');
+  await db.exec('select voc_private.ai_dispatch()');assert.equal((await db.query('select count(*)::int n from public.cover_fairness_ticks')).rows[0].n,1,'no hot-loop during cover backoff');
+ }finally{await db.close();}
+});
+
+test('Cover-order upgrade preserves active calendar work, contents, configuration and continuity gate',async()=>{
+ const db=await setup();try{
+  await configure(db);await db.exec(fs.readFileSync('tests/fixtures/ai-worker-before-cover-fairness.sql','utf8'));await db.exec(fs.readFileSync('tests/fixtures/ai-dispatch-before-cover-fairness.sql','utf8'));
+  const active=await calendar(db,'take');assert.equal(active.phase,'write');
+  const snapshot=async()=>JSON.stringify({items:(await db.query('select * from voc_private.ai_items order by id')).rows,cfg:(await db.query('select * from voc_private.ai_config')).rows,jobs:(await db.query('select * from voc_private.ai_calendar_jobs order by id')).rows,gate:(await db.query("select prosrc from pg_proc where oid='voc_private.ai_failure_ready(voc_private.ai_items,text)'::regprocedure")).rows});
+  const before=await snapshot(),sql=fs.readFileSync('cloud/ai-cover-fairness.sql','utf8');await db.exec(sql);assert.equal(await snapshot(),before);
+  await calendar(db,'advance',{...calendarStepData(active),candidate:body});const check=await calendar(db,'take');assert.equal(check.phase,'check');assert.deepEqual(check.candidate,body);
+  await assert.rejects(db.exec(sql),/AI_COVER_ORDER_VERSION/);await db.exec('rollback');
  }finally{await db.close();}
 });
