@@ -186,7 +186,9 @@ export function createHandler(config,{network=fetch,random=randomUnit}={}){
     const body=article(task.candidate);let imageHistory=[];
     if(official)try{const usage=await rpc('usage',{id:job.item.id},'voc_ai_cover_usage');imageHistory=Array.isArray(usage.urls)?usage.urls:[];}catch(_){}
     const result=await illustrate(body,job.media||[],imageHistory);
-    await calendar('finish',{...base,...result});
+    // A cached approved image is returned via body.imageId, not result.image.
+    // Carry that choice to the calendar worker; null explicitly clears it.
+    await calendar('finish',{...base,...result,imageId:body.imageId||null});
    }
   }catch(error){
    if(task?.taken){

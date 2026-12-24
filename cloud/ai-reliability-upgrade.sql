@@ -268,7 +268,9 @@ begin
    -- Save and publish the checked text NOW. Cover search is a later independent job.
    result:=public.voc_ai_worker('complete',ctx||jsonb_build_object('body',j.candidate,'checked',true,'imageDeferred',true));
   else
-   result:=public.voc_ai_worker('complete_image',ctx||(p_data-'jobId'-'stepToken')||jsonb_build_object('imageId',j.candidate->'imageId'));
+   -- Edge may have selected an approved cached cover after take. Honour that
+   -- explicit result; old Edge versions still fall back to the saved candidate.
+   result:=public.voc_ai_worker('complete_image',ctx||(p_data-'jobId'-'stepToken')||jsonb_build_object('imageId',case when p_data ? 'imageId' then p_data->'imageId' else j.candidate->'imageId' end));
   end if;
   update voc_private.ai_calendar_jobs set state='done',context='{}',candidate=null,error='',step_token=null,step_until=null,updated_at=now() where id=j.id;
   return result;

@@ -2190,7 +2190,7 @@ function createHandler(config, { network = fetch, random = randomUnit } = {}) {
         } catch (_) {
         }
         const result = await illustrate(body, job.media || [], imageHistory);
-        await calendar("finish", { ...base, ...result });
+        await calendar("finish", { ...base, ...result, imageId: body.imageId || null });
       }
     } catch (error) {
       if (task?.taken) {
