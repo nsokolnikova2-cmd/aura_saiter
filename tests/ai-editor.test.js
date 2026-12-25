@@ -604,14 +604,19 @@ test('AI image-only save failure does not poison text generation retries or quot
 test('AI photo page: actionable error and retry button queue only photo RPC, never save or generate article',async()=>{
  const dom=new JSDOM(fs.readFileSync('ai.html','utf8'),{url:'https://site.test/ai.html',runScripts:'outside-only'}),w=dom.window;const calls=[];
  w.VocAccess=require('../vendor/access-model');w.VOC_SYNC_CONFIG={supabase:{url:'https://project.supabase.co',publishableKey:'public'}};
- const item={id:ids[2],kind:'rp',target_date:'2026-12-04',status:'draft',revision:7,body,image_attempted:true,image_attempts:4,image_error:'rate_limit'};
- w.fetch=async(url,opts)=>{const data=JSON.parse(opts.body);calls.push(data);return Response.json(String(url).includes('/functions/')?{configured:true}:{items:[item],today:'2026-12-04',media:[],config:{enabled:false,used:20,dailyLimit:20}});};
+ const item={id:ids[2],kind:'rp',target_date:'2026-12-04',status:'draft',revision:7,body,image_attempted:true,image_attempts:4,image_error:'rate_limit',failures:2,failure_count_today:5,failure_day:'2026-12-04'};
+ const older={id:ids[3],kind:'rp',target_date:'2026-12-05',status:'draft',revision:1,body,image_attempted:true};
+ w.fetch=async(url,opts)=>{const data=JSON.parse(opts.body);calls.push(data);return Response.json(String(url).includes('/functions/')?{configured:true}:{items:[item,older],today:'2026-12-04',media:[],config:{enabled:false,used:20,dailyLimit:20}});};
  w.VocCloudSync=(_cfg,h)=>({accessToken:async()=> 'user-token-valid',start:async()=>h.user({key:ids[2],username:'Editor',accessRole:'editor'}),sync:async()=>{}});
  w.AbortSignal=AbortSignal;
  const flush=async()=>{await new Promise(setImmediate);await new Promise(setImmediate);};
  try{
   w.eval(fs.readFileSync('ai-page.js','utf8'));await flush();
   const calendar=w.document.getElementById('aiCalendar');assert.match(calendar.textContent,/Источник временно ограничил поиск/);assert.match(calendar.textContent,/автоповторы завершены/);
+  assert.match(calendar.textContent,/попыток подбора фото: 4 из 4/);
+  assert.match(calendar.textContent,/Ошибок текста с последнего сброса \(без отказов по лимиту провайдера\): 2/);
+  assert.match(calendar.textContent,/Ошибок текста за 2026-12-04 \(включая отказы провайдера\): 5/);
+  assert.match(calendar.textContent,/число попыток подбора фото недоступно/);
   [...calendar.querySelectorAll('button')].find(b=>b.textContent==='Повторить подбор фото').click();await flush();
   assert.deepEqual(calls.find(c=>c.p_action==='image_retry'),{p_action:'image_retry',p_data:{id:item.id,revision:7}});
   assert.ok(!calls.some(c=>c.action==='generate'||c.p_action==='save'||c.p_action==='replace'));
@@ -1453,7 +1458,7 @@ test('Calendar upgrade: exact staged SQL, repeatable safe install, old plans/con
 
 test('Calendar today UI: published status wins over historical timeout and automatic status refresh preserves typed settings',async()=>{
  const dom=new JSDOM(fs.readFileSync('ai.html','utf8'),{url:'https://site.test/ai.html',runScripts:'outside-only'}),w=dom.window;const intervals=[];let dailyCalls=0;
- const info={version:1,date:'2026-12-04',publishHour:7,timezone:'Europe/Moscow',reason:'published',ready:false,late:false,postId:'ai-post'};
+ const info={version:1,date:'2026-12-04',publishHour:7,timezone:'Europe/Moscow',reason:'published',ready:false,late:true,postId:'ai-post',retryAt:'2999-12-05T04:00:00Z',lastTickAt:'2000-01-01T00:00:00Z',code:'AI_PROVIDER_TIMEOUT'};
  Object.defineProperty(w.document,'hidden',{value:false});
  w.setInterval=fn=>{intervals.push(fn);return intervals.length;};
  w.VocAccess=require('../vendor/access-model');w.VOC_SYNC_CONFIG={supabase:{url:'https://project.supabase.co',publishableKey:'public'}};w.AbortSignal=AbortSignal;w.HTMLElement.prototype.scrollIntoView=function(){};
@@ -1468,6 +1473,7 @@ test('Calendar today UI: published status wins over historical timeout and autom
  try{
   w.eval(fs.readFileSync('ai-page.js','utf8'));for(let n=0;n<8;n++)await new Promise(setImmediate);
   const d=w.document;assert.match(d.getElementById('aiTodayStatus').textContent,/Опубликован/);assert.ok(!d.getElementById('aiTodayStatus').textContent.includes('Модель'));assert.equal(d.getElementById('aiTodayLink').hidden,false);
+  assert.doesNotMatch(d.getElementById('aiTodayDetails').textContent,/Следующая попытка|Более 5 минут|Назначенный час|Последняя ошибка/);
   const form=d.getElementById('aiSettingsForm');form.elements.canon.value='Несохранённая правка';form.elements.publishHour.value='8';
   intervals.at(-1)();for(let n=0;n<8;n++)await new Promise(setImmediate);
   assert.equal(dailyCalls,1);assert.match(d.getElementById('aiTodayStatus').textContent,/повтор этапа.*проверка хронологии/);assert.equal(d.getElementById('aiTodayLink').hidden,true);

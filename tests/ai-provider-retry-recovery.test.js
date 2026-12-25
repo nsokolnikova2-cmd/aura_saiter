@@ -128,3 +128,98 @@ test('30-minute upgrade schedules future quota retry within 30 minutes without t
   const saved=(await db.query('select body,notes,failures from voc_private.ai_items where id=$1',[item.id])).rows[0];assert.deepEqual(saved.body,{title:'Keep me'});assert.equal(saved.notes,'keep notes');assert.equal(saved.failures,0);
  }finally{await db.close();}
 });
+
+test('30-second upgrade accepts either prior installed version, shortens only provider cooldown, and preserves all work',async()=>{
+ for(const version of ['2h','30m']){
+  const db=await setup();try{
+   await db.exec(patch);if(version==='30m')await db.exec(fs.readFileSync('cloud/ai-provider-retry-30m.sql','utf8'));
+   await db.exec("update voc_private.ai_config set used=8,last_error='AI_PROVIDER_LIMIT',cooldown_until=now()+interval '3 hours',batch_until=current_date+13");
+   await db.exec("insert into voc_private.shadow_tasks(kind,topic,status,attempts) values('topic','keep task','queued',3),('topic','failed already','failed',4)");
+   await db.exec("insert into voc_private.shadow_queue(article_id,force,attempts) values('source',true,4)");
+   await db.exec("insert into voc_private.ai_items(kind,body,notes) values('assistant','{\"title\":\"Draft\"}'::jsonb,'keep notes')");
+   const snap=async()=>(await db.query("select (select jsonb_agg(to_jsonb(x) order by topic) from voc_private.shadow_tasks x) tasks,(select jsonb_agg(to_jsonb(x)) from voc_private.shadow_queue x) queue,(select jsonb_agg(to_jsonb(x)) from voc_private.ai_items x) items")).rows[0];
+   const before=await snap(),sql=fs.readFileSync('cloud/ai-provider-retry-30s.sql','utf8');
+   await db.exec(sql);assert.deepEqual(await snap(),before);
+   let c=(await db.query("select used,batch_until,extract(epoch from cooldown_until-now())::float8 seconds from voc_private.ai_config")).rows[0];
+   assert.equal(c.used,8);assert.ok(c.batch_until);assert.ok(c.seconds>25&&c.seconds<=30);
+   await db.exec(sql);assert.deepEqual(await snap(),before);
+   await db.exec("update voc_private.ai_config set cooldown_until=now()+interval '5 seconds'");await db.exec(sql);
+   c=(await db.query('select extract(epoch from cooldown_until-now())::float8 seconds from voc_private.ai_config')).rows[0];assert.ok(c.seconds>0&&c.seconds<=5);
+   await db.exec("update voc_private.ai_config set last_error='OTHER',cooldown_until=now()+interval '2 hours'");await db.exec(sql);
+   c=(await db.query('select extract(epoch from cooldown_until-now())::float8 seconds from voc_private.ai_config')).rows[0];assert.ok(c.seconds>7100);
+   const t=await token(db),id=(await db.query("select id from voc_private.shadow_tasks where topic='keep task'")).rows[0].id;
+   await shadow(db,'task_done',{token:t,taskId:id,result:'retry',reason:quota,retryAfter:1800});
+   assert.deepEqual((await db.query('select status,attempts from voc_private.shadow_tasks where id=$1',[id])).rows[0],{status:'queued',attempts:3});
+  }finally{await db.close();}
+ }
+});
+
+test('30-second upgrade fails closed on incompatible version or active lease',async()=>{
+ const db=await setup();try{
+  const sql=fs.readFileSync('cloud/ai-provider-retry-30s.sql','utf8');
+  await db.exec("update voc_private.ai_config set last_error='AI_PROVIDER_LIMIT',cooldown_until=now()+interval '2 hours'");
+  await assert.rejects(db.exec(sql),/AI_RETRY_30S_VERSION/);await db.exec('rollback');
+  let c=(await db.query('select extract(epoch from cooldown_until-now())::float8 s from voc_private.ai_config')).rows[0];assert.ok(c.s>7100);
+  await db.exec(patch);await db.exec("update voc_private.ai_config set lease_until=now()+interval '1 minute'");
+  await assert.rejects(db.exec(sql),/AI_RETRY_BUSY/);await db.exec('rollback');
+  c=(await db.query('select extract(epoch from cooldown_until-now())::float8 s from voc_private.ai_config')).rows[0];assert.ok(c.s>7100);
+ }finally{await db.close();}
+});
+
+test('future provider refusal uses 30-second cooldown, counts the error and preserves saved text',async()=>{
+ const db=await setup();try{
+  await db.exec(patch);await db.exec(fs.readFileSync('cloud/ai-provider-retry-30s.sql','utf8'));
+  const item=(await db.query("insert into voc_private.ai_items(kind,body,notes) values('assistant',$1::jsonb,'keep notes') returning id,revision",[JSON.stringify({title:'Keep me'})])).rows[0];
+  const lease='c3333333-3333-4333-8333-333333333333';
+  await db.query("update voc_private.ai_config set used=8,lease=$1,lease_until=now()+interval '3 minutes'",[lease]);
+  await db.query("select public.voc_ai_worker('fail',$1::jsonb)",[JSON.stringify({id:item.id,revision:item.revision,lease,error:'AI_PROVIDER_LIMIT'})]);
+  const cfg=(await db.query("select used,last_error,lease,extract(epoch from cooldown_until-now())::float8 as delay from voc_private.ai_config")).rows[0];
+  assert.equal(cfg.used,8);assert.equal(cfg.last_error,'AI_PROVIDER_LIMIT');assert.equal(cfg.lease,null);assert.ok(cfg.delay>25&&cfg.delay<=30);
+  const saved=(await db.query('select body,notes,failures,failure_count_today from voc_private.ai_items where id=$1',[item.id])).rows[0];
+  assert.deepEqual(saved.body,{title:'Keep me'});assert.equal(saved.notes,'keep notes');assert.equal(saved.failures,0);assert.equal(saved.failure_count_today,1);
+ }finally{await db.close();}
+});
+
+test('full Supabase diagnostic is read-only, reports statuses and redacts arbitrary secrets and content',async()=>{
+ const db=await setup();try{
+  await db.exec('create schema cron;create table cron.job(jobname text,active boolean,schedule text)');
+  await db.exec("insert into cron.job values('voc-ai-editor',true,'* * * * *'),('voc-ai-publish',true,'* * * * *'),('voc-shadow-ai',false,'30 seconds'),('SECRET-CRON',true,'* * * * *')");
+  await db.exec(patch);await db.exec(fs.readFileSync('cloud/ai-provider-retry-30s.sql','utf8'));
+  await db.exec("update voc_private.ai_config set scheduler_token='SECRET_CONFIG_TOKEN',endpoint='https://private.example/SECRET',last_error='SECRET_FREEFORM' where id=1");
+  await db.exec("update voc_private.shadow_config set token='SECRET_SHADOW_TOKEN',last_error='SECRET_SHADOW_ERROR' where id=1");
+  await db.exec("insert into voc_private.ai_items(kind,target_date,body,notes,failures,failure_day,failure_count_today) values('rp',current_date,'{\"title\":\"SECRET_TITLE\",\"lead\":\"SECRET_BODY\"}'::jsonb,'SECRET_NOTES',2,current_date,3)");
+  await db.exec("insert into voc_private.shadow_tasks(kind,topic,brief,status,error) values('topic','SECRET_TOPIC','SECRET_BRIEF','failed','SECRET_ERROR')");
+  await db.exec("insert into voc_private.shadow_queue(article_id,force,last_error) values('SECRET_ID',true,'SECRET_QUEUE_ERROR')");
+  await db.exec("alter table voc_private.ai_calendar_jobs drop constraint ai_calendar_jobs_phase_check");
+  await db.exec("insert into voc_private.ai_calendar_jobs(item_id,state,phase,context,error) select id,'failed','SECRET_PHASE','{\"token\":\"SECRET_JOB\"}'::jsonb,'SECRET_ERROR' from voc_private.ai_items where kind='rp'");
+  const snap=async()=>(await db.query("select (select jsonb_agg(to_jsonb(x)) from voc_private.ai_config x) a,(select jsonb_agg(to_jsonb(x)) from voc_private.ai_items x) i,(select jsonb_agg(to_jsonb(x)) from voc_private.ai_calendar_jobs x) j,(select jsonb_agg(to_jsonb(x)) from voc_private.shadow_tasks x) t,(select jsonb_agg(to_jsonb(x)) from voc_private.shadow_queue x) q,(select jsonb_agg(to_jsonb(x)) from voc_private.shadow_config x) s")).rows[0];
+  const before=await snap();const sql=fs.readFileSync('docs/site-ai-full-diagnostic.sql','utf8');
+  assert.doesNotMatch(sql.replace(/^\s*--.*$/gm,''),/\b(insert|update|delete|truncate|alter|drop|create|do)\b/i);
+  const result=(await db.query(sql)).rows[0].diagnostic;assert.deepEqual(await snap(),before);
+  assert.equal(result.installed.provider_retry_30s,true);assert.equal(result.ai.last_error,'OTHER');assert.equal(result.kns.config.last_error,'OTHER');
+  assert.equal(result.kns.queue_total,1);assert.equal(result.schedulers.length,3);assert.equal(result.calendar[0].errors_that_day,3);assert.equal(result.calendar_jobs[0].phase,'OTHER');
+  assert.doesNotMatch(JSON.stringify(result),/SECRET|private\.example/);
+ }finally{await db.close();}
+});
+
+test('30-second upgrade schedules KNS provider-limit retries without losing work or changing other delays',async()=>{
+ const db=await setup();try{
+  await db.exec(patch);
+  await db.query("insert into voc_private.shadow_tasks(kind,topic,status,attempts,error,not_before) values('topic','limited','queued',4,$1,now()+interval '30 minutes'),('topic','other','queued',2,'other error',now()+interval '30 minutes'),('topic','failed','failed',4,$1,now()+interval '30 minutes')",[quota]);
+  await db.query("insert into voc_private.shadow_queue(article_id,attempts,last_error,not_before) values('limited',5,$1,now()+interval '30 minutes'),('other',2,'other error',now()+interval '30 minutes')",[quota]);
+  const sql=fs.readFileSync('cloud/ai-provider-retry-30s.sql','utf8');await db.exec(sql);
+  const tasks=(await db.query("select topic,status,attempts,extract(epoch from not_before-now())::float8 delay from voc_private.shadow_tasks order by topic")).rows;
+  assert.ok(tasks.find(t=>t.topic==='limited').delay<=30);assert.ok(tasks.find(t=>t.topic==='other').delay>1700);assert.ok(tasks.find(t=>t.topic==='failed').delay>1700);
+  const queue=(await db.query("select article_id,attempts,extract(epoch from not_before-now())::float8 delay from voc_private.shadow_queue order by article_id")).rows;
+  assert.ok(queue.find(q=>q.article_id==='limited').delay<=30);assert.ok(queue.find(q=>q.article_id==='other').delay>1700);
+  const t=await token(db),id=(await db.query("select id from voc_private.shadow_tasks where topic='limited'")).rows[0].id;
+  for(let i=0;i<6;i++){
+   assert.equal((await shadow(db,'task_done',{token:t,taskId:id,result:'retry',reason:quota,retryAfter:1800})).retryIn,30);
+   assert.equal((await shadow(db,'ai_done',{token:t,articleId:'limited',result:'retry',reason:quota,retryAfter:1800})).retryIn,30);
+  }
+  assert.deepEqual((await db.query('select status,attempts from voc_private.shadow_tasks where id=$1',[id])).rows[0],{status:'queued',attempts:4});
+  assert.equal((await db.query("select attempts from voc_private.shadow_queue where article_id='limited'")).rows[0].attempts,5);
+  assert.equal((await shadow(db,'task_done',{token:t,taskId:id,result:'retry',reason:'other error',retryAfter:0})).failed,true);
+  assert.equal((await shadow(db,'ai_done',{token:t,articleId:'limited',result:'retry',reason:'other error',retryAfter:0})).dropped,true);
+ }finally{await db.close();}
+});
