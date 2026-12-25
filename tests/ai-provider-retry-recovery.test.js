@@ -238,3 +238,37 @@ test('follow-up scheduler diagnostic is read-only, filters cron history and neve
   assert.equal(result.kns_queue.ready_not_forced,1);assert.equal(result.kns_queue.ready_forced,0);assert.equal(result.ai.last_error,'OTHER');assert.doesNotMatch(JSON.stringify(result),/SECRET/);
  }finally{await db.close();}
 });
+
+test('one complete site diagnostic safely aggregates AI, cron, optional modules, storage and queue status',async()=>{
+ const db=await setup();try{
+  await db.exec("create schema cron; create table cron.job(jobid bigint,jobname text,active boolean,schedule text,command text);create table cron.job_run_details(jobid bigint,runid bigint,start_time timestamptz,end_time timestamptz,status text,return_message text)");
+  await db.exec("insert into cron.job values(1,'voc-ai-editor',true,'* * * * *','SECRET_COMMAND'),(2,'voc-ai-publish',true,'* * * * *','SECRET_COMMAND'),(3,'voc-shadow-ai',true,'30 seconds','SECRET_COMMAND'),(4,'voc-bv',true,'*/3 * * * *','SECRET_COMMAND'),(5,'SECRET_JOB',true,'* * * * *','SECRET_COMMAND')");
+  await db.exec("insert into cron.job_run_details values(1,1,now()-interval '5 minutes',now(),'failed','SECRET_ERROR'),(4,2,now(),now(),'succeeded','SECRET_ERROR'),(5,3,now(),now(),'failed','SECRET_ERROR')");
+  await db.exec("create schema storage; create table storage.buckets(id text,public boolean,file_size_limit bigint); insert into storage.buckets values('voc-images',true,123),('SECRET_BUCKET',false,12)");
+  await db.exec("create table voc_private.news_bot_queue(id text, status text,last_error text);insert into voc_private.news_bot_queue values('SECRET_ID','failed','SECRET_ERROR')");
+  await db.exec("update voc_private.ai_config set endpoint='SECRET_URL',scheduler_token='SECRET_TOKEN',last_error='SECRET_ERROR',batch_until=current_date+13");
+  await db.exec("update voc_private.shadow_config set token='SECRET_SHADOW',last_error='SECRET_SHADOW_ERROR'");
+  await db.exec("insert into voc_private.ai_items(kind,target_date,body,notes) values('rp',current_date,'{\"title\":\"SECRET_TITLE\"}'::jsonb,'SECRET_NOTES')");
+  await db.exec("insert into voc_private.shadow_tasks(kind,topic,brief,status,error) values('topic','SECRET_TOPIC','SECRET_BRIEF','failed','SECRET_ERROR')");
+  await db.exec("insert into voc_private.shadow_queue(article_id,force,not_before) values('SECRET_ID',false,now()-interval '1 minute')");
+  const before=(await db.query("select (select jsonb_agg(to_jsonb(x)) from voc_private.ai_config x) a,(select jsonb_agg(to_jsonb(x)) from voc_private.ai_items x) i,(select jsonb_agg(to_jsonb(x)) from voc_private.shadow_queue x) q,(select jsonb_agg(to_jsonb(x)) from voc_private.shadow_tasks x) t,(select jsonb_agg(to_jsonb(x)) from voc_private.news_bot_queue x) n")).rows[0];
+  const sql=fs.readFileSync('docs/site-complete-readonly-diagnostic.sql','utf8');
+  await db.exec('begin read only');
+  const result=(await db.query(sql)).rows[0].diagnostic;
+  await db.exec('rollback');
+  const after=(await db.query("select (select jsonb_agg(to_jsonb(x)) from voc_private.ai_config x) a,(select jsonb_agg(to_jsonb(x)) from voc_private.ai_items x) i,(select jsonb_agg(to_jsonb(x)) from voc_private.shadow_queue x) q,(select jsonb_agg(to_jsonb(x)) from voc_private.shadow_tasks x) t,(select jsonb_agg(to_jsonb(x)) from voc_private.news_bot_queue x) n")).rows[0];
+  assert.deepEqual(after,before);assert.equal(result.tables.ai_settings.present,true);assert.equal(result.tables.galaxy_maps.present,false);
+  assert.equal(result.queues.news_bot.failed,1);assert.equal(result.queues.kns_bot.unavailable,true);assert.equal(result.storage.length,1);
+  assert.equal(result.ai_and_kns.ai.last_error,'OTHER');assert.equal(result.scheduler_history.kns_queue.ready_not_forced,1);
+  assert.equal(result.all_schedulers.find(x=>x.name==='voc-ai-editor').failures_last_hour,1);assert.equal(result.all_schedulers.find(x=>x.name==='voc-bv').runs_last_hour,1);
+  assert.doesNotMatch(JSON.stringify(result),/SECRET/);
+ }finally{await db.close();}
+});
+
+test('one complete site diagnostic returns partial results when optional modules and cron are missing',async()=>{
+ const db=new PGlite();try{
+  const result=(await db.query(fs.readFileSync('docs/site-complete-readonly-diagnostic.sql','utf8'))).rows[0].diagnostic;
+  assert.equal(result.ai_and_kns.unavailable,true);assert.equal(result.scheduler_history.unavailable,true);assert.equal(result.all_schedulers.unavailable,true);
+  assert.equal(result.storage.unavailable,true);assert.equal(result.queues.news_bot.unavailable,true);assert.equal(result.tables.core.present,false);
+ }finally{await db.close();}
+});
