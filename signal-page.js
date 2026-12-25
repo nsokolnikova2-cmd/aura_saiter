@@ -4,7 +4,7 @@
    Весь текст выводится только через textContent. */
 (function(){
  'use strict';
- const build='20261231-buildings-122';window.VocBuildGuard?.loaded(build);
+ const build='20261231-ai-retry-123';window.VocBuildGuard?.loaded(build);
  if(window.VocBuildGuard&&window.VocBuildGuard.build!==build)return;
  const config=window.VOC_SYNC_CONFIG?.supabase;
  const SITE='index.html?post=';
@@ -575,7 +575,8 @@
     toast(mode==='draft'?'Черновик готов — открываю':'Опубликовано');
     if(mode==='draft'&&r.post)void openForEdit(r.post);else if(r.post)openPost(r.post);return;}
    if(r.status==='failed'){taskWatch=null;ai=null;show('Не удалось: '+(r.error||'ошибка ИИ'));toast('Не удалось: '+(r.error||'ошибка ИИ'),true);if(route().editor)render();return;}
-   show((r.status==='running'?'ИИ пишет…':'В очереди…')+' '+Math.round((Date.now()-started)/1000)+' с'+(r.error?' · повтор после ошибки: '+r.error:''));
+   const attemptInfo=Number.isInteger(r.attempts)&&r.attempts>=0?' · учтённых ошибок задания: '+r.attempts+' (не все отказы провайдера входят в счётчик)':'';
+   show((r.status==='running'?'ИИ пишет…':'В очереди…')+' '+Math.round((Date.now()-started)/1000)+' с'+attemptInfo+(r.error?' · повтор после ошибки: '+r.error:''));
    if(Date.now()-started<6*60e3)setTimeout(step,3000);else{taskWatch=null;show('Задание ещё выполняется — результат появится в «Последних выпусках».');}
   };
   setTimeout(step,2000);

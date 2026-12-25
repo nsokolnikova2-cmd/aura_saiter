@@ -604,14 +604,19 @@ test('AI image-only save failure does not poison text generation retries or quot
 test('AI photo page: actionable error and retry button queue only photo RPC, never save or generate article',async()=>{
  const dom=new JSDOM(fs.readFileSync('ai.html','utf8'),{url:'https://site.test/ai.html',runScripts:'outside-only'}),w=dom.window;const calls=[];
  w.VocAccess=require('../vendor/access-model');w.VOC_SYNC_CONFIG={supabase:{url:'https://project.supabase.co',publishableKey:'public'}};
- const item={id:ids[2],kind:'rp',target_date:'2026-12-04',status:'draft',revision:7,body,image_attempted:true,image_attempts:4,image_error:'rate_limit'};
- w.fetch=async(url,opts)=>{const data=JSON.parse(opts.body);calls.push(data);return Response.json(String(url).includes('/functions/')?{configured:true}:{items:[item],today:'2026-12-04',media:[],config:{enabled:false,used:20,dailyLimit:20}});};
+ const item={id:ids[2],kind:'rp',target_date:'2026-12-04',status:'draft',revision:7,body,image_attempted:true,image_attempts:4,image_error:'rate_limit',failures:2,failure_count_today:5,failure_day:'2026-12-04'};
+ const older={id:ids[3],kind:'rp',target_date:'2026-12-05',status:'draft',revision:1,body,image_attempted:true};
+ w.fetch=async(url,opts)=>{const data=JSON.parse(opts.body);calls.push(data);return Response.json(String(url).includes('/functions/')?{configured:true}:{items:[item,older],today:'2026-12-04',media:[],config:{enabled:false,used:20,dailyLimit:20}});};
  w.VocCloudSync=(_cfg,h)=>({accessToken:async()=> 'user-token-valid',start:async()=>h.user({key:ids[2],username:'Editor',accessRole:'editor'}),sync:async()=>{}});
  w.AbortSignal=AbortSignal;
  const flush=async()=>{await new Promise(setImmediate);await new Promise(setImmediate);};
  try{
   w.eval(fs.readFileSync('ai-page.js','utf8'));await flush();
   const calendar=w.document.getElementById('aiCalendar');assert.match(calendar.textContent,/Источник временно ограничил поиск/);assert.match(calendar.textContent,/автоповторы завершены/);
+  assert.match(calendar.textContent,/попыток подбора фото: 4 из 4/);
+  assert.match(calendar.textContent,/Ошибок текста с последнего сброса \(без отказов по лимиту провайдера\): 2/);
+  assert.match(calendar.textContent,/Ошибок текста за 2026-12-04 \(включая отказы провайдера\): 5/);
+  assert.match(calendar.textContent,/число попыток подбора фото недоступно/);
   [...calendar.querySelectorAll('button')].find(b=>b.textContent==='Повторить подбор фото').click();await flush();
   assert.deepEqual(calls.find(c=>c.p_action==='image_retry'),{p_action:'image_retry',p_data:{id:item.id,revision:7}});
   assert.ok(!calls.some(c=>c.action==='generate'||c.p_action==='save'||c.p_action==='replace'));
@@ -907,6 +912,12 @@ test('Variety Edge: failed download tries next distinct candidate now, reuses le
  const c=await run({media:cached,history:[local(candidates[0])]});assert.equal(c.downloads.length,0);assert.equal(c.result.imageId,cached[1].id);
  const partial=await run({media:[cached[2]]});assert.equal(partial.downloads.length,0,'cached relevant candidate avoids slow earlier CDN attempts');assert.equal(partial.result.imageId,cached[2].id);
  const d=await run({media:cached,history:[local(candidates[0])],imageId:cached[0].id});assert.equal(d.downloads.length,0);assert.equal(d.result.imageId,cached[0].id,'do not reroll an attached cover');
+ const {DATABANK_CATALOG,databankImageUrl}=await import('../supabase/functions/ai-editor/databank-images.mjs');
+ const {coverObjectPath}=await import('../supabase/functions/ai-editor/cover-key.mjs');
+ const manual=DATABANK_CATALOG.find(row=>row.manualOnly&&row.place==='Coruscant');
+ const manualMedia={id:ids[3],approved:true,source:manual.source,url:'https://project.supabase.co/storage/v1/object/public/voc-ai-covers/'+await coverObjectPath(databankImageUrl(manual.image),'jpg')};
+ const chosen=await run({media:[manualMedia],imageId:manualMedia.id});assert.equal(chosen.downloads.length,0);assert.equal(chosen.result.imageId,manualMedia.id,'manual-only attached cover must be preserved');
+ const rejected=await run({media:[{...manualMedia,approved:false}],imageId:manualMedia.id});assert.notEqual(rejected.result.imageId,manualMedia.id,'unapproved media must not be retained');
 });
 
 test('Variety deployment: standalone Edge, targeted non-resetting SQL, exact inline guide and v3/v4 compatible UI',()=>{
@@ -1293,7 +1304,7 @@ async function calendarCron(db){
  await db.exec("create schema cron;create table cron.job(jobname text primary key,active boolean default true,schedule text,command text);insert into cron.job(jobname) values('voc-ai-editor'),('voc-ai-publish');");
 }
 
-test('Calendar stages: private exclusive steps, preserved candidate on timeout, checked save before cover, text prioritized',async()=>{
+test('Calendar stages: private exclusive steps, preserved candidate on timeout, checked save before chronological cover',async()=>{
  const db=await setup();try{
   await configure(db);await call(db,0,'seed');
   for(const role of ['anon','authenticated']){
@@ -1315,7 +1326,9 @@ test('Calendar stages: private exclusive steps, preserved candidate on timeout, 
   const list=await call(db,0,'list');assert.equal(list.config.used,2);assert.deepEqual(list.items[0].body,body);assert.equal(list.items[0].image_attempts,0);assert.equal(list.items[0].image_attempted,false);
   assert.equal(list.items[0].failure_code,'');
   const compact=(await db.query('select context,candidate,state from voc_private.ai_calendar_jobs')).rows[0];assert.deepEqual(compact,{context:{},candidate:null,state:'done'});
-  const tomorrow=await calendar(db,'take');assert.notEqual(tomorrow.item_id,write.item_id,'missing next-day text takes priority over today cover');assert.equal(tomorrow.phase,'write');
+  const cover=await calendar(db,'take');assert.equal(cover.item_id,write.item_id,'earlier checked article gets its cover before later text');assert.equal(cover.phase,'cover');
+  await calendar(db,'finish',{...calendarStepData(cover),imageError:'no_match'});
+  const tomorrow=await calendar(db,'take');assert.notEqual(tomorrow.item_id,write.item_id,'cover retry backoff permits later text');assert.equal(tomorrow.phase,'write');
  }finally{await db.close();}
 });
 
@@ -1445,7 +1458,7 @@ test('Calendar upgrade: exact staged SQL, repeatable safe install, old plans/con
 
 test('Calendar today UI: published status wins over historical timeout and automatic status refresh preserves typed settings',async()=>{
  const dom=new JSDOM(fs.readFileSync('ai.html','utf8'),{url:'https://site.test/ai.html',runScripts:'outside-only'}),w=dom.window;const intervals=[];let dailyCalls=0;
- const info={version:1,date:'2026-12-04',publishHour:7,timezone:'Europe/Moscow',reason:'published',ready:false,late:false,postId:'ai-post'};
+ const info={version:1,date:'2026-12-04',publishHour:7,timezone:'Europe/Moscow',reason:'published',ready:false,late:true,postId:'ai-post',retryAt:'2999-12-05T04:00:00Z',lastTickAt:'2000-01-01T00:00:00Z',code:'AI_PROVIDER_TIMEOUT'};
  Object.defineProperty(w.document,'hidden',{value:false});
  w.setInterval=fn=>{intervals.push(fn);return intervals.length;};
  w.VocAccess=require('../vendor/access-model');w.VOC_SYNC_CONFIG={supabase:{url:'https://project.supabase.co',publishableKey:'public'}};w.AbortSignal=AbortSignal;w.HTMLElement.prototype.scrollIntoView=function(){};
@@ -1460,6 +1473,7 @@ test('Calendar today UI: published status wins over historical timeout and autom
  try{
   w.eval(fs.readFileSync('ai-page.js','utf8'));for(let n=0;n<8;n++)await new Promise(setImmediate);
   const d=w.document;assert.match(d.getElementById('aiTodayStatus').textContent,/Опубликован/);assert.ok(!d.getElementById('aiTodayStatus').textContent.includes('Модель'));assert.equal(d.getElementById('aiTodayLink').hidden,false);
+  assert.doesNotMatch(d.getElementById('aiTodayDetails').textContent,/Следующая попытка|Более 5 минут|Назначенный час|Последняя ошибка/);
   const form=d.getElementById('aiSettingsForm');form.elements.canon.value='Несохранённая правка';form.elements.publishHour.value='8';
   intervals.at(-1)();for(let n=0;n<8;n++)await new Promise(setImmediate);
   assert.equal(dailyCalls,1);assert.match(d.getElementById('aiTodayStatus').textContent,/повтор этапа.*проверка хронологии/);assert.equal(d.getElementById('aiTodayLink').hidden,true);
@@ -1625,14 +1639,14 @@ test('AI quota after previous failures waits for cooldown, resumes without clear
   await configure(db);await call(db,0,'seed');const item=(await call(db,0,'list')).items[0];
   await db.query("update voc_private.ai_items set body=$1::jsonb,status='stale',failures=4,failure_code='AI_PROVIDER_LIMIT',rewrite_requested=true where id=$2",[JSON.stringify(body),item.id]);
   await db.exec("update voc_private.ai_config set cooldown_until=now()+interval '1 hour',last_error='AI_PROVIDER_LIMIT'");
-  await assert.rejects(worker(db,'claim',{calendarProtocol:1}),/AI_COOLDOWN/);
+  assert.equal((await worker(db,'claim',{calendarProtocol:1})).reason,'cooldown');
   await db.exec("update voc_private.ai_config set cooldown_until=now()-interval '1 second'");
   const job=await worker(db,'claim',{calendarProtocol:1});assert.equal(job.item.id,item.id);
   assert.equal(job.item.rewrite_requested,true);
   await worker(db,'fail',{id:job.item.id,lease:job.lease,revision:job.item.revision,error:'AI_PROVIDER_LIMIT'});
   let state=(await db.query('select failures,body,rewrite_requested from voc_private.ai_items where id=$1',[item.id])).rows[0];
   assert.equal(state.failures,4);assert.deepEqual(state.body,body);assert.equal(state.rewrite_requested,true);
-  await assert.rejects(worker(db,'claim',{calendarProtocol:1}),/AI_COOLDOWN/);
+  assert.equal((await worker(db,'claim',{calendarProtocol:1})).reason,'cooldown');
   await db.exec("update voc_private.ai_config set cooldown_until=now()-interval '1 second'");
   const retry=await worker(db,'claim',{calendarProtocol:1});assert.equal(retry.item.id,item.id);
   await worker(db,'fail',{id:retry.item.id,lease:retry.lease,revision:retry.item.revision,error:'AI_CONTINUITY_FAILED',problems:['Проверить хронологию']});
@@ -1691,4 +1705,271 @@ test('AI catalogue: each direct card lookup finds its exact reviewed entry withi
   assert.ok(query.length>=2&&query.length<=100);
   assert.ok(searchDatabank(query).slice(0,4).some(image=>image.url===row.image+'&width=1280'&&image.title===row.title&&image.source===row.source),row.slug);
  }
+});
+
+test('Calendar continuity checks the replacement candidate, not an obsolete draft or a newly selected topic',async()=>{
+ const {createHandler}=await handlerModule();
+ const old={...body,title:'Старая гидропоника',topicId:'hydroponics',planet:'Кореллия'};
+ const candidate={...body,title:'Мастерская переработки',planet:'Кореллия'};
+ const job={item:{id:ids[2],kind:'rp',revision:1,status:'stale',body:old,problems:['Старая тема гидропоники'],failures:2},lease:ids[0],date:'2026-12-27',today:'2026-12-24',canon:'Нельзя противоречить канону',notes:'Не менять местные правила',archive:[{title:'Архивный факт'}],plan:[{date:'2026-12-26',body:{title:'Соседний факт'}}],contextRevision:1,roomRevision:1};
+ let checked,completed=false,model=0,rejectConflict=false,failed=false;
+ const network=async(url,opts={})=>{
+  const data=opts.body?JSON.parse(opts.body):{};
+  if(String(url).endsWith('/auth/v1/user'))return Response.json({id:ids[2]});
+  if(String(url).endsWith('/voc_access_me'))return Response.json({accessRole:'editor'});
+  if(String(url).endsWith('/voc_ai_worker')){if(data.p_action==='claim')return Response.json(job);if(data.p_action==='complete')completed=true;if(data.p_action==='fail'&&data.p_data.error==='AI_CONTINUITY_FAILED')failed=true;return Response.json({ok:true});}
+  if(String(url).startsWith('https://generativelanguage.googleapis.com/')){
+   const input=JSON.parse(data.contents[0].parts[0].text);model++;
+   if(model===2)checked=input;
+   return Response.json({candidates:[{finishReason:'STOP',content:{parts:[{text:JSON.stringify(model===1?candidate:rejectConflict?{consistent:false,problems:['Противоречие факту из архива']}:{consistent:true,problems:[]})}]}}]});
+  }
+  if(String(url).startsWith('https://commons.wikimedia.org/'))return Response.json({query:{pages:{}}});
+  throw Error('Unexpected host '+url);
+ };
+ const response=await createHandler(settings,{network})(post({action:'generate',id:ids[2]}));assert.equal(response.status,200);assert.equal(completed,true);
+ assert.equal(checked.candidate.title,candidate.title);assert.equal(checked.item.kind,'rp');assert.equal(checked.item.body,undefined);
+ assert.equal(checked.topic,undefined);assert.equal(checked.topicBank,undefined);assert.equal(checked.previousProblems,undefined);
+ assert.deepEqual(checked.archive,job.archive);assert.deepEqual(checked.plan,job.plan);assert.equal(checked.canon,job.canon);assert.equal(checked.notes,job.notes);assert.equal(checked.date,job.date);
+ model=0;completed=false;rejectConflict=true;
+ const conflict=await createHandler(settings,{network})(post({action:'generate',id:ids[2]}));assert.equal((await conflict.json()).code,'AI_CONTINUITY_FAILED');assert.equal(completed,false);assert.equal(failed,true,'actual contradictions still block publication');
+});
+
+
+test('Read-only calendar and cover diagnostic returns status without changing data',async()=>{
+ const db=await setup();try{
+  await configure(db);await call(db,0,'seed');
+  const before=await db.query('select count(*)::int n,coalesce(sum(revision),0)::int revisions from voc_private.ai_items');
+  const result=await db.query(fs.readFileSync('docs/ai-calendar-photo-diagnostic.sql','utf8'));
+  assert.ok(result.rows[0].diagnostic.config);assert.ok(Array.isArray(result.rows[0].diagnostic.items));assert.ok(result.rows[0].diagnostic.cover_cache);
+  assert.deepEqual(await db.query('select count(*)::int n,coalesce(sum(revision),0)::int revisions from voc_private.ai_items'),before);
+  assert.ok(!JSON.stringify(result.rows[0]).includes('scheduler_token'));
+ }finally{await db.close();}
+});
+
+test('One exact continuity retry preserves every item and expires on change or another failure',async()=>{
+ const db=await setup();try{
+  await configure(db);await calendarCron(db);
+  const now=(await db.query("select to_char((now() at time zone 'Europe/Moscow')::date,'YYYY-MM-DD') today")).rows[0].today;
+  // This migration intentionally refuses execution after the affected date.
+  if(String(now).slice(0,10)>'2026-12-27')return;
+  const problem=['Подмена: hydroponics и recycling'];
+  const item=(await db.query("insert into voc_private.ai_items(kind,target_date,status,body,failures,failure_code,problems) values('rp','2026-12-27','stale',$1::jsonb,3,'AI_CONTINUITY_FAILED',$2::jsonb) returning *",[JSON.stringify(body),JSON.stringify(problem)])).rows[0];
+  const other=(await db.query("insert into voc_private.ai_items(kind,target_date,status,body,failures,failure_code,problems) values('rp','2026-12-26','stale',$1::jsonb,3,'AI_CONTINUITY_FAILED',$2::jsonb) returning id",[JSON.stringify(body),JSON.stringify(problem)])).rows[0];
+  const sql=fs.readFileSync('docs/ai-continuity-retry-27.sql','utf8');
+  assert.equal((await db.query('select voc_private.ai_failure_ready(i) ready from voc_private.ai_items i where id=$1',[item.id])).rows[0].ready,false);
+  await db.exec(sql);
+  assert.deepEqual((await db.query('select * from voc_private.ai_items where id=$1',[item.id])).rows[0],item);
+  assert.equal((await db.query('select voc_private.ai_failure_ready(i) ready from voc_private.ai_items i where id=$1',[item.id])).rows[0].ready,true);
+  assert.equal((await db.query('select voc_private.ai_failure_ready(i) ready from voc_private.ai_items i where id=$1',[other.id])).rows[0].ready,false);
+  await db.query('update voc_private.ai_items set revision=revision+1 where id=$1',[item.id]);
+  assert.equal((await db.query('select voc_private.ai_failure_ready(i) ready from voc_private.ai_items i where id=$1',[item.id])).rows[0].ready,false);
+  await db.query('update voc_private.ai_items set revision=revision-1,failures=4 where id=$1',[item.id]);
+  assert.equal((await db.query('select voc_private.ai_failure_ready(i) ready from voc_private.ai_items i where id=$1',[item.id])).rows[0].ready,false);
+  await assert.rejects(db.exec(sql),/AI_RETRY_VERSION_MISMATCH/);
+ }finally{await db.close();}
+});
+
+test('Calendar cover attempts belong to a story: replacement retries, same story preserves cap and backoff',async()=>{
+ for(const scenario of ['changed','same','cover-only']){
+  const db=await setup();try{
+   await configure(db);await call(db,2,'seed');const list=await call(db,0,'list');const original={...body,planet:'Набу',title:'Прежний сюжет'};
+   const next=scenario==='changed'?{...body,planet:'Корусант',title:'Новый сюжет'}:scenario==='cover-only'?{...original,imageId:ids[0]}:original;
+   const id=list.items[2].id;
+   await db.query("update voc_private.ai_items set body=$2::jsonb,status='stale',image_attempted=true,image_attempts=4,image_error='no_match',image_retry_at=now()+interval '1 hour' where id=$1",[id,JSON.stringify(original)]);
+   const before=(await db.query('select * from voc_private.ai_items where id=$1',[id])).rows[0];
+   const job=await worker(db,'claim',{actor:ids[2],id});await worker(db,'complete',complete(job,{actor:ids[2],body:next,imageDeferred:true,newsContext:job.newsContext}));
+   const after=(await db.query('select * from voc_private.ai_items where id=$1',[id])).rows[0];
+   assert.deepEqual(after.body,next);
+   if(scenario==='changed'){assert.equal(after.image_attempts,0);assert.equal(after.image_attempted,false);assert.equal(after.image_error,'');assert.equal(after.image_retry_at,null);}
+   else {assert.equal(after.image_attempts,4);assert.equal(after.image_attempted,true);assert.equal(after.image_error,'no_match');assert.deepEqual(after.image_retry_at,before.image_retry_at);}
+  }finally{await db.close();}
+ }
+});
+
+test('Photo-story migration rearms all exhausted no-match future stories once, preserves text and excludes unsafe cases',async()=>{
+ const db=await setup();try{
+  await configure(db);await call(db,0,'seed');const list=await call(db,0,'list');
+  await db.exec(fs.readFileSync('tests/fixtures/ai-worker-before-photo-story.sql','utf8'));
+  const modes=['draft','stale','published','paused','storage','selected','continuity'];
+  for(let n=0;n<modes.length;n++){
+   const mode=modes[n],b=mode==='selected'?{...body,imageId:ids[0]}:body;
+   await db.query("update voc_private.ai_items set body=$2::jsonb,status=$3,image_attempted=true,image_attempts=4,image_error=$4,failures=$5,failure_code=$6 where id=$1",[list.items[n].id,JSON.stringify(b),['stale','published','paused'].includes(mode)?mode:'draft',mode==='storage'?'storage_failed':'no_match',mode==='continuity'?3:0,mode==='continuity'?'AI_CONTINUITY_FAILED':'']);
+  }
+  const before=(await db.query('select * from voc_private.ai_items order by target_date')).rows,config=(await db.query('select * from voc_private.ai_config')).rows[0];
+  const sql=fs.readFileSync('cloud/ai-photo-story-fix.sql','utf8');
+  await db.exec("update voc_private.ai_config set lease_until=now()+interval '1 minute'");
+  await assert.rejects(db.exec(sql),/AI_PHOTO_FIX_BUSY/);await db.exec('rollback');
+  await db.exec('update voc_private.ai_config set lease_until=null');
+  await db.exec(sql);
+  const after=(await db.query('select * from voc_private.ai_items order by target_date')).rows;
+  assert.deepEqual((await db.query('select * from voc_private.ai_config')).rows[0],config);
+  for(let n=0;n<modes.length;n++){
+   assert.deepEqual(after[n].body,before[n].body);assert.equal(after[n].status,before[n].status);
+   assert.equal(after[n].image_attempts,n<2?0:before[n].image_attempts,modes[n]);
+   assert.equal(after[n].image_error,n<2?'':before[n].image_error,modes[n]);
+  }
+  await assert.rejects(db.exec(sql),/AI_PHOTO_FIX_VERSION/);await db.exec('rollback');
+ }finally{await db.close();}
+});
+
+test('Calendar covers continue independently of blocked text without bypassing its chronology',async()=>{
+ const db=await setup();try{
+  await configure(db);await call(db,0,'seed');
+  await db.exec("create schema net;create table public.cover_fairness_ticks(body jsonb);create function net.http_post(url text,body jsonb,headers jsonb,timeout_milliseconds int) returns bigint language plpgsql as $$begin insert into public.cover_fairness_ticks values(body);return 1;end$$;");
+  await db.exec(aiDefinition(fs.readFileSync('cloud/ai-editor.sql','utf8'),'voc_private.ai_dispatch'));
+  const list=await call(db,0,'list');
+  await db.query("update voc_private.ai_items set status='paused' where id=$1",[list.items[0].id]);
+  await db.query("update voc_private.ai_items set status='stale',body=$2::jsonb,failures=3,failure_code='AI_CONTINUITY_FAILED' where id=$1",[list.items[1].id,JSON.stringify(body)]);
+  await db.query("update voc_private.ai_items set status='draft',body=$2::jsonb,image_attempts=0,image_attempted=false where id=$1",[list.items[2].id,JSON.stringify(body)]);
+  await db.exec('select voc_private.ai_dispatch()');assert.equal((await db.query('select count(*)::int n from public.cover_fairness_ticks')).rows[0].n,1,'cron dispatches the independent cover');
+  const cover=await calendar(db,'take');assert.equal(cover.phase,'cover');assert.equal(cover.item_id,list.items[2].id);
+  await calendar(db,'finish',{...calendarStepData(cover),imageError:'no_match'});
+  const stopped=await calendar(db,'take');assert.equal(stopped.reason,'needs_attention','later text must not pass blocked earlier text');
+  await db.exec('select voc_private.ai_dispatch()');assert.equal((await db.query('select count(*)::int n from public.cover_fairness_ticks')).rows[0].n,1,'no hot-loop during cover backoff');
+ }finally{await db.close();}
+});
+
+test('Cover-order upgrade preserves active calendar work, contents, configuration and continuity gate',async()=>{
+ const db=await setup();try{
+  await configure(db);await db.exec(fs.readFileSync('tests/fixtures/ai-worker-before-cover-fairness.sql','utf8'));await db.exec(fs.readFileSync('tests/fixtures/ai-dispatch-before-cover-fairness.sql','utf8'));
+  const active=await calendar(db,'take');assert.equal(active.phase,'write');
+  const snapshot=async()=>JSON.stringify({items:(await db.query('select * from voc_private.ai_items order by id')).rows,cfg:(await db.query('select * from voc_private.ai_config')).rows,jobs:(await db.query('select * from voc_private.ai_calendar_jobs order by id')).rows,gate:(await db.query("select prosrc from pg_proc where oid='voc_private.ai_failure_ready(voc_private.ai_items,text)'::regprocedure")).rows});
+  const before=await snapshot(),sql=fs.readFileSync('cloud/ai-cover-fairness.sql','utf8');await db.exec(sql);assert.equal(await snapshot(),before);
+  await calendar(db,'advance',{...calendarStepData(active),candidate:body});const check=await calendar(db,'take');assert.equal(check.phase,'check');assert.deepEqual(check.candidate,body);
+  await assert.rejects(db.exec(sql),/AI_COVER_ORDER_VERSION/);await db.exec('rollback');
+ }finally{await db.close();}
+});
+
+test('Calendar cover search runs during text cooldown without any model call or cooldown/budget reset',async()=>{
+ for(const error of ['AI_PROVIDER_LIMIT','']){
+  const db=await setup();try{
+   await configure(db);await call(db,0,'seed');
+   await db.exec("create schema net;create table public.cooldown_ticks(body jsonb);create function net.http_post(url text,body jsonb,headers jsonb,timeout_milliseconds int) returns bigint language plpgsql as $$begin insert into public.cooldown_ticks values(body);return 1;end$$;");
+   await db.exec(aiDefinition(fs.readFileSync('cloud/ai-editor.sql','utf8'),'voc_private.ai_dispatch'));
+   const list=await call(db,0,'list'),id=list.items[1].id;
+   await db.query("update voc_private.ai_items set status='draft',body=$2::jsonb,verified_news=(select md5(coalesce(state->'articles','{}')::text) from public.voc_room where id=1),image_attempts=0,image_attempted=false where id=$1",[id,JSON.stringify(body)]);
+   await db.query("update voc_private.ai_config set cooldown_until=now()+interval '1 day',last_error=$1,used=10,budget_day=current_date where id=1",[error]);
+   const before=(await db.query('select cooldown_until,last_error,used,scheduler_token from voc_private.ai_config')).rows[0];
+   await assert.rejects(worker(db,'claim',{actor:ids[2],id}),/AI_COOLDOWN/);
+   await db.exec('select voc_private.ai_dispatch()');assert.equal((await db.query('select count(*)::int n from public.cooldown_ticks')).rows[0].n,1);
+   const {createHandler}=await handlerModule();let modelCalls=0;const promises=[];
+   const network=async(url,opts={})=>{
+    const data=opts.body?JSON.parse(opts.body):{};
+    if(String(url).endsWith('/voc_ai_worker'))return Response.json(await worker(db,data.p_action,data.p_data));
+    if(String(url).endsWith('/voc_ai_calendar_worker'))return Response.json(await calendar(db,data.p_action,data.p_data));
+    if(String(url).startsWith('https://commons.wikimedia.org/'))return Response.json({query:{pages:{}}});
+    if(String(url).startsWith('https://generativelanguage.googleapis.com/')){modelCalls++;throw Error('text model must stay paused');}
+    throw Error('Unexpected network '+url);
+   };
+   const response=await createHandler(settings,{network})(post({action:'tick',token:before.scheduler_token}),{waitUntil:p=>promises.push(p)});
+   assert.equal(response.status,202);await Promise.all(promises);assert.equal(modelCalls,0);
+   const saved=(await db.query('select image_attempts,image_error from voc_private.ai_items where id=$1',[id])).rows[0];assert.equal(saved.image_attempts,1);assert.equal(saved.image_error,'no_match');
+   const after=(await db.query('select cooldown_until,last_error,used,scheduler_token from voc_private.ai_config')).rows[0];assert.deepEqual(after,before);
+   const blocked=await calendar(db,'take');assert.equal(blocked.reason,'cooldown');
+   await db.exec('select voc_private.ai_dispatch()');assert.equal((await db.query('select count(*)::int n from public.cooldown_ticks')).rows[0].n,1,'backoff avoids hot loop');
+  }finally{await db.close();}
+ }
+});
+
+test('Cover-cooldown upgrade preserves jobs, items, quota, cooldown, configuration and continuity gate',async()=>{
+ const db=await setup();try{
+  await configure(db);await db.exec(fs.readFileSync('tests/fixtures/ai-worker-before-cover-cooldown.sql','utf8'));await db.exec(fs.readFileSync('tests/fixtures/ai-dispatch-before-cover-cooldown.sql','utf8'));
+  const active=await calendar(db,'take');assert.equal(active.phase,'write');
+  await db.exec("update voc_private.ai_config set cooldown_until=now()+interval '1 day',last_error='AI_PROVIDER_LIMIT'");
+  const snapshot=async()=>JSON.stringify({items:(await db.query('select * from voc_private.ai_items order by id')).rows,cfg:(await db.query('select * from voc_private.ai_config')).rows,jobs:(await db.query('select * from voc_private.ai_calendar_jobs order by id')).rows,gate:(await db.query("select prosrc from pg_proc where oid='voc_private.ai_failure_ready(voc_private.ai_items,text)'::regprocedure")).rows});
+  const before=await snapshot(),sql=fs.readFileSync('cloud/ai-cover-cooldown.sql','utf8');await db.exec(sql);assert.equal(await snapshot(),before);
+  await calendar(db,'advance',{...calendarStepData(active),candidate:body});const check=await calendar(db,'take');assert.equal(check.phase,'check');assert.deepEqual(check.candidate,body);
+  await assert.rejects(db.exec(sql),/AI_COVER_COOLDOWN_VERSION/);await db.exec('rollback');
+ }finally{await db.close();}
+});
+
+test('Calendar cover stage attaches an existing approved Databank image end to end',async()=>{
+ const db=await setup();try{
+  await configure(db);await call(db,0,'seed');
+  await db.exec("update voc_private.ai_config set image_source='starwars',image_provider='databank',image_delivery='storage',endpoint='https://project.supabase.co/functions/v1/ai-editor'");
+  const list=await call(db,0,'list'),id=list.items[1].id;
+  await db.query("update voc_private.ai_items set status=case when id=$1 then 'draft' else 'paused' end,body=case when id=$1 then $2::jsonb else body end,verified_news=case when id=$1 then (select md5(coalesce(state->'articles','{}')::text) from public.voc_room where id=1) else verified_news end where kind='rp'",[id,JSON.stringify(body)]);
+  const {orderDatabankImages}=await import('../supabase/functions/ai-editor/databank-images.mjs');
+  const [image]=await orderDatabankImages(body,{random:()=>.5});assert.ok(image);
+  await db.query('insert into voc_private.ai_cover_cache(path,bytes,ready) values($1,100,true)',[image.cachePath]);
+  const media=(await db.query('insert into voc_private.ai_media(url,source,title,credit,license,tags,approved) values($1,$2,$3,$4,$5,$6,true) returning id',['https://project.supabase.co/storage/v1/object/public/voc-ai-covers/'+image.cachePath,image.source,image.title,image.credit,image.license,image.tags])).rows[0];
+  let modelCalls=0,downloads=0;const promises=[];const {createHandler}=await handlerModule();
+  const network=async(url,opts={})=>{
+   const data=opts.body?JSON.parse(opts.body):{};
+   if(String(url).endsWith('/voc_ai_worker'))return Response.json(await worker(db,data.p_action,data.p_data));
+   if(String(url).endsWith('/voc_ai_calendar_worker'))return Response.json(await calendar(db,data.p_action,data.p_data));
+   if(String(url).endsWith('/voc_ai_cover_usage'))return Response.json({urls:[]});
+   if(String(url).startsWith('https://generativelanguage.googleapis.com/'))modelCalls++;
+   if(String(url).startsWith('https://lumiere-a.akamaihd.net/'))downloads++;
+   throw Error('Unexpected network '+url);
+  };
+  const token=(await db.query('select scheduler_token from voc_private.ai_config')).rows[0].scheduler_token;
+  const response=await createHandler({...settings,imageSource:'starwars',imageProvider:'databank',mirrorCovers:true},{network,random:()=>.5})(post({action:'tick',token}),{waitUntil:p=>promises.push(p)});
+  assert.equal(response.status,202);await Promise.all(promises);
+  const saved=(await db.query('select body,image_attempts,image_error from voc_private.ai_items where id=$1',[id])).rows[0];
+  assert.equal(saved.body.imageId,media.id,'existing approved frame must be attached, not mislabeled no_match');assert.equal(saved.image_error,'');assert.equal(saved.image_attempts,1);assert.equal(modelCalls,0);assert.equal(downloads,0);
+ }finally{await db.close();}
+});
+
+test('Calendar cover stage downloads, stores and attaches a new approved image end to end',async()=>{
+ const db=await setup();try{
+  await configure(db);await call(db,0,'seed');await db.exec("update voc_private.ai_config set image_source='starwars',image_provider='databank',image_delivery='storage',endpoint='https://project.supabase.co/functions/v1/ai-editor'");
+  const list=await call(db,0,'list'),id=list.items[1].id;
+  await db.query("update voc_private.ai_items set status=case when id=$1 then 'draft' else 'paused' end,body=case when id=$1 then $2::jsonb else body end,verified_news=case when id=$1 then (select md5(coalesce(state->'articles','{}')::text) from public.voc_room where id=1) else verified_news end where kind='rp'",[id,JSON.stringify(body)]);
+  let downloads=0,uploads=0,modelCalls=0;const promises=[];const {createHandler}=await handlerModule();
+  const network=async(url,opts={})=>{
+   if(String(url).startsWith('https://lumiere-a.akamaihd.net/')){downloads++;return new Response(Uint8Array.from([255,216,255,0]),{headers:{'content-type':'image/jpeg'}});}
+   if(String(url).includes('/storage/v1/object/')){uploads++;return Response.json({ok:true});}
+   const data=opts.body?JSON.parse(opts.body):{};
+   if(String(url).endsWith('/voc_ai_worker'))return Response.json(await worker(db,data.p_action,data.p_data));
+   if(String(url).endsWith('/voc_ai_calendar_worker'))return Response.json(await calendar(db,data.p_action,data.p_data));
+   if(String(url).endsWith('/voc_ai_cover_usage'))return Response.json({urls:[]});
+   if(String(url).endsWith('/voc_ai_cover_cache')){await db.exec('set role service_role');try{return Response.json((await db.query('select public.voc_ai_cover_cache($1,$2::jsonb) r',[data.p_action,JSON.stringify(data.p_data)])).rows[0].r);}finally{await db.exec('reset role');}}
+   if(String(url).startsWith('https://generativelanguage.googleapis.com/'))modelCalls++;
+   throw Error('Unexpected network '+url);
+  };
+  const token=(await db.query('select scheduler_token from voc_private.ai_config')).rows[0].scheduler_token;
+  const response=await createHandler({...settings,imageSource:'starwars',imageProvider:'databank',mirrorCovers:true},{network,random:()=>.5})(post({action:'tick',token}),{waitUntil:p=>promises.push(p)});
+  assert.equal(response.status,202);await Promise.all(promises);
+  const saved=(await db.query('select body,image_attempts,image_error from voc_private.ai_items where id=$1',[id])).rows[0];
+  assert.match(saved.body.imageId,/^[0-9a-f-]{36}$/);assert.equal(saved.image_error,'');assert.equal(saved.image_attempts,1);assert.equal(downloads,1);assert.equal(uploads,1);assert.equal(modelCalls,0);
+  assert.equal((await db.query('select count(*)::int n from voc_private.ai_media where id=$1 and approved',[saved.body.imageId])).rows[0].n,1);
+ }finally{await db.close();}
+});
+
+test('Calendar cover finish rejects an unapproved returned id and honours explicit null',async()=>{
+ for(const returned of ['unapproved',null,'old-edge']){
+  const db=await setup();try{
+   await configure(db);await call(db,0,'seed');const list=await call(db,0,'list'),id=list.items[1].id;
+   await db.query("update voc_private.ai_items set status=case when id=$1 then 'draft' else 'paused' end,body=case when id=$1 then $2::jsonb else body end,verified_news=case when id=$1 then (select md5(coalesce(state->'articles','{}')::text) from public.voc_room where id=1) else verified_news end where kind='rp'",[id,JSON.stringify(body)]);
+   const bad=(await db.query("insert into voc_private.ai_media(url,source,title,credit,license,tags,approved) values('https://invalid.test/image.jpg','https://invalid.test/','Тестовое','Автор','Лицензия','',$1) returning id",[returned!=='unapproved'])).rows[0].id;
+   const cover=await calendar(db,'take');assert.equal(cover.phase,'cover');
+   // Test explicit null also suppresses fallback to a candidate's prior image id.
+   if(returned===null||returned==='old-edge')await db.query("update voc_private.ai_calendar_jobs set candidate=jsonb_set(candidate,'{imageId}',to_jsonb($2::text)) where id=$1",[cover.id,bad]);
+   await calendar(db,'finish',{...calendarStepData(cover),...(returned==='old-edge'?{}:{imageId:returned===null?null:bad}),imageError:'no_match'});
+   const item=(await db.query('select body,image_error from voc_private.ai_items where id=$1',[id])).rows[0];if(returned==='old-edge'){assert.equal(item.body.imageId,bad);assert.equal(item.image_error,'');}else{assert.equal(item.body.imageId,undefined);assert.equal(item.image_error,'no_match');}
+  }finally{await db.close();}
+ }
+});
+
+test('Cover-attachment migration preserves text and queue, retries eligible no-match covers once and guards busy work',async()=>{
+ const db=await setup();try{
+  await configure(db);await call(db,0,'seed');await db.exec(fs.readFileSync('tests/fixtures/ai-calendar-before-cached-cover.sql','utf8'));
+  const list=await call(db,0,'list'),modes=['draft','stale','published','paused','storage','selected','continuity'];
+  for(let n=0;n<modes.length;n++){
+   const mode=modes[n],b=mode==='selected'?{...body,imageId:ids[0]}:body;
+   await db.query("update voc_private.ai_items set body=$2::jsonb,status=$3,image_attempted=true,image_attempts=3,image_error=$4,failures=$5,failure_code=$6 where id=$1",[list.items[n].id,JSON.stringify(b),['stale','published','paused'].includes(mode)?mode:'draft',mode==='storage'?'storage_failed':'no_match',mode==='continuity'?3:0,mode==='continuity'?'AI_CONTINUITY_FAILED':'']);
+  }
+  const before=(await db.query('select * from voc_private.ai_items order by target_date')).rows,config=(await db.query('select * from voc_private.ai_config')).rows[0],sql=fs.readFileSync('cloud/ai-cover-attachment.sql','utf8');
+  await db.exec("update voc_private.ai_config set lease_until=now()+interval '1 minute'");await assert.rejects(db.exec(sql),/AI_COVER_ATTACH_BUSY/);await db.exec('rollback');await db.exec('update voc_private.ai_config set lease_until=null');
+  await db.exec(sql);
+  const after=(await db.query('select * from voc_private.ai_items order by target_date')).rows;
+  assert.deepEqual((await db.query('select * from voc_private.ai_config')).rows[0],config);
+  for(let n=0;n<modes.length;n++){
+   assert.deepEqual(after[n].body,before[n].body);assert.equal(after[n].status,before[n].status);
+   assert.equal(after[n].image_attempts,n<2?0:before[n].image_attempts,modes[n]);
+   assert.equal(after[n].image_error,n<2?'':before[n].image_error,modes[n]);
+  }
+  await assert.rejects(db.exec(sql),/AI_COVER_ATTACH_VERSION/);await db.exec('rollback');
+ }finally{await db.close();}
 });

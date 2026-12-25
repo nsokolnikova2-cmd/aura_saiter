@@ -98,3 +98,14 @@ test('Official search: explicit planet and topic both constrain results',async()
  assert.ok(searchDatabank('Като Неймодия библиотека').some(x=>x.title.includes('Библиотека')));
  assert.ok(searchDatabank('На Раксус').length>0);
 });
+
+
+test('Corellia transliteration is recognised without guessing other planet names',async()=>{
+ const {databankForArticle,searchDatabank}=await adapter;
+ const standard=databankForArticle({planet:'Кореллия',title:'Город'});
+ assert.ok(standard.length>0);
+ for(const alias of ['Кореллиа','КОРЕЛЛИА','На Кореллиа'])assert.deepEqual(databankForArticle({planet:alias,title:'Город'}),standard);
+ assert.deepEqual(searchDatabank('Кореллиа'),searchDatabank('Кореллия'));
+ assert.deepEqual(databankForArticle({planet:'Кореллиакс',title:'Город'}),[]);
+ assert.deepEqual(databankForArticle({planet:'Моролондия',title:'Город'}),[]);
+});
