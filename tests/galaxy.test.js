@@ -1267,3 +1267,60 @@ test('Ressul city diagnostic is read-only and reports links, conflicts and edite
     for (const secret of ['first title','different title','private title','example.test','test-ressul','p-quiet']) assert.equal(visible.includes(secret),false);
   } finally { await db.close(); }
 });
+
+test('city filter migration preserves existing data and blocks new and deferred capitals without blocking known planets', async () => {
+  const db=await database();
+  try {
+    await call(db,owner,'map');
+    const f=(await db.query("select pg_get_functiondef('public.voc_galaxy(text,jsonb)'::regprocedure) f")).rows[0].f;
+    await db.exec(f.replace('          continue when voc_private.galaxy_block_city(v_name); /* GALAXY_BLOCK_CITY_V1 */\n',''));
+    await db.exec('drop function voc_private.galaxy_block_city(text)');
+    await db.exec(`insert into voc_private.galaxy_planets(id,name,site,post_id,approx,capital) values
+      ('x-real','Рессул','voc','p-quiet',false,'Рессул-Нова');
+      insert into voc_private.galaxy_fleets(planet_id,side,name) values ('x-real','rep','retained one'),('x-real','cis','retained two');
+      insert into voc_private.galaxy_control(planet_id,side,source) values ('x-real','contested','manual');
+      insert into voc_private.galaxy_news(site,post_id,planet_id,title,method) values ('voc','p-quiet','x-real','retained','ai');
+      update voc_private.galaxy_seen set pending_planets='[{"name":"Рессул-Нова"}]'::jsonb where site='voc' and post_id='p-quiet';`);
+    const snap=async()=> (await db.query(`select jsonb_build_object(
+      'planets',(select jsonb_agg(to_jsonb(t) order by id) from voc_private.galaxy_planets t),
+      'news',(select jsonb_agg(to_jsonb(t) order by site,post_id,planet_id) from voc_private.galaxy_news t),
+      'hidden',(select jsonb_agg(to_jsonb(t) order by site,post_id,planet_id) from voc_private.galaxy_hidden t),
+      'fleets',(select jsonb_agg(to_jsonb(t) order by id) from voc_private.galaxy_fleets t),
+      'control',(select jsonb_agg(to_jsonb(t) order by planet_id) from voc_private.galaxy_control t),
+      'history',(select jsonb_agg(to_jsonb(t) order by id) from voc_private.galaxy_control_log t),
+      'seen',(select jsonb_agg(to_jsonb(t) order by site,post_id) from voc_private.galaxy_seen t),
+      'config',(select to_jsonb(t) from voc_private.galaxy_config t where id=1)) as x`)).rows[0].x;
+    const before=await snap(),sql=fs.readFileSync('cloud/galaxy-city-filter.sql','utf8');
+    assert.equal(fs.readFileSync('docs/galaxy-city-filter.txt','utf8'),sql);
+    const installed=(await db.exec(sql)).at(-1).rows[0].result;
+    assert.equal(installed.city_is_blocked,true);assert.deepEqual(await snap(),before);
+    await db.exec(sql);assert.deepEqual(await snap(),before);
+    const def=(await db.query("select pg_get_functiondef('public.voc_galaxy(text,jsonb)'::regprocedure) f")).rows[0].f;
+    assert.match(def,/GALAXY_PROVIDER_RETRY_NEWS/);assert.match(def,/GALAXY_BLOCK_CITY_V1/);
+    const block=async name=>(await db.query('select voc_private.galaxy_block_city($1) v',[name])).rows[0].v;
+    assert.equal(await block('Рессул-Нова'),true);assert.equal(await block('Рессул Нова'),true);
+    assert.equal(await block('Мирен'),true,'capital from known profiles');
+    assert.equal(await block('Рессул'),false);assert.equal(await block('Корусант'),false);
+    assert.equal(await block('Зерон'),false,'ordinary new world');
+    await db.exec("insert into voc_private.galaxy_planets(id,name,approx) values ('x-miren','Мирен',false)");
+    assert.equal(await block('Мирен'),false,'already known planet with same name remains usable');
+    const article={id:'city-job',createdAt:Date.now()-60000,title:'На Рессул-Нова и Зерон',lead:'Рессул-Нова — столица Рессула',categoryLine:'НОВОСТИ',paragraphs:[]};
+    await db.query("update public.voc_room set state=jsonb_set(state,'{articles,city-job}',$1::jsonb),state_revision=state_revision+1 where id=1",[JSON.stringify(article)]);
+    await call(db,owner,'map');
+    const key=await token(db);
+    await db.query("select public.voc_galaxy('done',$1::jsonb)",[JSON.stringify({token:key,site:'voc',postId:'city-job',result:'ok',planets:[{name:'Рессул-Нова',forms:['Рессул-Нова']},{name:'Зерон',forms:['Зерон']}]})]);
+    assert.equal((await db.query("select count(*)::int n from voc_private.galaxy_planets where lower(name)='рессул-нова'")).rows[0].n,0);
+    assert.equal((await db.query("select count(*)::int n from voc_private.galaxy_planets where name='Зерон'")).rows[0].n,1);
+    // The same server-side check also handles a saved AI response released later.
+    await db.exec("update voc_private.galaxy_seen set ai='queued',pending_planets='[{\"name\":\"Рессул-Нова\",\"forms\":[\"Рессул-Нова\"]}]'::jsonb where post_id='city-job'");
+    const deferred=(await db.query("select pending_planets from voc_private.galaxy_seen where post_id='city-job'")).rows[0].pending_planets;
+    await db.query("select public.voc_galaxy('done',$1::jsonb)",[JSON.stringify({token:key,site:'voc',postId:'city-job',result:'ok',planets:deferred})]);
+    assert.equal((await db.query("select count(*)::int n from voc_private.galaxy_planets where lower(name)='рессул-нова'")).rows[0].n,0);
+    await db.exec("update voc_private.galaxy_seen set locked_until=now()+interval '1 minute' where post_id='city-job'");
+    await assert.rejects(db.exec(sql),/GALAXY_CITY_BUSY/);await db.exec('rollback');
+    await db.exec("update voc_private.galaxy_seen set locked_until=null where post_id='city-job'");
+    const modified=(await db.query("select pg_get_functiondef('public.voc_galaxy(text,jsonb)'::regprocedure) f")).rows[0].f;
+    await db.exec(modified.replace('          continue when voc_private.galaxy_pattern(v_forms) is null','          continue when true'));
+    await assert.rejects(db.exec(sql),/GALAXY_CITY_VERSION/);await db.exec('rollback');
+  } finally {await db.close();}
+});

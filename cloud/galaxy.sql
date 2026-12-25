@@ -866,6 +866,25 @@ language sql stable security definer set search_path='' as $$
     union all select p.id,2 from voc_private.galaxy_planets p where lower(p.name)=lower(btrim(p_name)) or btrim(p_name)=any(p.forms)
   ) x order by o limit 1
 $$;
+-- Не создавать отдельный мир из известной столицы. Совпадение столицы само по
+-- себе не доказывает, что одноимённой планеты не существует: уже известные
+-- планеты этим правилом не запрещаем (кроме подтверждённой Рессул-Новы).
+create or replace function voc_private.galaxy_block_city(p_name text) returns boolean
+language sql stable security definer set search_path='' as $$
+  /* GALAXY_BLOCK_CITY_HELPER_V1 */
+  select case
+    when regexp_replace(lower(coalesce(p_name,'')),'[^а-яёa-z0-9]','','g')='рессулнова' then true
+    when voc_private.galaxy_find(p_name) is not null then false
+    else exists(select 1 from voc_private.galaxy_planets p
+      where btrim(p.capital)<>'' and regexp_replace(lower(p.capital),'[^а-яёa-z0-9]','','g') =
+        regexp_replace(lower(coalesce(p_name,'')),'[^а-яёa-z0-9]','','g'))
+      or exists(select 1 from voc_private.galaxy_profiles p
+      where btrim(p.capital)<>'' and regexp_replace(lower(p.capital),'[^а-яёa-z0-9]','','g') =
+        regexp_replace(lower(coalesce(p_name,'')),'[^а-яёa-z0-9]','','g'))
+  end
+$$;
+revoke all on function voc_private.galaxy_block_city(text) from public,anon,authenticated;
+
 create or replace function voc_private.galaxy_region_of(p_id text) returns text
 language sql stable security definer set search_path='' as $$
   select coalesce((select region from voc_private.galaxy_catalog where id=p_id),(select region from voc_private.galaxy_planets where id=p_id),'')
@@ -1044,6 +1063,7 @@ begin
             (select f from jsonb_array_elements_text(case when jsonb_typeof(x->'forms')='array' then x->'forms' else '[]' end) f
               where f ~ '^[А-Яа-яЁёA-Za-z0-9 -]{2,48}$' limit 24)
             union select v_name union select upper(v_name)) t;
+          continue when voc_private.galaxy_block_city(v_name); /* GALAXY_BLOCK_CITY_V1 */
           continue when voc_private.galaxy_pattern(v_forms) is null
             or not (concat_ws(' ',v_src->>'tag',v_src->>'text') ~ voc_private.galaxy_pattern(v_forms));
           v_id:=voc_private.galaxy_find(v_name);
