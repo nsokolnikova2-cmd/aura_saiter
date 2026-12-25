@@ -1148,3 +1148,85 @@ test('galaxy structures migration rejects unknown RPC and rolls back',async()=>{
   await db.exec('rollback');
  }finally{await db.close();}
 });
+
+test('galaxy provider-limit retry guard preserves all work, records attempts and does not lose news after four 429s',async()=>{
+ const db=await database();try{
+  await call(db,owner,'map');const secret=await token(db);
+  // Install the previous worker definition to exercise the migration realistically.
+  const previous=fs.readFileSync('cloud/galaxy-structures.sql','utf8').match(/create or replace function public\.voc_galaxy\(p_action text,p_data jsonb default '\{\}'\)[\s\S]*?\bas \$\$[\s\S]*?\$\$;/i)[0];
+  await db.exec(previous);
+  await db.exec("update voc_private.galaxy_seen set ai='done',war='done',locked_until=null,war_lock=null;update voc_private.galaxy_seen set ai='queued',war='queued',attempts=4,war_tries=4,force_new=true where site='voc' and post_id='p-quiet'");
+  const snap=async()=>(await db.query("select (select jsonb_agg(to_jsonb(t) order by site,post_id) from voc_private.galaxy_seen t) seen,(select jsonb_agg(to_jsonb(t) order by id) from voc_private.galaxy_planets t) planets,(select to_jsonb(t) from voc_private.galaxy_config t) config,(select to_jsonb(t) from public.voc_room t) room")).rows[0];
+  const before=await snap(),sql=fs.readFileSync('cloud/galaxy-provider-retry.sql','utf8');await db.exec(sql);await db.exec(sql);assert.deepEqual(await snap(),before);
+  const reason='Квота ИИ на сегодня исчерпана или слишком много запросов';
+  for(let i=0;i<6;i++){
+   await call(db,null,'done',{token:secret,site:'voc',postId:'p-quiet',result:'retry',reason,retryAfter:1800});
+   await call(db,null,'war',{token:secret,site:'voc',postId:'p-quiet',result:'retry',reason,retryAfter:1800});
+  }
+  const row=(await db.query("select ai,war,attempts,war_tries,force_new,extract(epoch from not_before-now())::float8 s,extract(epoch from war_after-now())::float8 w from voc_private.galaxy_seen where site='voc' and post_id='p-quiet'")).rows[0];
+  assert.equal(row.ai,'queued');assert.equal(row.war,'queued');assert.equal(row.attempts,4);assert.equal(row.war_tries,4);assert.equal(row.force_new,true);assert.ok(row.s>25&&row.s<=30);assert.ok(row.w>25&&row.w<=30);
+  await call(db,null,'done',{token:secret,site:'voc',postId:'p-quiet',result:'retry',reason:'other problem',retryAfter:600});
+  assert.equal((await db.query("select ai from voc_private.galaxy_seen where post_id='p-quiet'")).rows[0].ai,'failed');
+ }finally{await db.close();}
+});
+
+test('galaxy provider-limit patch rejects busy and unknown installed functions atomically',async()=>{
+ const db=await database();try{
+  await call(db,owner,'map');const sql=fs.readFileSync('cloud/galaxy-provider-retry.sql','utf8');
+  await db.exec("update voc_private.galaxy_seen set locked_until=now()+interval '1 minute' where post_id='p-quiet'");
+  await assert.rejects(db.exec(sql),/GALAXY_RETRY_BUSY/);await db.exec('rollback');
+  await db.exec("update voc_private.galaxy_seen set locked_until=null");
+  const f=(await db.query("select pg_get_functiondef('public.voc_galaxy(text,jsonb)'::regprocedure) as f")).rows[0].f;
+  await db.exec(f.replace('/* GALAXY_PROVIDER_RETRY_NEWS */','/* altered implementation */'));
+  const before=(await db.query("select pg_get_functiondef('public.voc_galaxy(text,jsonb)'::regprocedure) as f")).rows[0].f;
+  await assert.rejects(db.exec(sql),/GALAXY_RETRY_VERSION/);await db.exec('rollback');
+  assert.equal((await db.query("select pg_get_functiondef('public.voc_galaxy(text,jsonb)'::regprocedure) as f")).rows[0].f,before);
+ }finally{await db.close();}
+});
+
+test('single site-wide report diagnoses galaxy queue and limits without revealing news or changing records',async()=>{
+ const db=await database();try{
+  await call(db,owner,'map');
+  await db.exec("update voc_private.galaxy_config set token='SECRET_TOKEN',endpoint='SECRET_URL',last_error='SECRET_ERROR'");
+  await db.exec("update voc_private.galaxy_seen set ai='failed',error='Квота ИИ на сегодня исчерпана или слишком много запросов' where post_id='p-quiet'");
+  const snap=async()=>(await db.query("select (select jsonb_agg(to_jsonb(t) order by site,post_id) from voc_private.galaxy_seen t) seen,(select to_jsonb(t) from voc_private.galaxy_config t) config,(select to_jsonb(t) from public.voc_room t) room")).rows[0];
+  const before=await snap();await db.exec('begin read only');const sql=fs.readFileSync('docs/site-complete-readonly-diagnostic.sql','utf8');
+  const result=(await db.query(sql)).rows[0].diagnostic;await db.exec('rollback');assert.deepEqual(await snap(),before);
+  assert.equal(result.galaxy_news.settings.last_error_category,'OTHER');assert.equal(result.galaxy_news.news_last_30_days.failed_provider_limit,1);
+  assert.ok(result.galaxy_news.recent.length>0);assert.doesNotMatch(JSON.stringify(result),/SECRET|Зерон|p-quiet/);
+ }finally{await db.close();}
+});
+
+test('map retries real claims after repeated provider 429s and then creates the named planet without changing the news',async()=>{
+ const db=await database();try{
+  await call(db,owner,'map');const secret=await token(db);
+  await db.exec("update voc_private.galaxy_seen set ai='done',war='done',locked_until=null,war_lock=null;update voc_private.galaxy_seen set ai='queued',not_before=now()-interval '1 second',attempts=0 where post_id='p-quiet'");
+  const before=(await db.query("select state->'articles'->'p-quiet' a from public.voc_room where id=1")).rows[0].a;
+  for(let i=0;i<6;i++){
+   await db.exec("update voc_private.galaxy_seen set not_before=now()-interval '1 second' where post_id='p-quiet'");
+   const c=await call(db,null,'claim',{token:secret});assert.equal(c.jobs.length,1);assert.equal(c.jobs[0].postId,'p-quiet');
+   await call(db,null,'done',{token:secret,site:'voc',postId:'p-quiet',result:'retry',reason:'Квота ИИ на сегодня исчерпана или слишком много запросов',retryAfter:1800});
+   const r=(await db.query("select ai,attempts from voc_private.galaxy_seen where post_id='p-quiet'")).rows[0];assert.equal(r.ai,'queued');assert.equal(r.attempts,i+1);
+  }
+  await db.exec("update voc_private.galaxy_seen set not_before=now()-interval '1 second' where post_id='p-quiet'");
+  const c=await call(db,null,'claim',{token:secret});assert.equal(c.jobs[0].postId,'p-quiet');
+  await call(db,null,'done',{token:secret,site:'voc',postId:'p-quiet',result:'ok',known:[],planets:[{name:'Зерон',forms:['Зерон','Зероне','Зерона'],type:'rocky'}]});
+  assert.equal((await db.query("select count(*)::int n from voc_private.galaxy_planets where name='Зерон'")).rows[0].n,1);
+  assert.equal((await db.query("select ai from voc_private.galaxy_seen where post_id='p-quiet'")).rows[0].ai,'done');
+  assert.deepEqual((await db.query("select state->'articles'->'p-quiet' a from public.voc_room where id=1")).rows[0].a,before);
+ }finally{await db.close();}
+});
+
+test('one combined map repair and site diagnostic installs guarded fix and reports state without altering data',async()=>{
+ const db=await database();try{
+  await call(db,owner,'map');const previous=fs.readFileSync('cloud/galaxy-structures.sql','utf8').match(/create or replace function public\.voc_galaxy\(p_action text,p_data jsonb default '\{\}'\)[\s\S]*?\bas \$\$[\s\S]*?\$\$;/i)[0];
+  await db.exec(previous);await db.exec("update voc_private.galaxy_config set token='SECRET_TOKEN',endpoint='SECRET_URL',last_error='SECRET_ERROR'");
+  const snap=async()=>(await db.query("select (select jsonb_agg(to_jsonb(t) order by site,post_id) from voc_private.galaxy_seen t) seen,(select to_jsonb(t) from voc_private.galaxy_config t) config,(select to_jsonb(t) from public.voc_room t) room")).rows[0];
+  const before=await snap(),bundle=fs.readFileSync('docs/galaxy-repair-and-site-diagnostic.txt','utf8');
+  assert.ok(bundle.includes(fs.readFileSync('cloud/galaxy-provider-retry.sql','utf8')));
+  assert.ok(bundle.includes(fs.readFileSync('docs/site-complete-readonly-diagnostic.sql','utf8')));
+  const out=await db.exec(bundle);
+  const result=out.at(-1).rows[0].diagnostic;assert.deepEqual(await snap(),before);assert.equal(result.galaxy_news.provider_retry_30s_installed,true);
+  assert.doesNotMatch(JSON.stringify(result),/SECRET|Зерон|p-quiet/);
+ }finally{await db.close();}
+});

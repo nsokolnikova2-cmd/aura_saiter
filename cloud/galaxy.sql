@@ -1010,9 +1010,9 @@ begin
         end loop;
         update voc_private.galaxy_seen set war='done',war_at=now(),war_lock=null where site=v_site and post_id=v_post;
         update voc_private.galaxy_config set last_error='',last_run=now() where id=1;
-      elsif p_data->>'result'='retry' and r.war_tries<4 then
+      elsif p_data->>'result'='retry' and (r.war_tries<4 or p_data->>'reason'='Квота ИИ на сегодня исчерпана или слишком много запросов') then /* GALAXY_PROVIDER_RETRY_WAR */
         update voc_private.galaxy_seen set war='queued',war_lock=null,
-          war_after=now()+make_interval(secs=>least(greatest(coalesce((p_data->>'retryAfter')::int,600),60),86400))
+          war_after=now()+case when p_data->>'reason'='Квота ИИ на сегодня исчерпана или слишком много запросов' then interval '30 seconds' else make_interval(secs=>least(greatest(coalesce((p_data->>'retryAfter')::int,600),60),86400)) end
         where site=v_site and post_id=v_post;
         update voc_private.galaxy_config set last_error=left(coalesce(p_data->>'reason',''),500) where id=1;
         return jsonb_build_object('ok',true,'changes',0);
@@ -1111,9 +1111,9 @@ begin
       update voc_private.galaxy_config set last_error='',last_run=now() where id=1;
       insert into voc_private.galaxy_log(site,post_id,title,result,detail)
       values(v_site,v_post,left(coalesce(v_src->>'title',''),300),'done',case when v_new_id is not null then 'новая планета' else 'связей от ИИ: '||n end);
-    elsif p_data->>'result'='retry' and r.attempts<4 then
+    elsif p_data->>'result'='retry' and (r.attempts<4 or p_data->>'reason'='Квота ИИ на сегодня исчерпана или слишком много запросов') then /* GALAXY_PROVIDER_RETRY_NEWS */
       update voc_private.galaxy_seen set ai='queued',locked_until=null,error=left(coalesce(p_data->>'reason',''),300),
-        not_before=now()+make_interval(secs=>least(greatest(coalesce((p_data->>'retryAfter')::int,600),60),86400))
+        not_before=now()+case when p_data->>'reason'='Квота ИИ на сегодня исчерпана или слишком много запросов' then interval '30 seconds' else make_interval(secs=>least(greatest(coalesce((p_data->>'retryAfter')::int,600),60),86400)) end
       where site=v_site and post_id=v_post;
       update voc_private.galaxy_config set last_error=left(coalesce(p_data->>'reason',''),500) where id=1;
     else
