@@ -223,3 +223,18 @@ test('30-second upgrade schedules KNS provider-limit retries without losing work
   assert.equal((await shadow(db,'ai_done',{token:t,articleId:'limited',result:'retry',reason:'other error',retryAfter:0})).dropped,true);
  }finally{await db.close();}
 });
+
+test('follow-up scheduler diagnostic is read-only, filters cron history and never exposes secret text',async()=>{
+ const db=await setup();try{
+  await db.exec("create schema cron; create table cron.job(jobid bigint,jobname text,active boolean,schedule text,command text);create table cron.job_run_details(jobid bigint,runid bigint,start_time timestamptz,end_time timestamptz,status text,return_message text)");
+  await db.exec("insert into cron.job values(1,'voc-ai-editor',true,'* * * * *','SECRET_COMMAND'),(2,'voc-ai-publish',true,'* * * * *','SECRET_COMMAND'),(3,'voc-shadow-ai',true,'30 seconds','SECRET_COMMAND'),(4,'SECRET_JOB',true,'* * * * *','SECRET_COMMAND')");
+  await db.exec("insert into cron.job_run_details values(1,1,now()-interval '5 minutes',now(),'failed','SECRET_ERROR'),(1,2,now()-interval '2 days',now(),'failed','SECRET_ERROR'),(4,3,now(),now(),'failed','SECRET_ERROR')");
+  await db.exec("update voc_private.ai_config set endpoint='SECRET_URL',scheduler_token='SECRET_TOKEN',last_error='SECRET_ERROR',batch_until=current_date+13");
+  await db.exec("insert into voc_private.shadow_queue(article_id,force,not_before) values('SECRET_ID',false,now()-interval '1 minute')");
+  const before=(await db.query('select to_jsonb(c) x from voc_private.ai_config c')).rows[0];
+  const sql=fs.readFileSync('docs/ai-scheduler-followup.sql','utf8');assert.doesNotMatch(sql.replace(/^\s*--.*$/gm,''),/\b(insert|update|delete|truncate|alter|drop|create|do)\b/i);
+  const result=(await db.query(sql)).rows[0].diagnostic;assert.deepEqual((await db.query('select to_jsonb(c) x from voc_private.ai_config c')).rows[0],before);
+  assert.equal(result.cron.find(x=>x.jobname==='voc-ai-editor').runs_last_hour,1);assert.equal(result.cron.find(x=>x.jobname==='voc-ai-editor').failures_last_hour,1);
+  assert.equal(result.kns_queue.ready_not_forced,1);assert.equal(result.kns_queue.ready_forced,0);assert.equal(result.ai.last_error,'OTHER');assert.doesNotMatch(JSON.stringify(result),/SECRET/);
+ }finally{await db.close();}
+});
