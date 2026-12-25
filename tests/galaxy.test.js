@@ -1230,3 +1230,40 @@ test('one combined map repair and site diagnostic installs guarded fix and repor
   assert.doesNotMatch(JSON.stringify(result),/SECRET|Зерон|p-quiet/);
  }finally{await db.close();}
 });
+
+test('Ressul city diagnostic is read-only and reports links, conflicts and edited content safely', async () => {
+  const db=await database();
+  try {
+    await call(db, owner, 'map');
+    await db.exec(`insert into voc_private.galaxy_planets(id,name,site,post_id,approx,capital) values
+      ('test-ressul','Рессул','voc','p-quiet',true,'Рессул-Нова'),
+      ('test-capital','Рессул-Нова','voc','p-quiet',true,'');
+      insert into voc_private.galaxy_news(site,post_id,planet_id,title,method) values
+      ('voc','p-quiet','test-ressul','first title','ai'),
+      ('voc','p-quiet','test-capital','different title','ai');
+      insert into voc_private.galaxy_hidden(site,post_id,planet_id) values ('voc','p-quiet','test-ressul');
+      insert into voc_private.galaxy_maps(planet_id,title,url) values ('test-capital','private title','https://example.test/map');
+      update voc_private.galaxy_seen set pending_planets='[{"name":"Рессул-Нова"}]'::jsonb where site='voc' and post_id='p-quiet';`);
+    const sql=fs.readFileSync('docs/galaxy-ressul-readonly-diagnostic.txt','utf8');
+    const snapshot=async()=> (await db.query(`select jsonb_build_object(
+      'planets',(select jsonb_agg(to_jsonb(t) order by id) from voc_private.galaxy_planets t),
+      'news',(select jsonb_agg(to_jsonb(t) order by site,post_id,planet_id) from voc_private.galaxy_news t),
+      'hidden',(select jsonb_agg(to_jsonb(t) order by site,post_id,planet_id) from voc_private.galaxy_hidden t),
+      'maps',(select jsonb_agg(to_jsonb(t) order by id) from voc_private.galaxy_maps t),
+      'seen',(select jsonb_agg(to_jsonb(t) order by site,post_id) from voc_private.galaxy_seen t),
+      'config',(select to_jsonb(t) from voc_private.galaxy_config t where id=1)) as state`)).rows[0].state;
+    const before=await snapshot();
+    await db.exec('begin read only');
+    const result=(await db.query(sql)).rows[0].result;
+    await db.exec('commit');
+    assert.deepEqual(await snapshot(),before);
+    assert.equal(result.entries.planet[0].capital,'ressul_nova');
+    assert.equal(result.entries.city[0].maps,1);
+    assert.equal(result.shared_news_links,1);
+    assert.equal(result.shared_news_links_with_different_metadata,1);
+    assert.equal(result.planet_hidden_but_city_linked,1);
+    assert.equal(result.pending_ai_answers_mentioning_city,1);
+    const visible=JSON.stringify(result);
+    for (const secret of ['first title','different title','private title','example.test','test-ressul','p-quiet']) assert.equal(visible.includes(secret),false);
+  } finally { await db.close(); }
+});
