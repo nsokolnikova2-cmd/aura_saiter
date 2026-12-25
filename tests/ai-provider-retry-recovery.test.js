@@ -272,3 +272,27 @@ test('one complete site diagnostic returns partial results when optional modules
   assert.equal(result.storage.unavailable,true);assert.equal(result.queues.news_bot.unavailable,true);assert.equal(result.tables.core.present,false);
  }finally{await db.close();}
 });
+
+test('forced KNS queue wakeup patch preserves queued data and wakes only eligible work',async()=>{
+ const db=await setup();try{
+  await db.exec("create schema net;create table public.test_kns_wakeups(id int);create function net.http_post(url text,body jsonb,headers jsonb,timeout_milliseconds int) returns bigint language plpgsql as $$begin insert into public.test_kns_wakeups values(1);return 1;end$$;");
+  const file=fs.readFileSync('cloud/shadow.sql','utf8'),start=file.indexOf('create or replace function voc_private.shadow_tick()'),end=file.indexOf('end $$;',start)+7;
+  const source=file.slice(start,end),newClause="and not exists(select 1 from voc_private.shadow_queue where not_before<=now() and (locked_until is null or locked_until<now())\n      and (force or (c.ai_enabled and (select count(*) from public.voc_shadow_posts where origin='intercept' and created_at>=voc_private.shadow_day_start())<c.daily_limit))) then /* SHADOW_FORCE_WAKEUP_V1 */";
+  const oldClause="and not (c.ai_enabled and exists(select 1 from voc_private.shadow_queue where not_before<=now() and (locked_until is null or locked_until<now()))\n      and (select count(*) from public.voc_shadow_posts where origin='intercept' and created_at>=voc_private.shadow_day_start())<c.daily_limit) then";
+  assert.ok(source.includes(newClause));await db.exec(source.replace(newClause,oldClause));
+  await db.exec("update voc_private.shadow_config set ai_enabled=false,daily_enabled=false");
+  await db.exec("insert into voc_private.shadow_queue(article_id,force,attempts,last_error,not_before) values('keep-me',true,3,'keep error',now()-interval '1 minute')");
+  const row=async()=>(await db.query('select to_jsonb(q) q from voc_private.shadow_queue q')).rows[0].q;
+  const before=await row(),patch=fs.readFileSync('cloud/shadow-forced-queue-wakeup.sql','utf8');
+  await db.exec('select voc_private.shadow_tick()');assert.equal((await db.query('select count(*)::int n from public.test_kns_wakeups')).rows[0].n,0);
+  await db.exec(patch);await db.exec(patch);assert.deepEqual(await row(),before);
+  await db.exec('select voc_private.shadow_tick()');assert.equal((await db.query('select count(*)::int n from public.test_kns_wakeups')).rows[0].n,1);
+  assert.deepEqual(await row(),before);assert.equal((await db.query('select ai_enabled from voc_private.shadow_config')).rows[0].ai_enabled,false);
+  await db.exec("update voc_private.shadow_queue set force=false;select voc_private.shadow_tick()");assert.equal((await db.query('select count(*)::int n from public.test_kns_wakeups')).rows[0].n,1);
+  await db.exec("update voc_private.shadow_queue set force=true,not_before=now()+interval '1 hour';select voc_private.shadow_tick()");assert.equal((await db.query('select count(*)::int n from public.test_kns_wakeups')).rows[0].n,1);
+  await db.exec("update voc_private.shadow_queue set not_before=now()-interval '1 hour',locked_until=now()+interval '1 minute';select voc_private.shadow_tick()");assert.equal((await db.query('select count(*)::int n from public.test_kns_wakeups')).rows[0].n,1);
+  await db.exec("update voc_private.shadow_queue set force=false,locked_until=null;update voc_private.shadow_config set ai_enabled=true;select voc_private.shadow_tick()");assert.equal((await db.query('select count(*)::int n from public.test_kns_wakeups')).rows[0].n,2);
+  await db.exec(source.replace(newClause,'and false then'));
+  await assert.rejects(db.exec(patch),/SHADOW_FORCE_WAKEUP_VERSION/);await db.exec('rollback');
+ }finally{await db.close();}
+});
