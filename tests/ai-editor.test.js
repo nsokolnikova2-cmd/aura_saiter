@@ -1269,7 +1269,7 @@ test('AI scheduled publication upgrade: exact canonical functions, repeatable SQ
  }finally{await db.close();}
 });
 
-test('AI settings UI: autopublish remains visible and can be saved with preparation/provider off; missing scheduler is explicit',async()=>{
+test('AI settings UI: saving canon keeps daily preparation and auto-publication disabled',async()=>{
  for(const schedulerReady of [true,false]){
   const dom=new JSDOM(fs.readFileSync('ai.html','utf8'),{url:'https://site.test/ai.html',runScripts:'outside-only'}),w=dom.window;
   const settings=[];
@@ -1289,8 +1289,9 @@ test('AI settings UI: autopublish remains visible and can be saved with preparat
    const d=w.document,form=d.getElementById('aiSettingsForm');
    assert.match(d.getElementById('aiSchedule').textContent,schedulerReady?/07:00.*CRS \(Corusant\).*без одобрения/:/планировщик не установлен/);
    form.dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));for(let n=0;n<8;n++)await new Promise(setImmediate);
-   assert.equal(settings.length,schedulerReady?1:0);
-   if(schedulerReady)assert.deepEqual(JSON.parse(JSON.stringify(settings[0])),{canon:'Республика',timezone:'Europe/Moscow',publishHour:7,enabled:false,autoPublish:true});
+   assert.equal(form.elements.autoPublish.closest('label').hidden,true);
+   assert.equal(settings.length,1);
+   assert.deepEqual(JSON.parse(JSON.stringify(settings[0])),{canon:'Республика',timezone:'Europe/Moscow',publishHour:7,enabled:false,autoPublish:false});
   }finally{w.close();}
  }
 });

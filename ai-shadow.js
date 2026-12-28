@@ -1,12 +1,11 @@
 /* Блок «Что увидят в Конфедерации» под черновиком ИИ-редакции (только для теневых редакторов).
-   КНС-версию пишет функция shadow-ai по тексту черновика; она выходит в «Вестнике Независимых Систем»
-   через 5 минут после публикации материала «Голоса Корусанта». Весь текст — только через textContent. */
+   КНС-версию пишет функция shadow-ai по тексту черновика; она сохраняется в закрытых черновиках КНС до решения редакции. Весь текст — только через textContent. */
 (function(root){
  'use strict';
  const ERRORS={SHADOW_CONFLICT:'КНС-версию уже изменили в другой вкладке. Нажмите «Обновить».',SHADOW_INVALID_TEXT:'Заголовок 3–180 символов, лид до 800, текст до 12000, «ложь» до 600, подпись до 40.',
   SHADOW_INVALID_IMAGE:'Фото: только ссылка, начинающаяся с https://.',SHADOW_NOT_FOUND:'КНС-версия не найдена — возможно, её удалили.',SHADOW_TASK_LIMIT:'На сегодня заданий для ИИ слишком много (40 в сутки).',
   SHADOW_EDITOR_REQUIRED:'Нужен доступ теневого редактора.'};
- const STATUS={waiting:'⏳ ждёт: выйдет через 5 минут после публикации «Голоса Корусанта»',published:'✅ вышла в «Вестнике Независимых Систем»',draft:'📝 в черновиках теневого редактора'};
+ const STATUS={waiting:'⏳ ожидает решения редакции КНС',published:'✅ вышла в «Вестнике Независимых Систем»',draft:'📝 в черновиках теневого редактора'};
  const friendly=error=>{const raw=String(error?.message||error||'');const code=Object.keys(ERRORS).find(c=>raw.includes(c));return code?ERRORS[code]:raw||'Ошибка';};
  function el(tag,attrs={},...kids){
   const node=document.createElement(tag);
@@ -25,18 +24,18 @@
     if(r.task&&['queued','running'].includes(r.task.status))timer=setTimeout(()=>void load(),4000);}
    catch(e){if(mine===ticket){container.replaceChildren(el('h3',{},'⬢ Что увидят в Конфедерации'),el('p',{class:'ai-kns-msg error'},friendly(e)));}}
   }
-  function write(brief){return act(async()=>{await call('twin',{itemId:item.id,mode:'wait',brief});await load();},'ИИ пишет КНС-версию — обычно 1–2 минуты.');}
+  function write(brief){return act(async()=>{await call('twin',{itemId:item.id,mode:'draft',brief});await load();},'ИИ пишет КНС-версию — обычно 1–2 минуты.');}
   function render(){
    const post=data?.post,taskInfo=data?.task,running=taskInfo&&['queued','running'].includes(taskInfo.status);
    const head=[el('h3',{},'⬢ Что увидят в Конфедерации'),
-    el('p',{class:'ai-note'},'Версия этой публикации для «Вестника Независимых Систем» (КНС). Выходит сама через 5 минут после публикации «Голоса Корусанта». Видят только теневые редакторы.')];
+    el('p',{class:'ai-note'},'Версия этой публикации для «Вестника Независимых Систем» (КНС). ИИ сохраняет версию в черновиках; редакция КНС решает, публиковать ли её.')];
    const brief=el('textarea',{rows:'3',maxlength:'4000',placeholder:'Пожелания для КНС-версии: «злее про Сенат», «упомяни флот Гривуса», «короче»…'});
    const msg=el('p',{class:'ai-kns-msg',role:'status'},running?'ИИ пишет КНС-версию… ('+(taskInfo.status==='queued'?'в очереди':'пишется')+')':taskInfo?.status==='failed'?'Не удалось: '+(taskInfo.error||'ошибка ИИ'):'');
    if(taskInfo?.status==='failed')msg.classList.add('error');
    if(!post){
     container.replaceChildren(...head,el('label',{},'Пожелания для КНС ',el('span',{class:'ai-optional'},'(необязательно)'),brief),
      el('div',{class:'ai-actions'},el('button',{type:'button',class:'ed-btn ed-btn-primary',disabled:running,onclick:()=>void write(brief.value.trim())},'⬢ Написать КНС-версию')),
-     el('p',{class:'ai-note'},'Не нужна — просто не создавайте: без неё ничего не выйдет (кроме автоперехвата военных и политических новостей, если он включён).'),msg);
+     el('p',{class:'ai-note'},'Без решения редакции КНС публикация не выйдет.'),msg);
     return;
    }
    const f={};const mark=()=>{dirty=true;};

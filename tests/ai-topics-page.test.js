@@ -163,14 +163,14 @@ test('Editor topic form: «Одновременно для КНС» is shown onl
   f.fill();const check=f.d.getElementById('aiShadowTwin');check.checked=true;check.dispatchEvent(new f.w.Event('change'));assert.equal(wish.hidden,false,'second wish field for the КНС version');
   f.d.getElementById('aiTopicBriefShadow').value='Злее про Сенат';f.submit(true);await flush();
   const twin=f.calls.find(c=>c.data.p_action==='twin');assert.ok(twin,'twin requested');
-  assert.deepEqual(JSON.parse(JSON.stringify(twin.data.p_data)),{itemId:id,mode:'wait',brief:'Злее про Сенат',postId:'ai-'+id});
+  assert.deepEqual(JSON.parse(JSON.stringify(twin.data.p_data)),{itemId:id,mode:'draft',brief:'Злее про Сенат',postId:'ai-'+id});
   assert.ok(!/Злее про Сенат/.test(f.calls.find(c=>c.url.endsWith('/voc_ai_topic')).data.p_data.brief),'КНС wishes are not sent to the main draft');
-  assert.equal(f.counts().publishes,1);assert.match(f.d.getElementById('aiTopicStatus').textContent,/создана на основном сайте.*КНС-версия выйдет/);
+  assert.equal(f.counts().publishes,1);assert.match(f.d.getElementById('aiTopicStatus').textContent,/создана на основном сайте.*КНС-версия будет сохранена/);
   assert.equal(f.d.getElementById('aiShadowTwin').checked,false,'unchecked after use');
   f.hooks().user({key:id,username:'Editor',accessRole:'member'});assert.equal(box.hidden,true,'reset when the account changes');
  }finally{f.close();}
  const draft=await fixture({shadow:true});try{draft.fill();draft.d.getElementById('aiShadowTwin').checked=true;draft.submit();await flush();
-  assert.equal(draft.calls.find(c=>c.data.p_action==='twin').data.p_data.mode,'wait');assert.match(draft.d.getElementById('aiTopicStatus').textContent,/под черновиком.*через 5 минут после публикации/);}finally{draft.close();}
+  assert.equal(draft.calls.find(c=>c.data.p_action==='twin').data.p_data.mode,'draft');assert.match(draft.d.getElementById('aiTopicStatus').textContent,/сохранена в черновиках/);}finally{draft.close();}
  const bad=await fixture({shadow:'fail'});try{bad.fill();bad.d.getElementById('aiShadowTwin').checked=true;bad.submit(true);await flush();
   assert.equal(bad.counts().publishes,1);assert.match(bad.d.getElementById('aiTopicStatus').textContent,/создана на основном сайте.*КНС-версию создать не удалось/);
   assert.equal(bad.d.querySelector('#aiTopicStatus a').getAttribute('href'),'index.html?post=ai-'+id);}finally{bad.close();}
@@ -182,7 +182,7 @@ test('AI editorial: «Что увидят в Конфедерации» under th
  const f=await fixture({shadow:true});try{
   f.fill();const check=f.d.getElementById('aiShadowTwin');check.checked=true;f.submit();await flush();await flush();
   const block=f.d.getElementById('aiShadowBlock');assert.equal(block.hidden,false);
-  assert.match(block.textContent,/Что увидят в Конфедерации/);assert.match(block.textContent,/через 5 минут после публикации/);
+  assert.match(block.textContent,/Что увидят в Конфедерации/);assert.match(block.textContent,/редакция КНС решает/);
   const title=block.querySelector('input[maxlength="180"]');assert.equal(title.value,'Фестиваль: правда КНС');
   assert.equal(block.querySelector('.ai-kns-lie').hidden,true);
   title.value='Фестиваль под надзором Сената';title.dispatchEvent(new f.w.Event('input'));
@@ -200,7 +200,7 @@ test('AI editorial: «Что увидят в Конфедерации» under th
   save();await flush();sent=f.calls.filter(c=>c.data.p_action==='save').pop().data.p_data;assert.equal(sent.image,'https://p.supabase.co/storage/v1/object/public/voc-images/u/1.webp');
   // Rewrite with wishes → twin again; remove.
   block.querySelector('textarea[maxlength="4000"]').value='Короче';[...block.querySelectorAll('button')].find(b=>b.textContent==='✦ Переработать КНС-версию').click();await flush();
-  assert.deepEqual(JSON.parse(JSON.stringify(f.calls.filter(c=>c.data.p_action==='twin').pop().data.p_data)),{itemId:id,mode:'wait',brief:'Короче'});
+  assert.deepEqual(JSON.parse(JSON.stringify(f.calls.filter(c=>c.data.p_action==='twin').pop().data.p_data)),{itemId:id,mode:'draft',brief:'Короче'});
   [...block.querySelectorAll('button')].find(b=>b.textContent==='Убрать КНС-версию').click();await flush();
   assert.equal(f.calls.filter(c=>c.data.p_action==='delete').pop().data.p_data.id,'sh-1');
   f.d.getElementById('aiCloseDraft').click();assert.equal(block.hidden,true);

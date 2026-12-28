@@ -1,10 +1,11 @@
 /* Dedicated editorial page. No provider key is accepted or stored in the browser. */
 (function(){
  'use strict';
- const build='20261231-ai-retry-123';window.VocBuildGuard?.loaded(build);
+ const build='20261231-weekly-124';window.VocBuildGuard?.loaded(build);
  if(window.VocBuildGuard&&window.VocBuildGuard.build!==build)return;
  const $=id=>document.getElementById(id),config=window.VOC_SYNC_CONFIG?.supabase;
  let shadowCan=false,shadowBlock=null;
+ let weeklyWidget=null;
  let site={},workflowUI=null,calendarSupport=null,draftOpen=0,draftLoading=false;
  let user=null,client,model={items:[],media:[]},selected=null,providerReady=false,editorTopicsReady=false,backgroundReady=false,recoveryReady=false,topicDraft=null,busy=false,identity=0,loading=0;
  const databankInfo=$('aiImageProviderInfo').textContent;
@@ -83,7 +84,7 @@
  const topicTime=window.VocPublicationTime?.create({container:$('aiTopicForm'),before:$('aiTopicPublish').parentElement,id:'aiTopicPublishAt',button:$('aiTopicPublish'),scheduledLabel:'Подготовить и запланировать'});
  const draftTime=window.VocPublicationTime?.create({container:$('aiDraftForm'),before:$('aiPublish').parentElement,id:'aiPublishAt',button:$('aiPublish')});
  const scheduleButton=draftTime?button('Запланировать на указанное время',()=>publishSelected(true)):null;
- if(scheduleButton){scheduleButton.id='aiSchedulePost';$('aiPublish').parentElement.append(scheduleButton);}
+ if(scheduleButton){scheduleButton.id='aiSchedulePost';scheduleButton.hidden=true;$('aiPublish').parentElement.append(scheduleButton);}
  let scheduleDraftId=null;
  const draftSections=()=>{
   const entries=(site.navItems||[]).filter(s=>!['main','archive'].includes(s.id));
@@ -137,6 +138,8 @@
   const result=await rpc('list');if(generation!==identity||request!==loading||!canEdit())return;
   if(background&&(selected||busy))return;
   model=result;render();
+  if(!weeklyWidget&&window.VocWeeklyBrief)weeklyWidget=window.VocWeeklyBrief.create({host:$('aiWeekly'),side:'voc',config,token:()=>client.accessToken(),active:()=>canEdit()});
+  if(weeklyWidget)void weeklyWidget.refresh();
  }
  function card(item){
   const card=element('article',undefined,'ai-day'),badge=element('span',labels[item.status]||item.status,'ai-badge '+item.status);
@@ -210,7 +213,7 @@
   $('aiSettingsTab').hidden=!permissions().settings;$('aiMediaForm').hidden=!permissions().settings;
   const assistant=$('aiAssistantList'),calendar=$('aiCalendar'),past=$('aiPast');[assistant,calendar,past].forEach(e=>e.replaceChildren());
   model.items.forEach(item=>{if(item.kind==='assistant')assistant.append(card(item));else if(item.target_date>=model.today)calendar.append(card(item));else past.append(card(item));});
-  empty(assistant,'Начните с нового материала: передайте факты, затем уточняйте текст вместе с ИИ.');empty(calendar,'Нажмите «Подготовить все 14 дней».');empty(past,'Предыдущих выпусков пока нет.');
+  empty(assistant,'Начните с нового материала: передайте факты, затем уточняйте текст вместе с ИИ.');empty(calendar,'Сохранённых будущих материалов нет.');empty(past,'Предыдущих выпусков пока нет.');
   const media=$('aiMedia');media.replaceChildren();(model.media||[]).forEach(item=>media.append(mediaCard(item,false)));empty(media,'Одобренных иллюстраций пока нет. Можно публиковать без картинки.');
   if(permissions().settings){$('aiBudgetForm').elements.dailyLimit.value=cfg.dailyLimit||20;const form=$('aiSettingsForm');['canon','timezone','publishHour'].forEach(key=>form.elements[key].value=cfg[key]??'');form.elements.enabled.checked=Boolean(cfg.enabled);form.elements.autoPublish.checked=Boolean(cfg.autoPublish);}
   if(selected){const item=model.items.find(i=>i.id===selected.id);if(item&&item.status!=='published')openDraft(item,false);else closeDraft();}
@@ -247,6 +250,7 @@
   return card;
  }
  document.querySelectorAll('[data-tab]').forEach(tab=>tab.addEventListener('click',()=>{if(busy)return;document.querySelectorAll('.ai-tab').forEach(e=>e.hidden=e.id!=='aiTab-'+tab.dataset.tab);document.querySelectorAll('[data-tab]').forEach(e=>e.classList.toggle('active',e===tab));closeDraft();if(tab.dataset.tab==='media')void showCatalog();}));
+ $('aiWeeklyRefresh').onclick=()=>void weeklyWidget?.refresh();
  $('aiCloseDraft').onclick=closeDraft;
  $('aiNew').onclick=()=>void action(async()=>{const item=await rpc('new');selected=item;},'Новый черновик создан. Опишите задачу ниже.');
  $('aiTopicForm').onsubmit=event=>{
@@ -293,7 +297,7 @@
      const published=await rpc('publish',{id:saved.id,revision:saved.revision});current();
      postId=published.result;if(typeof postId!=='string'||!/^ai-[0-9a-f-]+$/i.test(postId))throw Error('Проверьте список: сервер не подтвердил адрес публикации.');
     }
-    const twinNote=twin?await shadowTwin({itemId:saved.id,mode:'wait',brief:shadowBrief,...(postId?{postId}:{})},publish||publishAt):'';current();
+    const twinNote=twin?await shadowTwin({itemId:saved.id,mode:'draft',brief:shadowBrief,...(postId?{postId}:{})},publish||publishAt):'';current();
     topicDraft=null;$('aiTopic').value='';$('aiTopicBrief').value='';$('aiTopicBriefShadow').value='';$('aiShadowTwin').checked=false;$('aiTopicBriefShadowLabel').hidden=true;
     $('aiTopicStatus').textContent=publishAt?'Запланировано на '+window.VocPublicationTime.format(publishAt)+'. Вкладку можно закрыть. ':publish?'Публикация создана на основном сайте. ':'Черновик создан. Проверьте текст в редакторе ниже; публикации на сайте пока нет.';
     if(twinNote)$('aiTopicStatus').append(twinNote+' ');
@@ -418,7 +422,7 @@
  $('aiImageMore').onclick=()=>{if(imageOffset===null)return;void action(()=>searchImages(imageQuery,imageOffset,true),'Следующие иллюстрации показаны.');};
  $('aiMediaForm').onsubmit=event=>{event.preventDefault();const data=Object.fromEntries(new FormData(event.target));delete data.rights;void action(()=>rpc('media',data),'Иллюстрация одобрена и добавлена.');};
  $('aiBudgetForm').onsubmit=event=>{event.preventDefault();const dailyLimit=Number(event.target.elements.dailyLimit.value);if(!Number.isInteger(dailyLimit)||dailyLimit<2||dailyLimit>50){message('Бюджет — целое число от 2 до 50.',true);return;}if(!confirm('Изменить внутренний бюджет на '+dailyLimit+'? Это не повышает бесплатную квоту Cloudflare и не включает платные услуги.'))return;void action(()=>rpc('budget',{dailyLimit}),'Внутренний бюджет сохранён. Квота внешнего ИИ не изменилась.');};
- $('aiSettingsForm').onsubmit=event=>{event.preventDefault();const form=event.target,data={canon:form.elements.canon.value,timezone:form.elements.timezone.value,publishHour:Number(form.elements.publishHour.value),enabled:form.elements.enabled.checked,autoPublish:form.elements.autoPublish.checked};if((data.enabled||data.autoPublish)&&!model.config?.schedulerReady){message('Облачный планировщик не установлен. Выполните блок SCHEDULER в cloud/ai-editor.sql; ручная генерация доступна отдельно.',true);return;}if(data.enabled&&!providerReady){message('ИИ пока не подключён или статус не подтверждён. Сначала выполните инструкцию cloud/AI.md.',true);return;}if(data.autoPublish&&!confirm('RP-материалы будут выходить автоматически в свой день, даже без вашей отметки «Устраивает». Снятые материалы не выходят. Включить?'))return;void action(()=>rpc('settings',data),'Правила сохранены. Изменение канона или часового пояса отправляет будущие RP-материалы на перепроверку.');};
+ $('aiSettingsForm').onsubmit=event=>{event.preventDefault();const form=event.target,data={canon:form.elements.canon.value,timezone:form.elements.timezone.value,publishHour:Number(form.elements.publishHour.value),enabled:false,autoPublish:false};if((data.enabled||data.autoPublish)&&!model.config?.schedulerReady){message('Облачный планировщик не установлен. Выполните блок SCHEDULER в cloud/ai-editor.sql; ручная генерация доступна отдельно.',true);return;}if(data.enabled&&!providerReady){message('ИИ пока не подключён или статус не подтверждён. Сначала выполните инструкцию cloud/AI.md.',true);return;}if(data.autoPublish&&!confirm('RP-материалы будут выходить автоматически в свой день, даже без вашей отметки «Устраивает». Снятые материалы не выходят. Включить?'))return;void action(()=>rpc('settings',data),'Правила сохранены. Изменение канона или часового пояса отправляет будущие RP-материалы на перепроверку.');};
  const refresh=button('Обновить список',()=>void action(load,'Список обновлён. Несохранённые правки формы заменены серверной версией.'));
  
  // «Одновременно для КНС»: галочка видна только теневым редакторам. КНС-версию пишет функция shadow-ai
@@ -436,14 +440,14 @@
   readImage:file=>window.VocImageTools.read(file)})||null;
  $('aiShadowTwin').addEventListener('change',()=>{$('aiTopicBriefShadowLabel').hidden=!$('aiShadowTwin').checked;});
  async function shadowTwin(data,published){
-  try{await request('/rest/v1/rpc/voc_shadow',{p_action:'twin',p_data:data},20000);if(selected?.id===data.itemId)shadowBlock?.refresh();return published?' КНС-версия выйдет в «Вестнике Независимых Систем» через 5 минут после публикации.':' КНС-версия будет готова через 1–2 минуты — её видно и можно править под черновиком; выйдет через 5 минут после публикации.';}
+  try{await request('/rest/v1/rpc/voc_shadow',{p_action:'twin',p_data:data},20000);if(selected?.id===data.itemId)shadowBlock?.refresh();return ' КНС-версия будет сохранена в черновиках для решения редакции.';}
   catch(error){return ' КНС-версию создать не удалось: '+error.message+' Её можно написать в пульте теневого редактора.';}
  }
  // Visible refresh is explicit: background polling must not erase a typed draft.
  const refreshRow=element('div',undefined,'ai-actions');refreshRow.append(refresh);$('aiWorkspace').prepend(refreshRow);
  if(!config?.url||!config?.publishableKey||!window.VocCloudSync){message('Облачная конфигурация сайта не найдена.',true);$('aiLocked').hidden=false;return;}
  client=window.VocCloudSync(config,{status(text,ok){if(!ok&&text.includes('Облако:'))message(text,true);},snapshot(value){site=value?.state||value||{};workflowUI?.update();},user(value){
-  identity++;catalogueGeneration++;$('aiCatalog').replaceChildren();$('aiCatalogStatus').textContent='';topicTime?.reset();draftTime?.reset();scheduleDraftId=null;user=value;workflowUI?.update();lock(false);$('aiCoverCheckResult').textContent='';$('aiCoverCheckResult').hidden=true;user=value;selected=null;providerReady=false;editorTopicsReady=false;backgroundReady=false;recoveryReady=false;calendarSupport=null;generationMemos.clear();topicDraft=null;$('aiShadowTwinBox').hidden=true;$('aiShadowTwin').checked=false;$('aiTopic').value='';$('aiTopicBrief').value='';$('aiTopicStatus').textContent='Проверяем поддержку заданных тем на сервере…';const allowed=canEdit();$('aiLocked').hidden=allowed;$('aiWorkspace').hidden=!allowed;
+  identity++;weeklyWidget?.clear();weeklyWidget=null;catalogueGeneration++;$('aiCatalog').replaceChildren();$('aiCatalogStatus').textContent='';topicTime?.reset();draftTime?.reset();scheduleDraftId=null;user=value;workflowUI?.update();lock(false);$('aiCoverCheckResult').textContent='';$('aiCoverCheckResult').hidden=true;user=value;selected=null;providerReady=false;editorTopicsReady=false;backgroundReady=false;recoveryReady=false;calendarSupport=null;generationMemos.clear();topicDraft=null;$('aiShadowTwinBox').hidden=true;$('aiShadowTwin').checked=false;$('aiTopic').value='';$('aiTopicBrief').value='';$('aiTopicStatus').textContent='Проверяем поддержку заданных тем на сервере…';const allowed=canEdit();$('aiLocked').hidden=allowed;$('aiWorkspace').hidden=!allowed;
   $('aiDraftEditor').hidden=true;if(!allowed){$('aiIdentity').textContent=value?.username||'Вход на основном сайте';message('Для доступа нужна роль редактора, помощника или владельца.');return;}
   if(!$('aiTab-media').hidden)void showCatalog();
   const generation=identity;void shadowAccess(generation);void load().then(()=>{if(generation===identity)message(model.config?.lastError?'Последняя ошибка подготовки (не статус сегодняшнего выпуска): '+(translations[model.config.lastError]||model.config.lastError):'Редакция загружена. Неопубликованные материалы видит только редакция.');}).catch(error=>message(error.message,true));

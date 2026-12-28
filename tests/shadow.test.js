@@ -653,15 +653,15 @@ test('Shadow page: editor console — edit with revision, pin/urgent, cover libr
   assert.equal(d.querySelector('.pane textarea[maxlength="600"]').closest('div').hidden,false);
   // AI topic: sent, then progress, then the published post opens.
   click(d,'✦ ИИ-редакция');await tick(30);assert.match(view(),/Республика удержала Рилот/);assert.match(view(),/КНС-версия/);
-  assert.match(view(),/Ежедневный выпуск.*включён · в 08:00 CRS/);assert.match(view(),/Верфи Джеонозиса/);assert.ok(!/14 дней/.test(view()),'no 14-day plan');
+  assert.doesNotMatch(view(),/Ежедневный выпуск.*включён · в 08:00 CRS/);assert.match(view(),/События недели/);assert.match(view(),/Верфи Джеонозиса/);assert.ok(!/14 дней/.test(view()),'no 14-day plan');
   assert.equal(d.querySelector('.pane textarea[maxlength="6000"]').value,'Дуку жив.');
   d.querySelector('.pane textarea[maxlength="6000"]').value='Гривус командует флотом.';click(d,'Сохранить');await tick(30);
-  assert.deepEqual(JSON.parse(JSON.stringify(calls.find(c=>c[0]==='ai_settings')[1])),{canon:'Гривус командует флотом.',dailyEnabled:true,dailyHour:8,dailyMode:'publish'});
+  assert.deepEqual(JSON.parse(JSON.stringify(calls.find(c=>c[0]==='ai_settings')[1])),{canon:'Гривус командует флотом.',dailyEnabled:false,dailyHour:8,dailyMode:'publish'});
   await tick(20);assert.match(view(),/Дроид B2/,'own library');assert.ok(d.querySelector('.lib-item'));
-  d.querySelector('.pane input[maxlength="300"]').value='Диверсия на верфях Куата';click(d,'Опубликовать сразу');await tick(30);
-  assert.deepEqual(JSON.parse(JSON.stringify(calls.find(c=>c[0]==='ai_topic')[1])),{topic:'Диверсия на верфях Куата',brief:'',rubric:'',mode:'publish'});
+  d.querySelector('.pane input[maxlength="300"]').value='Диверсия на верфях Куата';click(d,'Подготовить черновик');await tick(30);
+  assert.deepEqual(JSON.parse(JSON.stringify(calls.find(c=>c[0]==='ai_topic')[1])),{topic:'Диверсия на верфях Куата',brief:'',rubric:'',mode:'draft'});
   await tick(2200);assert.match(d.querySelector('.task-st').textContent,/пишет/);
-  await tick(3200);assert.equal(w.location.hash,'#post=sh-1');
+  await tick(3200);assert.notEqual(w.location.hash,'#post=sh-1','draft does not open a public post');
   // Rubrics and the look.
   w.location.hash='#editor';await tick(20);click(d,'▦ Рубрики');await tick(10);
   assert.equal(d.querySelectorAll('.rub-row').length,4,'3 rubrics + the new-rubric row');
@@ -790,7 +790,7 @@ test('Shadow page (update 80): formatted body, video and document embeds for rea
   click(d,'Перехватить');await tick(30);
   assert.equal(d.querySelector('.rich-area span.hl-gold').textContent,'Золото');assert.equal(d.querySelector('.rich-area script'),null);
   assert.match(d.querySelectorAll('.media-edit')[0].textContent,/Оригинальный ролик/);
-  assert.match(fs.readFileSync('signal.html','utf8'),/vendor\/shadow-rich\.js\?v=[^"]+"><\/script>\n<script src="signal-page\.js/);
+  assert.match(fs.readFileSync('signal.html','utf8'),/vendor\/weekly-brief\.js\?v=[^"]+"><\/script>\n<script src="signal-page\.js/);
  }finally{w.close();}
 });
 
