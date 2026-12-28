@@ -1,0 +1,78 @@
+-- ПРОВЕРКА РЕССУЛА И РЕССУЛ-НОВЫ — ТОЛЬКО ЧТЕНИЕ
+-- Ничего не удаляет и не изменяет: ни планеты, ни новости, ни очередь,
+-- ни настройки, ни счётчики. Возвращает одну строку JSON.
+-- Результат содержит количество связей и признаки заполненности полей,
+-- но не содержит текста новостей, ссылок, названий флотов, ID или токенов.
+-- updated_after_creation — только признак времени, НЕ доказательство того,
+-- были ли ручные правки. Не используйте результат как команду на удаление.
+with targets as (
+  select 'planet'::text as kind, 'рессул'::text as target_name
+  union all select 'city', 'рессул-нова'
+), entries as (
+  select t.kind, 'catalog'::text as origin, c.id, c.name, null::jsonb as data
+  from targets t join voc_private.galaxy_catalog c on lower(btrim(c.name))=t.target_name
+  union all
+  select t.kind, 'added'::text, p.id, p.name, to_jsonb(p)
+  from targets t join voc_private.galaxy_planets p on lower(btrim(p.name))=t.target_name
+), reports as (
+  select e.kind, e.origin, e.name,
+    jsonb_build_object(
+      'name',e.name,'origin',e.origin,
+      'approximate',case when e.origin='added' then (e.data->>'approx')::boolean end,
+      'creation_source',case when e.origin='added' then
+        case when e.data->>'site' in ('voc','cis') then e.data->>'site'
+             when coalesce(e.data->>'site','')='' then 'none' else 'other' end end,
+      'updated_after_creation',case when e.origin='added' then
+        (e.data->>'updated_at')::timestamptz > (e.data->>'created_at')::timestamptz end,
+      'capital',case when e.origin<>'added' then 'not_in_added_record'
+        when btrim(coalesce(e.data->>'capital',''))='' then 'empty'
+        when lower(btrim(e.data->>'capital'))='рессул-нова' then 'ressul_nova'
+        else 'other_nonempty' end,
+      'nonempty_profile_fields',case when e.origin='added' then
+        (select coalesce(jsonb_agg(k order by k),'[]'::jsonb)
+         from unnest(array['about','species','lore','climate','terrain','population']) k
+         where btrim(coalesce(e.data->>k,''))<>'') end,
+      'built_in_buildings',case when e.origin='added' then
+        case when jsonb_typeof(e.data->'build')='array' then jsonb_array_length(e.data->'build') else null end end,
+      'news_links',(select count(*) from voc_private.galaxy_news n where n.planet_id=e.id),
+      'hidden_links',(select count(*) from voc_private.galaxy_hidden h where h.planet_id=e.id),
+      'maps',(select count(*) from voc_private.galaxy_maps m where m.planet_id=e.id),
+      'fleets',(select count(*) from voc_private.galaxy_fleets f where f.planet_id=e.id),
+      'structures',(select count(*) from voc_private.galaxy_structures s where s.planet_id=e.id),
+      'control',(select jsonb_build_object('side',c.side,'source',c.source) from voc_private.galaxy_control c where c.planet_id=e.id),
+      'control_history',(select count(*) from voc_private.galaxy_control_log l where l.planet_id=e.id),
+      'other_planets_nearby',(select count(*) from voc_private.galaxy_planets p where p.near=e.id)
+    ) as report
+  from entries e
+), pair_news as (
+  select a.site,a.post_id, to_jsonb(a)-'planet_id' as a_data, to_jsonb(b)-'planet_id' as b_data
+  from voc_private.galaxy_news a join entries ea on ea.id=a.planet_id and ea.kind='planet'
+  join voc_private.galaxy_news b on b.site=a.site and b.post_id=a.post_id
+  join entries eb on eb.id=b.planet_id and eb.kind='city'
+), city_hidden_planet_news as (
+  select count(*) as n from voc_private.galaxy_hidden h join entries ec on ec.id=h.planet_id and ec.kind='city'
+  where exists (select 1 from voc_private.galaxy_news n join entries ep on ep.id=n.planet_id and ep.kind='planet'
+                where n.site=h.site and n.post_id=h.post_id)
+), planet_hidden_city_news as (
+  select count(*) as n from voc_private.galaxy_hidden h join entries ep on ep.id=h.planet_id and ep.kind='planet'
+  where exists (select 1 from voc_private.galaxy_news n join entries ec on ec.id=n.planet_id and ec.kind='city'
+                where n.site=h.site and n.post_id=h.post_id)
+)
+select jsonb_build_object(
+  'scope','read-only; no changes to planets, news, queues or counters',
+  'entries',coalesce((select jsonb_object_agg(kind,items) from (
+    select kind,jsonb_agg(report order by origin,name) items from reports group by kind
+  ) x),'{}'::jsonb),
+  'shared_news_links',(select count(*) from pair_news),
+  'shared_news_links_with_different_metadata',(select count(*) from pair_news where a_data is distinct from b_data),
+  'city_hidden_but_planet_linked',(select n from city_hidden_planet_news),
+  'planet_hidden_but_city_linked',(select n from planet_hidden_city_news),
+  'pending_ai_answers_mentioning_city',(select count(*) from voc_private.galaxy_seen
+    where lower(coalesce(pending_planets::text,'')) like '%рессул-нова%'),
+  'active_galaxy_leases',(select count(*) from voc_private.galaxy_seen
+    where locked_until>now() or war_lock>now()),
+  'city_in_profiles',(select count(*) from voc_private.galaxy_profiles where lower(btrim(name))='рессул-нова'),
+  'planet_in_profiles',(select count(*) from voc_private.galaxy_profiles where lower(btrim(name))='рессул'),
+  'tables_with_planet_id_column',(select coalesce(jsonb_agg(table_schema||'.'||table_name order by table_schema,table_name),'[]'::jsonb)
+    from information_schema.columns where column_name='planet_id' and table_schema not in ('pg_catalog','information_schema'))
+) as result;

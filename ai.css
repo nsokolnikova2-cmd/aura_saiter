@@ -23,3 +23,6 @@
 
 /* The full catalogue stays accessible without pushing search and approved media off screen. */
 #aiCatalog{max-height:700px;overflow-y:auto;padding:4px}
+
+/* Archived scheduling controls remain in the DOM for old drafts but are no longer offered. */
+.ai-page .publication-time{display:none!important}

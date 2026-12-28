@@ -5,7 +5,9 @@ import catalog from './databank-catalog.json' with {type:'json'};
 import {coverObjectPath} from './cover-key.mjs';
 import {STARWARS_RIGHTS} from './starwars-images.mjs';
 export const DATABANK_CATALOG=Object.freeze(catalog.map(row=>Object.freeze({...row})));
-const normalize=v=>String(v||'').toLowerCase().replace(/ё/g,'е').replace(/[^a-zа-я0-9]+/g,' ').trim();
+// Known Russian transliteration of Corellia; do not use fuzzy planet matching,
+// which could silently attach an image from an unrelated world.
+const normalize=v=>String(v||'').toLowerCase().replace(/ё/g,'е').replace(/[^a-zа-я0-9]+/g,' ').trim().replace(/(^| )кореллиа(?= |$)/g,'$1кореллия');
 const contains=(text,phrase)=>(' '+text+' ').includes(' '+normalize(phrase)+' ');
 function placeMatches(text){text=text.replace(/\btheed\b|т[еэ]д(?:а|е)?(?= |$)/g,'naboo').replace(/маластар[ае](?= |$)/g,'маластар');return [...new Set(catalog.filter(r=>r.place&&(contains(text,r.place)||contains(text,r.placeRu))).map(r=>r.place))];}
 export function isDatabankSource(value){return catalog.some(row=>row.source===value);}

@@ -13,3 +13,7 @@ verify_jwt = false
 # КНС bot: called by pg_cron with a private DB-generated token (checked by voc_shadow_bot).
 [functions.shadow-bot]
 verify_jwt = false
+
+# Weekly editorial recaps: cron presents a private DB-generated token.
+[functions.weekly-ai]
+verify_jwt = false

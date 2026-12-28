@@ -4,7 +4,7 @@
    Весь текст выводится только через textContent. */
 (function(){
  'use strict';
- const build='20261231-buildings-122';window.VocBuildGuard?.loaded(build);
+ const build='20261231-weekly-124';window.VocBuildGuard?.loaded(build);
  if(window.VocBuildGuard&&window.VocBuildGuard.build!==build)return;
  const config=window.VOC_SYNC_CONFIG?.supabase;
  const SITE='index.html?post=';
@@ -363,7 +363,7 @@
   const bodyField=richEditor?richEditor.node:input('body',$('textarea',{rows:'10',maxlength:'12000'}));
   const videos=(p.videos||[]).map(v=>({...v})),docs=(p.docs||[]).map(d=>({...d}));
   const videoBox=Rich?mediaEditor('video',videos,mark):null,docBox=Rich?mediaEditor('doc',docs,mark):null;
-  const at=$('input',{type:'datetime-local',step:'1'});if(p.scheduled&&p.createdAt)at.value=toInput(p.createdAt);at.addEventListener('input',mark);
+  const at=$('input',{type:'datetime-local',step:'1',hidden:true});if(p.scheduled&&p.createdAt)at.value=toInput(p.createdAt);at.addEventListener('input',mark);
   const save=status=>{
    if(waiting&&status==='published')status='waiting';
    const body=richEditor?richEditor.text():f.body.value.trim();
@@ -376,7 +376,7 @@
    const publishAt=fromInput(at.value);if(publishAt&&publishAt>Date.now())data.publishAt=publishAt;
    if([...data.title].length<3){toast('Нужен заголовок (от 3 символов)',true);f.title.focus();return;}
    if(data.image&&!/^https:\/\//.test(data.image)){toast('Фото: ссылка должна начинаться с https://',true);f.image.focus();return;}
-   const okText=status==='draft'?'Сохранено в черновики':status==='waiting'?'Сохранено — выйдет через 5 минут после «Голоса Корусанта»':data.publishAt?'Запланировано на '+when(data.publishAt)+' CRS':p.id&&p.status!=='draft'?'Изменения сохранены':'Опубликовано';
+   const okText=status==='draft'?'Сохранено в черновики':status==='waiting'?'Сохранено — ожидает решения редакции':data.publishAt?'Запланировано на '+when(data.publishAt)+' CRS':p.id&&p.status!=='draft'?'Изменения сохранены':'Опубликовано';
    const run=ping=>void task(async()=>{
     let result;
     if(ping===undefined)result=await call('save',data);
@@ -395,7 +395,7 @@
   const form=$('div',{class:'pane'},
    $('h2',{},p.id?(p.status==='draft'?'📝 Черновик':waiting?'⏳ КНС-версия (ждёт)':'✎ Правка публикации'):p.sourceId?'⚡ Перехват публикации Республики':'＋ Новая публикация'),
    p.sourceId?$('p',{class:'hint'},'Оригинал: «'+(p.sourceTitle||'')+'». На сайте Республики он не изменится.'):null,
-   waiting?$('p',{class:'hint'},'Выйдет автоматически через 5 минут после того, как «Голос Корусанта» опубликует свой материал.'):null,
+   waiting?$('p',{class:'hint'},'Старый ожидающий материал: проверьте его перед публикацией.'):null,
    $('label',{},'РУБРИКА'),rub,
    $('label',{},'ЗАГОЛОВОК'),input('title',$('input',{maxlength:'180',placeholder:'Например: Мар-Сара устояла'})),
    $('label',{class:'flag-line'},claimOn,'Блок «Ложь Республики» в этой публикации'),claimWrap,
@@ -406,7 +406,7 @@
    $('label',{},'ФОТО (ссылка https://…)'),image,$('div',{class:'row-btns',style:'margin-top:8px'},picker.button,...picker.upload,
     $('button',{type:'button',class:'btn ghost',title:'Сохранить это фото в свою библиотеку',onclick:()=>saveToLibrary(image.value.trim(),f.title.value.trim())},'＋ В библиотеку')),picker.box,preview,
    $('div',{class:'two'},$('div',{},$('label',{},'ПОДПИСЬ'),input('author',$('input',{maxlength:'60',placeholder:(p.sourceId?site.interceptAuthor:site.author)||'Информагентство КНС'}))),
-    $('div',{},$('label',{},'ВРЕМЯ ВЫХОДА, CRS (пусто — сейчас)'),at)),
+    $('div',{hidden:true},$('label',{},'ВРЕМЯ ВЫХОДА, CRS'),at)),
    $('div',{class:'flags'},$('label',{},input('pinned',$('input',{type:'checkbox'})),'📌 Главное (наверху ленты)'),
     $('label',{},input('important',$('input',{type:'checkbox'})),'★ В «Самое важное»'),
     $('label',{},input('urgent',$('input',{type:'checkbox'})),'● СРОЧНО (плашка до конца суток)')),
@@ -432,7 +432,7 @@
     $('button',{class:'btn amber',onclick:()=>{if(!leaveEditor())return;void task(async()=>{const o=await call('republic_get',{id:r.id});editing={...blank(),rubric:(rubrics.find(x=>x.kind==='lies')||rubrics[0]||{}).id,claim:o.title,claimOn:true,lead:o.lead,body:o.body,image:o.image,sourceId:o.id,sourceTitle:o.title,title:o.title,
       bodyHtml:Rich&&Array.isArray(o.paragraphs)?Rich.sanitize(o.paragraphs.map(x=>'<p>'+String(x)+'</p>').join('')):'',videos:(o.videos||[]).slice(0,10),docs:(o.docs||[]).slice(0,10)};
      if(editing.bodyHtml)editing.body=Rich.toText(editing.bodyHtml);dirty=true;render();window.scrollTo({top:0,behavior:'smooth'});});}},'Перехватить'),
-    $('button',{class:'btn ghost',title:'Переписать автоматически',onclick:()=>void task(async()=>{await call('ai_run',{id:r.id});r.queued=true;render();},'Принято — публикация появится примерно через минуту')},'✦')))),
+    $('button',{class:'btn ghost',title:'Переписать автоматически',onclick:()=>void task(async()=>{await call('ai_run',{id:r.id});r.queued=true;render();},'Принято — черновик появится примерно через минуту')},'✦')))),
    republicMore?$('div',{class:'more'},$('button',{class:'btn ghost',onclick:()=>void task(async()=>{await loadRepublic(false);render();})},'Ещё')):null);
   if(!mineLoaded)void loadMine(true).then(render,error=>toast(error.message,true));
   if(!republicLoaded)void loadRepublic(true).then(render,error=>toast(error.message,true));
@@ -502,7 +502,7 @@
   const topic=$('input',{maxlength:'300',placeholder:'Например: диверсия на верфях Куата сорвала спуск нового «Венатора»'});
   const brief=$('textarea',{rows:'4',maxlength:'4000',style:'min-height:96px',placeholder:'Планета, участники, настроение, что обязательно упомянуть и чего нельзя менять.'});
   const rub=$('select',{},$('option',{value:''},'Выберет сам'),rubrics.map(r=>$('option',{value:r.id},(r.icon?r.icon+' ':'')+r.name)));
-  const at=$('input',{type:'datetime-local',step:'1'});
+  const at=$('input',{type:'datetime-local',step:'1',hidden:true});
   const status=$('p',{class:'task-st',role:'status'},taskWatch&&!taskWatch.post?taskWatch.text:'');
   const send=mode=>{
    const t=topic.value.trim();if([...t].length<3){toast('Напишите тему (от 3 символов)',true);topic.focus();return;}
@@ -522,18 +522,18 @@
   const helper=$('div',{class:'pane'},$('h2',{},'✦ Помощник'),
    $('p',{class:'hint'},'Тема и пожелания — ИИ подготовит передачу КНС: заголовок, лид, текст и обложку. Обычно готово за 1–2 минуты. Черновик откроется в редакторе: правка, «Переработать с ИИ», фото, публикация.'),
    $('label',{},'ТЕМА'),topic,$('label',{},'ПОЖЕЛАНИЯ (необязательно)'),brief,
-   $('div',{class:'two'},$('div',{},$('label',{},'РУБРИКА'),rub),$('div',{},$('label',{},'ВРЕМЯ ВЫХОДА, CRS (пусто — сразу)'),at)),
-   $('div',{class:'row-btns'},$('button',{class:'btn',onclick:()=>send('publish')},'Опубликовать сразу'),$('button',{class:'btn ghost',onclick:()=>send('draft')},'Подготовить черновик')),status);
+   $('div',{class:'two'},$('div',{},$('label',{},'РУБРИКА'),rub),$('div',{hidden:true},$('label',{},'ВРЕМЯ ВЫХОДА, CRS'),at)),
+   $('div',{class:'row-btns'},$('button',{class:'btn ghost',onclick:()=>send('draft')},'Подготовить черновик')),status);
   const box={};
-  const rules=$('div',{class:'pane'},$('h2',{},'⚙ Правила и расписание'),
+  const rules=$('div',{class:'pane'},$('h2',{},'⚙ Правила мира'),
    $('label',{},'КАНОН КНС — правила мира для ИИ (кто жив, кто где, что нельзя писать)'),
    box.canon=$('textarea',{rows:'6',maxlength:'6000',style:'min-height:120px',placeholder:'Например: Граф Дуку — глава КНС. Генерал Гривус командует флотом. Не упоминать гибель Нута Ганрея.'}),
-   $('div',{class:'checks'},$('label',{},box.on=$('input',{type:'checkbox'}),'Ежедневный выпуск включён')),
-   $('div',{class:'two'},$('div',{},$('label',{},'ЧАС ВЫХОДА (CRS)'),box.hour=$('select',{},Array.from({length:24},(_,h)=>$('option',{value:String(h)},pad(h)+':00')))),
+   $('div',{class:'checks',hidden:true},$('label',{},box.on=$('input',{type:'checkbox'}),'Ежедневный выпуск включён')),
+   $('div',{class:'two',hidden:true},$('div',{},$('label',{},'ЧАС ВЫХОДА (CRS)'),box.hour=$('select',{},Array.from({length:24},(_,h)=>$('option',{value:String(h)},pad(h)+':00')))),
     $('div',{},$('label',{},'ВЫПУСК'),box.mode=$('select',{},$('option',{value:'publish'},'Сразу в ленту'),$('option',{value:'draft'},'В черновики (проверю сам)')))),
    $('p',{class:'hint'},'Лимит автоперехвата и его темы — во вкладке «📡 Автоперехват». Заданий для ИИ — до 40 в сутки.'),
    $('div',{class:'row-btns'},$('button',{class:'btn',onclick:()=>void task(async()=>{
-    await call('ai_settings',{canon:box.canon.value.trim(),dailyEnabled:box.on.checked,dailyHour:Number(box.hour.value),dailyMode:box.mode.value});ai=await call('ai_status');render();},'Правила сохранены')},'Сохранить')));
+    await call('ai_settings',{canon:box.canon.value.trim(),dailyEnabled:false,dailyHour:Number(box.hour.value),dailyMode:box.mode.value});ai=await call('ai_status');render();},'Правила сохранены')},'Сохранить')));
   box.canon.value=d.canon||'';box.on.checked=Boolean(d.enabled);box.hour.value=String(d.hour??8);box.mode.value=d.mode||'publish';
   const recent=$('div',{class:'pane'},$('h2',{},'🗞 Последние выпуски и задания'),
    $('p',{class:'hint'},'Сюда же попадают КНС-версии из ИИ-редакции основного сайта.'),
@@ -542,7 +542,13 @@
      $('small',{},when(x.at)+' · '+k[1]+' · '+(TASK_STATUS[x.status]||x.status)+(x.mode==='draft'?' · черновик':x.mode==='wait'?' · ждёт оригинал':'')+(x.error&&x.status!=='done'?' · '+x.error:''))),
     x.post?$('button',{class:'btn ghost',onclick:()=>void openForEdit(x.post)},'Открыть'):null);})),
    $('div',{class:'row-btns'},$('button',{class:'btn ghost',onclick:()=>void task(async()=>{ai=await call('ai_status');render();})},'Обновить')));
-  return $('div',{class:'ed-grid'},$('div',{class:'col'},daily,helper,libraryPane()),$('div',{class:'col'},rules,recent));
+  const weeklyHost=$('div',{'aria-live':'polite'}),generation=identity;
+  const weekly=$('div',{class:'pane'},$('h2',{},'События недели'),weeklyHost);
+  if(window.VocWeeklyBrief){
+   const widget=window.VocWeeklyBrief.create({host:weeklyHost,side:'cis',config,token:()=>client.accessToken(),active:()=>canEdit&&generation===identity});
+   weekly.append($('button',{class:'btn ghost',onclick:()=>void widget.refresh()},'Обновить сводку'));void widget.refresh();
+  }else weeklyHost.append($('p',{class:'hint'},'Нужно обновить страницу для просмотра сводки.'));
+  return $('div',{class:'ed-grid'},$('div',{class:'col'},weekly,helper,libraryPane()),$('div',{class:'col'},rules,recent));
  }
  // 🖼 Своя библиотека иллюстраций (общая библиотека ИИ-редакции видна в поиске, но меняется там).
  let library=null;
@@ -575,7 +581,8 @@
     toast(mode==='draft'?'Черновик готов — открываю':'Опубликовано');
     if(mode==='draft'&&r.post)void openForEdit(r.post);else if(r.post)openPost(r.post);return;}
    if(r.status==='failed'){taskWatch=null;ai=null;show('Не удалось: '+(r.error||'ошибка ИИ'));toast('Не удалось: '+(r.error||'ошибка ИИ'),true);if(route().editor)render();return;}
-   show((r.status==='running'?'ИИ пишет…':'В очереди…')+' '+Math.round((Date.now()-started)/1000)+' с'+(r.error?' · повтор после ошибки: '+r.error:''));
+   const attemptInfo=Number.isInteger(r.attempts)&&r.attempts>=0?' · учтённых ошибок задания: '+r.attempts+' (не все отказы провайдера входят в счётчик)':'';
+   show((r.status==='running'?'ИИ пишет…':'В очереди…')+' '+Math.round((Date.now()-started)/1000)+' с'+attemptInfo+(r.error?' · повтор после ошибки: '+r.error:''));
    if(Date.now()-started<6*60e3)setTimeout(step,3000);else{taskWatch=null;show('Задание ещё выполняется — результат появится в «Последних выпусках».');}
   };
   setTimeout(step,2000);
@@ -636,8 +643,8 @@
  function aiPane(){
   if(!ai){void task(async()=>{ai=await call('ai_status');render();});return $('p',{class:'state'},'Загрузка…');}
   const status=$('div',{class:'pane'},$('h2',{},'📡 Автоперехват'),
-   $('p',{class:'hint'},'КНС-версия публикации «Голоса Корусанта» появляется только по запросу редакции: галка «⬢ Одновременно написать по этой теме для КНС» в ИИ-редакции, поле «⬢ Для КНС» в окне публикации или кнопка «Перехватить» здесь. Она выходит через 5 минут после оригинала с тем же фото; её можно поправить или удалить.'),
-   $('p',{class:'hint'},ai.enabled?'⚠ Включён автоперехват без запроса: ИИ сам переписывает каждую новую публикацию про войну, политику или беженцев.':'Автоперехват без запроса выключен — без галки или поля «Для КНС» ничего не переписывается.'),
+   $('p',{class:'hint'},'КНС-версия публикации «Голоса Корусанта» появляется только по запросу редакции: галка «⬢ Одновременно написать по этой теме для КНС» в ИИ-редакции, поле «⬢ Для КНС» в окне публикации или кнопка «Перехватить» здесь. Она сохраняется как черновик; редакция КНС может её проверить, опубликовать или удалить.'),
+   $('p',{class:'hint'},ai.enabled?'⚠ Включён автоперехват без запроса: ИИ готовит черновики по новым публикациям про войну, политику или беженцев; решение о публикации остаётся за редакцией.':'Автоперехват без запроса выключен — без галки или поля «Для КНС» ничего не переписывается.'),
    $('div',{class:'kv'},$('b',{},'Статус'),$('span',{},ai.enabled?'🟢 включён':'⚪ выключен'),$('b',{},'Сегодня'),$('span',{},ai.today+' из '+ai.dailyLimit+' перехватов'),
     $('b',{},'В очереди'),$('span',{},String(ai.queue)),$('b',{},'Темы'),$('span',{},(ai.topics||[]).map(t=>TOPICS[t]||t).join(', ')||'нет')),
    ai.lastError?$('p',{class:'state error'},'Последняя ошибка: '+ai.lastError):null,

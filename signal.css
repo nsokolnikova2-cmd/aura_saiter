@@ -419,3 +419,6 @@ h1.title .newname{font-size:clamp(30px,5.6vw,60px);line-height:1.02}
 .ping-opts .btn{text-align:left;padding:11px 14px;font-size:15px}
 .ping-row{display:grid;grid-template-columns:1fr 1fr auto;gap:8px;align-items:center;margin-bottom:8px}
 @media (max-width:600px){.ping-row{grid-template-columns:1fr}}
+
+/* Do not expose inactive scheduling controls when layout classes set display. */
+body [hidden]{display:none!important}

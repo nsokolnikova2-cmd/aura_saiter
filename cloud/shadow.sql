@@ -970,8 +970,8 @@ begin
     insert into voc_private.shadow_tasks(kind,topic,mode) values('daily','Сегодняшний выпуск КНС',c.daily_mode);
   end if;
   if not exists(select 1 from voc_private.shadow_tasks where status in ('queued','running') and not_before<=now() and (locked_until is null or locked_until<now()))
-    and not (c.ai_enabled and exists(select 1 from voc_private.shadow_queue where not_before<=now() and (locked_until is null or locked_until<now()))
-      and (select count(*) from public.voc_shadow_posts where origin='intercept' and created_at>=voc_private.shadow_day_start())<c.daily_limit) then
+    and not exists(select 1 from voc_private.shadow_queue where not_before<=now() and (locked_until is null or locked_until<now())
+      and (force or (c.ai_enabled and (select count(*) from public.voc_shadow_posts where origin='intercept' and created_at>=voc_private.shadow_day_start())<c.daily_limit))) then /* SHADOW_FORCE_WAKEUP_V1 */
     return;
   end if;
   perform net.http_post(url:=c.endpoint,body:=jsonb_build_object('token',c.token),
